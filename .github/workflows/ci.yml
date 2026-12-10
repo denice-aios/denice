@@ -396,8 +396,24 @@ jobs:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
+          # The tests that measure real time (the desktop scenarios' frame pacing and sound-and-picture sync, the orb's cost)
+          # run in a second pass without coverage collection, which slows the code many times over (Tim, 2026-12-10). Every
+          # other test runs in the first pass with coverage, which the per-target gate reads.
+          REAL_TIME_TESTS: >-
+            Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent
+            Denice.CrossPlatform.Tests.OrbCostTests.
         # At a user-launched app's priority, not the runner's QoS clamp (eng/macos/run-unclamped.sh, issue #195).
-        run: eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+        run: |
+          set -euo pipefail
+          covered="" real=""
+          for name in $REAL_TIME_TESTS; do
+            covered+="${covered:+&}FullyQualifiedName!~$name"
+            real+="${real:+|}FullyQualifiedName~$name"
+          done
+          scope="${TEST_FILTER:+($TEST_FILTER)&}"
+          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --filter "$scope$covered" -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
+          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.real-time.trx"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -423,12 +439,14 @@ jobs:
           listing="evidence/gpu-tests-discovered-${{ matrix.rid }}.txt"
           dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release $AG --no-build --list-tests \
             --filter Category=GpuHardware 2>&1 | tee "$listing"
-          count="$(python3 - "$listing" "TestResults/${{ matrix.rid }}/Denice.CrossPlatform.Tests/macos-${{ matrix.rid }}.trx" <<'PY'
+          results="TestResults/${{ matrix.rid }}/Denice.CrossPlatform.Tests/macos-${{ matrix.rid }}"
+          count="$(python3 - "$listing" "$results.trx" "$results.real-time.trx" <<'PY'
           import re, sys, xml.etree.ElementTree as ET
-          listing, trx = sys.argv[1], sys.argv[2]
+          listing, trxs = sys.argv[1], sys.argv[2:]
           def base(name): return name.split("(", 1)[0].strip()
           discovered = {base(line) for line in open(listing) if re.match(r"^\s+Denice\.", line)}
-          results = [r for r in ET.parse(trx).getroot().iter() if r.tag.endswith("UnitTestResult")]
+          # Both passes of the test step: with coverage, and the real-time tests without it.
+          results = [r for trx in trxs for r in ET.parse(trx).getroot().iter() if r.tag.endswith("UnitTestResult")]
           if not discovered:
               sys.exit("::error::discovery listed no Category=GpuHardware tests")
           if len(discovered) >= len({base(r.get("testName")) for r in results}):
@@ -439,7 +457,7 @@ jobs:
           echo "GpuHardware tests executed on ${{ matrix.rid }}: $count" | tee -a "$listing"
           echo "osx_arm64=$count" >> "$GITHUB_OUTPUT"
           # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
-          bash eng/startup-times.sh ${{ matrix.rid }} "TestResults/${{ matrix.rid }}/Denice.CrossPlatform.Tests/macos-${{ matrix.rid }}.trx" \
+          bash eng/startup-times.sh ${{ matrix.rid }} "$results.real-time.trx" \
             | tee "evidence/startup-times-${{ matrix.rid }}.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'

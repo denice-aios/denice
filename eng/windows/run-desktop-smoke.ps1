@@ -28,12 +28,13 @@ if ($HardwareFixtures) {
     }
     if (Test-Path (Join-Path $output 'hardware.trx')) { throw 'Hardware fixture results already exist.' }
     Copy-Item -LiteralPath (Join-Path $payload 'fixture-source.txt'), (Join-Path $payload 'payload-sha256.json') -Destination $output
+    # No coverage collection: these fixtures measure real time (frame pacing, sound and picture in sync, the orb's cost), and
+    # coverage slows the code many times over (Tim, 2026-12-10). Their code's coverage comes from the ordinary test runs.
     # Start-Process joins ArgumentList on Windows PowerShell 5.1. Preserve one exact filter argument.
     $filterArgument = $HardwareFilter -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
     $process = Start-Process -FilePath $dotnet -WorkingDirectory $tests -ArgumentList @(
         'vstest', ('"' + $assembly + '"'), ('--TestCaseFilter:"' + $filterArgument + '"'),
-        ('--TestAdapterPath:"' + $tests + '"'), ('--Settings:"' + (Join-Path $tests 'coverage.runsettings') + '"'),
-        ('--ResultsDirectory:"' + $output + '"'),
+        ('--TestAdapterPath:"' + $tests + '"'), ('--ResultsDirectory:"' + $output + '"'),
         '--Logger:"trx;LogFileName=hardware.trx"'
     ) -RedirectStandardOutput (Join-Path $output 'hardware-fixtures.stdout.txt') `
       -RedirectStandardError (Join-Path $output 'hardware-fixtures.stderr.txt') -PassThru
@@ -55,11 +56,6 @@ if ($HardwareFixtures) {
         Write-Host $message
         return
     }
-    # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In\ is the same report.
-    $reports = @(Get-ChildItem -LiteralPath $output -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
-    if ($reports.Count -ne 1) { throw "win-x64 filter '$HardwareFilter' expected one hardware coverage report, found $($reports.Count)." }
-    $coverage = New-Item -ItemType Directory -Force -Path (Join-Path $output 'hardware-coverage')
-    Move-Item -LiteralPath $reports[0].FullName -Destination (Join-Path $coverage.FullName 'coverage.cobertura.xml')
     Read-DeniceHardwareFixtureResult -OutputDirectory $output -Filtered:$FilteredHardwareFixtures | Out-Null
     if ($FilteredHardwareFixtures) {
         Write-Host "Selected Windows hardware fixtures passed ($HardwareFilter)."

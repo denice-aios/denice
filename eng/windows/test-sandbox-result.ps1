@@ -61,8 +61,10 @@ try {
 <UnitTestResult testName="TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner" outcome="Passed" />
 <UnitTestResult testName="ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame" outcome="Passed" />
 <UnitTestResult testName="SecondBrowserInstanceRunsInItsOwnRequestContext" outcome="Passed" />
+<UnitTestResult testName="TheOrbsCostIsMeasuredPartByPart" outcome="Passed" />
+<UnitTestResult testName="ADegradedFrame_CostsLittleMoreThanAnIdleOne" outcome="Passed" />
 </Results>
-<ResultSummary outcome="Completed"><Counters total="9" executed="9" passed="9" /></ResultSummary>
+<ResultSummary outcome="Completed"><Counters total="11" executed="11" passed="11" /></ResultSummary>
 </TestRun>
 '@
     $trxPath = Join-Path $directory 'hardware.trx'
@@ -70,9 +72,11 @@ try {
     Assert-Rejected 'skipped hardware fixtures' $readHardware
     $trx.Replace('HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'SomeOtherTest') | Set-Content $trxPath
     Assert-Rejected 'encoder fixture absent' $readHardware
+    $trx.Replace('ADegradedFrame_CostsLittleMoreThanAnIdleOne', 'SomeOtherTest') | Set-Content $trxPath
+    Assert-Rejected 'orb cost measure absent' $readHardware
     $trx.Replace('&quot;Bgra8&quot;', '&quot;Rgba8&quot;') | Set-Content $trxPath
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
-    $trx.Replace('executed="9"', 'executed="8"') | Set-Content $trxPath
+    $trx.Replace('executed="11"', 'executed="10"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware
     $trx | Set-Content $trxPath
     $hardwareResult = & $readHardware

@@ -48,7 +48,7 @@ function Read-DeniceHardwareFixtureResult {
         throw 'Hardware fixture report is incomplete, skipped, or failed.'
     }
     if ($Filtered) {
-        if (@($results | Where-Object { $_.testName -notlike 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' }).Count -ne 0) {
+        if (@($results | Where-Object { -not (Test-DeniceHardwareFixtureClass -Name $_.testName) }).Count -ne 0) {
             throw 'The filtered hardware results contain a different fixture class.'
         }
     } else {
@@ -135,11 +135,18 @@ function Assert-DeniceFixturePayload {
 
 
 # One required-case definition serves discovery and completed-result validation.
+# The classes whose Category=GpuHardware tests run on win-x64: the fixtures, and the orb's cost measured on the real clock.
+function Test-DeniceHardwareFixtureClass {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Name)
+    return $Name -like 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' -or $Name -like 'Denice.CrossPlatform.Tests.OrbCostTests.*'
+}
+
 function Assert-DeniceHardwareFixtureNames {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Names)
-    if ($Names.Count -ne 9) { throw 'Expected exactly the nine Windows GPU cases.' }
-    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'HardwareEncoderKeepsUnevenFrameTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner', 'ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame', 'SecondBrowserInstanceRunsInItsOwnRequestContext')) {
+    if ($Names.Count -ne 11) { throw 'Expected exactly the nine Windows GPU cases and the two orb cost measures.' }
+    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'HardwareEncoderKeepsUnevenFrameTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner', 'ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame', 'SecondBrowserInstanceRunsInItsOwnRequestContext', 'TheOrbsCostIsMeasuredPartByPart', 'ADegradedFrame_CostsLittleMoreThanAnIdleOne')) {
         if (@($Names | Where-Object { $_ -match ('(^|\.)' + $name + '$') }).Count -ne 1) {
             throw "Required hardware fixture is absent or duplicated: $name"
         }
@@ -160,6 +167,6 @@ function Assert-DeniceHardwareFixtureDiscovery {
     if (@($lines | Where-Object { $_ -match '(?i)(Test Run Aborted|TestPlatformException|fatal error|No test matches|^\s*Error\b|exited with error)' }).Count -ne 0) {
         throw 'Published fixture discovery reported an error, regardless of its process exit code.'
     }
-    $names = @($lines | Where-Object { $_ -match '^\s+Denice\.CrossPlatform\.Tests\.DesktopGpuTests\.' } | ForEach-Object { $_.Trim() })
+    $names = @($lines | Where-Object { $_ -match '^\s+' -and (Test-DeniceHardwareFixtureClass -Name $_.Trim()) } | ForEach-Object { $_.Trim() })
     Assert-DeniceHardwareFixtureNames -Names $names
 }
