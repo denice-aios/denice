@@ -10,7 +10,8 @@
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
 #                                      + Denice.Desktop (the shared desktop core) + Denice.Yaml (the strict YAML reader)
-#                                      + Denice.Scripting (the diagnostics script language),
+#                                      + Denice.Scripting (the diagnostics script language) + Denice.Settings (the settings
+#                                      door, catalog and providers),
 #                                      at 75% line coverage.
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at a locked 65% floor (osx-arm64, issue #116) and at 75%
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) and Denice.CrossPlatform.Linux
@@ -165,7 +166,7 @@ TREE="$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 
 # The aggregate counted set — the single source of truth, shared by the counted-set self-check below and the gate math
 # at the end. Denice Runtime builds as `Denice.Runtime.dll` (assembly `Denice.Runtime`).
-AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop Denice.Yaml Denice.Scripting)
+AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop Denice.Yaml Denice.Scripting Denice.Settings)
 
 # Resolve the Python used for the self-check, report selection, and the gate math below.
 PYTHON="python3"
