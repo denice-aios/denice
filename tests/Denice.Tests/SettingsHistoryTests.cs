@@ -74,8 +74,8 @@ public sealed class SettingsHistoryTests : IDisposable
         settings.Set("updates.enabled", "false");
 
         settings.List();
-        settings.ReadUpdateSettings();
-        UpdateSettings.Read();
+        settings.ReadBrowserDebugPort();
+        new SettingsFile().List();
         settings.List();
 
         Copies().Should().ContainSingle();
@@ -109,9 +109,9 @@ public sealed class SettingsHistoryTests : IDisposable
         string good = Read();
         Write(Broken);
 
-        UpdateSettings read = settings.ReadUpdateSettings();
+        string enabled = Value("updates.enabled");
 
-        read.Enabled.Should().BeFalse();
+        enabled.Should().Be("false");
         Read().Should().Be(good);
         ServiceLookup.Get<IFileReader>().ReadAllText(settings.BrokenFilePath).Should().Be(Broken);
         settings.BrokenFilePath.Should().Be(settings.FilePath + ".broken");
@@ -165,16 +165,18 @@ public sealed class SettingsHistoryTests : IDisposable
     public void SetAndReset_WorkAfterABreakage()
     {
         using TestLayer t = Begin();
-        settings.Set("updates.channel", "stable");
+        settings.Set("updates.channel", "internal");
         settings.List();
         Write(Broken);
 
         settings.Set("updates.checkIntervalHours", "12");
-        settings.ReadUpdateSettings().Should().Be(new UpdateSettings(true, UpdateChannel.Stable, TimeSpan.FromHours(12)));
+        Value("updates.channel").Should().Be("internal");
+        Value("updates.checkIntervalHours").Should().Be("12");
 
         Write(Broken);
         settings.Reset("updates.channel");
-        settings.ReadUpdateSettings().Should().Be(new UpdateSettings(true, UpdateChannel.PreReleaseUntilStable, TimeSpan.FromHours(12)));
+        Value("updates.channel").Should().Be("stable", "the reset returns it to its default");
+        Value("updates.checkIntervalHours").Should().Be("12");
     }
 
     [Fact]
@@ -204,7 +206,7 @@ public sealed class SettingsHistoryTests : IDisposable
         SettingsVersion restored = settings.Restore(0);
 
         restored.Number.Should().Be(0);
-        settings.ReadUpdateSettings().Should().Be(UpdateSettings.Defaults);
+        settings.List().Should().OnlyContain(state => state.Value == state.DefaultValue);
         settings.History()[1].SettingsDescription.Should().Be("updates.enabled: false", "the replaced settings can be restored in turn");
     }
 
@@ -265,6 +267,10 @@ public sealed class SettingsHistoryTests : IDisposable
             .Select(child => child.FullPath)
             .Order(StringComparer.Ordinal)
             .ToList();
+
+    // A setting's current value as the settings file lists it.
+    private string Value(string name) =>
+        settings.List().Single(state => string.Equals(state.Name, name, StringComparison.Ordinal)).Value;
 
     private string Read() => ServiceLookup.Get<IFileReader>().ReadAllText(settings.FilePath);
 

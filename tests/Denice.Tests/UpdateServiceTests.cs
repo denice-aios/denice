@@ -14,6 +14,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Settings;
 using Denice.TestHelpers;
 using Denice.Tests.Shared;
 using Denice.Updates;
@@ -60,7 +61,7 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task WhenUpdatesAreSwitchedOff_NothingIsChecked(UpdateRequest request)
     {
         using TestLayer t = Begin();
-        new SettingsFile().Set("updates.enabled", "false");
+        t.Settings(s => s.Override(UpdateSettings.Enabled, false));
 
         UpdateOutcome outcome = await Service.CheckAndInstallAsync(request, null, CancellationToken.None);
 
@@ -74,7 +75,7 @@ public sealed class UpdateServiceTests : IDisposable
     {
         using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        new SettingsFile().Set("updates.enabled", "false");
+        t.Settings(s => s.Override(UpdateSettings.Enabled, false));
         RecordLastCheck(Start - TimeSpan.FromMinutes(1));
         AddRelease(version, prerelease: true, zip: TestReleases.Release(version, TestReleases.Files(version)));
         ServeReleases();
@@ -176,17 +177,17 @@ public sealed class UpdateServiceTests : IDisposable
         var lastCheck = new LastUpdateCheck();
         LastUpdateCheck.Record(Start);
 
-        Path.GetDirectoryName(lastCheck.FilePath).Should().Be(Path.GetDirectoryName(new SettingsFile().FilePath));
+        Path.GetDirectoryName(lastCheck.FilePath).Should().Be(ServiceLookup.Get<IUserDataFolder>().Path);
         Path.GetFileName(lastCheck.FilePath).Should().Be("last-update-check.txt");
         ServiceLookup.Get<IFileReader>().ReadAllText(lastCheck.FilePath).Should().Be("2026-11-16T09:30:00.0000000+00:00\n");
-        new SettingsFile().List().Select(setting => setting.Name).Should().NotContain(name => name.Contains("last", StringComparison.Ordinal));
+        ServiceLookup.Get<ISettingsCatalog>().All.Select(setting => setting.Name).Should().NotContain(name => name.Contains("last", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task TheStableChannel_IgnoresPreReleases()
     {
         using TestLayer t = Begin();
-        new SettingsFile().Set("updates.channel", "stable");
+        t.Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.Stable));
         AddRelease("0.1.300+ccccccc", prerelease: false);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
         ServeReleases();
@@ -205,7 +206,7 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task ThePreReleaseChannel_TakesTheHighestOfReleasesAndPreReleases(string release, string preRelease, string expected)
     {
         using TestLayer t = Begin();
-        new SettingsFile().Set("updates.channel", "pre-release");
+        t.Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.PreRelease));
         AddRelease(release, prerelease: false);
         AddRelease(preRelease, prerelease: true);
         ServeReleases();
@@ -218,15 +219,12 @@ public sealed class UpdateServiceTests : IDisposable
 
     [Theory]
     [InlineData(null)]
-    [InlineData("pre-release")]
-    [InlineData("stable")]
-    public async Task EveryChannelButInternal_NeverOffersAnInternalBuild(string? channel)
+    [InlineData(UpdateChannel.PreRelease)]
+    [InlineData(UpdateChannel.Stable)]
+    public async Task EveryChannelButInternal_NeverOffersAnInternalBuild(UpdateChannel? channel)
     {
         using TestLayer t = Begin();
-        if (channel is not null)
-        {
-            new SettingsFile().Set("updates.channel", channel);
-        }
+        t.Settings(s => _ = channel is { } chosen ? s.Override(UpdateSettings.Channel, chosen) : s.PassThrough(UpdateSettings.Channel));
 
         AddRelease("0.1.300+ccccccc", prerelease: false);
         AddRelease("0.1.900-internal+eeeeeee", prerelease: true);
@@ -246,7 +244,7 @@ public sealed class UpdateServiceTests : IDisposable
         string internalBuild, string preRelease, string stable, string expected)
     {
         using TestLayer t = Begin();
-        new SettingsFile().Set("updates.channel", "internal");
+        t.Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.Internal));
         AddRelease(stable, prerelease: false);
         AddRelease(preRelease, prerelease: true);
         AddRelease(internalBuild, prerelease: true);
@@ -258,9 +256,20 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task TheDefaultChannel_WhileNoStableReleaseExists_FollowsPreReleases()
+    public void TheDefaultChannel_IsStable()
     {
         using TestLayer t = Begin();
+        t.Settings(s => s.PassThrough(UpdateSettings.Channel));
+
+        ServiceLookup.Get<ISettings>().Read(UpdateSettings.Channel).Should().Be(UpdateChannel.Stable);
+        UpdateSettings.Channel.DefaultText.Should().Be("stable");
+    }
+
+    [Fact]
+    public async Task TheDefaultChannel_WithOnlyPreReleases_OffersNothing()
+    {
+        using TestLayer t = Begin();
+        t.Settings(s => s.PassThrough(UpdateSettings.Channel));
         AddRelease("0.1.900+eeeeeee", prerelease: false, draft: true);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
@@ -268,15 +277,17 @@ public sealed class UpdateServiceTests : IDisposable
 
         UpdateOutcome outcome = await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
 
-        outcome.Should().Be(UpdateOutcome.Installed("0.1.400-pre-release+ddddddd"), "a draft is not a stable release");
+        outcome.Should().Be(UpdateOutcome.NoNewerVersion, "the default is stable, and a draft is not a stable release");
+        github.WasRequested(ZipUrl("0.1.400-pre-release+ddddddd")).Should().BeFalse();
     }
 
     [Theory]
     [InlineData("0.1.300+ccccccc", "0.1.300+ccccccc")]
     [InlineData("0.1.100+ccccccc", null)]
-    public async Task TheDefaultChannel_OnceAStableReleaseExists_FollowsStableOnly(string stable, string? expected)
+    public async Task TheDefaultChannel_FollowsStableOnly(string stable, string? expected)
     {
         using TestLayer t = Begin();
+        t.Settings(s => s.PassThrough(UpdateSettings.Channel));
         AddRelease(stable, prerelease: false);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
         ServeReleases();
@@ -285,18 +296,6 @@ public sealed class UpdateServiceTests : IDisposable
 
         outcome.Should().Be(expected is null ? UpdateOutcome.NoNewerVersion : UpdateOutcome.Installed(expected));
         github.WasRequested(ZipUrl("0.1.400-pre-release+ddddddd")).Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task TheDefaultChannel_CountsAStableReleaseForAnyPlatform()
-    {
-        using TestLayer t = Begin();
-        AddRelease("0.1.300+ccccccc", prerelease: false, rids: ["linux-x64"]);
-        AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
-        ServeReleases();
-
-        (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None))
-            .Should().Be(UpdateOutcome.NoNewerVersion);
     }
 
     [Fact]
@@ -640,14 +639,13 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task ABrokenSettingsFile_IsRestoredToTheLastKnownGood_AndTheCheckGoesOn()
     {
         using TestLayer t = Begin();
-        var settingsFile = new SettingsFile();
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(settingsFile.FilePath)!);
-        ServiceLookup.Get<IFileWriter>().WriteAllText(settingsFile.FilePath, "updates.enabled: maybe\n");
+        t.Settings(s => s.PassThrough(UpdateSettings.Channel));
+        string settings = WriteSettingsFile("updates.enabled: maybe\n");
         ServeReleases();
 
         (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Result.Should().Be(UpdateResult.NoNewerVersion);
-        ServiceLookup.Get<IFileReader>().ReadAllText(settingsFile.BrokenFilePath).Should().Be("updates.enabled: maybe\n");
-        settingsFile.ReadUpdateSettings().Should().Be(UpdateSettings.Defaults);
+        ServiceLookup.Get<IFileReader>().ReadAllText(settings + ".broken").Should().Be("updates.enabled: maybe\n");
+        ServiceLookup.Get<ISettings>().Read(UpdateSettings.Enabled).Should().BeTrue("version 0, every default, is restored");
     }
 
     [Fact]
@@ -720,7 +718,7 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task TheLoop_WhileUpdatesAreOff_ChecksNothing_AndChecksOnceTheyAreOnAgain()
     {
         using TestLayer t = Begin();
-        new SettingsFile().Set("updates.enabled", "false");
+        t.Settings(s => s.Override(UpdateSettings.Enabled, false));
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -733,33 +731,48 @@ public sealed class UpdateServiceTests : IDisposable
 
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
         github.Requests.Should().BeEmpty();
-        new SettingsFile().Set("updates.enabled", "true");
-        clock.Advance(TimeSpan.FromHours(6));
-        (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
-        ListReads().Should().ContainSingle();
+        clock.Advance(TimeSpan.FromHours(2));
+        t.Settings(s => s.Override(UpdateSettings.Enabled, true));
+        await TheRestartedWaitChecksOnceAsync(run, TimeSpan.FromHours(6));
 
         await stop.CancelAsync();
         (await run).Should().BeNull();
     }
 
     [Fact]
-    public async Task TheLoop_TakesAChangedIntervalAtTheNextWait()
+    public async Task TheLoop_RestartsItsWait_WhenTheIntervalChanges()
     {
         using TestLayer t = Begin();
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
+        clock.Advance(TimeSpan.FromHours(2));
 
-        new SettingsFile().Set("updates.checkIntervalHours", "1");
-        clock.Advance(TimeSpan.FromHours(1));
-        github.Requests.Should().BeEmpty("the wait under way keeps the interval it started with");
-        clock.Advance(TimeSpan.FromHours(5));
-        (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(1));
-        ListReads().Should().ContainSingle();
+        t.Settings(s => s.Override(UpdateSettings.CheckInterval, TimeSpan.FromHours(1)));
+        await TheRestartedWaitChecksOnceAsync(run, TimeSpan.FromHours(1));
         clock.Advance(TimeSpan.FromHours(1));
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(1));
         ListReads().Should().HaveCount(2);
+
+        await stop.CancelAsync();
+        (await run).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task TheLoop_KeepsItsWait_WhenAnotherSettingChanges()
+    {
+        using TestLayer t = Begin();
+        ServeReleases();
+        using var stop = new CancellationTokenSource();
+        Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
+        (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
+        clock.Advance(TimeSpan.FromHours(2));
+
+        t.Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.Internal));
+        clock.Advance(TimeSpan.FromHours(4));
+        (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
+        ListReads().Should().ContainSingle("the wait under way ran its course and the check came first");
 
         await stop.CancelAsync();
         (await run).Should().BeNull();
@@ -812,9 +825,7 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task TheLoop_WithABrokenSettingsFile_RestoresItAndKeepsGoing()
     {
         using TestLayer t = Begin();
-        string settings = new SettingsFile().FilePath;
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(settings)!);
-        ServiceLookup.Get<IFileWriter>().WriteAllText(settings, "updates.checkIntervalHours: soon\n");
+        string settings = WriteSettingsFile("updates.checkIntervalHours: soon\n");
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -948,7 +959,7 @@ public sealed class UpdateServiceTests : IDisposable
     {
         using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        new SettingsFile().Set("updates.enabled", "false");
+        t.Settings(s => s.Override(UpdateSettings.Enabled, false));
         AddRelease(version, prerelease: true);
         ServeReleases();
         var command = new LongRunningTestCommand();
@@ -1181,13 +1192,26 @@ public sealed class UpdateServiceTests : IDisposable
 
     private static DateTimeOffset? LastCheck() => new LastUpdateCheck().Read();
 
-    // The test's layer: an install of the running version on a simulated disk, whose temporary install root is also the
+    // Writes settings.yaml in the user data folder by hand, before anything reads it; returns its path.
+    private static string WriteSettingsFile(string text)
+    {
+        string folder = ServiceLookup.Get<IUserDataFolder>().Path;
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(folder);
+        string path = Path.Combine(folder, SettingsFileProvider.FileName);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(path, text);
+        return path;
+    }
+
+    // The test's layer: an install of the running version on the simulated disk, whose temporary install root is also the
     // user's home, started by the loader (or not) with the given entry in its version folder, with the fake clock and the
-    // recorded console.
+    // recorded console. The running version is a pre-release, so its user is on the pre-release channel; a test of the
+    // default channel passes that setting through. The layer has its own restart signal for the update loop's waits, so a
+    // settings change in another test never restarts this test's wait.
     private TestLayer Begin(bool loader = true, string? entry = Entry, string running = Running)
     {
+        // The test process's in-memory file system, not one of the test's own: its temporary folders are unique across the
+        // process, so each test's settings.yaml has its own path and the settings.yaml provider loads it afresh.
         TestLayer t = TestLookup.Begin(Unfaked.Production);
-        t.SimulateFileSystem();
         root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-update-");
         versionDirectory = Path.Combine(root, LoaderProtocol.VersionsDirectory, Running);
         Dictionary<string, string> variables = loader ? LoaderVariables() : new(StringComparer.Ordinal);
@@ -1195,7 +1219,9 @@ public sealed class UpdateServiceTests : IDisposable
         t.Use(FakeEnvironment.Create(home: root, variables: variables))
             .Use(FixedBuildInfo.Create(running))
             .Use<TimeProvider>(clock)
-            .Use(console.Console);
+            .Use(console.Console)
+            .Shared(_ => new UpdateWaits())
+            .Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.PreRelease));
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(root);
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(versionDirectory);
         if (entry is not null)
@@ -1267,6 +1293,18 @@ public sealed class UpdateServiceTests : IDisposable
     {
         Task<TimeSpan> wait = waits.Reader.ReadAsync().AsTask();
         return await Task.WhenAny(wait, loop).ConfigureAwait(false) == wait ? await wait.ConfigureAwait(false) : null;
+    }
+
+    // After a change to the update settings: the wait under way starts again at once with the interval, counts from the
+    // change, and its check runs when it ends.
+    private async Task TheRestartedWaitChecksOnceAsync(Task loop, TimeSpan interval)
+    {
+        (await NextWaitAsync(loop).ConfigureAwait(false)).Should().Be(interval, "the change restarts the wait under way");
+        clock.Advance(interval - TimeSpan.FromSeconds(1));
+        github.Requests.Should().BeEmpty("the restarted wait counts from the change");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        (await NextWaitAsync(loop).ConfigureAwait(false)).Should().Be(interval);
+        ListReads().Should().ContainSingle();
     }
 
     private void ServeReleases()

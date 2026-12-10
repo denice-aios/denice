@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Denice.Abstractions.Contracts;
 
 namespace Denice.Updates;
 
@@ -13,38 +14,6 @@ namespace Denice.Updates;
 /// </summary>
 internal sealed class SettingDefinition
 {
-    /// <summary>The name of the setting that turns update checks on or off.</summary>
-    internal const string EnabledName = "updates.enabled";
-
-    /// <summary>The name of the setting that picks the release channel.</summary>
-    internal const string ChannelName = "updates.channel";
-
-    /// <summary>The name of the setting that sets the hours between update checks.</summary>
-    internal const string CheckIntervalHoursName = "updates.checkIntervalHours";
-
-    /// <summary>The <c>updates.enabled</c> value that turns update checks on.</summary>
-    internal const string True = "true";
-
-    /// <summary>The <c>updates.channel</c> value for stable releases only.</summary>
-    internal const string Stable = "stable";
-
-    /// <summary>The <c>updates.channel</c> value that adds the internal builds from the <c>fast</c> branch.</summary>
-    internal const string Internal = "internal";
-
-    /// <summary>
-    /// What <c>updates.channel</c> does when nothing sets it (<see cref="UpdateChannel.PreReleaseUntilStable"/>), as
-    /// <c>denice settings</c> shows it. Tim: "default pre-release while no stable release exists". It describes a
-    /// behaviour, not a value the setting accepts: the setting is either set to one of its values or left to this.
-    /// </summary>
-    internal const string ChannelDefault = "pre-release while no stable release exists, then stable";
-
-    /// <summary>
-    /// The most hours <c>updates.checkIntervalHours</c> accepts: 720 hours is 30 days. A longer wait is in practice
-    /// "never check", which <c>updates.enabled: false</c> already says plainly, and a bound keeps the value far from
-    /// any overflow when it becomes a <see cref="TimeSpan"/>.
-    /// </summary>
-    internal const int MaxCheckIntervalHours = 720;
-
     /// <summary>The local browser cache profile setting.</summary>
     internal const string BrowserProfileName = "browser.profile";
 
@@ -91,9 +60,6 @@ internal sealed class SettingDefinition
     /// <summary>The largest fixed recording height, inside the NVENC, Media Foundation and AVFoundation limits.</summary>
     internal const int MaxRecordingHeight = 2160;
 
-    private const string False = "false";
-    private const string PreRelease = "pre-release";
-
     private readonly Func<string, bool> _accepts;
 
     private SettingDefinition(string name, string defaultValue, string allowed, Func<string, bool> accepts)
@@ -120,19 +86,15 @@ internal sealed class SettingDefinition
             RecordingSizeWindow,
             string.Create(CultureInfo.InvariantCulture, $"{RecordingSizeWindow}, or <width>x<height> in even pixels from {MinRecordingWidth}x{MinRecordingHeight} to {MaxRecordingWidth}x{MaxRecordingHeight}"),
             value => value is RecordingSizeWindow || TryParseRecordingSize(value, out _, out _)),
-        new(EnabledName, True, $"{True} or {False}", value => value is True or False),
-        new(ChannelName, ChannelDefault, $"{PreRelease}, {Internal} or {Stable}", value => value is PreRelease or Internal or Stable),
-        new(
-            CheckIntervalHoursName,
-            "6",
-            $"a whole number of hours from 1 to {MaxCheckIntervalHours.ToString(CultureInfo.InvariantCulture)}",
-            IsCheckIntervalHours),
+        Declared(UpdateSettings.Enabled, UpdateSettings.EnabledAllowed),
+        Declared(UpdateSettings.Channel, UpdateSettings.ChannelAllowed),
+        Declared(UpdateSettings.CheckInterval, UpdateSettings.CheckIntervalAllowed),
     ];
 
     /// <summary>Gets the setting's name, as written in <c>settings.yaml</c> and on the command line.</summary>
     internal string Name { get; }
 
-    /// <summary>Gets the value the setting has when nothing sets it, or for <c>updates.channel</c> what it does then.</summary>
+    /// <summary>Gets the value the setting has when nothing sets it.</summary>
     internal string DefaultValue { get; }
 
     /// <summary>Gets a description of the values the setting accepts, for messages.</summary>
@@ -185,6 +147,10 @@ internal sealed class SettingDefinition
     /// <returns>The problem, for a message.</returns>
     internal string InvalidValueProblem(string value) => $"'{value}' is not a valid value for {Name}; use {Allowed}";
 
+    // A setting a feature now declares as a Setting<T>: its name, default and check come from that one declaration.
+    private static SettingDefinition Declared(Setting setting, string allowed) =>
+        new(setting.Name, setting.DefaultText, allowed, value => setting.Problem(value) is null);
+
     // An even whole number in plain decimal digits with no sign and no leading zero, inside the bounds.
     private static bool TryParseEven(string value, int min, int max, out int number)
     {
@@ -197,12 +163,4 @@ internal sealed class SettingDefinition
         number = int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
         return number >= min && number <= max && number % 2 == 0;
     }
-
-    // A whole number written in plain decimal digits with no sign and no leading zero (so every YAML reader reads the
-    // same integer: YAML 1.1 reads a leading-zero number as octal), from 1 to the bound.
-    private static bool IsCheckIntervalHours(string value) =>
-        value.Length is > 0 and <= 3
-        && value[0] != '0'
-        && value.All(char.IsAsciiDigit)
-        && int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture) <= MaxCheckIntervalHours;
 }

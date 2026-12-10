@@ -126,10 +126,6 @@ public sealed class SettingsFile
             : null;
     }
 
-    /// <summary>Reads the typed update settings.</summary>
-    /// <returns>The update settings, each set value or else its default.</returns>
-    public UpdateSettings ReadUpdateSettings() => UpdateSettings.From(Locked(Load));
-
     /// <summary>Changes one setting, after checking the name and the value.</summary>
     /// <param name="name">The setting's name.</param>
     /// <param name="value">The new value, exactly as the setting accepts it.</param>

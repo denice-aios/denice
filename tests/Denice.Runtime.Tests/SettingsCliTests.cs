@@ -32,7 +32,7 @@ public sealed class SettingsCliTests : IDisposable
             .And.Contain("settings.yaml")
             .And.Contain("recording.size: window (default: window)")
             .And.Contain("updates.enabled: true (default: true)")
-            .And.Contain("updates.channel: pre-release while no stable release exists, then stable (default: pre-release while no stable release exists, then stable)")
+            .And.Contain("updates.channel: stable (default: stable)")
             .And.Contain("updates.checkIntervalHours: 6 (default: 6)");
     }
 
@@ -40,12 +40,12 @@ public sealed class SettingsCliTests : IDisposable
     public void SettingsSet_ChangesTheValueTheListShows()
     {
         using TestLayer t = Begin();
-        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "updates.channel", "stable");
+        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "updates.channel", "internal");
         CliResult list = CliRunner.RunInHome(home!, "settings");
 
         set.ExitCode.Should().Be(0, set.StandardError);
-        set.StandardOutput.Should().Contain("updates.channel: stable (saved to ");
-        list.StandardOutput.Should().Contain("updates.channel: stable (default: pre-release while no stable release exists, then stable)");
+        set.StandardOutput.Should().Contain("updates.channel: internal (saved to ");
+        list.StandardOutput.Should().Contain("updates.channel: internal (default: stable)");
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class SettingsCliTests : IDisposable
         set.StandardError.Should().Contain("Denice restored settings version 0 (the original; every default)");
         reset.ExitCode.Should().Be(0, reset.StandardError);
         reset.StandardError.Should().Contain("Denice restored settings version 1 (saved ");
-        reset.StandardOutput.Should().Contain("updates.channel: pre-release while no stable release exists, then stable (the default; saved to ");
+        reset.StandardOutput.Should().Contain("updates.channel: stable (the default; saved to ");
     }
 
     [Fact]
