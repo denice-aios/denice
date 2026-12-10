@@ -81,7 +81,7 @@ public sealed partial class DesktopGpuTests
     {
         // The encoder records the registered window's compositor: the platform is registered fresh on this test's layer,
         // so the window and encoder it opens are this test's. A hardware fixture measures real time on the real clock.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string path = HardwareArtifact(_output, "hardware.mp4");
@@ -138,7 +138,7 @@ public sealed partial class DesktopGpuTests
     {
         // Media Foundation's hardware H.264 encoder and MP4 sink writer, fed only captured frames at uneven slots
         // (UnevenFrameTimesProof).
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string path = HardwareArtifact(_output, "windows-uneven-frame-times.mp4");
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
@@ -232,7 +232,11 @@ public sealed partial class DesktopGpuTests
         return callback.DisposeWhenReleasedAsync();
     }
 
-    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    /// <summary>
+    /// The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output. The
+    /// encoder writes it from native code, so the caller's layer is real (<see cref="TestLookup.BeginReal"/>) and the folder
+    /// is made on the real disk.
+    /// </summary>
     private static string HardwareArtifact(ITestOutputHelper output, string name)
     {
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");

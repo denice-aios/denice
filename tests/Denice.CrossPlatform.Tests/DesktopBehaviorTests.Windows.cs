@@ -99,7 +99,7 @@ public sealed class DesktopBehaviorTests
         // ends with that error before any frame is presented or the browser starts, and the existing file is untouched. The
         // run's platform (the desktop, its window, encoder and mixer) is registered fresh on the test's layer, so this run
         // leaves production's shared services untouched.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-windows-recording-");
         try

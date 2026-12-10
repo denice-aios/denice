@@ -128,7 +128,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public void RecordingDestinationCreatesExclusivelyAndPreservesExistingBytes()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         RecordingFileMaker createFile = ServiceLookup.Get<RecordingFileMaker>();
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-linux-recording-");
         try
@@ -161,7 +161,7 @@ public sealed partial class DesktopGpuTests
     {
         // The encoder records the registered window's presented frame: the platform is registered fresh on this test's
         // layer, so the window and encoder it opens are this test's. A hardware fixture measures real time on the real clock.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string path = HardwareArtifact(_output, "linux-hardware.mp4");
@@ -215,7 +215,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareEncoderKeepsUnevenFrameTimes()
     {
         // GStreamer's NVENC encoder and mp4mux, fed only captured frames at uneven slots (UnevenFrameTimesProof).
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string path = HardwareArtifact(_output, "linux-uneven-frame-times.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
@@ -292,7 +292,7 @@ public sealed partial class DesktopGpuTests
         // No CEF frame is involved: the recorder (GStreamer, CUDA and the hardware encoder) is created before the mixer and
         // the browser start, and the existing destination refuses it. CEF is never loaded, so this runs in-process.
         // The platform is registered fresh on this test's layer, so the desktop it runs is this test's.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string output = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(output);
@@ -679,7 +679,11 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>Starts the registered encoder recording 256 x 256 to the path.</summary>
-    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    /// <summary>
+    /// The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output. The
+    /// encoder writes it from native code, so the caller's layer is real (<see cref="TestLookup.BeginReal"/>) and the folder
+    /// is made on the real disk.
+    /// </summary>
     private static string HardwareArtifact(ITestOutputHelper output, string name)
     {
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
