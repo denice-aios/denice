@@ -18,6 +18,13 @@
   display and an audio server, so it is gated like Denice.CrossPlatform.Linux.Hardware.
 -->
 <RunSettings>
+  <!-- Issue #30's logging, on every run, not only in CI (ci.yml sets the same variable): the in-process coverage
+       collector writes any failure to flush a module's hits into the test host's diagnostic log instead of dropping it. -->
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED>1</COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED>
+    </EnvironmentVariables>
+  </RunConfiguration>
   <DataCollectionRunSettings>
     <DataCollectors>
       <DataCollector friendlyName="XPlat Code Coverage">
