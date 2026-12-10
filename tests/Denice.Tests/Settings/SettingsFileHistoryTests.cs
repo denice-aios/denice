@@ -99,6 +99,38 @@ public sealed class SettingsFileHistoryTests
     }
 
     [Fact]
+    public void ALaterBreakage_ReplacesTheKeptBrokenFile()
+    {
+        using var bed = SettingsTestBed.Begin();
+        ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically("settings.yaml.broken", Broken);
+        const string Later = "sample.enabled: maybe\n";
+        SettingsTestBed.Write(Later);
+
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Enabled).Should().BeTrue();
+
+        ServiceLookup.Get<IFileReader>().ReadAllText(SettingsTestBed.FilePath + ".broken").Should().Be(Later);
+    }
+
+    [Fact]
+    public void SetAndReset_WorkAfterABreakage()
+    {
+        using var bed = SettingsTestBed.Begin();
+        SettingsTestBed.Write("sample.channel: internal\n");
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("internal");
+        SettingsTestBed.Write(Broken);
+
+        ServiceLookup.Get<ISettings>().Change(SampleSettings.Interval, "12").Should().BeOfType<Ok<SettingValue>>();
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("internal");
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(12));
+
+        SettingsTestBed.Write(Broken);
+        ServiceLookup.Get<ISettings>().Reset(SampleSettings.Channel).Should().BeOfType<Ok<SettingValue>>();
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("stable", "the reset returns it to its default");
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(12));
+        SettingsTestBed.Read().Should().EndWith("\nsample.checkIntervalHours: 12\n");
+    }
+
+    [Fact]
     public void ANameTheFileDoesNotHold_MakesItBroken()
     {
         using var bed = SettingsTestBed.Begin();
