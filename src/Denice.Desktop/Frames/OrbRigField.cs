@@ -12,7 +12,8 @@ namespace Denice.Desktop.Frames;
 /// by the shell rig's. A coarse lattice over the layer's space ties each of its nodes once to its nearest primary control
 /// points, nearer ones weighing more; each frame the nodes take the rig's displacement, and a place's displacement is the
 /// lattice's, smoothly between its nodes (trilinear), so neighbouring places move together and a string never kinks.
-/// Every buffer is kept from frame to frame. Used by one thread at a time.
+/// Every buffer is kept from frame to frame. Its lattice is taken by one thread at a time; places are moved by any number
+/// of threads at once, each with its own <see cref="Scratch"/>, once the frame's lattice is taken.
 /// </summary>
 internal sealed class OrbRigField
 {
@@ -28,11 +29,7 @@ internal sealed class OrbRigField
     private readonly int[] _ties;
     private readonly double[] _weights;
     private readonly double[] _node = new double[Nodes * Nodes * Nodes * 3];
-    private readonly long[] _cornerBase = new long[Vector<float>.Count];
-    private readonly double[] _cornerWeights = new double[8 * Vector<float>.Count];
-    private readonly float[] _spareX = new float[Vector<float>.Count];
-    private readonly float[] _spareY = new float[Vector<float>.Count];
-    private readonly float[] _spareZ = new float[Vector<float>.Count];
+    private readonly Scratch _scratch = new();
 
     private OrbRigField(OrbRig rig, double reach)
     {
@@ -105,29 +102,42 @@ internal sealed class OrbRigField
     /// <param name="y">The places' y.</param>
     /// <param name="z">The places' z.</param>
     /// <param name="share">The share of the field's displacement to move by.</param>
-    internal void Move(Span<float> x, Span<float> y, Span<float> z, float share)
+    internal void Move(Span<float> x, Span<float> y, Span<float> z, float share) => Move(x, y, z, share, _scratch);
+
+    /// <summary>
+    /// Moves places by the field as <see cref="Move(Span{float}, Span{float}, Span{float}, float)"/> does, working in a
+    /// scratch of the caller's: so threads, each with its own scratch, can move their own places at once. Each place is
+    /// moved on its own, so places moved in parts come out the same as moved all together.
+    /// </summary>
+    /// <param name="x">The places' x, moved in place.</param>
+    /// <param name="y">The places' y.</param>
+    /// <param name="z">The places' z.</param>
+    /// <param name="share">The share of the field's displacement to move by.</param>
+    /// <param name="scratch">The calling thread's own scratch.</param>
+    internal void Move(Span<float> x, Span<float> y, Span<float> z, float share, Scratch scratch)
     {
+        ArgumentNullException.ThrowIfNull(scratch);
         int many = Vector<float>.Count;
         int at = 0;
         for (; at <= x.Length - many; at += many)
         {
-            MoveMany(x.Slice(at, many), y.Slice(at, many), z.Slice(at, many), share);
+            MoveMany(x.Slice(at, many), y.Slice(at, many), z.Slice(at, many), share, scratch);
         }
 
         // The last few, fewer than a vector holds: moved in the spare places, as many at a time.
         int rest = x.Length - at;
         if (rest > 0)
         {
-            Array.Clear(_spareX);
-            Array.Clear(_spareY);
-            Array.Clear(_spareZ);
-            x[at..].CopyTo(_spareX);
-            y[at..].CopyTo(_spareY);
-            z[at..].CopyTo(_spareZ);
-            MoveMany(_spareX, _spareY, _spareZ, share);
-            _spareX.AsSpan(0, rest).CopyTo(x[at..]);
-            _spareY.AsSpan(0, rest).CopyTo(y[at..]);
-            _spareZ.AsSpan(0, rest).CopyTo(z[at..]);
+            Array.Clear(scratch.SpareX);
+            Array.Clear(scratch.SpareY);
+            Array.Clear(scratch.SpareZ);
+            x[at..].CopyTo(scratch.SpareX);
+            y[at..].CopyTo(scratch.SpareY);
+            z[at..].CopyTo(scratch.SpareZ);
+            MoveMany(scratch.SpareX, scratch.SpareY, scratch.SpareZ, share, scratch);
+            scratch.SpareX.AsSpan(0, rest).CopyTo(x[at..]);
+            scratch.SpareY.AsSpan(0, rest).CopyTo(y[at..]);
+            scratch.SpareZ.AsSpan(0, rest).CopyTo(z[at..]);
         }
     }
 
@@ -140,23 +150,23 @@ internal sealed class OrbRigField
         + (w[(5 * many) + place] * node[CornerX + CornerZ]) + (w[(6 * many) + place] * node[CornerX + CornerY])
         + (w[(7 * many) + place] * node[CornerX + CornerY + CornerZ]);
 
-    private void MoveMany(Span<float> x, Span<float> y, Span<float> z, float share)
+    private void MoveMany(Span<float> x, Span<float> y, Span<float> z, float share, Scratch scratch)
     {
         Vector.Widen(new Vector<float>(x), out Vector<double> xLow, out Vector<double> xHigh);
         Vector.Widen(new Vector<float>(y), out Vector<double> yLow, out Vector<double> yHigh);
         Vector.Widen(new Vector<float>(z), out Vector<double> zLow, out Vector<double> zHigh);
-        Corners(xLow, yLow, zLow, 0);
-        Corners(xHigh, yHigh, zHigh, Vector<double>.Count);
+        Corners(xLow, yLow, zLow, 0, scratch);
+        Corners(xHigh, yHigh, zHigh, Vector<double>.Count, scratch);
 
         // Each place's eight corners (corner c is one node on in x if c has its 4 bit, in y its 2 bit, in z its 1 bit), blended from
         // nothing in the corners' order.
         ReadOnlySpan<double> node = _node;
-        ReadOnlySpan<double> w = _cornerWeights;
+        ReadOnlySpan<double> w = scratch.CornerWeights;
         double by = share;
         int many = x.Length;
         for (int place = 0; place < many; place++)
         {
-            int b = (int)_cornerBase[place];
+            int b = (int)scratch.CornerBase[place];
             x[place] += (float)(Blend(node[b..], w, place, many) * by);
             y[place] += (float)(Blend(node[(b + 1)..], w, place, many) * by);
             z[place] += (float)(Blend(node[(b + 2)..], w, place, many) * by);
@@ -164,8 +174,8 @@ internal sealed class OrbRigField
     }
 
     // Where places lie in the lattice, many at a time, from the first given place on: each one's first corner (into
-    // _cornerBase, as an index of _node) and its eight corners' weights (into _cornerWeights, corner by corner).
-    private void Corners(Vector<double> x, Vector<double> y, Vector<double> z, int first)
+    // the scratch's corner bases, as an index of _node) and its eight corners' weights (into its corner weights, corner by corner).
+    private void Corners(Vector<double> x, Vector<double> y, Vector<double> z, int first, Scratch scratch)
     {
         var reach = new Vector<double>(_reach);
         var scale = new Vector<double>((Nodes - 1) / (2 * _reach));
@@ -182,9 +192,9 @@ internal sealed class OrbRigField
         Vector<double> nx = Vector<double>.One - fx;
         Vector<double> ny = Vector<double>.One - fy;
         Vector<double> nz = Vector<double>.One - fz;
-        Vector.ConvertToInt64((ix * CornerX) + (iy * CornerY) + (iz * CornerZ)).CopyTo(_cornerBase.AsSpan(first));
-        int many = _cornerBase.Length;
-        Span<double> w = _cornerWeights;
+        Vector.ConvertToInt64((ix * CornerX) + (iy * CornerY) + (iz * CornerZ)).CopyTo(scratch.CornerBase.AsSpan(first));
+        int many = scratch.CornerBase.Length;
+        Span<double> w = scratch.CornerWeights;
         (nx * ny * nz).CopyTo(w[first..]);
         (nx * ny * fz).CopyTo(w[(many + first)..]);
         (nx * fy * nz).CopyTo(w[((2 * many) + first)..]);
@@ -196,4 +206,26 @@ internal sealed class OrbRigField
     }
 
     private double At(int index) => -_reach + (2 * _reach * index / (Nodes - 1));
+
+    /// <summary>
+    /// What moving places works in, a vector's worth at a time: each place's first corner and its eight corners' weights,
+    /// and the spare places the last few are moved in. Kept from frame to frame; one per thread that moves places.
+    /// </summary>
+    internal sealed class Scratch
+    {
+        /// <summary>Gets each place's first corner, as an index of the lattice's nodes.</summary>
+        internal long[] CornerBase { get; } = new long[Vector<float>.Count];
+
+        /// <summary>Gets each place's eight corners' weights, corner by corner.</summary>
+        internal double[] CornerWeights { get; } = new double[8 * Vector<float>.Count];
+
+        /// <summary>Gets the spare places' x.</summary>
+        internal float[] SpareX { get; } = new float[Vector<float>.Count];
+
+        /// <summary>Gets the spare places' y.</summary>
+        internal float[] SpareY { get; } = new float[Vector<float>.Count];
+
+        /// <summary>Gets the spare places' z.</summary>
+        internal float[] SpareZ { get; } = new float[Vector<float>.Count];
+    }
 }

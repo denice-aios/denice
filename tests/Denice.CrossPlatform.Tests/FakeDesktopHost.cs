@@ -62,6 +62,7 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
             .Use<IReduceMotionSetting>(Motion)
+            .Use(ThreadsOnlyMachine.Create(new MachineFact<int>(4)))
             .Shared(_ => new MotionPreference())
             .Shared(_ => new MixerCore())
             .Shared(_ => new BrowserMixer())

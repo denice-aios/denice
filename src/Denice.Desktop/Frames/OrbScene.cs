@@ -25,7 +25,9 @@ namespace Denice.Desktop.Frames;
 /// fog and the core the same way; the jitter's knocks, flicker, shakes and tumble are the clip's stored draws. Lines and
 /// ribbons are drawn in batches and points as sprites. It also holds the one mapping from a window's own input units to
 /// the scene. Its sprites live on the window's GPU context: the window creates the sprites' surface
-/// (<see cref="IDesktopWindow.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time.
+/// (<see cref="IDesktopWindow.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time;
+/// the fog's per-strand work of a frame is split across its workers (<see cref="OrbWorkers"/>), each its own particles,
+/// and their ribbons are gathered in the particles' order, so the frame is the same as drawn on one thread.
 /// </summary>
 internal sealed class OrbScene : IDisposable
 {
@@ -142,6 +144,9 @@ internal sealed class OrbScene : IDisposable
     private readonly float[] _fogFront;
     private readonly float[] _fogNear;
     private readonly FogPlaces _fogPlaces;
+    private readonly OrbWorkers _workers;
+    private readonly FogShare[] _fogShares;
+    private readonly Action<int> _fogPart;
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
     private readonly SKPoint[] _sliceShoves = new SKPoint[512];
     private readonly double[] _crustLight = new double[OrbParticles.CrustCount];
@@ -159,8 +164,9 @@ internal sealed class OrbScene : IDisposable
     private double _turn;
     private double _lastSeconds = double.NaN;
     private bool _tumbling;
+    private FogGather _fogGather;
 
-    private OrbScene(SKImage sprite, OrbMark mark, OrbMotion motion)
+    private OrbScene(SKImage sprite, OrbMark mark, OrbMotion motion, int workers)
     {
         _sprite = sprite;
         _mark = mark;
@@ -193,6 +199,9 @@ internal sealed class OrbScene : IDisposable
         _fogFront = new float[places];
         _fogNear = new float[places];
         _fogPlaces = new FogPlaces(_fogX, _fogY, _fogZ, _fogWidth, _fogPlaceX, _fogPlaceY, _fogFront, _fogNear);
+        _workers = OrbWorkers.Create(workers);
+        _fogShares = [.. Enumerable.Range(0, workers).Select(_ => new FogShare(workers > 1 ? OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count) : null))];
+        _fogPart = GatherFogPart;
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
         Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
     }
@@ -236,6 +245,7 @@ internal sealed class OrbScene : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        _workers.Dispose();
         _sprite.Dispose();
         _painter.Dispose();
     }
@@ -248,9 +258,19 @@ internal sealed class OrbScene : IDisposable
     /// </summary>
     /// <param name="createSurface">Creates a premultiplied surface of the given pixel width and height on the window's GPU context.</param>
     /// <returns>The orb owning its sprite, disposed before the window.</returns>
-    internal static OrbScene Create(Func<int, int, SKSurface> createSurface)
+    internal static OrbScene Create(Func<int, int, SKSurface> createSurface) => Create(createSurface, 1);
+
+    /// <summary>
+    /// Creates the orb as <see cref="Create(Func{int, int, SKSurface})"/> does, with its fog's per-strand work split across a
+    /// number of workers (<see cref="OrbWorkers.CountFor"/>).
+    /// </summary>
+    /// <param name="createSurface">Creates a premultiplied surface of the given pixel width and height on the window's GPU context.</param>
+    /// <param name="workers">How many workers split the fog's work, the drawing thread among them: 1 draws it on that thread alone.</param>
+    /// <returns>The orb owning its sprite and its workers, disposed before the window.</returns>
+    internal static OrbScene Create(Func<int, int, SKSurface> createSurface, int workers)
     {
         ArgumentNullException.ThrowIfNull(createSurface);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(workers);
         using SKSurface? sprite = createSurface(SpriteAtlas.Width, SpriteAtlas.Height);
         if (sprite is null || sprite.Handle == 0)
         {
@@ -258,7 +278,7 @@ internal sealed class OrbScene : IDisposable
         }
 
         DrawSprites(sprite.Canvas);
-        OrbScene? scene = new(sprite.Snapshot(), OrbMark.Aaie, OrbMotion.Stored);
+        OrbScene? scene = new(sprite.Snapshot(), OrbMark.Aaie, OrbMotion.Stored, workers);
         try
         {
             scene.Draw(sprite.Canvas, 0, SKRect.Create(SpriteSize, SpriteSize), OrbPose.AtRest(OrbLook.Tight with { Morph = 0.5, Jitter = 0.5 }));
@@ -371,7 +391,7 @@ internal sealed class OrbScene : IDisposable
     /// (<see cref="OrbRibbonPlaces"/>), chosen on its own places before the fog's turn; each place as it is chosen given its
     /// width and light and handed to the ribbon's strip, which is cut at a Degraded jerk's slices as it goes.
     /// </summary>
-    /// <param name="ribbons">The fog's ribbons.</param>
+    /// <param name="ribbons">What builds the fog's ribbons.</param>
     /// <param name="slices">The jerk's slices.</param>
     /// <param name="places">The fog's places this frame.</param>
     /// <param name="look">What the frame's ribbons share.</param>
@@ -379,7 +399,7 @@ internal sealed class OrbScene : IDisposable
     /// <param name="age">How many frames the particle has been on its way.</param>
     /// <param name="id">The particle's own number.</param>
     /// <param name="light">The ribbon's light at its head.</param>
-    internal static void AddRibbon(OrbLines ribbons, in OrbSlices slices, FogPlaces places, in RibbonLook look, int from, int age, int id, double light)
+    internal static void AddRibbon(OrbStripBuilder ribbons, in OrbSlices slices, FogPlaces places, in RibbonLook look, int from, int age, int id, double light)
     {
         int count = OrbFog.Places;
         double peak = light * look.Brightest;
@@ -496,7 +516,7 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>Hands one kept place of a fog ribbon to its strip: where it shows, its width and its light.</summary>
-    private static void Put(OrbLines ribbons, FogPlaces places, in RibbonLook look, int at, int behind, int id, double light)
+    private static void Put(OrbStripBuilder ribbons, FogPlaces places, in RibbonLook look, int at, int behind, int id, double light)
     {
         double front = places.Front[at];
         double near = places.Near[at];
@@ -697,41 +717,78 @@ internal sealed class OrbScene : IDisposable
         double push = _fog.Drive();
         double heartReach = HeartReach * (0.85 + (0.15 * push));
         double halfWidth = RibbonHalfWidth * 2 * frame.Half;
-        for (int particle = 0; particle < _fog.Count; particle++)
-        {
-            int from = particle * OrbFog.Places;
-            _fog.Trail(particle, _fogX.AsSpan(from, OrbFog.Places), _fogY.AsSpan(from, OrbFog.Places), _fogZ.AsSpan(from, OrbFog.Places), _fogWidth.AsSpan(from, OrbFog.Places));
-        }
-
-        // The fog's routes: its strings carried by the core and fog layer's rig, a small offset on its control points.
-        int places = _fog.Count * OrbFog.Places;
-        _fogField.Move(_fogX.AsSpan(0, places), _fogY.AsSpan(0, places), _fogZ.AsSpan(0, places), 1);
-        PlaceFog(frame, heartReach * heartReach, push * heart);
 
         // The brightest a place is raised above its ribbon's light, by the heart at its centre and by the amber; and how far,
         // in the orb's units, a ribbon may pass from a place it leaves out: RibbonTolerance where the orb is nearest the camera.
         double brightest = (1 + (HeartBrighter * push * heart * push * heart)) * (1 + (OrbAmber.Brighter * amber));
         float tolerance = (float)(RibbonTolerance * (CameraZ - (OrbParticles.CrustRadius * frame.Scale)) / (frame.Scale * frame.Focal));
         var ribbon = new RibbonLook(halfWidth, brightest, amber, tolerance, !EveryPlace);
-        for (int particle = 0; particle < _fog.Count; particle++)
+        _fogGather = new FogGather(frame, heartReach * heartReach, push * heart, gain, ribbon);
+        _workers.Run(_fogPart);
+
+        // Each worker's ribbons, gathered in its particles' order: the same strips, in the same batches, as one thread's.
+        if (_workers.Count > 1)
+        {
+            foreach (FogShare share in _fogShares)
+            {
+                _ribbons.Add(share.Strips!);
+            }
+        }
+    }
+
+    /// <summary>
+    /// One worker's part of the fog (<see cref="GatherFog"/>): its own run of particles, each particle's places and ribbon
+    /// its own. Its ribbons are read, carried by the core and fog layer's rig, placed and built, each into the ribbons
+    /// directly when one worker does it all, or held for the drawing thread to gather in order.
+    /// </summary>
+    /// <param name="part">The worker's part.</param>
+    private void GatherFogPart(int part)
+    {
+        FogShare share = _fogShares[part];
+        share.Strips?.Clear();
+        OrbStripBuilder ribbons = share.Strips ?? (OrbStripBuilder)_ribbons;
+
+        // Each part's run of particles starts a whole number of vectors of places in, so no two parts' vectors overlap.
+        int many = Vector<float>.Count;
+        int step = ((((_fog.Count + _fogShares.Length) - 1) / _fogShares.Length) + many - 1) / many * many;
+        int first = Math.Min(_fog.Count, part * step);
+        int end = Math.Min(_fog.Count, first + step);
+        if (first == end)
+        {
+            return;
+        }
+
+        for (int particle = first; particle < end; particle++)
         {
             int from = particle * OrbFog.Places;
-            double light = gain * OrbLook.Smooth(_fog.Age(particle) * OrbFlow.TickSeconds / 0.1)
+            _fog.Trail(particle, _fogX.AsSpan(from, OrbFog.Places), _fogY.AsSpan(from, OrbFog.Places), _fogZ.AsSpan(from, OrbFog.Places), _fogWidth.AsSpan(from, OrbFog.Places), share.Window);
+        }
+
+        // The fog's routes: its strings carried by the core and fog layer's rig, a small offset on its control points.
+        int start = first * OrbFog.Places;
+        int places = (end - first) * OrbFog.Places;
+        _fogField.Move(_fogX.AsSpan(start, places), _fogY.AsSpan(start, places), _fogZ.AsSpan(start, places), 1, share.Scratch);
+        ref readonly FogGather gather = ref _fogGather;
+        PlaceFog(gather.Frame, gather.Reach, gather.HeartPush, start, start + places);
+        for (int particle = first; particle < end; particle++)
+        {
+            int from = particle * OrbFog.Places;
+            double light = gather.Gain * OrbLook.Smooth(_fog.Age(particle) * OrbFlow.TickSeconds / 0.1)
                 * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((_fogX[from] * _fogX[from]) + (_fogY[from] * _fogY[from]) + (_fogZ[from] * _fogZ[from])) - 22.5) / (OrbFlow.Taken - 22.5))))
                 * (_fog.Stray(particle) ? StrayLight : 1);
-            AddRibbon(_ribbons, _slices, _fogPlaces, ribbon, from, _fog.Age(particle), _fog.Id(particle), light);
+            AddRibbon(ribbons, _slices, _fogPlaces, gather.Ribbon, from, _fog.Age(particle), _fog.Id(particle), light);
         }
     }
 
     /// <summary>
     /// Places every place of the fog's ribbons many at a time (<see cref="Vector{T}"/>), as <see cref="Frame.Place(in Turn, double, double, double, int)"/>
     /// places one: sized, shaken by the jitter (each ribbon as one), turned by the fog's turn and projected; with how far
-    /// toward the viewer each is (0 at the back of the crust, 1 at its front) and how much of the feeding heart is there.
+    /// toward the viewer each is (0 at the back of the crust, 1 at its front) and how much of the feeding heart is there. A run
+    /// of places from a whole number of vectors in, to its end, the last run's end rounded up to a whole vector.
     /// </summary>
-    private void PlaceFog(in Frame frame, double reach, double heartPush)
+    private void PlaceFog(in Frame frame, double reach, double heartPush, int first, int end)
     {
-        int count = _fog.Count * OrbFog.Places;
-        SizeFog(frame, count);
+        SizeFog(frame, first, end);
         Turn turn = frame.FogTurn;
         var xx = new Vector<float>((float)turn[0]);
         var xy = new Vector<float>((float)turn[1]);
@@ -753,7 +810,7 @@ internal sealed class OrbScene : IDisposable
         var overReach = new Vector<float>((float)(1 / reach));
         var heart = new Vector<float>((float)heartPush);
         var three = new Vector<float>(3);
-        for (int at = 0; at < count; at += Vector<float>.Count)
+        for (int at = first; at < end; at += Vector<float>.Count)
         {
             var x = new Vector<float>(_fogPlaceX.AsSpan(at));
             var y = new Vector<float>(_fogPlaceY.AsSpan(at));
@@ -773,11 +830,11 @@ internal sealed class OrbScene : IDisposable
         }
     }
 
-    /// <summary>The fog's places sized by the look, x and y shaken by the jitter, into the places they are turned from.</summary>
-    private void SizeFog(in Frame frame, int count)
+    /// <summary>A run of the fog's places sized by the look, x and y shaken by the jitter, into the places they are turned from.</summary>
+    private void SizeFog(in Frame frame, int first, int end)
     {
         float scale = (float)frame.Scale;
-        for (int at = 0; at < count; at++)
+        for (int at = first; at < end; at++)
         {
             _fogPlaceX[at] = _fogX[at] * scale;
             _fogPlaceY[at] = _fogY[at] * scale;
@@ -785,7 +842,7 @@ internal sealed class OrbScene : IDisposable
 
         if (frame.Shaking)
         {
-            for (int at = 0; at < count; at++)
+            for (int at = first; at < end; at++)
             {
                 int shaken = _fog.Id(at / OrbFog.Places) * 2;
                 _fogPlaceX[at] += (float)frame.Shake(shaken);
@@ -897,6 +954,15 @@ internal sealed class OrbScene : IDisposable
     /// <param name="LeaveOut">Whether what does not show is left out; if not, every place is drawn.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     internal readonly record struct RibbonLook(double HalfWidth, double Brightest, double Amber, float Tolerance, bool LeaveOut);
+
+    /// <summary>What every worker's part of a frame's fog shares, set before the parts run (<see cref="GatherFogPart"/>).</summary>
+    /// <param name="Frame">The frame.</param>
+    /// <param name="Reach">The feeding heart's reach, squared.</param>
+    /// <param name="HeartPush">How hard the feeding heart pushes.</param>
+    /// <param name="Gain">The ribbons' light before each one's own.</param>
+    /// <param name="Ribbon">What the frame's ribbons share.</param>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct FogGather(Frame Frame, double Reach, double HeartPush, double Gain, RibbonLook Ribbon);
 
     /// <summary>A projected point: its place in the scene and its depth from the camera.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
@@ -1143,4 +1209,18 @@ internal sealed class OrbScene : IDisposable
     /// <param name="Front">How far toward the viewer each place is.</param>
     /// <param name="Near">How much of the feeding heart is at each place.</param>
     internal sealed record FogPlaces(float[] X, float[] Y, float[] Z, float[] Widths, float[] PlaceX, float[] PlaceY, float[] Front, float[] Near);
+
+    /// <summary>
+    /// One worker's own room for its part of the fog, kept from frame to frame: the window its ribbons are read through, the
+    /// scratch its places are carried in, and, when the fog is split, the ribbons it builds for the drawing thread to gather.
+    /// </summary>
+    /// <param name="strips">Its ribbons, or <see langword="null"/> when one worker builds them straight into the frame's.</param>
+    private sealed class FogShare(OrbStrips? strips)
+    {
+        internal float[] Window { get; } = new float[OrbFog.WindowLength];
+
+        internal OrbRigField.Scratch Scratch { get; } = new();
+
+        internal OrbStrips? Strips { get; } = strips;
+    }
 }

@@ -232,6 +232,29 @@ public sealed class OrbTakeTests
         }
     }
 
+    // The stored fog in a fixed scene: each place shown a little turned and sized into a 560-point square, with its depth and the heart.
+    internal static OrbScene.FogPlaces FixedScene(OrbFog fog)
+    {
+        const int Places = OrbFog.Places;
+        int count = fog.Count * Places;
+        var places = new OrbScene.FogPlaces(new float[count], new float[count], new float[count], new float[count], new float[count], new float[count], new float[count], new float[count]);
+        for (int particle = 0; particle < fog.Count; particle++)
+        {
+            int from = particle * Places;
+            fog.Trail(particle, places.X.AsSpan(from, Places), places.Y.AsSpan(from, Places), places.Z.AsSpan(from, Places), places.Widths.AsSpan(from, Places));
+        }
+
+        for (int at = 0; at < count; at++)
+        {
+            places.PlaceX[at] = 280 + (places.X[at] * 9) + (places.Z[at] * 0.7f);
+            places.PlaceY[at] = 280 - (places.Y[at] * 9);
+            places.Front[at] = Math.Clamp((places.Z[at] / 56) + 0.5f, 0, 1);
+            places.Near[at] = 0.8f * Math.Max(0, 1 - (MathF.Sqrt((places.X[at] * places.X[at]) + (places.Y[at] * places.Y[at]) + (places.Z[at] * places.Z[at])) / 6));
+        }
+
+        return places;
+    }
+
     private static IEnumerable<OrbPose> Walk()
     {
         BootShow show = BootShow.Create();
@@ -280,29 +303,6 @@ public sealed class OrbTakeTests
     }
 
     private static int Gcd(int a, int b) => b == 0 ? a : Gcd(b, a % b);
-
-    // The stored fog in a fixed scene: each place shown a little turned and sized into a 560-point square, with its depth and the heart.
-    private static OrbScene.FogPlaces FixedScene(OrbFog fog)
-    {
-        const int Places = OrbFog.Places;
-        int count = fog.Count * Places;
-        var places = new OrbScene.FogPlaces(new float[count], new float[count], new float[count], new float[count], new float[count], new float[count], new float[count], new float[count]);
-        for (int particle = 0; particle < fog.Count; particle++)
-        {
-            int from = particle * Places;
-            fog.Trail(particle, places.X.AsSpan(from, Places), places.Y.AsSpan(from, Places), places.Z.AsSpan(from, Places), places.Widths.AsSpan(from, Places));
-        }
-
-        for (int at = 0; at < count; at++)
-        {
-            places.PlaceX[at] = 280 + (places.X[at] * 9) + (places.Z[at] * 0.7f);
-            places.PlaceY[at] = 280 - (places.Y[at] * 9);
-            places.Front[at] = Math.Clamp((places.Z[at] / 56) + 0.5f, 0, 1);
-            places.Near[at] = 0.8f * Math.Max(0, 1 - (MathF.Sqrt((places.X[at] * places.X[at]) + (places.Y[at] * places.Y[at]) + (places.Z[at] * places.Z[at])) / 6));
-        }
-
-        return places;
-    }
 
     // A fog ribbon as it was first written, in three passes: the places it is drawn through chosen, then their widths and
     // light worked out, then its strip built, cut at a jerk's slices.

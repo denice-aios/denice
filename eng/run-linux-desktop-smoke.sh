@@ -36,7 +36,11 @@ EXPECTED = {
     'Denice.CrossPlatform.Tests.DesktopGpuTests.SecondBrowserInstanceRunsInItsOwnRequestContext',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight',
+    'Denice.CrossPlatform.Tests.OrbCostTests.ADegradedFrame_CostsLittleMoreThanAnIdleOne',
+    'Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart',
 }
+# The classes whose Category=GpuHardware tests run here: the fixtures, and the orb's cost measured on the real clock.
+CLASSES = tuple(sorted({name.rsplit('.', 1)[0] + '.' for name in EXPECTED}))
 NS = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
 
 def require(ok, message):
@@ -44,12 +48,12 @@ def require(ok, message):
         raise ValueError(message)
 
 def names(actual):
-    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, second browser instance, screen and Diagnostics cases, and the frame-ownership probes (shared import context, CUDA stream ordering).')
+    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, second browser instance, screen and Diagnostics cases, the frame-ownership probes (shared import context, CUDA stream ordering), and the two orb cost measures.')
 
 def discovery(path):
     text = Path(path).read_text()
     require(not re.search(r'Test Run Aborted|TestPlatformException|fatal error|No test matches|^\s*Error\b|exited with error', text, re.I | re.M), 'Discovery reported an error regardless of process exit status.')
-    names(line.strip() for line in text.splitlines() if line.strip().startswith('Denice.CrossPlatform.Tests.DesktopGpuTests.'))
+    names(line.strip() for line in text.splitlines() if line.strip().startswith(CLASSES))
 
 def results(directory, filtered=""):
     path = Path(directory) / 'hardware.trx'
@@ -384,8 +388,10 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
   "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
+  # No coverage collection: these fixtures measure real time (frame pacing, sound and picture in sync, the orb's cost), and
+  # coverage slows the code many times over (Tim, 2026-12-10). Their code's coverage comes from the ordinary test runs.
   if (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
-    "--TestCaseFilter:$hardware_filter" --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
+    "--TestCaseFilter:$hardware_filter" --TestAdapterPath:. "--ResultsDirectory:$output" \
     '--Logger:trx;LogFileName=hardware.trx') > >(tee "$output/hardware-fixtures.stdout.txt") 2> >(tee "$output/hardware-fixtures.stderr.txt" >&2); then
     fixture_status=0
   else
@@ -402,10 +408,6 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     printf 'The requested test filters select no GpuHardware test on linux-x64 (%s).\n' "$hardware_filter" | tee "$output/hardware-selection-empty.txt"
     exit 0
   fi
-  # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In/ is the same report.
-  mapfile -t reports < <(find "$output" -path "$output/hardware-coverage" -prune -o -path '*/In/*' -prune -o -name coverage.cobertura.xml -type f -print)
-  [[ ${#reports[@]} -eq 1 ]] || { echo "linux-x64 filter '$hardware_filter' expected one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
-  mkdir -p "$output/hardware-coverage" && mv "${reports[0]}" "$output/hardware-coverage/coverage.cobertura.xml"
   fixture_validation --fixture-results "$output" "${DENICE_GPU_FILTERED:-}"
   if [[ -n "${DENICE_GPU_FILTERED:-}" ]]; then
     printf 'Selected Linux hardware fixtures passed (%s).\n' "$DENICE_GPU_TEST_FILTER"

@@ -98,8 +98,6 @@ jobs:
     timeout-minutes: 3
     outputs:
       build_sha: ${{ steps.check.outputs.build_sha }}
-      # The git tree of build_sha: hardware coverage is bound to it (eng/coverage-gate.sh accepts it only for the same tree).
-      build_tree: ${{ steps.check.outputs.build_tree }}
     steps:
       - id: check
         name: Validate configured runners and selected build
@@ -202,7 +200,6 @@ jobs:
               build_sha=$(jq -r .checkout_sha media-source/source.json)
               gh api "repos/$REPOSITORY/git/commits/$build_sha" > checkout-commit.json
               jq -e --arg sha "$build_sha" '.sha == $sha' checkout-commit.json >/dev/null || { echo "The commit API did not return checkout commit $build_sha." >&2; exit 2; }
-              echo "build_tree=$(jq -r .tree.sha checkout-commit.json)" >> "$GITHUB_OUTPUT"
               if [[ "$build_sha" != "$(jq -r .head_sha media-source/source.json)" ]]; then
                 jq -e --arg head "$(jq -r .head_sha media-source/source.json)" --arg base "$(jq -r .base_sha media-source/source.json)" '([.parents[].sha] | index($head) != null and index($base) != null)' checkout-commit.json >/dev/null || { echo "Checkout commit $build_sha does not have the source head and base as parents." >&2; exit 2; }
               fi
@@ -437,44 +434,24 @@ jobs:
           # A probe's filters can select no GpuHardware test on this machine (run-desktop-smoke.ps1 records it).
           if (Test-Path -LiteralPath evidence/hardware-selection-empty.txt) { 'selection=empty' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
       # The ci.yml gate requires more than 0 wherever its plan holds gpu-windows (as for osx-arm64). The fixtures run only
-      # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests; a result from any other class means the
-      # filter was not applied, and fails here instead of counting as a GPU test.
+      # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests and OrbCostTests (Test-DeniceHardwareFixtureClass);
+      # a result from any other class means the filter was not applied, and fails here instead of counting as a GPU test.
       - name: Count the GpuHardware tests this run executed
         id: gpucount
         if: steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection != 'empty'
         run: |
           [xml]$trx = Get-Content -Raw -LiteralPath evidence/hardware.trx
           $results = @($trx.TestRun.Results.UnitTestResult)
-          $other = @($results | Where-Object { $_.testName -notlike 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' })
+          . ./eng/windows/read-sandbox-result.ps1
+          $other = @($results | Where-Object { -not (Test-DeniceHardwareFixtureClass -Name $_.testName) })
           if ($results.Count -eq 0) { Write-Output '::error::hardware.trx has no test results'; exit 1 }
-          if ($other.Count -ne 0) { Write-Output "::error::hardware.trx has $($other.Count) results outside DesktopGpuTests: the Category=GpuHardware filter was not applied"; exit 1 }
+          if ($other.Count -ne 0) { Write-Output "::error::hardware.trx has $($other.Count) results outside DesktopGpuTests and OrbCostTests: the Category=GpuHardware filter was not applied"; exit 1 }
           $passed = @($results | Where-Object { $_.outcome -eq 'Passed' }).Count
           "GpuHardware tests executed on win-x64: $passed of $($results.Count)" | Tee-Object -FilePath evidence/gpu-tests-executed-win-x64.txt
           "win_x64=$passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
           bash eng/startup-times.sh win-x64 evidence/hardware.trx | Tee-Object -FilePath evidence/startup-times-win-x64.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed.
-      - name: Bind win-x64 hardware coverage to the exact source tree
-        id: bind
-        if: steps.fixtures.outcome == 'success' && !inputs.probe && needs.prepare.outputs.build_tree != ''
-        shell: bash
-        env:
-          TARGET: win-x64
-          MP4: hardware.mp4
-          TREE: ${{ needs.prepare.outputs.build_tree }}
-          CHECKOUT: ${{ needs.prepare.outputs.build_sha }}
-          BUILD_RUN_ID: ${{ inputs.build_run_id }}
-        run: bash eng/bind-hardware-coverage.sh "$TARGET" "$MP4"
-      - name: Publish tree-bound win-x64 hardware coverage
-        if: steps.bind.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hardware-coverage-win-x64-${{ needs.prepare.outputs.build_tree }}
-          path: hardware-coverage/
-          if-no-files-found: error
-          overwrite: ${{ env.CI_PROBE == 'true' }}
-          retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's win-x64 install layout launched through its
       # real loader, recording, with the script diagnostics/this-build names. It runs with the hardware fixtures, on
       # every build run that has a layout (a dispatched proof run, build run 0, has none).
@@ -903,28 +880,6 @@ jobs:
         if: inputs.linux_check == 'hardware-fixtures' && inputs.hardware_filter == ''
         run: |
           grep -E 'GL renderer: .*(NVIDIA|Tesla)' evidence/hardware.trx
-      # linux-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed on
-      # the NVIDIA renderer.
-      - name: Bind linux-x64 hardware coverage to the exact source tree
-        id: bind
-        if: steps.fixtures.outcome == 'success' && !inputs.probe && steps.renderer.outcome == 'success' && needs.prepare.outputs.build_tree != ''
-        shell: bash
-        env:
-          TARGET: linux-x64
-          MP4: linux-hardware.mp4
-          TREE: ${{ needs.prepare.outputs.build_tree }}
-          CHECKOUT: ${{ needs.prepare.outputs.build_sha }}
-          BUILD_RUN_ID: ${{ inputs.build_run_id }}
-        run: bash eng/bind-hardware-coverage.sh "$TARGET" "$MP4"
-      - name: Publish tree-bound linux-x64 hardware coverage
-        if: steps.bind.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hardware-coverage-linux-x64-${{ needs.prepare.outputs.build_tree }}
-          path: hardware-coverage/
-          if-no-files-found: error
-          overwrite: ${{ env.CI_PROBE == 'true' }}
-          retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's linux-x64 install layout (unpacked above)
       # launched through its real loader on the fixtures' Xorg and PulseAudio null sink, recording, with the script
       # diagnostics/this-build names. It does not depend on the hardware fixtures: a probe can ask for it alone.
