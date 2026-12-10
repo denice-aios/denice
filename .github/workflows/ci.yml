@@ -48,12 +48,15 @@ name: CI
 # own run (the version, channel and strong-name key are baked in at build time), with its tests skipped when proven.
 
 on:
-  # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes to
+  # Pull requests into every policy branch get CI (each stage's default units, .github/ci-units.yml). Pushes to
   # fast, dev and main release (Tim, 2026-11-29: "All above fast does a release"): fast internal builds, dev
-  # pre-releases, main releases; working pushes run CI but never release.
+  # pre-releases, main releases; working pushes run CI but never release. A pull request adds systems to its own run
+  # with a `CI: +name ...` line in its description (Tim, 2026-12-09: "I want the PRs to specify this without A physical
+  # cange to the CI.yaml script becuase that needs to be conssitent all the time."). `edited` reruns the plan when the
+  # description's CI line (or the base) changed, and only what is not proven runs; any other edit runs nothing.
   pull_request:
     branches: [working, fast, dev, main]
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
   # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
   # dev publishes pre-releases and main public releases.
   push:
@@ -80,10 +83,11 @@ permissions:
   contents: read
 
 # One run at a time per branch for pushes, queued (never cancelled), so releases publish in order; a newer push to a
-# PR cancels that PR's older run.
+# PR cancels that PR's older run. A description edit never cancels or queues behind a PR's run: it has a group of its
+# own (whether its CI line changed is known only to its plan), and its plan runs nothing unless the line or base changed.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'ci-probe' || 'ci' }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && 'ci-probe' || 'ci' }}-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, github.event.action == 'edited' && format('-edit-{0}', github.run_id) || '') || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
 
 # Which keys sign each OS (docs/signing-switchover.md). Each is a repository variable (Settings > Secrets and variables >
 # Actions > Variables); unset means `test`, the self-signed CI certificates. Moving to the real keys is a change of
@@ -165,8 +169,9 @@ jobs:
   version:
     needs: plan
     # Every run (not only one that builds), so each run's commit has its version file and a later run of the commit, or
-    # the merge that carries it, finds it (.github/actions/ci-version-file).
-    if: needs.plan.outputs.mode != 'legacy'
+    # the merge that carries it, finds it (.github/actions/ci-version-file). A no-op description edit's commit already had
+    # its run.
+    if: needs.plan.outputs.mode != 'legacy' && needs.plan.outputs.mode != 'noop'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1848,16 +1853,23 @@ jobs:
   gate:
     needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
     if: always() && github.event_name != 'workflow_dispatch'
+    # A description edit that left the CI line as it was runs nothing; its gate takes another name, so it never stands in
+    # for the required `gate` check of the run that tests the pull request.
+    name: ${{ needs.plan.outputs.mode == 'noop' && 'gate (description edit, nothing to run)' || 'gate' }}
     runs-on: ubuntu-latest
     steps:
       - name: Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks
-        # The staged GPU policy (Tim, 2026-11-25, branch-ci-endpoint.md): working quick tests, no GPU; fast Linux GPU;
-        # dev Windows GPU; main ALL GPU. Until hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and
-        # linux-x64 until we have hardware"), a target with GPU hardware is required and a target without it is reported
-        # as NOT RUN: never a pass, and not blocking. osx-arm64's GPU tests run in its ordinary macos leg on every branch.
-        # win-x64 (Tim, 2026-11-30: the Azure T4 VM, proven by dispatch runs on PR #50) is required on dev and main: the
-        # gpu-windows job must succeed and report more than 0 GpuHardware tests passed. win-arm64 has no GPU hardware.
+        # The staged GPU policy (Tim, 2026-12-09: "move Widnows up with linux for fast and maybe even swap mac and Linux for
+        # working" / "It means I don't get Mac vides unless I do a specail run but I suppose that is okay."): working runs
+        # the linux-x64 GPU check (gpu-linux); from fast on (fast, dev, main) every GPU target is checked, osx-arm64's in
+        # its macos leg and win-x64's in gpu-windows. A pull request's `CI: +name ...` line that adds osx-arm64 or
+        # gpu-windows to a working run adds its GPU check here too. Until hardware exists (Tim, 2026-11-29: "PULL GPU
+        # tests back to only osx-arm and linux-x64 until we have hardware"), a target with GPU hardware is required and a
+        # target without it is reported as NOT RUN: never a pass, and not blocking. win-x64 (Tim, 2026-11-30: the Azure T4
+        # VM, proven by dispatch runs on PR #50): the gpu-windows job must succeed and report more than 0 GpuHardware
+        # tests passed. win-arm64 has no GPU hardware.
         env:
+          MODE: ${{ needs.plan.outputs.mode }}
           STAGE: ${{ needs.plan.outputs.stage }}
           PLAN: ${{ needs.plan.result }}
           # Every unit the plan considered, whether it ran here (scheduled) and its reused proof (hit), and this run's jobs.
@@ -1865,6 +1877,10 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           [ "$PLAN" = success ] || { echo "::error::plan did not succeed ($PLAN)"; exit 1; }
+          if [ "$MODE" = noop ]; then
+            echo "A description edit that left the CI line as it was: nothing ran." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # A unit passes when its reused proof passed (if it has one) and its job succeeded here (if it ran here): a
           # skipped, failed, missing or unproven unit fails by name.
           status_of() {
@@ -1903,11 +1919,15 @@ jobs:
             echo "::warning title=$1 GPU not run::No $1 GPU hardware exists yet; its GPU tests did not run (not a pass)."
           }
           case "$STAGE" in
-            fast) targets="linux-x64 linux-arm64" ;;
-            dev)  targets="win-x64 win-arm64" ;;
-            main) targets="osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-arm64" ;;
-            *)    exit 0 ;;   # working: quick tests, no GPU stage
+            working) targets="linux-x64 linux-arm64" ;;
+            *)       targets="osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-arm64" ;;   # fast, dev, main
           esac
+          # A GPU unit the CI line added to a working run (in the plan though not a working default) is checked too.
+          for added in osx-arm64=macos/osx-arm64 win-x64=gpu-windows; do
+            if [[ " $targets " != *" ${added%%=*} "* ]] && jq -e --arg u "${added#*=}" 'has($u)' <<< "$UNITS" > /dev/null; then
+              targets="$targets ${added%%=*}"
+            fi
+          done
           echo "### GPU ($STAGE stage)" >> "$GITHUB_STEP_SUMMARY"
           for t in $targets; do
             case "$t" in
@@ -1923,15 +1943,15 @@ jobs:
             esac
           done
 
-  # The Linux GPU check of the fast and main stages (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests",
-  # spend approved; main is ALL GPU): every pull request into fast or main and every push to fast or main runs the
-  # linux-x64 hardware fixtures on the Azure NVIDIA T4 VM, on this run's own build. The gate requires it there, so a
-  # failure blocks the merge and the release. linux-start (which holds this job's run condition) starts the VM first;
-  # linux-stop deallocates it after, the same way as gpu-windows.
+  # The Linux GPU check of every stage (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved;
+  # 2026-12-09: working = ordinary Windows/Linux builds and tests + gpu-linux): every pull request, merge group and push
+  # runs the linux-x64 hardware fixtures on the Azure NVIDIA T4 VM, on this run's own build, unless a passing proof of
+  # the same source exists. The gate requires it, so a failure blocks the merge and the release. linux-start (which holds
+  # this job's run condition) starts the VM first; linux-stop deallocates it after, the same way as gpu-windows.
   gpu-linux:
     # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
     needs: [version, linux-media, plan, linux-start, linux, restore]
-    # The plan runs it on the fast and main stages unless a passing linux-x64 GPU proof of the same source exists.
+    # The plan runs it on every stage unless a passing linux-x64 GPU proof of the same source exists.
     if: ${{ !cancelled() && needs.linux-start.result == 'success' && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
@@ -1946,14 +1966,15 @@ jobs:
       probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.run && fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.script_paths || '' }}
       hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filter || '' }}
       build_run_id: ${{ format('{0}', github.run_id) }}
-      stage: ${{ needs.plan.outputs.mode != 'probe' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'fast') || '' }}
+      stage: ${{ needs.plan.outputs.mode != 'probe' && needs.plan.outputs.stage || '' }}
 
-  # The Windows GPU check of the dev and main stages (Tim, 2026-11-25: dev Windows GPU; main ALL GPU; 2026-11-30: the
-  # Azure T4 VM, "a stopped T4 started per job"): every pull request into dev or main, merge group targeting them and push
-  # to them builds the win-x64 hardware fixtures from this run's source, starts the VM, runs them on its runner in a
-  # desktop session and deallocates it. A workflow_dispatch runs only this job, on the dispatched ref (the proof run).
-  # The gate requires it on dev and main, with more than 0 GpuHardware tests passed. windows-start (which holds this
-  # job's run condition) starts the VM first; windows-stop deallocates it after.
+  # The Windows GPU check of the fast, dev and main stages (Tim, 2026-12-09: "move Widnows up with linux for fast";
+  # 2026-11-30: the Azure T4 VM, "a stopped T4 started per job"), and of a working pull request whose CI line adds
+  # +gpu-windows: the run builds the win-x64 hardware fixtures from its source, starts the VM, runs them on its runner in
+  # a desktop session and deallocates it, unless a passing proof of the same source exists. A workflow_dispatch runs only
+  # this job, on the dispatched ref (the proof run). The gate requires it wherever the plan holds it, with more than 0
+  # GpuHardware tests passed. windows-start (which holds this job's run condition) starts the VM first; windows-stop
+  # deallocates it after.
   gpu-windows:
     # windows (or restore, when windows is proven) provides the win-x64 layout its diagnostics run launches; both skip on
     # a workflow_dispatch, whose proof run has no build run and so no diagnostics run.
@@ -1972,7 +1993,7 @@ jobs:
       hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filter || '' }}
       linux_check: application
       build_run_id: ${{ needs.plan.outputs.mode == 'legacy' && '0' || format('{0}', github.run_id) }}
-      stage: ${{ github.event_name != 'workflow_dispatch' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'dev') || '' }}
+      stage: ${{ github.event_name != 'workflow_dispatch' && needs.plan.outputs.stage || '' }}
 
   # The GPU stages are called workflows, so their proofs are saved here, once each passed.
   gpu-proof-save:
@@ -2037,8 +2058,8 @@ jobs:
   # (gpu-first-proof.yml) starts and stops the VMs the same way.
   windows-start:
     needs: [version, plan]
-    # On the dev and main stages the plan runs gpu-windows (and so boots the VM) only without a passing win-x64 GPU proof
-    # of the same source.
+    # When the plan holds gpu-windows (fast, dev, main, or a CI line), it runs it (and so boots the VM) only without a
+    # passing win-x64 GPU proof of the same source.
     if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
@@ -2065,7 +2086,7 @@ jobs:
 
   linux-start:
     needs: [version, plan]
-    # On the fast and main stages the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
+    # On every stage the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
     # of the same source.
     if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' }}
     uses: ./.github/workflows/gpu-vm.yml
@@ -2255,7 +2276,7 @@ jobs:
           pattern: diagnostics-{macos,linux,windows}
           path: diagnostics-artifacts
       - name: Put each system's diagnostics recording and result in the release
-        # macOS runs on every stage; Linux and Windows on the stages whose plan holds their GPU unit (run here or restored
+        # macOS runs on every releasing stage (fast, dev, main); Linux and Windows on the stages whose plan holds their GPU unit (run here or restored
         # from its proof). Each one expected must be present, and its result must be PASS.
         env:
           UNITS: ${{ needs.plan.outputs.units }}

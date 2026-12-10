@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import outcome  # noqa: E402
 import plan  # noqa: E402
-from probe import CATALOG, RequestError, SYSTEMS, checked_filter, read_request, resolve  # noqa: E402
+from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
+                   read_request, resolve, system_units)
 from proofs import Lookup, load_yaml  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -62,7 +64,7 @@ class Requests(unittest.TestCase):
 
     def test_stage_graphics_defaults(self):
         for stage, expected in (
-            ("pr", set()), ("fast", {"gpu-linux"}), ("dev", {"gpu-windows"}),
+            ("pr", {"gpu-linux"}), ("fast", {"gpu-linux", "gpu-windows"}), ("dev", {"gpu-linux", "gpu-windows"}),
             ("main", {"gpu-linux", "gpu-windows"}), ("all", {"gpu-linux", "gpu-windows"}),
         ):
             with self.subTest(stage=stage):
@@ -197,6 +199,112 @@ class Planning(unittest.TestCase):
         self.assertEqual(reused["restore"], [{"name": "report", "run_id": "9"}])
         self.assertFalse(reused["units"]["requirements"]["scheduled"])
         self.assertTrue(fresh["units"]["requirements"]["scheduled"])
+
+
+class PullRequestLine(unittest.TestCase):
+    """The stage defaults and a pull request description's `CI: +name ...` line."""
+    MAC_UNITS = {"macos/osx-arm64", "coverage/osx-arm64", "devsetup-checks/macOS", "rust-gate/macOS"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = load_yaml(ROOT / CATALOG)
+
+    def test_reading_the_line(self):
+        self.assertEqual(read_ci_line(None), [])
+        self.assertEqual(read_ci_line("Fixes the build.\r\n\r\nNo line here."), [])
+        self.assertEqual(read_ci_line("Text\r\nCI: +osx-arm64 +gpu-windows +osx-arm64\r\nmore"), ["osx-arm64", "gpu-windows"])
+        self.assertEqual(read_ci_line("  CI:\t+osx-x64"), ["osx-x64"])
+        self.assertEqual(read_ci_line("CI:"), [])
+        for body in ("CI: +graphics-linux", "CI: osx-arm64", "CI: +osx-arm64\nCI: +osx-x64", "CI: ++osx-x64"):
+            with self.subTest(body=body), self.assertRaises(RequestError) as raised:
+                read_ci_line(body)
+            if "more than one" not in str(raised.exception):
+                for name in SYSTEM_NAMES:
+                    self.assertIn("+" + name, str(raised.exception))
+
+    def test_systems_add_their_units_and_what_those_need(self):
+        units = lambda *names: system_units(names, self.catalog)
+        self.assertEqual(units("osx-arm64"), self.MAC_UNITS)
+        self.assertEqual(units("osx-x64"), {"macos/osx-x64", "coverage/osx-x64"})
+        self.assertEqual(units("gpu-windows"), {"gpu-windows", "windows", "coverage/win-x64", "devsetup-checks/Windows",
+                                                "rust-gate/Windows"})
+        self.assertEqual(units("gpu-linux"), {"gpu-linux", "linux-media/linux-x64", "linux-media/linux-arm64", "linux",
+                                              "target-tests/linux-x64", "coverage/linux-x64"})
+        self.assertEqual(units(), set())
+
+    @contextlib.contextmanager
+    def planning(self, **values):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        env = dict(EVENT="pull_request", GITHUB_REPOSITORY="test/repo", GITHUB_REPOSITORY_ID="1", GITHUB_RUN_ID="123",
+                   GITHUB_REF="refs/pull/1/merge", BASE_REF="working", MERGE_GROUP_BASE="", PR_BODY="", PR_ACTION="opened",
+                   PR_CHANGES="null", WORKFLOW=".github/workflows/ci.yml", RUNNER_TEMP=directory,
+                   GITHUB_OUTPUT=f"{directory}/output", GITHUB_STEP_SUMMARY=f"{directory}/summary")
+        env.update(values)
+        with patch.dict(os.environ, env, clear=False), patch.object(plan, "tree_hash", return_value="tree"), \
+                patch.object(plan, "Definitions") as definition, patch.object(plan.Lookup, "find") as find, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.chdir(ROOT):
+            definition.return_value.side_effect = lambda job: "definition-" + job
+            find.return_value = (None, "no proof")
+            Path(env["GITHUB_OUTPUT"]).write_text("")
+            yield directory
+
+    def plan(self, **values):
+        with self.planning(**values) as directory:
+            plan.run_plan()
+            return {name: value if name in ("mode", "stage", "need_version", "gpu_proof_save") else json.loads(value)
+                    for name, value in (line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())}
+
+    def test_working_defaults_have_no_mac_and_no_windows_gpu(self):
+        for event in (dict(), dict(EVENT="push", GITHUB_REF="refs/heads/working", BASE_REF=""),
+                      dict(EVENT="merge_group", BASE_REF="", MERGE_GROUP_BASE="refs/heads/working")):
+            with self.subTest(event=event["EVENT"] if event else "pull_request"):
+                result = self.plan(**event)
+                self.assertEqual(result["stage"], "working")
+                units = set(result["units"])
+                self.assertFalse(units & (self.MAC_UNITS | {"macos/osx-x64", "coverage/osx-x64", "gpu-windows"}))
+                self.assertIn("gpu-linux", units)
+                self.assertTrue({"windows", "linux", "target-tests/win-arm64", "target-tests/linux-x64",
+                                 "coverage/win-x64", "coverage/linux-arm64"} <= units)
+                self.assertNotIn("macos", result["run"])
+
+    def test_fast_and_later_stages_add_mac_and_windows_gpu(self):
+        for stage in ("fast", "dev", "main"):
+            for event in (dict(BASE_REF=stage), dict(EVENT="merge_group", BASE_REF="", MERGE_GROUP_BASE="refs/heads/" + stage)):
+                with self.subTest(stage=stage, event=event):
+                    units = set(self.plan(**event)["units"])
+                    self.assertTrue(self.MAC_UNITS | {"macos/osx-x64", "coverage/osx-x64", "gpu-windows", "gpu-linux"} <= units)
+
+    def test_the_line_adds_units_without_changing_any_key(self):
+        default = self.plan()
+        added = self.plan(PR_BODY="Work.\r\nCI: +osx-arm64 +gpu-linux\r\n")
+        fast = self.plan(BASE_REF="fast")
+        self.assertEqual(set(added["units"]) - set(default["units"]), self.MAC_UNITS)
+        self.assertIn("macos", added["run"])
+        self.assertEqual(added["matrices"]["macos"], [unit["matrix"] for unit in self.catalog if unit["id"] == "macos/osx-arm64"])
+        self.assertEqual(default["keys"], added["keys"])
+        self.assertEqual(added["keys"], fast["keys"])
+
+    def test_an_unknown_name_fails_the_plan(self):
+        with self.assertRaises(RequestError):
+            self.plan(PR_BODY="CI: +mac")
+
+    def test_only_an_edit_of_the_line_or_base_plans_again(self):
+        line = "Work.\r\nCI: +osx-arm64"
+        for changes, body, noop in (
+            ({"title": {"from": "Old"}}, line, True),
+            ({"body": {"from": "Older text.\r\nCI: +osx-arm64"}}, line, True),
+            ({"body": {"from": "Work."}}, line, False),
+            ({"body": {"from": line}}, "Work.", False),
+            ({"body": {"from": "CI: +mac"}}, line, False),
+            ({"base": {"ref": {"from": "fast"}}}, line, False),
+        ):
+            with self.subTest(changes=changes, body=body):
+                result = self.plan(PR_ACTION="edited", PR_CHANGES=json.dumps(changes), PR_BODY=body)
+                self.assertEqual(result["mode"], "noop" if noop else "normal")
+                self.assertEqual(not result["run"], noop)
+                self.assertEqual(result["units"] == {}, noop)
+                self.assertEqual(result["need_version"], "false" if noop else "true")
 
 
 class GraphicsWorkflow(unittest.TestCase):
