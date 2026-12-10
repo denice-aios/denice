@@ -47,7 +47,7 @@ internal sealed class OrbBody
         _core = particles.CoreRest.ToArray();
     }
 
-    /// <summary>Gets the core's points: x, y and z for each, in the orb's units.</summary>
+    /// <summary>Gets the core's points as placed: x, y and z for each, in the orb's units, already turned (<see cref="Place"/>).</summary>
     internal ReadOnlySpan<double> Core => _core;
 
     /// <summary>Gets the core rig's displacement for the frame: every control point's, primaries first, x, y and z for each.</summary>
@@ -83,13 +83,24 @@ internal sealed class OrbBody
         }
     }
 
-    /// <summary>Places the core's points for the frame the rig was moved to: between the nexus and the turned coin's face by the morph.</summary>
+    /// <summary>
+    /// Places the core's points for the frame the rig was moved to, each through its own frame: the nexus's points turned
+    /// with the core, the mark's points on the coin's face turned with the coin, and each point between them by the morph.
+    /// </summary>
     /// <param name="morph">How far the core has become the mark.</param>
-    /// <param name="markTurn">
-    /// How the coin's face is turned in the core's own frame: the coin's turn, undoing the core's turn, so the gathered points
-    /// turn with the coin alone.
-    /// </param>
-    internal void Place(double morph, Matrix4x4 markTurn) => PlaceCore(morph, markTurn);
+    /// <param name="coreTurn">The core's turn: how the nexus's points are turned.</param>
+    /// <param name="coinTurn">The coin's turn: how the mark's points on its face are turned, exactly as the coin is.</param>
+    internal void Place(double morph, Matrix4x4 coreTurn, Matrix4x4 coinTurn) => PlaceCore(morph, coreTurn, coinTurn);
+
+    /// <summary>Turns points, x, y and z for each, by a turn.</summary>
+    private static void Turn(double[] points, Matrix4x4 turn)
+    {
+        for (int at = 0; at < points.Length; at += 3)
+        {
+            var turned = Vector3.Transform(new Vector3((float)points[at], (float)points[at + 1], (float)points[at + 2]), turn);
+            (points[at], points[at + 1], points[at + 2]) = (turned.X, turned.Y, turned.Z);
+        }
+    }
 
     /// <summary>The mark's points at rest, one for each core point: flat, facing the camera, y up.</summary>
     private static double[] MarkRest(OrbMark mark)
@@ -107,22 +118,18 @@ internal sealed class OrbBody
     }
 
     /// <summary>The core's points: the nexus, the mark, or between them, each point by its own stagger in the morph.</summary>
-    private void PlaceCore(double morph, Matrix4x4 markTurn)
+    private void PlaceCore(double morph, Matrix4x4 coreTurn, Matrix4x4 coinTurn)
     {
         if (morph <= 0)
         {
             _nexusSkin.Pose(_particles.CoreRest, _coreDisplacement, _core);
+            Turn(_core, coreTurn);
             Array.Clear(_coreMorph);
             return;
         }
 
         _markSkin.Pose(_markRest, _coreDisplacement, _marked);
-        for (int at = 0; at < _marked.Length; at += 3)
-        {
-            var turned = Vector3.Transform(new Vector3((float)_marked[at], (float)_marked[at + 1], (float)_marked[at + 2]), markTurn);
-            (_marked[at], _marked[at + 1], _marked[at + 2]) = (turned.X, turned.Y, turned.Z);
-        }
-
+        Turn(_marked, coinTurn);
         if (morph >= 1)
         {
             _marked.CopyTo(_core, 0);
@@ -131,6 +138,7 @@ internal sealed class OrbBody
         }
 
         _nexusSkin.Pose(_particles.CoreRest, _coreDisplacement, _nexus);
+        Turn(_nexus, coreTurn);
         ReadOnlySpan<double> order = _particles.CoreOrder;
         for (int index = 0; index < OrbParticles.CoreCount; index++)
         {

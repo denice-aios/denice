@@ -28,8 +28,8 @@ internal readonly record struct OrbSlices(OrbJerk? Jerk, SKPoint Centre, double 
         _count = count;
     }
 
-    /// <summary>Gets a value indicating whether lines are cut at the slices' edges now: only while a shove is not zero.</summary>
-    internal bool Cutting => Jerk is { Still: false };
+    /// <summary>Gets a value indicating whether lines are cut at the slices' edges now: while the orb is torn by a shove.</summary>
+    internal bool Cutting => Jerk is not null;
 
     /// <summary>Gets how far across the slices a shown point lies, counted in slices.</summary>
     /// <param name="point">The shown point.</param>

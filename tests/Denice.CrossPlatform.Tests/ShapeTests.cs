@@ -104,9 +104,9 @@ public sealed class ShapeTests
         float[] widths = [.. across.Select(_ => 1f)];
         SKColor[] colors = [.. across.Select(_ => SKColors.White)];
         var shoving = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1), centre, 4);
-        var still = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(0, 9, 1) { Since = 2, ComingOut = true }, 1), centre, 4);
+        var still = new OrbSlices(null, centre, 4);
         shoving.Cutting.Should().BeTrue();
-        still.Cutting.Should().BeFalse("the shove is back to zero where Degraded has come out");
+        still.Cutting.Should().BeFalse("no jerk once Degraded has come out");
 
         OrbLines broken = OrbLines.Create(64, across.Length);
         broken.Add(across, widths, colors, shoving);

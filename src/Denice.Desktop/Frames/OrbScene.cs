@@ -228,6 +228,12 @@ internal sealed class OrbScene : IDisposable
     /// <summary>Gets the coin's transform into the orb's units as seen, as last drawn: its turn, size and the core's breath.</summary>
     internal Matrix4x4 CoinPlaced { get; private set; }
 
+    /// <summary>
+    /// Gets the active core's points as last placed, in the orb's units: the nexus's turned with the core, the mark's turned
+    /// with the coin alone, before they are sized and projected.
+    /// </summary>
+    internal ReadOnlySpan<double> CorePoints => _body.Core;
+
     /// <summary>Gets or sets what keeps the frames' cost as they are drawn, or <see langword="null"/> to keep none.</summary>
     internal OrbFrameCost? Cost { get; set; }
 
@@ -786,7 +792,7 @@ internal sealed class OrbScene : IDisposable
         {
             // The coin turns by its own turns alone: neither the core's steady turn nor the jitter's tumble moves it.
             Matrix4x4 coinTurn = Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(pose.CoinTurns));
-            _body.Place(look.Morph, coinTurn * Matrix4x4.Transpose(frame.CoreRotation));
+            _body.Place(look.Morph, frame.CoreRotation, coinTurn);
             DrawCoreMode(canvas, sprites, frame, look, jerk, pose.Degraded.Amber, view, coinTurn);
             _shapeLines.Draw(canvas, lines);
         }
@@ -826,7 +832,7 @@ internal sealed class OrbScene : IDisposable
         int shake = (OrbParticles.SphereCount + OrbParticles.CrustCount) * 2;
         for (int index = 0; index < OrbParticles.CoreCount; index++)
         {
-            Projection p = frame.Project(core, index, shake);
+            Projection p = frame.Project(core, index, shake, spin: false);
             SKPoint point = Jerked(p.Point);
             double m = morph[index];
             double step = Math.Round(m * 16) / 16;
@@ -1034,18 +1040,19 @@ internal sealed class OrbScene : IDisposable
         internal double Shake(int coordinate) => _jitter > 0 ? _opening.Shake(_shakeFrom + coordinate) * 4 * _jitter : 0;
 
         /// <summary>
-        /// Projects one of a group of the active core's points into the scene: sized by the look, shaken by the jitter, and
-        /// turned with the active core's turn.
+        /// Projects one of a group of points into the scene: sized by the look, shaken by the jitter, and turned with the
+        /// active core's turn only when asked (the active core's points are already turned, each in its own frame).
         /// </summary>
         /// <param name="points">The group's points, in the orb's units: x, y and z for each.</param>
         /// <param name="index">The point's index in its group.</param>
         /// <param name="shake">The group's first shaken coordinate among every shaken coordinate.</param>
+        /// <param name="spin">Whether the point turns with the active core's turn and the tumble.</param>
         /// <returns>The projection.</returns>
-        internal Projection Project(ReadOnlySpan<double> points, int index, int shake)
+        internal Projection Project(ReadOnlySpan<double> points, int index, int shake, bool spin)
         {
             int at = index * 3;
             int shaken = shake + (index * 2);
-            return Project((points[at] * Scale) + Shake(shaken), (points[at + 1] * Scale) + Shake(shaken + 1), points[at + 2] * Scale, true);
+            return Project((points[at] * Scale) + Shake(shaken), (points[at + 1] * Scale) + Shake(shaken + 1), points[at + 2] * Scale, spin);
         }
 
         /// <summary>Projects a world point into the scene, turned by the active core's turn and the tumble when it spins, with its breath.</summary>

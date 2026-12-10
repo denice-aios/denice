@@ -106,9 +106,9 @@ internal sealed class OrbLines
     internal void Add(SKPoint from, SKPoint to, float width, SKColor color, in OrbSlices slices) => Add([from, to], [width, width], [color, color], slices);
 
     /// <summary>
-    /// Adds one strip through its places broken by a Degraded jerk's slices: while a shove is not zero, the strip is cut
+    /// Adds one strip through its places broken by a Degraded jerk's slices: while the orb is torn, the strip is cut
     /// where it crosses from one slice to another whose shove differs, and each piece is moved by its own slice's shove, so a
-    /// line breaks as the orb's slices are shoved apart; once the shove is back to zero the pieces line up and it is whole.
+    /// line breaks as the orb's slices are shoved apart; once Degraded has come out there is no jerk and it is whole.
     /// With no jerk, or none shoving, the strip is added whole.
     /// </summary>
     /// <param name="places">The strip's places, in scene coordinates, before any shove.</param>

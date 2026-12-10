@@ -239,7 +239,7 @@ internal sealed class BootShow
     internal OrbPose Advance(double seconds, bool anyDown)
     {
         OrbPose pose = Advance(seconds);
-        return pose with { Degraded = _degraded.Next(pose, seconds, anyDown) };
+        return pose with { Degraded = _degraded.Next(seconds, anyDown) };
     }
 
     /// <summary>

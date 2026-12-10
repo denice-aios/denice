@@ -10,9 +10,9 @@ namespace Denice.Desktop.Frames;
 /// seen, is cut into parallel slices at a new angle and thickness for each shove, and some slices are shoved along that
 /// angle. Tim's rate and length (Tim: "there can be 4 shoves a second (2 in reduced) but they must last .25 seconds or .5
 /// seconds respectrively."): with the OS Reduce Motion setting on, a shove each half second; with it off, the faster
-/// mode, one each quarter second. Each holds at its full size for its whole slot and the next replaces it at once, so from
-/// the shared keyframe where Degraded goes in to the one where it has come out, the orb is always torn, jumping to a new
-/// tear each slot; it is whole only before and after. The size is the approved Light (0.35). Every point of the orb, the
+/// mode, one each quarter second, counted from the moment Degraded goes in. Each holds at its full size for its whole slot
+/// and the next replaces it at once, so from the frame Degraded goes in until it has come all the way out, the orb is
+/// always torn, jumping to a new tear each slot; it is whole only before and after. The size is the approved Light (0.35). Every point of the orb, the
 /// shell's and the core's, takes the same shove. Positions are in the orb's units as seen from the camera: across from the
 /// orb's centre, up positive.
 /// </summary>
@@ -38,18 +38,16 @@ internal readonly struct OrbJerk
     private readonly double _thickness;
     private readonly double _offset;
     private readonly double _pick;
-    private readonly double _size;
 
     private OrbJerk(in OrbDegradedLook look, double pace)
     {
-        // The frames since Degraded went in, and the shove whose slot holds this frame.
-        int every = OrbOpening.FramesPerSecond / (pace > 1 ? FasterPerSecond : BasePerSecond);
-        double frame = (look.Since + Math.Clamp(look.Progress, 0, 1)) * OrbDegraded.PathFrames;
-        long shove = (long)Math.Floor((frame / every) + 1e-9);
+        // The shove whose slot holds this frame, counted from the moment Degraded went in.
+        double slot = 1.0 / (pace > 1 ? FasterPerSecond : BasePerSecond);
+        long shove = (long)Math.Floor((Math.Max(0, look.Seconds) / slot) + 1e-9);
         Slot = shove;
 
-        // Each shove its own angle, slices and shoved slices, seeded by the path Degraded went in on and the shove.
-        double seed = ((look.Path - look.Since) * 97.0) + shove;
+        // Each shove its own angle, slices and shoved slices, seeded by the time Degraded went in and the shove.
+        double seed = (look.Episode * 97.0) + shove;
         double degrees = (25 + (40 * Unit(seed + 0.53, 8))) * (Noise(seed + 0.91, 8) < 0 ? -1 : 1);
         (double sin, double cos) = Math.SinCos(degrees * Math.PI / 180);
         _alongX = cos;
@@ -59,14 +57,10 @@ internal readonly struct OrbJerk
         _thickness = ThinnestSlice + ((ThickestSlice - ThinnestSlice) * Unit(seed + 0.71, 8));
         _offset = Unit((seed * 31.7) + 0.19, 8) * _thickness;
         _pick = seed * 31.7;
-        _size = look.ComingOut && look.Progress >= 1 ? 0 : Light * Strength;
     }
 
     /// <summary>Gets the shove playing, counted from 0 where Degraded went in.</summary>
     internal long Slot { get; }
-
-    /// <summary>Gets a value indicating whether no slice is shoved in this frame, so the orb is whole and in its place.</summary>
-    internal bool Still => _size <= 0;
 
     /// <summary>Gets the jerk of a Degraded look's path, or <see langword="null"/> when no path jerks.</summary>
     /// <param name="look">The look.</param>
@@ -120,7 +114,7 @@ internal readonly struct OrbJerk
         }
 
         double r = Noise((slice * 5.91) + _pick + 0.3, 8.9);
-        double shove = _size * (r < 0 ? -1 : 1) * (0.55 + (0.45 * Math.Abs(r)));
+        double shove = Light * Strength * (r < 0 ? -1 : 1) * (0.55 + (0.45 * Math.Abs(r)));
         return new SKPoint((float)(_alongX * shove), (float)(_alongY * shove));
     }
 

@@ -98,6 +98,44 @@ public sealed class OrbTakeTests
         angles.First(at => at.Seconds >= turnsFrom + (BootShow.CoinTurnSeconds / 2)).Angle.Should().Match(angle => Math.Abs(Math.Abs(angle) - Math.PI) < 0.06, "on its back halfway");
     }
 
+    [Fact]
+    public void TheParticlesGatheringOntoTheCoin_AreTurnedAsTheCoinIs_NeverByTheCoresSteadyTurn()
+    {
+        // The mark's points are placed in the coin's own frame: turned by the coin's turn alone, as the coin is.
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        using var nothing = new SKNoDrawCanvas(Size, Size);
+        OrbBody unturned = OrbBody.Create(OrbParticles.Create(), OrbMark.Aaie, OrbMotion.Stored);
+        BootShow show = BootShow.Create();
+        show.FollowMotion(reduced: false);
+        show.Ready(0.3);
+        var checkedAngles = new List<double>();
+        for (int frame = 0; frame * Frame < show.JitterAt; frame++)
+        {
+            OrbPose pose = show.Advance(frame * Frame);
+            scene.Draw(nothing, frame * Frame, SKRect.Create(Size, Size), pose);
+            if (pose.Look.Morph < 1)
+            {
+                continue;
+            }
+
+            Matrix4x4.Decompose(scene.CoinPlaced, out _, out Quaternion coinTurn, out _).Should().BeTrue();
+            unturned.Move(pose);
+            unturned.Place(1, Matrix4x4.Identity, Matrix4x4.Identity);
+            ReadOnlySpan<double> rest = unturned.Core;
+            ReadOnlySpan<double> placed = scene.CorePoints;
+            for (int at = 0; at < placed.Length; at += 3)
+            {
+                Vector3 expected = Vector3.Transform(new Vector3((float)rest[at], (float)rest[at + 1], (float)rest[at + 2]), coinTurn);
+                (new Vector3((float)placed[at], (float)placed[at + 1], (float)placed[at + 2]) - expected).Length().Should().BeLessThan(1e-3f, $"point {at / 3} at {frame * Frame:0.000} s lies where the coin's turn puts it");
+            }
+
+            checkedAngles.Add(Math.Atan2(-scene.CoinPlaced.M13, scene.CoinPlaced.M11));
+        }
+
+        checkedAngles.Should().HaveCountGreaterThan(60, "the formed mark was checked through the coin's turn");
+        checkedAngles.Should().Contain(angle => Math.Abs(Math.Abs(angle) - (Math.PI / 2)) < 0.1, "including side on");
+    }
+
     private static IEnumerable<OrbPose> Walk()
     {
         BootShow show = BootShow.Create();
