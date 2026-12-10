@@ -3,8 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
@@ -12,8 +14,9 @@ using Denice.Composition;
 using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
+using Denice.Settings;
 using Denice.Updates;
-using SettingsVersion = Denice.Updates.SettingsVersion;
+using SettingsVersion = Denice.Abstractions.Contracts.SettingsVersion;
 
 namespace Denice.Runtime;
 
@@ -83,6 +86,10 @@ internal sealed class Program
         }
 
         ParseResult parsed = root.Parse(_args);
+        if (!ApplySettingOptions(parsed))
+        {
+            return 1;
+        }
 
         // The update check at every start runs in the background, never delaying the command. A one-shot command does not
         // wait for it: when the command ends the check stops and the next launch tries again (pkg-79dc8dd1e15d,
@@ -169,17 +176,56 @@ internal sealed class Program
     private static Command BuildDesktopCommand(long started)
     {
         var command = new Command(LoaderProtocol.BrowserCommand, "Open the DENICE desktop.");
-        var record = new Option<string?>("--record") { Description = "Record the complete window to a new MP4 file." };
-        var duration = new Option<double?>("--duration") { Description = "Close after this many seconds and finalize recording." };
-        var script = new Option<string?>("--diagnostics-script")
+        foreach (Setting setting in CommandLineSettings())
         {
-            Description = "Run a diagnostics script once the boot show finishes. With --record, its end stops the recording and closes Denice.",
-        };
-        command.Options.Add(record);
-        command.Options.Add(duration);
-        command.Options.Add(script);
-        command.SetAction(parse => RunGui(started, parse.GetValue(record), parse.GetValue(duration), parse.GetValue(script)));
+            command.Options.Add(new Option<string>(OptionName(setting)) { Description = setting.Description });
+        }
+
+        command.SetAction(_ => RunGui(started));
         return command;
+    }
+
+    // Every setting accepted on the command line, as the catalog lists them: each is one option, --<setting name>.
+    private static IEnumerable<Setting> CommandLineSettings() =>
+        ServiceLookup.Get<ISettingsCatalog>().All.Where(setting => setting.CommandLine);
+
+    private static string OptionName(Setting setting) => "--" + setting.Name;
+
+    /// <summary>
+    /// Gives the command-line provider the settings options the command line set (<see cref="ICommandLineSettings"/>), before
+    /// the command runs and before the update check starts. A refused value stops the launch: each refusal, naming the
+    /// option's setting and why, goes to standard error. A command line that does not parse is left to the command, which
+    /// reports its errors.
+    /// </summary>
+    /// <returns><see langword="false"/> when a value was refused.</returns>
+    private static bool ApplySettingOptions(ParseResult parsed)
+    {
+        if (parsed.Errors.Count > 0)
+        {
+            return true;
+        }
+
+        var values = new Dictionary<Setting, string>();
+        foreach (Setting setting in CommandLineSettings())
+        {
+            if (parsed.GetResult(OptionName(setting)) is OptionResult { Implicit: false } && parsed.GetValue<string>(OptionName(setting)) is { } text)
+            {
+                values[setting] = text;
+            }
+        }
+
+        if (values.Count == 0)
+        {
+            return true;
+        }
+
+        IReadOnlyList<string> problems = ServiceLookup.Get<ICommandLineSettings>().Apply(values);
+        foreach (string problem in problems)
+        {
+            ServiceLookup.Get<IConsole>().ErrorWriteLine(problem);
+        }
+
+        return problems.Count == 0;
     }
 
     /// <summary>
@@ -188,16 +234,10 @@ internal sealed class Program
     /// the launch. The desktop's statistics, and its recording and audio failures, are reported once it closes, and the
     /// desktop shuts down only after that, its browser engine last.
     /// </summary>
-    private static int RunGui(long started, string? recordingPath, double? seconds, string? scriptPath)
+    private static int RunGui(long started)
     {
-        if (seconds.HasValue && (!double.IsFinite(seconds.Value) || seconds.Value <= 0))
-        {
-            ServiceLookup.Get<IConsole>().ErrorWriteLine("--duration must be a positive finite number of seconds.");
-            return 1;
-        }
-
         ScreenChannel channel = ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), ServiceLookup.Get<IConsole>().ErrorWriteLine);
-        using DiagnosticsLaunch? diagnostics = scriptPath is null ? null : new DiagnosticsLaunch(scriptPath, DiagnosticsScreen.Create(channel), recordingPath is not null);
+        using DiagnosticsLaunch? diagnostics = RunInputs.Read<string?>(RunInputs.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(DiagnosticsScreen.Create(channel));
         if (diagnostics?.Load() == false)
         {
             return 1;
@@ -300,72 +340,162 @@ internal sealed class Program
     }
 
     /// <summary>
-    /// Builds the <c>settings</c> command and its subcommands, over the per-user <c>settings.yaml</c> Denice owns:
-    /// <c>denice settings</c> lists every setting with its current value and default; <c>denice settings set
-    /// &lt;name&gt; &lt;value&gt;</c> changes one with validation; <c>denice settings reset &lt;name&gt;</c> returns it
-    /// to the default; <c>denice settings history</c> lists the earlier settings that loaded, and <c>denice settings
-    /// restore &lt;number&gt;</c> brings one back (Tim, pkg-d4e90c3ce176 broken-settings: "we can revert back to the last
-    /// setting that worked and was still close to user preferene."). A refused name, value, version, or settings folder
-    /// prints the reason on standard error and exits 1.
+    /// Builds the <c>settings</c> command and its subcommands, all through <see cref="ISettings"/>: <c>denice settings</c>
+    /// lists every setting as <c>name: value (default: x; from: provider)</c>, adding the provider that overrides a saved
+    /// value and a value waiting for the next start when there is one; <c>denice settings sources</c> lists the providers in
+    /// order; <c>denice settings set &lt;name&gt; &lt;value&gt;</c> changes one with validation; <c>denice settings reset
+    /// &lt;name&gt;</c> returns it to the default; <c>denice settings history</c> lists the earlier settings of the provider
+    /// that keeps history, and <c>denice settings restore &lt;number&gt;</c> brings one back (Tim, pkg-d4e90c3ce176
+    /// broken-settings: "we can revert back to the last setting that worked and was still close to user preferene."). A
+    /// refused name, value or version prints the reason on standard error and exits 1.
     /// </summary>
     /// <returns>The configured <c>settings</c> command.</returns>
     private static Command BuildSettingsCommand()
     {
-        var command = new Command("settings", "List every setting with its current value and default.");
-        command.SetAction(_ => RunSettings(settings =>
+        var command = new Command("settings", "List every setting with its current value, default and source.");
+        command.SetAction(_ =>
         {
-            ServiceLookup.Get<IConsole>().WriteLine($"Settings file: {settings.FilePath}");
-            foreach (SettingState state in settings.List())
+            foreach (Setting setting in ServiceLookup.Get<ISettingsCatalog>().All)
             {
-                ServiceLookup.Get<IConsole>().WriteLine($"{state.Name}: {state.Value} (default: {state.DefaultValue})");
+                ServiceLookup.Get<IConsole>().WriteLine(Shown(ServiceLookup.Get<ISettings>().Describe(setting)));
             }
-        }));
+        });
+
+        var sources = new Command("sources", "List the settings sources in order, lowest first; a later source wins.");
+        sources.SetAction(_ =>
+        {
+            ServiceLookup.Get<IConsole>().WriteLine("Settings sources, lowest first (a later source wins):");
+            foreach (ISettingsProvider provider in ServiceLookup.All<ISettingsProvider>())
+            {
+                ServiceLookup.Get<IConsole>().WriteLine(Shown(provider.Id));
+            }
+        });
 
         var setName = new Argument<string>("name") { Description = "The setting to change." };
         var setValue = new Argument<string>("value") { Description = "The new value." };
         var set = new Command("set", "Change one setting; the value is checked before anything is written.");
         set.Arguments.Add(setName);
         set.Arguments.Add(setValue);
-        set.SetAction(parse => RunSettings(settings =>
-        {
-            SettingState state = settings.Set(parse.GetValue(setName)!, parse.GetValue(setValue)!);
-            ServiceLookup.Get<IConsole>().WriteLine($"{state.Name}: {state.Value} (saved to {settings.FilePath})");
-        }));
+        set.SetAction(parse => Write(parse.GetValue(setName)!, setting => ServiceLookup.Get<ISettings>().Change(setting, parse.GetValue(setValue)!)));
 
         var resetName = new Argument<string>("name") { Description = "The setting to return to its default." };
         var reset = new Command("reset", "Return one setting to its default.");
         reset.Arguments.Add(resetName);
-        reset.SetAction(parse => RunSettings(settings =>
-        {
-            SettingState state = settings.Reset(parse.GetValue(resetName)!);
-            ServiceLookup.Get<IConsole>().WriteLine($"{state.Name}: {state.Value} (the default; saved to {settings.FilePath})");
-        }));
+        reset.SetAction(parse => Write(parse.GetValue(resetName)!, setting => ServiceLookup.Get<ISettings>().Reset(setting)));
 
+        command.Subcommands.Add(sources);
+        command.Subcommands.Add(set);
+        command.Subcommands.Add(reset);
+        command.Subcommands.Add(BuildHistoryCommand());
+        command.Subcommands.Add(BuildRestoreCommand());
+        return command;
+    }
+
+    // denice settings history: the earlier settings of the provider that keeps history, newest first.
+    private static Command BuildHistoryCommand()
+    {
         var history = new Command("history", "List the earlier settings that loaded, newest first, to restore one.");
-        history.SetAction(_ => RunSettings(settings =>
+        history.SetAction(_ => WithHistory(provider =>
         {
-            ServiceLookup.Get<IConsole>().WriteLine($"Settings history for {settings.FilePath}, newest first (restore one with: denice settings restore <number>):");
-            foreach (SettingsVersion version in settings.History())
+            ServiceLookup.Get<IConsole>().WriteLine($"Settings history{Named(provider)}, newest first (restore one with: denice settings restore <number>):");
+            foreach (SettingsVersion version in ServiceLookup.Get<ISettings>().Versions(provider))
             {
-                ServiceLookup.Get<IConsole>().WriteLine($"{version.Number}  {version.SavedDescription}  {version.SettingsDescription}");
+                ServiceLookup.Get<IConsole>().WriteLine(SettingsFileProvider.Describe(version));
             }
-        }));
 
+            return 0;
+        }));
+        return history;
+    }
+
+    // denice settings restore <number>: makes one earlier version of the provider that keeps history its current settings.
+    private static Command BuildRestoreCommand()
+    {
         var restoreNumber = new Argument<int>("number") { Description = "The version to restore, as 'denice settings history' lists it; 0 is every default." };
         var restore = new Command("restore", "Make an earlier version of the settings the current settings.");
         restore.Arguments.Add(restoreNumber);
-        restore.SetAction(parse => RunSettings(settings =>
-        {
-            SettingsVersion version = settings.Restore(parse.GetValue(restoreNumber));
-            ServiceLookup.Get<IConsole>().WriteLine($"Restored settings {version.Description} to {settings.FilePath}");
-        }));
-
-        command.Subcommands.Add(set);
-        command.Subcommands.Add(reset);
-        command.Subcommands.Add(history);
-        command.Subcommands.Add(restore);
-        return command;
+        restore.SetAction(parse => WithHistory(provider => ServiceLookup.Get<ISettings>().Restore(provider, parse.GetValue(restoreNumber)).Match(
+            version =>
+            {
+                ServiceLookup.Get<IConsole>().WriteLine($"Restored settings {SettingsFileProvider.Describe(version)}{Named(provider)}.");
+                return 0;
+            },
+            Refuse)));
+        return restore;
     }
+
+    // Changes or resets the named setting through ISettings and shows it as it now is; an unknown name or a refusal is
+    // printed on standard error with exit code 1.
+    private static int Write(string name, Func<Setting, Result<SettingValue>> write)
+    {
+        if (ServiceLookup.Get<ISettingsCatalog>().Find(name) is not { } setting)
+        {
+            return Refuse($"'{name}' is not a setting; the settings are {string.Join(", ", ServiceLookup.Get<ISettingsCatalog>().All.Select(each => each.Name))}.");
+        }
+
+        return write(setting).Match(
+            value =>
+            {
+                ServiceLookup.Get<IConsole>().WriteLine(Shown(value));
+                return 0;
+            },
+            Refuse);
+    }
+
+    // Runs a history command on the provider that keeps history: the highest when more than one does. When none does, or
+    // its history cannot be read, the reason is printed on standard error with exit code 1.
+    private static int WithHistory(Func<SettingsProviderId, int> run)
+    {
+        if (ServiceLookup.Get<ISettings>().Versioned is not [.., var provider])
+        {
+            return Refuse("No settings source keeps a history of earlier settings.");
+        }
+
+        try
+        {
+            return run(provider);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Refuse(exception.Message);
+        }
+    }
+
+    private static int Refuse(string problem)
+    {
+        ServiceLookup.Get<IConsole>().ErrorWriteLine(problem);
+        return 1;
+    }
+
+    // The provider's name after a history line, only when more than one provider keeps history.
+    private static string Named(SettingsProviderId provider) =>
+        ServiceLookup.Get<ISettings>().Versioned.Count > 1 ? $" of {provider}" : string.Empty;
+
+    // One setting as 'denice settings' shows it: name: value (default: x; from: provider), then the provider that overrides
+    // a saved value and a value waiting for the next start, when there is one.
+    private static string Shown(SettingValue value)
+    {
+        string overridden = value.OverriddenBy is { } by ? $"; overridden by: {by}" : string.Empty;
+        string pending = value.PendingText is { } waiting ? $"; pending until restart: {Text(waiting)}" : string.Empty;
+        return $"{value.Setting.Name}: {Text(value.Text)} (default: {Text(value.Setting.DefaultText)}; from: {value.From}{overridden}{pending})";
+    }
+
+    // One source as 'denice settings sources' shows it: its name, and whether a change saves into it and it keeps history.
+    private static string Shown(SettingsProviderId id)
+    {
+        SettingsProviderInfo provider = ServiceLookup.Get<ISettings>().Provider(id);
+        bool versioned = ServiceLookup.Get<ISettings>().Versioned.Contains(id);
+        string facts = (provider.Writable, versioned) switch
+        {
+            (true, true) => " (writable; keeps history)",
+            (true, false) => " (writable)",
+            _ => string.Empty,
+        };
+        return provider.Name + facts;
+    }
+
+    // A value as shown: the empty text of a setting that is not set reads as none.
+    private static string Text(string text) => text.Length == 0 ? "none" : text;
 
     private static bool IsUpdateCommand(ParseResult parsed) =>
         string.Equals(parsed.CommandResult.Command.Name, UpdateCommandName, StringComparison.Ordinal);
@@ -411,24 +541,6 @@ internal sealed class Program
             default:
                 ServiceLookup.Get<IConsole>().ErrorWriteLine($"The update failed: {outcome.Reason}");
                 return 1;
-        }
-    }
-
-    // Runs one settings action over the user's settings file. A refusal the user can fix (an unknown name, an invalid
-    // value, a version that does not exist, an unresolvable or unwritable folder) is printed on standard error with exit
-    // code 1 instead of a stack trace.
-    private static int RunSettings(Action<SettingsFile> action)
-    {
-        try
-        {
-            action(new SettingsFile());
-            return 0;
-        }
-        catch (Exception exception) when (exception is InvalidSettingException or InvalidOperationException or IOException
-            or UnauthorizedAccessException)
-        {
-            ServiceLookup.Get<IConsole>().ErrorWriteLine(exception.Message);
-            return 1;
         }
     }
 
