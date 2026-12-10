@@ -3,91 +3,84 @@
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// When the orb is Degraded (status engineering design S1: each frame, any part Down gives the Degraded look). Tim: "EVERY
-/// even key frame is the same key frame as the idle ... THIS way we can go in and out of it on every other key frame"; the
-/// motion graph's keyframes are 10 frames apart, so Degraded goes in and out only at the shared keyframes, every other one
-/// of the walk, 20 frames (1/3 s) apart, in the boot show as in idle. Each 20-frame path between shared keyframes is one
-/// of: normal; going in (a jerk path, the amber share easing in); Degraded (a jerk path, all of it amber: "every path jerks
-/// while Degraded"); coming out (a jerk path, the amber easing back). It is a modifier: both rigs' points take the same
-/// look (Tim: "if the logo happened to be showing when we entered distressed state.  IT would also jerk in a way that
-/// works with the deisressed jerk on the shell"). Played by the frames thread, one frame at a time.
+/// When the orb is Degraded (status engineering design S1: each frame, any part Down gives the Degraded look). Tim: "Start
+/// right away... let's see if that does it": Degraded goes in on the frame a part goes Down, and comes out on the frame
+/// none is, with no wait for a keyframe and no least time held; it has no motion of its own, only amber and shoves laid
+/// over the orb's own motion, so nothing jumps. Going in, the amber share eases in over one step (20 frames, 1/3 s);
+/// coming out, it eases back over one step, from wherever it stood; the frame it changes on is the step's first; the orb is torn by shoves from the frame it goes in
+/// until it has come all the way back out (<see cref="OrbJerk"/>). It is a modifier: both rigs' points take the same look
+/// (Tim: "if the logo happened to be showing when we entered distressed state.  IT would also jerk in a way that works
+/// with the deisressed jerk on the shell"). Played by the frames thread, one frame at a time.
 /// </summary>
 internal sealed class OrbDegraded
 {
-    /// <summary>The frames between shared keyframes.</summary>
-    internal const int PathFrames = OrbGraph.KeyFrames * OrbGraph.SharedEvery;
+    /// <summary>The frames the amber takes to ease in or out: one step of the orb's shared keyframes.</summary>
+    internal const int EaseFrames = OrbGraph.KeyFrames * OrbGraph.SharedEvery;
 
-    /// <summary>The seconds between shared keyframes.</summary>
-    internal const double PathSeconds = (double)PathFrames / OrbOpening.FramesPerSecond;
+    /// <summary>The seconds the amber takes to ease in or out.</summary>
+    internal const double EaseSeconds = (double)EaseFrames / OrbOpening.FramesPerSecond;
 
-    private PathKind _kind = PathKind.Normal;
-    private long _key = -1;
-    private long _path;
-    private double _pathStart;
+    private long _episode;
+    private bool _down;
+    private bool _shown;
+    private double _wentIn;
+    private double _changedAt;
+    private double _amberFrom;
+    private double _lastAmber;
 
     private OrbDegraded()
     {
     }
 
-    private enum PathKind
-    {
-        Normal,
-        GoingIn,
-        Held,
-        ComingOut,
-    }
-
     /// <summary>
-    /// Gets a value indicating whether the orb is Degraded: from the shared keyframe where it starts going in until the
-    /// shared keyframe where it has come all the way back out.
+    /// Gets a value indicating whether the orb is Degraded: from the frame a part goes Down until the amber has eased all
+    /// the way back out once none is.
     /// </summary>
-    internal bool Shown => _kind != PathKind.Normal;
+    internal bool Shown => _shown;
 
-    /// <summary>Creates the Degraded play, normal until its first shared keyframe.</summary>
+    /// <summary>Creates the Degraded play, normal until a part goes Down.</summary>
     /// <returns>The play.</returns>
     internal static OrbDegraded Create() => new();
 
-    /// <summary>
-    /// The Degraded look for a frame: at each shared keyframe the next path is chosen from whether any part is Down now.
-    /// </summary>
-    /// <param name="pose">The frame's pose, from the orb's walk.</param>
+    /// <summary>The Degraded look for a frame: going in or coming out on the frame whether any part is Down changes.</summary>
     /// <param name="seconds">The frame's time, on the walk's clock.</param>
     /// <param name="anyDown">Whether any part is Down in this frame.</param>
     /// <returns>The look.</returns>
-    internal OrbDegradedLook Next(in OrbPose pose, double seconds, bool anyDown)
+    internal OrbDegradedLook Next(double seconds, bool anyDown)
     {
-        if (pose.Edge >= 0 && pose.Key != _key && pose.Key % OrbGraph.SharedEvery == 0)
+        if (anyDown != _down)
         {
-            _kind = NextKind(anyDown);
-            _path++;
-            _pathStart = seconds - pose.Seconds;
+            _down = anyDown;
+            _changedAt = seconds;
+            _amberFrom = _lastAmber;
+            if (anyDown && !_shown)
+            {
+                _shown = true;
+                _episode++;
+                _wentIn = seconds;
+            }
         }
 
-        _key = pose.Key;
-        return Look(seconds);
-    }
-
-    // ring.html's transition: the colour and the slices change together, eased over the path (half a cosine).
-    private static double Ease(double x) => 0.5 - (0.5 * Math.Cos(Math.PI * x));
-
-    // The path after a shared keyframe: Degraded goes in and stays while any part is Down, and comes out once none is.
-    private PathKind NextKind(bool anyDown) => (_kind, anyDown) switch
-    {
-        (PathKind.Normal or PathKind.ComingOut, true) => PathKind.GoingIn,
-        (PathKind.GoingIn or PathKind.Held, true) => PathKind.Held,
-        (PathKind.GoingIn or PathKind.Held, false) => PathKind.ComingOut,
-        _ => PathKind.Normal,
-    };
-
-    private OrbDegradedLook Look(double seconds)
-    {
-        double progress = Math.Clamp((seconds - _pathStart) / PathSeconds, 0, 1);
-        return _kind switch
+        if (!_shown)
         {
-            PathKind.GoingIn => new OrbDegradedLook(Ease(progress), _path, progress),
-            PathKind.Held => new OrbDegradedLook(1, _path, progress),
-            PathKind.ComingOut => new OrbDegradedLook(1 - Ease(progress), _path, progress),
-            _ => OrbDegradedLook.Normal,
-        };
+            return OrbDegradedLook.Normal;
+        }
+
+        // Counted in whole frames; the frame it changes on is the first of the step's frames, so the amber moves on that very frame.
+        double frames = Math.Round((seconds - _changedAt) * OrbOpening.FramesPerSecond) + 1;
+        double eased = Ease(Math.Clamp(frames / EaseFrames, 0, 1));
+        double amber = _down ? _amberFrom + ((1 - _amberFrom) * eased) : _amberFrom * (1 - eased);
+        if (!_down && eased >= 1)
+        {
+            _shown = false;
+            _lastAmber = 0;
+            return OrbDegradedLook.Normal;
+        }
+
+        _lastAmber = amber;
+        return new OrbDegradedLook(amber, _episode, seconds - _wentIn);
     }
+
+    // ring.html's transition: the colour eased over the step (half a cosine).
+    private static double Ease(double x) => 0.5 - (0.5 * Math.Cos(Math.PI * x));
 }

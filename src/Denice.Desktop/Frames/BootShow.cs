@@ -14,8 +14,12 @@ namespace Denice.Desktop.Frames;
 /// variaiton)  Jitter to Start (with Some variation)." The lead-in plays the steps to the formed mark; the mark then holds as
 /// loops of one to three 10-frame steps back to itself; and the jitter to start plays the jitter and the opening into the
 /// idle orb, which then walks its ring. Readiness drives it, as Tim agreed: the jitter starts at the first return to the
-/// mark, at or after the mark's minimum hold, that is a shared keyframe and leaves the sound its lead before it once Denice
-/// is ready; a fast start plays straight through. Tim: "some parts of it (liek the Adaptive AI enterprise logo) should be
+/// mark, at or after the mark's minimum hold, that is a shared keyframe and leaves the warm-up its time once Denice is ready
+/// and the coin has formed (Tim: "The thump means all start steps are done and the logo turn and static is a startup
+/// step."). The warm-up, measured back from the thump (Tim: "Do the math the end of the static and the thump and the still
+/// time shoudl align corectly."): the coin holds still for <see cref="CoinStillSeconds"/> before it, turns
+/// <see cref="CoinTurns"/> full turns over <see cref="CoinTurnSeconds"/> before that, and the static, the sound's lead,
+/// starts that lead before the thump, a moment before the turns. Tim: "some parts of it (liek the Adaptive AI enterprise logo) should be
 /// held for min time." The default is the base design, which keeps every motion to 3 a second; the faster mode plays only
 /// while the OS Reduce Motion setting is off. When the jitter to start ends the show has finished (<see cref="Finished"/>),
 /// which the run reports to the start's timeline once. Ready fixes when its sound starts, its lead before the jitter
@@ -49,10 +53,20 @@ internal sealed class BootShow
     /// <summary>The most steps in one loop of the held mark.</summary>
     internal const int LoopStepsMax = 3;
 
+    /// <summary>The coin's full turns in the warm-up: two flips, front to back to front (Tim: "the logo should only do two flips.  4 is too much.").</summary>
+    internal const int CoinTurns = 1;
+
+    /// <summary>The seconds the coin's turns take (Tim: "turn for 2.0").</summary>
+    internal const double CoinTurnSeconds = 2.0;
+
+    /// <summary>The seconds the coin holds still after its turns, before the thump (Tim: ".25 after turn ends stable").</summary>
+    internal const double CoinStillSeconds = 0.25;
+
     private const double MarkRadius = 0.75;
     private const double TightFadeIn = 0.25;
     private const uint WalkSeed = 23;
     private readonly OrbGraph _graph;
+    private readonly OrbGraph _shellGraph;
     private readonly int _coreRoutes;
     private readonly int _shellRoutes;
     private readonly OrbOpening _opening;
@@ -63,6 +77,8 @@ internal sealed class BootShow
     private double _jitterAt = double.PositiveInfinity;
     private bool _faster;
     private int _edge;
+    private int _shellEdge;
+    private double _shellClipStart;
     private int _coreRoute;
     private int _shellRoute;
     private int _loopSteps;
@@ -74,11 +90,13 @@ internal sealed class BootShow
     private BootShow(OrbMotion motion, HostSound sound)
     {
         _graph = motion.Graph;
+        _shellGraph = motion.ShellGraph;
         _coreRoutes = motion.Core.Routes;
         _shellRoutes = motion.Shell.Routes;
         _opening = motion.Opening;
         _sound = sound;
         _edge = _graph.FindEdge(OrbClip.LeadIn);
+        _shellEdge = _edge;
         PickRoutes();
     }
 
@@ -162,12 +180,16 @@ internal sealed class BootShow
             ? JitterFrom
             : _stepStart + (_loopSteps * OrbGraph.KeySeconds);
         long key = (long)Math.Round(jitterAt / OrbGraph.KeySeconds);
-        while (jitterAt - _sound.LeadSeconds < seconds || key % OrbGraph.SharedEvery != 0)
+
+        // The warm-up, the last startup step, begins once Denice is ready and the coin has formed: its static (the sound's
+        // lead) and the coin's turns and stillness all end at the thump, which lands on the first return to the mark that is
+        // a shared keyframe and leaves them their time.
+        double earliest = Math.Max(seconds, MarkFormed) + Math.Max(_sound.LeadSeconds, CoinTurnSeconds + CoinStillSeconds);
+        while (jitterAt < earliest - 1e-9 || key % OrbGraph.SharedEvery != 0)
         {
-            int steps = jitterAt - _sound.LeadSeconds < seconds ? PickLoop() : LoopStepsMin;
-            _plannedLoops.Enqueue(steps);
-            jitterAt += steps * OrbGraph.KeySeconds;
-            key += steps;
+            _plannedLoops.Enqueue(LoopStepsMin);
+            jitterAt += LoopStepsMin * OrbGraph.KeySeconds;
+            key += LoopStepsMin;
         }
 
         _jitterAt = jitterAt;
@@ -190,12 +212,20 @@ internal sealed class BootShow
 
         OrbClip clip = _graph.Edges[_edge].Clip;
         double into = seconds - _stepStart;
-        return new OrbPose(_opening.Look(clip, seconds - _clipStart), _edge, _coreRoute, _shellRoute, into)
+
+        // Each layer's share of the look, from its own place in its own walk: the core's activity, the mark and the jitter
+        // from the core layer's; the shell's size, density, filaments and light from the shell layer's.
+        OrbLook core = _opening.Look(clip, seconds - _clipStart);
+        OrbLook shell = _opening.Look(_shellGraph.Edges[_shellEdge].Clip, seconds - _shellClipStart);
+        OrbLook look = core with { Radius = shell.Radius, Density = shell.Density, Filaments = shell.Filaments, Fade = shell.Fade };
+        return new OrbPose(look, _edge, _coreRoute, _shellRoute, into)
         {
+            ShellEdge = _shellEdge,
             ClipSeconds = seconds - _clipStart,
             Variation = _variation,
             Key = _key,
             Faster = _faster,
+            CoinTurns = CoinTurnsAt(seconds),
         };
     }
 
@@ -209,7 +239,19 @@ internal sealed class BootShow
     internal OrbPose Advance(double seconds, bool anyDown)
     {
         OrbPose pose = Advance(seconds);
-        return pose with { Degraded = _degraded.Next(pose, seconds, anyDown) };
+        return pose with { Degraded = _degraded.Next(seconds, anyDown) };
+    }
+
+    /// <summary>
+    /// Gets the coin's turns at a time: still until the warm-up's turns start, then evenly through <see cref="CoinTurns"/> full
+    /// turns over <see cref="CoinTurnSeconds"/>, ending <see cref="CoinStillSeconds"/> before the thump, and still from there.
+    /// </summary>
+    /// <param name="seconds">The time.</param>
+    /// <returns>The coin's turns, in full turns.</returns>
+    internal double CoinTurnsAt(double seconds)
+    {
+        double from = _jitterAt - CoinStillSeconds - CoinTurnSeconds;
+        return IsReady ? CoinTurns * Math.Clamp((seconds - from) / CoinTurnSeconds, 0, 1) : 0;
     }
 
     private static double Smooth(double x) => OrbLook.Smooth(x);
@@ -247,6 +289,7 @@ internal sealed class BootShow
     private void Arrive()
     {
         OrbEdge played = _graph.Edges[_edge];
+        OrbEdge shellPlayed = _shellGraph.Edges[_shellEdge];
         int next = _edge + 1;
         bool chained = next < _graph.Edges.Length && _graph.Edges[next].Clip == played.Clip && _graph.Edges[next].From == played.To;
         if ((played.Clip is OrbClip.LeadIn or OrbClip.JitterToStart) && chained)
@@ -268,7 +311,24 @@ internal sealed class BootShow
             _clipStart = _stepStart;
         }
 
+        ArriveShell(shellPlayed);
         PickRoutes();
+    }
+
+    /// <summary>
+    /// The shell layer's step has reached its keyframe too: through the boot clips it takes the core's step (the two graphs'
+    /// boot clips are the same), and from the end of the jitter to start it walks its own idle ring, apart from the core's.
+    /// </summary>
+    private void ArriveShell(OrbEdge played)
+    {
+        bool own = played.Clip == OrbClip.Idle || _graph.Edges[_edge].Clip == OrbClip.Idle;
+        int next = own ? _shellGraph.FindEdge(OrbClip.Idle, played.To) : _edge;
+        if (!own)
+        {
+            _shellClipStart = _clipStart;
+        }
+
+        _shellEdge = next;
     }
 
     /// <summary>The walk is back at the mark: the jitter starts if it is due, otherwise the mark holds for one more loop.</summary>

@@ -505,7 +505,7 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.CreatedSurfaces.Should().BeEmpty("nothing is drawn before the frames start");
 
         frames.Start(encoders: null);
-        host.Window.CreatedSurfaces.Should().Equal(new SKSizeI(8, 8));
+        host.Window.CreatedSurfaces.Should().Equal([OrbScene.SpriteAtlas], "one surface holds both sprites: the active core's square and the crust's round dot");
         frames.EndDrawing();
 
         host.Window.Drawing.Should().BeFalse();

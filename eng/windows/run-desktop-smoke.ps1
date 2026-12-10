@@ -10,14 +10,15 @@ param(
     [ValidateRange(10, 600)][int]$TimeoutSeconds = 120,
     [switch]$HardwareFixtures,
     [string]$HardwareFilter = 'Category=GpuHardware',
-    [switch]$FilteredHardwareFixtures
+    [switch]$FilteredHardwareFixtures,
+    [switch]$HardwareCoverage
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 loses ExitCode for a redirected Start-Process unless the handle is opened while it runs (run 45906718383).
 if ($env:OS -ne 'Windows_NT') { throw 'Windows is required.' }
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $output = [IO.Path]::GetFullPath($OutputDirectory)
-if ($HardwareFixtures) {
+if ($HardwareFixtures -or $HardwareCoverage) {
     . (Join-Path $PSScriptRoot 'read-sandbox-result.ps1')
     $payload = (Resolve-Path -LiteralPath $PayloadDirectory).Path
     $dotnet = Join-Path $payload 'dotnet/dotnet.exe'
@@ -26,25 +27,56 @@ if ($HardwareFixtures) {
     if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf) -or -not (Test-Path -LiteralPath $assembly -PathType Leaf)) {
         throw 'Hardware fixture payload must contain its pinned dotnet SDK and published win-x64 tests.'
     }
+    $media = Join-Path $tests 'hardware-fixture-output'
+    # One run of the payload's hardware fixtures through VSTest, under the time limit, its output kept in a results directory.
+    # Its standard output and error go to <Log>.stdout.txt and <Log>.stderr.txt there; What names the run in its failure.
+    function Invoke-DeniceHardwareFixtures([string]$Filter, [string]$Results, [string]$Trx, [string[]]$More, [string]$Log, [string]$What) {
+        # Start-Process joins ArgumentList on Windows PowerShell 5.1. Preserve one exact filter argument.
+        $filterArgument = $Filter -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
+        $process = Start-Process -FilePath $dotnet -WorkingDirectory $tests -ArgumentList (@(
+            'vstest', ('"' + $assembly + '"'), ('--TestCaseFilter:"' + $filterArgument + '"'),
+            ('--TestAdapterPath:"' + $tests + '"'), ('--ResultsDirectory:"' + $Results + '"')) + $More + @(
+            ('--Logger:"trx;LogFileName=' + $Trx + '"'))
+        ) -RedirectStandardOutput (Join-Path $Results ($Log + '.stdout.txt')) `
+          -RedirectStandardError (Join-Path $Results ($Log + '.stderr.txt')) -PassThru
+        $null = $process.Handle
+        try {
+            if (-not $process.WaitForExit($TimeoutSeconds * 1000)) { throw "$What exceeded $TimeoutSeconds seconds." }
+            if ($process.ExitCode -ne 0) { throw "$What exited $($process.ExitCode)." }
+        } finally {
+            if (-not $process.HasExited) { & taskkill.exe /PID $process.Id /T /F | Out-Null }
+            $process.Dispose()
+        }
+    }
+}
+# The hardware coverage pass, after the fixtures' timing pass (-HardwareFixtures) in the same output directory: the hardware
+# fixtures again, with coverage, in the batches eng/gpu-coverage-batches.json names, each its own run under the time limit;
+# then each batch's report into hardware-coverage\batch-<n>\. Real-time limits are not enforced with coverage (CoverageRun).
+if ($HardwareCoverage) {
+    if (-not (Test-Path -LiteralPath (Join-Path $output 'hardware.trx'))) { throw 'The coverage pass follows the fixtures timing pass.' }
+    if ((Test-Path (Join-Path $output 'hardware-coverage')) -or (Test-Path (Join-Path $output 'coverage-batches'))) { throw 'Coverage output must be fresh.' }
+    $batches = Get-DeniceCoverageBatches -Path (Join-Path $PSScriptRoot '../gpu-coverage-batches.json')
+    for ($index = 0; $index -lt $batches.Count; $index++) {
+        $batch = New-Item -ItemType Directory -Force -Path (Join-Path $output "coverage-batches/$($index + 1)")
+        # The timing pass's fixture output is already kept in the evidence; each batch's fixtures create theirs afresh.
+        if (Test-Path -LiteralPath $media) { Remove-Item -LiteralPath $media -Recurse -Force }
+        Invoke-DeniceHardwareFixtures -Filter (Get-DeniceCoverageBatchFilter -Batch $batches[$index]) -Results $batch.FullName -Trx 'coverage.trx' `
+            -More @(('--Settings:"' + (Join-Path $tests 'coverage.runsettings') + '"')) -Log 'coverage' -What "Coverage batch $($index + 1) of $($batches.Count)"
+        Write-Host "Coverage batch $($index + 1) of $($batches.Count) passed."
+    }
+    Read-DeniceCoverageBatchResults -OutputDirectory $output -Batches $batches
+    Write-Host "win-x64 hardware coverage: $($batches.Count) batches, every fixture passed with coverage."
+    return
+}
+if ($HardwareFixtures) {
     if (Test-Path (Join-Path $output 'hardware.trx')) { throw 'Hardware fixture results already exist.' }
     Copy-Item -LiteralPath (Join-Path $payload 'fixture-source.txt'), (Join-Path $payload 'payload-sha256.json') -Destination $output
-    # Start-Process joins ArgumentList on Windows PowerShell 5.1. Preserve one exact filter argument.
-    $filterArgument = $HardwareFilter -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
-    $process = Start-Process -FilePath $dotnet -WorkingDirectory $tests -ArgumentList @(
-        'vstest', ('"' + $assembly + '"'), ('--TestCaseFilter:"' + $filterArgument + '"'),
-        ('--TestAdapterPath:"' + $tests + '"'), ('--Settings:"' + (Join-Path $tests 'coverage.runsettings') + '"'),
-        ('--ResultsDirectory:"' + $output + '"'),
-        '--Logger:"trx;LogFileName=hardware.trx"'
-    ) -RedirectStandardOutput (Join-Path $output 'hardware-fixtures.stdout.txt') `
-      -RedirectStandardError (Join-Path $output 'hardware-fixtures.stderr.txt') -PassThru
-    $null = $process.Handle
+    # The timing pass, without coverage collection: these fixtures measure real time (frame pacing, sound and picture in
+    # sync, the orb's cost), and coverage slows the code many times over (Tim, 2026-12-10). The hardware coverage comes from
+    # the coverage pass that follows (-HardwareCoverage).
     try {
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) { throw "Hardware fixtures exceeded $TimeoutSeconds seconds." }
-        if ($process.ExitCode -ne 0) { throw "Hardware fixtures exited $($process.ExitCode)." }
+        Invoke-DeniceHardwareFixtures -Filter $HardwareFilter -Results $output -Trx 'hardware.trx' -More @() -Log 'hardware-fixtures' -What 'Hardware fixtures'
     } finally {
-        if (-not $process.HasExited) { & taskkill.exe /PID $process.Id /T /F | Out-Null }
-        $process.Dispose()
-        $media = Join-Path $tests 'hardware-fixture-output'
         if (Test-Path -LiteralPath $media -PathType Container) {
             Copy-Item -LiteralPath $media -Destination (Join-Path $output 'hardware-fixtures') -Recurse
         }
@@ -55,11 +87,6 @@ if ($HardwareFixtures) {
         Write-Host $message
         return
     }
-    # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In\ is the same report.
-    $reports = @(Get-ChildItem -LiteralPath $output -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
-    if ($reports.Count -ne 1) { throw "win-x64 filter '$HardwareFilter' expected one hardware coverage report, found $($reports.Count)." }
-    $coverage = New-Item -ItemType Directory -Force -Path (Join-Path $output 'hardware-coverage')
-    Move-Item -LiteralPath $reports[0].FullName -Destination (Join-Path $coverage.FullName 'coverage.cobertura.xml')
     Read-DeniceHardwareFixtureResult -OutputDirectory $output -Filtered:$FilteredHardwareFixtures | Out-Null
     if ($FilteredHardwareFixtures) {
         Write-Host "Selected Windows hardware fixtures passed ($HardwareFilter)."
