@@ -13,6 +13,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Runtime" />
     <InternalsVisibleTo Include="Denice.Tests" />
+    <!-- A Runtime test gives its run its own command line: t.Use<ICommandLineSettings>(new CommandLineValues())
+         (command-line-values). -->
+    <InternalsVisibleTo Include="Denice.Runtime.Tests" />
     <!-- The test provider tells ISettings about a change through the same internal ISettingsChanges as the production
          providers (settings-listeners). -->
     <InternalsVisibleTo Include="Denice.TestHelpers" />

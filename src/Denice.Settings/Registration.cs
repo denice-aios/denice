@@ -20,11 +20,10 @@ internal static class Registration
     internal static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
-        ISettingsProvider commandLine = new CommandLineSettingsProvider();
         r.Add<ISettingsProvider>(new ShippedSettingsProvider());
         r.Add<ISettingsProvider>(new SettingsFileProvider());
-        r.Add(commandLine);
-        r.Shared(_ => (ICommandLineSettings)commandLine);
+        r.Add<ISettingsProvider>(new CommandLineSettingsProvider());
+        r.Shared<ICommandLineSettings>(_ => new CommandLineValues());
         r.Shared<ISettingsCatalog>(l => new SettingsCatalog(l.All<Setting>()));
         r.Shared<ISettings>(l => new ProvidedSettings(l.All<ISettingsProvider>()));
         r.Shared<ISettingsChanges>(_ => new SettingsChanges());

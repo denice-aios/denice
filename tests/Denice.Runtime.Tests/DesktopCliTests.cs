@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Settings;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -104,6 +105,51 @@ public sealed class DesktopCliTests
         console.Error.Should().Contain($"--run.duration: '{seconds}' is not a valid value for run.duration");
         opened.Should().BeFalse("a refused setting stops the launch before the desktop opens");
         console.Output.Should().NotContain("startup event=");
+    }
+
+    [Fact]
+    public async Task ARunSettingOnTheCommandLine_ReachesTheRunThroughISettings()
+    {
+        var console = new RecordingConsole();
+        string? read = null;
+        IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) => read = ServiceLookup.Get<ISettings>().Read(RunInputs.Find<string?>(RunInputs.Record)));
+        using TestLayer t = BeginWithOwnCommandLine(console, desktop);
+
+        int exit = await new Program(["gui", "--run.record", "capture.mp4", "--run.duration", "1"]).Run();
+
+        exit.Should().Be(0, console.Error);
+        read.Should().Be("capture.mp4");
+        ServiceLookup.Get<ISettings>().Describe(RunInputs.Find<string?>(RunInputs.Record)).From.Should().Be(new SettingsProviderId("command-line"));
+    }
+
+    [Fact]
+    public async Task ACommandLineATestGaveItsOwnRun_IsNotSeenByALaterTest()
+    {
+        var console = new RecordingConsole();
+        using (TestLayer first = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null)))
+        {
+            (await new Program(["gui", "--run.record", "capture.mp4", "--run.duration", "1"]).Run()).Should().Be(0, console.Error);
+            ServiceLookup.Get<ISettings>().Read(RunInputs.Find<string?>(RunInputs.Record)).Should().Be("capture.mp4");
+        }
+
+        using TestLayer later = TestLookup.Begin(Unfaked.Production);
+
+        ServiceLookup.Get<ISettings>().Read(RunInputs.Find<string?>(RunInputs.Record)).Should().BeNull("the earlier test's command line was its own");
+    }
+
+    // A layer over production with its own command line (command-line-values), an in-memory home, and the fake desktop.
+    private static TestLayer BeginWithOwnCommandLine(RecordingConsole console, IPlatformDesktop desktop)
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.SimulateFileSystem();
+        string home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-desktop-cli-");
+        t.Use(FakeEnvironment.Create(
+            home: home,
+            variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
+        t.Use(console.Console);
+        t.Use(desktop);
+        t.Use<ICommandLineSettings>(new CommandLineValues());
+        return t;
     }
 
     private static async Task<int> RunAsync(RecordingConsole console, IPlatformDesktop desktop, bool record)

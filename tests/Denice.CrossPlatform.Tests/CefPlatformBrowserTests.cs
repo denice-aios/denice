@@ -420,8 +420,8 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
     }
 
     /// <summary>
-    /// Begins the test's layer: the browser gets this test's runtime, view, mixer, output, redirection, audio sink and
-    /// clock, and any other service fails.
+    /// Begins the test's layer: the browser gets this test's runtime, view, mixer, output, redirection, audio sink, clock
+    /// and an in-memory user data folder (its cache path and settings.yaml), and any other service fails.
     /// </summary>
     /// <summary>Starts the layer's browser mixer, which the browser needs before it starts; the test stops it on its layer.</summary>
     /// <returns>The started mixer.</returns>
@@ -432,7 +432,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         return mixer;
     }
 
-    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
+    private TestLayer Begin() => FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))
         .Shared<IGraphicsCrashTrigger>(_ => new GraphicsCrashTrigger())
         .RecordsCallbackFailures()
         .Use(RecordingStatus.Create(_status))

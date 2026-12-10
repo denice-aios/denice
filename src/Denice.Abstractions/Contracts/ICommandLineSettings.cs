@@ -12,4 +12,9 @@ public interface ICommandLineSettings
     /// <param name="values">Each setting the command line set, with its text.</param>
     /// <returns>Why each refused value was refused; empty when all were accepted. Nothing is applied when any is refused.</returns>
     IReadOnlyList<string> Apply(IReadOnlyDictionary<Setting, string> values);
+
+    /// <summary>The command line's value for a setting, or pass through when it gave none.</summary>
+    /// <param name="setting">The setting.</param>
+    /// <returns>The answer.</returns>
+    SettingAnswer Answer(Setting setting);
 }

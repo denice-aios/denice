@@ -10,14 +10,15 @@ namespace Denice.Tests.Settings;
 
 /// <summary>
 /// A test layer that fails what it does not fake still has production's settings services (Tim: "Core services must be
-/// setup"), with its own test provider on top; every other service it does not fake still fails by name.
+/// setup"), with its own test provider on top; the settings.yaml provider reads the user data folder the test fakes
+/// (<see cref="FakeUserDataFolder"/>), and every other service it does not fake still fails by name.
 /// </summary>
 public sealed class FailLayerSettingsTests
 {
     [Fact]
     public void TestSettings_WorkOnALayerThatFailsWhatItDoesNotFake()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Add<Setting>(SampleSettings.Enabled).Add<Setting>(SampleSettings.Interval);
+        using TestLayer t = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail)).Add<Setting>(SampleSettings.Enabled).Add<Setting>(SampleSettings.Interval);
 
         _ = t.Settings(s => s.Override(SampleSettings.Enabled, false));
 

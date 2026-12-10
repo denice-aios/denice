@@ -48,7 +48,7 @@ internal sealed class FakeDesktopHost : IDisposable
         AudioSink = (IPlatformBrowserAudioSink)desktop;
 
         // An import waits for a free picture at most 5 s (browser.gpuCopyTimeoutSeconds): long, so only a stuck GPU reaches it.
-        _layer = TestLookup.Begin(Unfaked.Fail)
+        _layer = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))
             .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(5)))
             .RecordsCallbackFailures()
             .Use(clock)

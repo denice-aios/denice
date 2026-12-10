@@ -19,7 +19,6 @@ public sealed class TestLayer : IDisposable
 
     private readonly Layer layer;
     private TestSettings? settings;
-    private Layer? beside;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TestLayer"/> class over the lookup's layer.
@@ -37,9 +36,7 @@ public sealed class TestLayer : IDisposable
     public TestLayer Add<T>(T item)
         where T : class
     {
-        // On a layer that fails what it does not fake, the settings code runs beside it, so a setting, a settings provider
-        // or a settings listener goes where that code sees it.
-        (beside is not null && item is Setting or ISettingsProvider or ISettingsListener ? beside : layer).Add(item);
+        layer.Add(item);
         return this;
     }
 
@@ -143,42 +140,32 @@ public sealed class TestLayer : IDisposable
     /// <summary>
     /// Ends the layer: the test's flow of work returns to the layer below, and everything the layer built is disposed.
     /// </summary>
-    public void Dispose()
-    {
-        ServiceLookup.Process.End(layer);
-        if (beside is not null)
-        {
-            ServiceLookup.Process.End(beside);
-        }
-    }
+    public void Dispose() => ServiceLookup.Process.End(layer);
 
     /// <summary>
     /// Puts this layer's one empty test settings provider on top of the providers below, so every setting the test does not
     /// name passes through. Its id is <c>test</c>, numbered when a test layer below already has one. On a layer that fails
-    /// what it does not fake, the settings services are still production's (Tim: "Core services must be setup"): the
-    /// provider goes on a layer beside this one that falls through to production, and this layer hands out
-    /// <see cref="ISettings"/>, <see cref="ISettingsCatalog"/>, <see cref="ISettingsChanges"/> and
-    /// <see cref="ICommandLineSettings"/> that run production's there. Every other service it does not fake still fails by
-    /// name.
+    /// what it does not fake, the settings services are set up on the layer itself (Tim: "Core services must be setup"):
+    /// the settings assembly's own registration runs on it, as a test registers any assembly's services, and production's
+    /// registered settings are added to it, so it has its own settings services, providers and settings, with its test
+    /// provider on top. Every other service it does not fake still fails by name.
     /// </summary>
     /// <returns>This layer.</returns>
     internal TestLayer WithTestSettings()
     {
-        Layer holder = layer;
         if (!layer.FallsThrough)
         {
-            beside = ServiceLookup.Process.Beside(layer);
-            holder = beside;
-            layer.Use<ISettings>(new BesideSettings(beside));
-            layer.Use<ISettingsCatalog>(new BesideSettingsCatalog(beside));
-            layer.Use<ISettingsChanges>(new BesideSettingsChanges(beside));
-            layer.Use<ICommandLineSettings>(new BesideCommandLineSettings(beside));
+            _ = Register(Denice.Settings.Registration.Register);
+            foreach (Setting setting in ServiceLookup.Process.Production<ISettingsCatalog>().All)
+            {
+                layer.Add(setting);
+            }
         }
 
-        int below = holder.All(typeof(ISettingsProvider)).Count(provider => ((ISettingsProvider)provider).Id.Value.StartsWith(TestProviderName, StringComparison.Ordinal));
+        int below = layer.All(typeof(ISettingsProvider)).Count(provider => ((ISettingsProvider)provider).Id.Value.StartsWith(TestProviderName, StringComparison.Ordinal));
         var id = new SettingsProviderId(below == 0 ? TestProviderName : $"{TestProviderName} {below + 1}");
         settings = new TestSettings(id);
-        holder.Add(TestSettingsProvider.Create(id, settings));
+        layer.Add(TestSettingsProvider.Create(id, settings));
         return this;
     }
 
