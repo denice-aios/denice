@@ -41,6 +41,10 @@
          under TestResults/<rid>/<project>/diag/, which the evidence uploads retain, so the next loss shows which process
          held the file. One file per project: test projects run in parallel and must not share a log. -->
     <VSTestDiag Condition="'$(VSTestDiag)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">$(VSTestResultsDirectory)/diag/vstest.log</VSTestDiag>
+    <!-- Local runs keep the same diagnostic logs, one folder per project under its own TestResults/diag/, so a test host
+         that crashes while it shuts down leaves its error text (the test host's standard error and the in-process coverage
+         collector's flush failures) in a file instead of only a macOS crash report, which names no .NET code. -->
+    <VSTestDiag Condition="'$(VSTestDiag)' == ''">$(MSBuildProjectDirectory)/TestResults/diag/vstest.log</VSTestDiag>
     <!-- A CI test that never ends fails its run instead of holding the job until it is cancelled (merge-queue run
          46550747103: one test held linux-x64 for over an hour). When one test has run for ten minutes the blame collector
          writes a full dump of the test host and its test sequence under TestResults/<rid>/<project>/, which the evidence

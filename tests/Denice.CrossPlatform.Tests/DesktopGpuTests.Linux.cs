@@ -247,8 +247,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "software-fixture-output", SoftwareBrowserAudioScenario);
-        int exitCode = await FixtureChildProcess.RunAsync(_output, SoftwareBrowserAudioScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, SoftwareBrowserAudioScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     [Fact]
@@ -261,8 +260,7 @@ public sealed partial class DesktopGpuTests
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, CefImportScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, CefImportScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     [Fact]
@@ -334,8 +332,7 @@ public sealed partial class DesktopGpuTests
 
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     /// <summary>
@@ -357,8 +354,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts)).ConfigureAwait(false);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(output, scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts)).ConfigureAwait(false);
     }
 
     private static void AssertSecondBrowser(TestLayer t, bool software)
@@ -373,7 +369,11 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
-    private static int Main(string[] args)
+    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
+    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+
+    /// <summary>The fixture child's Main body.</summary>
+    private static int RunFixture(string[] args)
     {
         // The child runs one scenario, so its layer is the whole process's: native threads (PulseAudio and ALSA callbacks,
         // Chromium's audio threads, GStreamer) see what the scenario puts on it. Its home is its scenario's folder in the

@@ -33,8 +33,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "software-fixture-output", SoftwareBrowserScenario);
-        int exitCode = await FixtureChildProcess.RunAsync(_output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
     }
 
     /// <summary>
@@ -56,12 +55,15 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
     }
 
     /// <summary>Runs only the selected browser fixture, on the OS main thread.</summary>
-    private static int Main(string[] args)
+    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
+    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+
+    /// <summary>The fixture child's Main body.</summary>
+    private static int RunFixture(string[] args)
     {
         // The child runs one scenario: its layer is the whole process's, so threads the OS starts (Chromium's audio
         // and COM calls, the mixer's render) see the scenario's fakes. Its home is its scenario's folder in the fixture's
