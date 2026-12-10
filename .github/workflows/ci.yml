@@ -2194,6 +2194,11 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: eng/test-devsetup.sh
+      - name: CI planning, probe launcher and rerun command fixture tests (OS-independent, Linux only)
+        if: runner.os == 'Linux'
+        run: |
+          bash eng/devsetup.sh install probe
+          python3 -IB .github/actions/ci-proof-plan/test_probe.py
       - name: devsetup finds, checks, installs and runs as designed (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -2202,6 +2207,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/probe.ps1 --help
+      - name: Exercise the CI rerun command on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/ci-rerun.ps1 --help
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:
