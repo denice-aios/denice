@@ -157,6 +157,14 @@ public sealed class OrbFogTests
         OrbFog fog = OrbFog.Create(OrbMotion.Stored);
         float[][] trail = [.. Enumerable.Range(0, OrbFogLanes.Channels).Select(_ => new float[OrbFog.Places])];
         fog.MoveToTick(10 * Second, faster: true);
+
+        // Every trail read once first, so the runtime's one-time cost of a first call (seen on Windows Arm when this test
+        // runs first in its process) is not counted as the frame's.
+        for (int particle = 0; particle < fog.Count; particle++)
+        {
+            fog.Trail(particle, trail[0], trail[1], trail[2], trail[3]);
+        }
+
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (long tick = (10 * Second) + 1; tick <= 11 * Second; tick++)
         {
