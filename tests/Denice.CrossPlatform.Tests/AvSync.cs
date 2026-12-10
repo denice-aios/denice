@@ -79,7 +79,10 @@ internal static class AvSync
         await Task.Delay(Pause, clock, stop).ConfigureAwait(false);
     }
 
-    /// <summary>Checks the recording's tone starts within the limits of its flash's first frame, and logs the offset.</summary>
+    /// <summary>
+    /// Checks the recording's tone starts within the limits of its flash's first frame, and logs the offset: the limits are
+    /// enforced only without coverage (<see cref="CoverageRun"/>).
+    /// </summary>
     /// <param name="decoder">The OS's recording decoder.</param>
     /// <param name="recording">The recorded MP4.</param>
     /// <param name="log">Writes the measurement.</param>
@@ -91,9 +94,12 @@ internal static class AvSync
         double flash = FlashSeconds(time => decoder.DecodeFrame(recording, time), tone);
         double offsetMs = (tone - flash) * 1000;
         log(string.Create(CultureInfo.InvariantCulture, $"A/V sync: flash's first frame at {flash:F3} s, tone starts at {tone:F3} s: sound {(offsetMs >= 0 ? "after" : "before")} picture by {Math.Abs(offsetMs):F1} ms"));
-        Assert.True(
-            offsetMs >= -AudioLeadLimitMs && offsetMs <= AudioLagLimitMs,
-            string.Create(CultureInfo.InvariantCulture, $"Sound and picture are out of sync: the tone starts {offsetMs:F1} ms after the flash; allowed {-AudioLeadLimitMs} to {AudioLagLimitMs} ms."));
+        CoverageRun.RealTimeLimit(
+            () => Assert.True(
+                offsetMs >= -AudioLeadLimitMs && offsetMs <= AudioLagLimitMs,
+                string.Create(CultureInfo.InvariantCulture, $"Sound and picture are out of sync: the tone starts {offsetMs:F1} ms after the flash; allowed {-AudioLeadLimitMs} to {AudioLagLimitMs} ms.")),
+            log,
+            "A/V sync");
     }
 
     /// <summary>

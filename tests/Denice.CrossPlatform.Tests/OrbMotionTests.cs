@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.Tests;
 /// all 10 frames, the core rig with 192 primaries and 10 routes for each step and the shell rig with 64 primaries and 100
 /// routes, each primary giving two calculated secondaries; every route starts and ends on its keyframes and joins the next
 /// route smoothly; the boot clips are the lead-in's chain, the mark's loop and the jitter's chain into the idle ring of ten
-/// keyframes; the file reads back what was written and refuses any other; and the orb's lines are drawn in batches.
+/// keyframes; the file reads back what was written and refuses any other; and the orb's lines are drawn in batches. The
+/// fog's lanes are part of the same bake and file.
 /// </summary>
 public sealed class OrbMotionTests
 {
@@ -26,13 +27,23 @@ public sealed class OrbMotionTests
 
         stored.Graph.KeyCount.Should().Be(baked.Graph.KeyCount);
         stored.Graph.Edges.ToArray().Should().Equal(baked.Graph.Edges.ToArray());
+        stored.ShellGraph.Edges.ToArray().Should().Equal(baked.ShellGraph.Edges.ToArray());
         foreach ((OrbRig was, OrbRig bake) in new[] { (stored.Core, baked.Core), (stored.Shell, baked.Shell) })
         {
             was.Routes.Should().Be(bake.Routes);
             Farthest(was.PrimaryRest, bake.PrimaryRest).Should().BeLessThan(Stored);
             Farthest(was.KeyPoses, bake.KeyPoses).Should().BeLessThan(Stored);
             Farthest(was.KeyTangents, bake.KeyTangents).Should().BeLessThan(Stored);
-            Farthest(was.RouteSamples, bake.RouteSamples).Should().BeLessThan(Stored);
+            Farthest(Bows(was), Bows(bake)).Should().BeLessThan(Stored);
+        }
+
+        foreach ((OrbFogLanes was, OrbFogLanes bake) in new[] { (stored.Fog, baked.Fog) })
+        {
+            was.Lengths.ToArray().Should().Equal(bake.Lengths.ToArray(), "the fog's lanes are the bake's, knot for knot");
+            was.Births.ToArray().Should().Equal(bake.Births.ToArray());
+            was.Strays.ToArray().Should().Equal(bake.Strays.ToArray());
+            Farthest(OrbPacked.Widened(was.Knots, was.Scale), OrbPacked.Widened(bake.Knots, bake.Scale)).Should().BeLessThan(Stored * 100);
+            Farthest(was.Push, bake.Push).Should().BeLessThan(Stored);
         }
 
         Farthest(stored.Opening.Shakes, baked.Opening.Shakes).Should().BeLessThan(Stored);
@@ -63,7 +74,7 @@ public sealed class OrbMotionTests
             rig.ControlRest.Length.Should().Be(rig.PrimaryRest.Length * (1 + OrbRig.SecondariesPerPrimary));
             rig.ControlRest[..rig.PrimaryRest.Length].ToArray().Should().Equal(rig.PrimaryRest.ToArray());
             double[] displacement = new double[rig.ControlRest.Length];
-            rig.Evaluate(motion.Graph.FindEdge(OrbClip.Idle), 0, OrbGraph.KeySeconds / 3, displacement);
+            rig.Evaluate(rig.Graph.FindEdge(OrbClip.Idle), 0, OrbGraph.KeySeconds / 3, displacement);
             double[] rest = Array.ConvertAll(rig.ControlRest.ToArray(), value => (double)value);
             for (int secondary = rig.PrimaryCount; secondary < rest.Length / 3; secondary++)
             {
@@ -84,9 +95,9 @@ public sealed class OrbMotionTests
             int pose = rig.PrimaryRest.Length;
             double[] start = new double[rig.ControlRest.Length];
             double[] end = new double[rig.ControlRest.Length];
-            for (int edge = 0; edge < motion.Graph.Edges.Length; edge++)
+            for (int edge = 0; edge < rig.Graph.Edges.Length; edge++)
             {
-                OrbEdge played = motion.Graph.Edges[edge];
+                OrbEdge played = rig.Graph.Edges[edge];
                 for (int route = 0; route < rig.Routes; route += Math.Max(1, rig.Routes / 10))
                 {
                     rig.Evaluate(edge, route, 0, start);
@@ -104,7 +115,7 @@ public sealed class OrbMotionTests
     public void TheRoutesBetweenAPairOfKeyframesDiffer()
     {
         OrbRig shell = OrbMotion.Stored.Shell;
-        int idle = OrbMotion.Stored.Graph.FindEdge(OrbClip.Idle);
+        int idle = OrbMotion.Stored.ShellGraph.FindEdge(OrbClip.Idle);
         double[] first = new double[shell.ControlRest.Length];
         double[] other = new double[shell.ControlRest.Length];
 
@@ -152,7 +163,10 @@ public sealed class OrbMotionTests
     {
         OrbRig rig = OrbMotion.Stored.Core;
 
-        FluentActions.Invoking(() => OrbRig.Create(rig.Graph, rig.PrimaryRest.ToArray(), rig.KeyPoses[..^1].ToArray(), rig.KeyTangents.ToArray(), rig.Routes, rig.RouteSamples.ToArray()))
+        OrbWide fewer = OrbWide.FromSteps(rig.StoredPoses.Steps[..^1].ToArray(), rig.StoredPoses.Scale);
+        FluentActions.Invoking(() => OrbRig.Create(rig.Graph, rig.PrimaryRest.ToArray(), fewer, rig.StoredTangents, rig.Routes, rig.BowScales.ToArray(), rig.Bows.ToArray()))
+            .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");
+        FluentActions.Invoking(() => OrbRig.Create(rig.Graph, rig.PrimaryRest.ToArray(), rig.StoredPoses, rig.StoredTangents, rig.Routes, rig.BowScales.ToArray(), rig.Bows[..^1].ToArray()))
             .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");
         FluentActions.Invoking(() => OrbGraph.Create(1, [new OrbEdge(OrbClip.Idle, 0, 1)]))
             .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");
@@ -194,6 +208,20 @@ public sealed class OrbMotionTests
     }
 
     private static double Farthest(float[] stored, float[] baked) => Farthest(stored.AsSpan(), baked.AsSpan());
+
+    // Every route's bows in the orb's units: each 8-bit step times its route's size.
+    private static float[] Bows(OrbRig rig)
+    {
+        int pose = rig.PrimaryRest.Length;
+        ReadOnlySpan<sbyte> bows = rig.Bows;
+        var values = new float[bows.Length];
+        for (int at = 0; at < bows.Length; at++)
+        {
+            values[at] = bows[at] * rig.BowScales[at / pose];
+        }
+
+        return values;
+    }
 
     private static bool ThirdOfTheWay(double[] values, int secondary, int primary, int other, double within) =>
         Enumerable.Range(0, 3).All(axis => Math.Abs(values[(secondary * 3) + axis] - (((2 * values[(primary * 3) + axis]) + values[(other * 3) + axis]) / 3)) < within);

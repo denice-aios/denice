@@ -16,6 +16,9 @@ internal static class BootAssets
     /// <summary>The AAIE mark's points.</summary>
     internal const string Mark = "aaie-mark.json";
 
+    /// <summary>The Adaptive AI Enterprise mark's parts as the coin's shapes.</summary>
+    internal const string Coin = "aaie-coin.json";
+
     /// <summary>The Inviting sound: the jitter and the opening that follows it.</summary>
     internal const string InvitingSound = "inviting.wav";
 

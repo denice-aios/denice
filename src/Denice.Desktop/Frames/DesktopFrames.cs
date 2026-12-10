@@ -47,6 +47,7 @@ internal sealed class DesktopFrames
     private SKRect _popupDestination;
     private bool _popupShown;
     private SKRect? _orbSlot;
+    private SKRect? _shownSlot;
     private SKSizeI _pixels;
     private SKSizeI _points;
     private SKSizeI _window;
@@ -208,7 +209,8 @@ internal sealed class DesktopFrames
 
     /// <summary>
     /// Binds the window's draw context to the calling thread, which becomes the frames thread, and makes the orb's sprite on
-    /// it. <see cref="Start"/> begins drawing when it has not begun.
+    /// it, with its fog's work split across half the machine's logical processors (<see cref="OrbWorkers.CountFor"/>).
+    /// <see cref="Start"/> begins drawing when it has not begun.
     /// </summary>
     internal void BeginDrawing()
     {
@@ -219,7 +221,7 @@ internal sealed class DesktopFrames
 
         ServiceLookup.Get<IDesktopWindow>().BeginDrawing();
         _drawing = true;
-        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface);
+        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface, OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads));
     }
 
     /// <summary>
@@ -545,14 +547,21 @@ internal sealed class DesktopFrames
 
         // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI size = _points;
-        OrbPose pose = _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown);
+        bool anyDown = ServiceLookup.Get<IStatus>().AnyDown;
+        OrbPose pose = _show.Advance(seconds, anyDown);
         NoteOrbChange();
+
+        // From the moment a part goes Down until the orb is back to normal, the orb keeps the slot it was shown in: the page
+        // reloads after a graphics restart and reports passing slots as it lays out again (the orb in the middle of a page
+        // with no panel yet), which would carry the orb out of its place just as Degraded goes in.
+        SKRect? slot = (anyDown || _show.Degraded) && _shownSlot is { } held ? held : _orbSlot ?? _layout.NoneOrbSlot(size);
+        _shownSlot = slot;
         return new SceneLayout(
             scene,
             size,
             SKRect.Create(_pixels.Width, _pixels.Height),
             _window,
-            _orbSlot ?? _layout.NoneOrbSlot(size),
+            slot,
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,

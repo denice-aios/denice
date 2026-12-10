@@ -3,11 +3,12 @@
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// The approved orb's seeded particles (denice-orb.js, seed 11), drawn once in its order: the sphere's starting ball and
-/// each particle's life phase, the crust's thin shell and its links, the core's points at rest (the nexus, the living core,
+/// The approved orb's seeded particles (denice-orb.js, seed 11), drawn once in its order: the sphere's draws (passed over
+/// to keep the seed's order: the fog is now a flow, <see cref="OrbFlow"/>, of as many particles, baked into lanes), the crust's thin shell
+/// and its links, the core's points at rest (the nexus, the living core,
 /// where the approved orb's core points start) and each core point's stagger in the morph. Every group is doubled from the
-/// approved orb's (Tim: "I THOUGHT I DOUBLED IT."): core 12,000, sphere 4,000, crust 5,200. The sphere and the crust follow
-/// the shell rig and the core follows the core rig (<see cref="OrbBody"/>).
+/// approved orb's (Tim: "I THOUGHT I DOUBLED IT."): core 12,000, sphere 4,000, crust 5,200. The core follows the core rig
+/// (<see cref="OrbBody"/>); the crust is the planet's (<see cref="OrbCrust"/>).
 /// </summary>
 internal sealed class OrbParticles
 {
@@ -27,8 +28,7 @@ internal sealed class OrbParticles
     internal const double CoreRadius = OrbScene.IdleRadius * 0.45;
 
     private const uint OrbSeed = 11;
-    private readonly double[] _rest = new double[SphereCount * 3];
-    private readonly double[] _phase = new double[SphereCount];
+    private const int SphereDraws = 4;
     private readonly double[] _crust = new double[CrustCount * 3];
     private readonly double[] _coreOrder = new double[CoreCount];
     private readonly double[] _coreRest = new double[CoreCount * 3];
@@ -37,15 +37,11 @@ internal sealed class OrbParticles
     private OrbParticles()
     {
         var random = new SeededRandom(OrbSeed);
-        for (int index = 0; index < SphereCount; index++)
+
+        // The sphere's ball and its life phases come first in the seed's order: four draws for each particle, passed over.
+        for (int draw = 0; draw < SphereCount * SphereDraws; draw++)
         {
-            double theta = random.Next() * Math.PI * 2;
-            double phi = Math.Acos((2 * random.Next()) - 1);
-            double radius = Math.Pow(random.Next(), 0.5) * 25;
-            _rest[index * 3] = radius * Math.Sin(phi) * Math.Cos(theta);
-            _rest[(index * 3) + 1] = radius * Math.Sin(phi) * Math.Sin(theta);
-            _rest[(index * 3) + 2] = radius * Math.Cos(phi);
-            _phase[index] = random.Next() * 1000;
+            random.Next();
         }
 
         for (int index = 0; index < CrustCount; index++)
@@ -75,12 +71,6 @@ internal sealed class OrbParticles
 
         _crustLinks = LinkCrust(_crust);
     }
-
-    /// <summary>Gets the sphere's starting ball: x, y and z for each particle, in the orb's units.</summary>
-    internal ReadOnlySpan<double> Rest => _rest;
-
-    /// <summary>Gets each sphere particle's life phase.</summary>
-    internal ReadOnlySpan<double> Phase => _phase;
 
     /// <summary>Gets the crust's points: x, y and z for each, in the orb's units.</summary>
     internal ReadOnlySpan<double> Crust => _crust;
