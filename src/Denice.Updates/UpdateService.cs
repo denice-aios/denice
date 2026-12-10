@@ -120,8 +120,7 @@ public sealed class UpdateService : IDisposable
         }
 
         bool manual = request == UpdateRequest.Manual;
-        UpdateSettings settings = UpdateSettings.Read();
-        if (!manual && !settings.Enabled)
+        if (!manual && !ServiceLookup.Get<ISettings>().Read(UpdateSettings.Enabled))
         {
             return UpdateOutcome.Disabled;
         }
@@ -131,7 +130,7 @@ public sealed class UpdateService : IDisposable
             ?? throw new InvalidDataException($"The running version '{running}' is not a Denice version.");
         string rid = RuntimeIdentifier(handshake.VersionDirectory, running);
         string releases = await GetSignedListAsync(ct).ConfigureAwait(false);
-        ReleaseCandidate? newest = ReleaseCandidate.Highest(releases, settings.Channel, rid);
+        ReleaseCandidate? newest = ReleaseCandidate.Highest(releases, ServiceLookup.Get<ISettings>().Read(UpdateSettings.Channel), rid);
         if (newest is null || DeniceVersion.Order.Compare(newest.Version, runningVersion) <= 0)
         {
             LastUpdateCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());

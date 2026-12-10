@@ -16,7 +16,7 @@
 //       <tag>            that release's tag: 0.1.N-internal (fast), 0.1.N-pre-release (dev) or 0.1.N (main)
 //       <rid>...         every platform the release ships a denice-v<version>-<rid>.zip for
 //   For every platform, and every update channel the release's own users are on (fast: internal; dev: pre-release;
-//   main: stable, and the default, which is stable once a stable release exists), the release must be the one
+//   main: stable, the default), the release must be the one
 //   `denice update` picks. Exit 0 when it is everywhere; 1 naming the release and the version that beats it; 2 for a
 //   usage error or a tag on no release channel.
 
@@ -41,7 +41,7 @@ UpdateChannel[]? channels = DeniceVersion.Parse(tag)?.Channel switch
 {
     ReleaseSignature.InternalChannel => [UpdateChannel.Internal],
     ReleaseSignature.PreReleaseChannel => [UpdateChannel.PreRelease],
-    "" => [UpdateChannel.Stable, UpdateChannel.PreReleaseUntilStable],
+    "" => [UpdateChannel.Stable],
     _ => null,
 };
 if (channels is null)

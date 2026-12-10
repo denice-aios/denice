@@ -15,16 +15,14 @@ using Xunit;
 namespace Denice.Tests;
 
 /// <summary>
-/// The per-user <c>settings.yaml</c> through <see cref="SettingsFile"/> and the typed <see cref="UpdateSettings"/>, on
+/// The per-user <c>settings.yaml</c> through <see cref="SettingsFile"/>, on
 /// the real file system under a temporary home (never the real user folder): defaults with no file, validated changes,
 /// resets, and a replace-in-one-step write that never leaves a temporary file behind. A broken file and the history of
 /// settings that loaded are covered by <see cref="SettingsHistoryTests"/>.
 /// </summary>
 public sealed class SettingsFileTests : IDisposable
 {
-    private const string ChannelDefault = "pre-release while no stable release exists, then stable";
-
-    private static readonly UpdateSettings Defaults = new(true, UpdateChannel.PreReleaseUntilStable, TimeSpan.FromHours(6));
+    private const string ChannelDefault = "stable";
 
     private string? home;
     private SettingsFile settings = null!;
@@ -50,9 +48,6 @@ public sealed class SettingsFileTests : IDisposable
             new SettingState("updates.enabled", "true", "true"),
             new SettingState("updates.channel", ChannelDefault, ChannelDefault),
             new SettingState("updates.checkIntervalHours", "6", "6"));
-        settings.ReadUpdateSettings().Should().Be(Defaults);
-        UpdateSettings.Read().Should().Be(Defaults);
-        UpdateSettings.Defaults.Should().Be(Defaults);
         Exists(settings.FilePath).Should().BeFalse("listing never creates the file");
     }
 
@@ -222,38 +217,17 @@ public sealed class SettingsFileTests : IDisposable
         Read().Should().Contain($"\n{name}: {value}\n");
     }
 
-    [Fact]
-    public void Set_ReachesTheTypedSettings()
-    {
-        using TestLayer t = Begin();
-        settings.Set("updates.enabled", "false");
-        settings.Set("updates.channel", "stable");
-        settings.Set("updates.checkIntervalHours", "24");
-
-        UpdateSettings.Read().Should().Be(new UpdateSettings(false, UpdateChannel.Stable, TimeSpan.FromHours(24)));
-    }
-
     [Theory]
-    [InlineData("pre-release", UpdateChannel.PreRelease)]
-    [InlineData("stable", UpdateChannel.Stable)]
-    [InlineData("internal", UpdateChannel.Internal)]
-    public void AChosenChannel_AlwaysWinsOverTheDefault(string value, UpdateChannel expected)
+    [InlineData("pre-release")]
+    [InlineData("stable")]
+    [InlineData("internal")]
+    public void AChosenChannel_AlwaysWinsOverTheDefault(string value)
     {
         using TestLayer t = Begin();
         settings.Set("updates.channel", value);
 
-        settings.ReadUpdateSettings().Channel.Should().Be(expected);
         settings.List().Single(state => string.Equals(state.Name, "updates.channel", StringComparison.Ordinal))
             .Should().Be(new SettingState("updates.channel", value, ChannelDefault));
-    }
-
-    [Fact]
-    public void TheChannelDefault_IsNotAValueTheSettingAccepts()
-    {
-        using TestLayer t = Begin();
-        Action act = () => settings.Set("updates.channel", ChannelDefault);
-
-        act.Should().Throw<InvalidSettingException>();
     }
 
     [Theory]
@@ -300,7 +274,7 @@ public sealed class SettingsFileTests : IDisposable
         SettingState state = settings.Reset("updates.channel");
 
         state.Should().Be(new SettingState("updates.channel", ChannelDefault, ChannelDefault));
-        settings.ReadUpdateSettings().Should().Be(Defaults with { CheckInterval = TimeSpan.FromHours(12) });
+        Value("updates.checkIntervalHours").Should().Be("12");
         Read().Should().NotContain("updates.channel:").And.Contain("\nupdates.checkIntervalHours: 12\n");
     }
 
@@ -313,7 +287,7 @@ public sealed class SettingsFileTests : IDisposable
         settings.Reset("updates.enabled");
 
         Read().Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().OnlyContain(line => line.StartsWith('#'));
-        settings.ReadUpdateSettings().Should().Be(Defaults);
+        settings.List().Should().OnlyContain(state => state.Value == state.DefaultValue);
     }
 
     [Fact]
@@ -331,7 +305,8 @@ public sealed class SettingsFileTests : IDisposable
         using TestLayer t = Begin();
         Write("# mine\nupdates.enabled: 'false'  # off for now\n\nupdates.checkIntervalHours: \"48\"\n");
 
-        settings.ReadUpdateSettings().Should().Be(Defaults with { Enabled = false, CheckInterval = TimeSpan.FromHours(48) });
+        Value("updates.enabled").Should().Be("false");
+        Value("updates.checkIntervalHours").Should().Be("48");
     }
 
     [Fact]
@@ -396,6 +371,10 @@ public sealed class SettingsFileTests : IDisposable
         settings = new SettingsFile();
         return t;
     }
+
+    // A setting's current value as the settings file lists it.
+    private string Value(string name) =>
+        settings.List().Single(state => string.Equals(state.Name, name, StringComparison.Ordinal)).Value;
 
     private string Read() => ServiceLookup.Get<IFileReader>().ReadAllText(settings.FilePath);
 
