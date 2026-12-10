@@ -52,13 +52,14 @@ public static class TestLookup
     public static TestLayer BeginForProcess(Unfaked unfaked) => BeginForProcess(unfaked, home: null);
 
     /// <summary>
-    /// Begins a fixture child process's test layer for the whole process (<see cref="BeginForProcess(Unfaked)"/>) with the
-    /// fixture's output folder as the test run's home (<see cref="RunHome"/>), instead of a temp one: what the scenario
-    /// writes to the per-user data folder (the browser's cache and chromium.log) stays with the fixture's evidence, which is
-    /// kept and never removed at exit. The process makes no temp home of its own.
+    /// Begins a test layer for the whole process (<see cref="BeginForProcess(Unfaked)"/>) with a kept folder as the test
+    /// run's home (<see cref="RunHome"/>), instead of a temp one: what the scenario writes to the per-user data folder (the
+    /// browser's cache and chromium.log) stays with its evidence and is never removed at exit. A fixture child's home is its
+    /// scenario's folder in its fixture output folder; a browser-audio proof pass's is in its output folder. The process
+    /// makes no temp home of its own.
     /// </summary>
     /// <param name="unfaked">What a service the test does not fake is: a failure by name, or production's.</param>
-    /// <param name="home">The fixture's output folder, made when it does not exist; null for the temp test-run home.</param>
+    /// <param name="home">The kept home folder, made when it does not exist; null for the temp test-run home.</param>
     /// <returns>The test layer; dispose it when the scenario ends.</returns>
     public static TestLayer BeginForProcess(Unfaked unfaked, string? home)
     {
@@ -82,8 +83,8 @@ public static class TestLookup
 
     /// <summary>
     /// Gets the test run's home: one folder on the real disk this test process makes at its start (test-run-home; Tim
-    /// approved 2026-12-10) and removes when it ends. A fixture child process's home is instead its fixture output folder
-    /// (<see cref="BeginForProcess(Unfaked, string)"/>), which is kept. Real layers point the per-user data folder into it,
+    /// approved 2026-12-10) and removes when it ends. A fixture child process's home is instead a kept folder in its fixture
+    /// output folder (<see cref="BeginForProcess(Unfaked, string)"/>). Real layers point the per-user data folder into it,
     /// where a settings.yaml with comments and no values waits, so every setting has its shipped default and a changed
     /// default reaches every test.
     /// </summary>

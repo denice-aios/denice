@@ -210,9 +210,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     private static int Main(string[] args)
     {
         // The fixture child's one scenario runs on a process-wide layer, which the threads CEF, AppKit and Core Audio start see.
-        // Its home is the fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence.
-        // The offline audio verdict reads recorded evidence from its folder, which is never a home.
-        using TestLayer layer = TestLookup.BeginForProcess(Unfaked.Production, args is [not "audio-verdict", var output] ? output : null);
+        // Its home is its scenario's folder in the fixture's output folder, so the browser's cache and chromium.log stay with
+        // the fixture's evidence. The offline audio verdict reads recorded evidence from its folder, which is never a home.
+        using TestLayer layer = TestLookup.BeginForProcess(Unfaked.Production, args is ["audio-verdict", _] ? null : FixtureChildProcess.Home(args));
         FixtureChildProcess.Begin(layer);
         if (args.Length == 2 && string.Equals(args[0], "audio-verdict", StringComparison.Ordinal))
         {

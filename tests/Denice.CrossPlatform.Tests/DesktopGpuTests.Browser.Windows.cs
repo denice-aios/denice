@@ -64,9 +64,9 @@ public sealed partial class DesktopGpuTests
     private static int Main(string[] args)
     {
         // The child runs one scenario: its layer is the whole process's, so threads the OS starts (Chromium's audio
-        // and COM calls, the mixer's render) see the scenario's fakes. Its home is the fixture's output folder, so the
-        // browser's cache and chromium.log stay with the fixture's evidence.
-        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, args is [_, var output] ? output : null);
+        // and COM calls, the mixer's render) see the scenario's fakes. Its home is its scenario's folder in the fixture's
+        // output folder, so the browser's cache and chromium.log stay with the fixture's evidence.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, FixtureChildProcess.Home(args));
         FixtureChildProcess.Begin(t);
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {

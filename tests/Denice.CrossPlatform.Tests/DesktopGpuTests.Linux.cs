@@ -376,9 +376,10 @@ public sealed partial class DesktopGpuTests
     private static int Main(string[] args)
     {
         // The child runs one scenario, so its layer is the whole process's: native threads (PulseAudio and ALSA callbacks,
-        // Chromium's audio threads, GStreamer) see what the scenario puts on it. Its home is the fixture's output folder, so
-        // the browser's cache and chromium.log stay with the fixture's evidence; the test listing has none.
-        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, args is [_, var output] ? output : null);
+        // Chromium's audio threads, GStreamer) see what the scenario puts on it. Its home is its scenario's folder in the
+        // fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence; the test
+        // listing has none.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, FixtureChildProcess.Home(args));
         if (args is [TestStability.UnstableTestsListing])
         {
             WriteUnstableTests();

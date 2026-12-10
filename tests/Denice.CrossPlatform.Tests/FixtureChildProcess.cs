@@ -83,6 +83,15 @@ internal static class FixtureChildProcess
     }
 
     /// <summary>
+    /// Gets a fixture child's home (<see cref="TestLookup.BeginForProcess(Unfaked, string)"/>) from its arguments: a folder
+    /// named for its scenario in its output folder, so the browser's cache and chromium.log stay with the fixture's evidence
+    /// and no two scenarios that share an output folder share a browser cache.
+    /// </summary>
+    /// <param name="args">The child's arguments: the scenario name and its output folder.</param>
+    /// <returns>The scenario's home; null when the arguments are not a scenario and its output folder.</returns>
+    internal static string? Home(string[] args) => args is [var scenario, var output] ? Path.Combine(output, scenario) : null;
+
+    /// <summary>
     /// Marks the start of the fixture child on its layer, the origin of its stage markers' elapsed time, at the start of
     /// the child's Main.
     /// </summary>
