@@ -46,7 +46,7 @@ internal static class BrowserAudioFixture
         Action pump = Pump(app, browser);
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, cache, 0, gpuOwnProcess: false);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, cache, 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.PlayToneSpeechTone(browser, pump, clock, () => browser.IsReady && frames.Frames >= 1, log, mixer, stage);
         }

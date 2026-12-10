@@ -301,7 +301,7 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null)));
+        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null)));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -444,7 +444,7 @@ public sealed partial class DesktopGpuTests
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, Path.Combine(output, "cef-import-cache"), 0, gpuOwnProcess: false);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, Path.Combine(output, "cef-import-cache"), 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
             FixtureChildProcess.Stage("browser started");
             WaitForImportedColor(graphics, browser, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage("red button imported");
@@ -491,7 +491,7 @@ public sealed partial class DesktopGpuTests
         Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0, gpuOwnProcess: false);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
             FixtureChildProcess.Stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage => FixtureChildProcess.Stage(stage));
         }
@@ -539,7 +539,7 @@ public sealed partial class DesktopGpuTests
             return await StartRampsAsync(ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
         });
         FixtureChildProcess.Stage("recording run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null));
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);

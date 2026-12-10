@@ -526,6 +526,14 @@ jobs:
       # osx-arm64 layout, recording, running the script diagnostics/this-build names. It runs on every run of this leg,
       # proven or not, so a release always has this build's recording and result. It needs only the layouts, so it runs
       # after a failed test step too: the recording never depends on the tests, and the job still fails on them.
+      # First the rules its log is held to (eng/check-diagnostics-log.sh) are tested on logs written for the purpose.
+      - name: The diagnostics log rules fail a wrong run and pass a right one
+        id: diagnostics-log-rules
+        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
+          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
+          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
+          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        run: bash eng/test-check-diagnostics-log.sh
       - name: Diagnostics run through the real loader (this build's script, recorded)
         id: diagnostics
         if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&

@@ -13,7 +13,9 @@
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
 # get's a different istruciton."). Run as `denice gui --record <mp4> --diagnostics-script <script>`, so the script's end
 # stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
-# first-frame, ready and show-finished, the run Passed, every step Passed, and the video was recorded at RECORDING_SIZE.
+# first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
+# Passed; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, and
+# the orb degraded between them and normal again before the end, and the CPU card shown after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt is written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
 # merge the together and make a composit showing denice on every OS."): before the run, the throwaway user's Setting
@@ -222,10 +224,16 @@ for event in first-frame ready show-finished; do
   grep -q "^startup event=$event ms=" "$LOG" || problems+=("the start has no $event")
 done
 grep -q '^diagnostics run state=Passed ' "$LOG" || problems+=("the run did not pass")
-steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
-[ "$steps" -gt 0 ] || problems+=("the run lists no steps")
-failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
-[ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
+# The log's own rules (eng/check-diagnostics-log.sh): every run lists its steps and every step passed; a script that
+# forces a crash of a part also has the part's crash, its down and up, and the orb's degraded and normal checked.
+log_check=()
+case "$NAME" in
+  diagnostics/graphics-crash.yaml) log_check=(--part-crash webengine.graphics --after-up "diagnostics.show card: cpu") ;;
+esac
+if ! log_problems="$(bash "$REPO_ROOT/eng/check-diagnostics-log.sh" "$LOG" ${log_check[@]+"${log_check[@]}"})"; then
+  [ -n "$log_problems" ] || log_problems="eng/check-diagnostics-log.sh could not check the log"
+  while IFS= read -r problem; do problems+=("$problem"); done <<< "$log_problems"
+fi
 grep -q " captured frames into the video at $RECORDING_SIZE;" "$LOG" || problems+=("the recording is not $RECORDING_SIZE")
 
 # What Denice and Chromium wrote in the throwaway home during a failed run, copied beside the result.

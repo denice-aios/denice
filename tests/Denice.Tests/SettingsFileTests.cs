@@ -82,7 +82,8 @@ public sealed class SettingsFileTests : IDisposable
     public void WebEngineGpuProcess_IsOwnProcessByDefaultAndControlledThroughSettings()
     {
         using TestLayer t = Begin();
-        settings.ReadWebEngineGpuOwnProcess().Should().BeTrue();
+        settings.ReadWebEngineGpuOwnProcess().Should().Be(ShippedSettings.WebEngineGpuOwnProcess, "the tests that start the browser pass what ships");
+        ShippedSettings.WebEngineGpuOwnProcess.Should().BeTrue();
         settings.Set("webengine.gpuProcess", "in-process");
         settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
         settings.Set("webengine.gpuProcess", "own-process");

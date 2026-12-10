@@ -67,7 +67,7 @@ internal static class SecondBrowserScenario
         var second = new SecondClient();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(MainPage)), 400, 200, cache, 0, gpuOwnProcess: false);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(MainPage)), 400, 200, cache, 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
             BrowserAudioScenario.PumpUntil(pump, clock, Limit, () => browser.IsReady);
             Assert.True(browser.IsReady, $"DENICE's own page did not load: {browser.LastLoadError}");
             stage("DENICE's own page loaded");
