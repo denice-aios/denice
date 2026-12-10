@@ -91,7 +91,7 @@ results:
 Run `eng/probe.sh request.yaml` or `.\eng\probe.ps1 request.yaml` from the repository with GitHub CLI authenticated. Use `--plan-only` to see the job selection before dispatch. If the command needs the pinned YAML reader, run `eng/devsetup.sh install probe` or `.\eng\devsetup.ps1 install probe`.
 
 - `run-type` accepts `pr`, `fast`, `dev`, `main`, `all`, or `selected`. Use `selected` with an explicit system list and only the optional work you include. Probe jobs never publish releases.
-- `systems` accepts `default` or any combination of `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `gpu-linux`, and `gpu-windows`. Every selected target needs its build. GPU jobs add their compatible x64 build, and each GPU job keeps its Azure VM start and stop steps (`windows-start`/`windows-stop`, `linux-start`/`linux-stop`).
+- `systems` accepts `default` or any combination of `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `gpu-linux`, and `gpu-windows`. Every selected target needs its build. GPU jobs add their compatible x64 build, and each GPU job keeps its Azure VM start and stop steps (`windows-start`/`windows-stop`, `linux-start`/`linux-stop`). The same names add jobs to one pull request's ordinary CI run through a `CI:` line in its description (README, "Adding jobs to one pull request"); unlike a probe's, those results are kept and reused by later branches.
 - `tests` and `diagnostics` each accept `default`, `none`, or a list under `filters` or `scripts`, respectively. The default diagnostic script comes from `diagnostics/this-build`. A filter file contains `version: 1` and a `filters` list of VSTest expressions. CI combines those expressions with OR and preserves the selected runner's test eligibility. Coverage requires unfiltered test evidence.
 - `tests` and `diagnostics` are independent. `tests: none` turns off only tests: a listed `gpu-linux` or `gpu-windows` system still runs and records its diagnostics unless `diagnostics: none`. When your filters select no GPU-hardware test on a GPU system, that system reports that no hardware tests were selected and its diagnostics recording decides its result.
 - Set a job override's `selection` to `include`, `exclude`, or `inherit`. The optional job names are `tests`, `target-tests`, `rust-gate`, `coverage`, `gpu-linux`, `gpu-windows`, `gpu-proof-save`, `requirements`, `release-checks`, `backmerge-checks`, `devsetup-checks`, and `diagnostics`. Keep the required build and give it `execution: reuse` if you want CI to restore a matching build. The default `fresh` policy runs the selected work. `reuse` falls back to running it when a matching passing probe and its artifacts are unavailable.
@@ -99,3 +99,15 @@ Run `eng/probe.sh request.yaml` or `.\eng\probe.ps1 request.yaml` from the repos
 The command prints the GitHub run link. With `wait: true` it downloads logs, the request and resolved plan, job results, and retained recordings. With `wait: false`, collect them later using `eng/probe.sh --collect RUN_ID` or the PowerShell equivalent. The results directory defaults to `.private/probe-results/RUN_ID`. Collection removes the temporary probe branch after it downloads the evidence.
 
 Dispatching `ci.yml` without inputs still runs the Windows GPU fixtures and VM cleanup.
+
+## Rerun a CI run after a GPU failure
+
+GitHub's **Re-run failed jobs** reruns only the failed jobs and the jobs after them. `gpu-windows` and `gpu-linux` run on an Azure VM that `windows-start` or `linux-start` starts, so a rerun of only the failed GPU job finds the VM deallocated and waits forever. Run `eng/ci-rerun.sh RUN_ID` or `.\eng\ci-rerun.ps1 RUN_ID` instead, with GitHub CLI authenticated:
+
+- When `gpu-windows` or `gpu-linux` failed or was cancelled, it reruns that GPU job's start job. GitHub then also reruns the test and stop jobs after it.
+- When both failed, it reruns `windows-start`, waits for that attempt to finish (GitHub refuses a rerun while an attempt is running), then reruns `linux-start`.
+- After the GPU reruns it waits for the attempt to finish. If other jobs are still failed (for example a macOS job that failed alongside the GPU job), it reruns them. If a GPU job failed again, it stops and reruns nothing else, because rerunning failed jobs would rerun that GPU job without its VM; run the command again.
+- When no GPU job failed, it reruns the failed jobs only.
+- If you stop it while it waits, run it again after the attempt finishes.
+
+It refuses a run that is still in progress or has nothing failed, and prints what it reran and the run link. `--dry-run` prints what it would rerun without rerunning anything. Add `--attempt N` to a dry run to read an earlier attempt.
