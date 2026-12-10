@@ -83,7 +83,7 @@ jobs:
             local name=$1 bound=$2; shift 2
             local dir="$PWD/diagnostic/$name"; mkdir -p "$dir"
             local started; started=$(date +%s)
-            HOME="$RUNNER_TEMP/home" arch -x86_64 "$loader" gui --duration 2.5 > "$dir/stdout.txt" 2> "$dir/stderr.txt" & local pid=$!
+            HOME="$RUNNER_TEMP/home" arch -x86_64 "$loader" gui --run.duration 2.5 > "$dir/stdout.txt" 2> "$dir/stderr.txt" & local pid=$!
             local marks=("$@") next=0
             while kill -0 "$pid" 2>/dev/null; do
               local elapsed=$(( $(date +%s) - started ))

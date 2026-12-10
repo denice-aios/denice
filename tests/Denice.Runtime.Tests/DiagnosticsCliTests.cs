@@ -14,7 +14,8 @@ using Xunit;
 namespace Denice.Runtime.Tests;
 
 /// <summary>
-/// The <c>gui --diagnostics-script &lt;path&gt;</c> option: the script is read once and passes the four gates before any
+/// The <c>run.diagnosticsScript</c> setting (<c>gui --run.diagnosticsScript &lt;path&gt;</c>), given here by the test's
+/// settings as a test gives every setting: the script is read once and passes the four gates before any
 /// window, a failure names the file and the line and ends the launch with exit code 1 without opening the desktop, a
 /// relative path is read from the current directory, and the run starts only when the boot show finishes.
 /// </summary>
@@ -32,7 +33,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare((_, _) => opened = true);
         string path = launch.Write("broken.yaml", "language: denice-script/1\nrun:\n  - call:\n      action: diagnostics.show\n      with: { card: os }\n");
 
-        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+        int exit = await launch.RunAsync(record: "out.mp4", script: path);
 
         exit.Should().Be(1);
         launch.Console.Error.Should().Contain($"DENICE diagnostics script {path}: Line ");
@@ -47,7 +48,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare((_, _) => opened = true);
         string path = Path.Combine(launch.Home, "missing.yaml");
 
-        int exit = await Launch.RunAsync("gui", "--diagnostics-script", path);
+        int exit = await launch.RunAsync(script: path);
 
         exit.Should().Be(1);
         launch.Console.Error.Should().Contain($"DENICE diagnostics script {path}: ");
@@ -60,7 +61,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare(null);
         _ = launch.Write("show.yaml", YourScript);
 
-        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", "show.yaml");
+        int exit = await launch.RunAsync(record: "out.mp4", script: "show.yaml");
 
         exit.Should().Be(1, "the boot show never finished, so the run never started");
         launch.Console.Error.Should().NotContain("DENICE diagnostics script", "the relative path was read and loaded");
@@ -73,7 +74,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare((startup, _) => startup.ShowFinished());
         string path = launch.Write("show.yaml", YourScript);
 
-        int exit = await Launch.RunAsync("gui", "--diagnostics-script", path);
+        int exit = await launch.RunAsync(script: path);
 
         exit.Should().Be(1, "no screen opened Diagnostics before the desktop closed");
         launch.Console.Output.Should().Contain("startup event=show-finished ms=");
@@ -97,7 +98,7 @@ public sealed class DiagnosticsCliTests
         running = launch;
         string path = launch.Write("show.yaml", YourScript);
 
-        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+        int exit = await launch.RunAsync(record: "out.mp4", script: path);
 
         exit.Should().Be(1, "the run failed");
         endRequested.Should().BeTrue("a run that fails still stops its recording, which ends the recorded desktop run");
@@ -114,7 +115,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare(null, atShutdown: console => errorAtShutdown = console.Error);
         string path = launch.Write("show.yaml", YourScript);
 
-        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+        int exit = await launch.RunAsync(record: "out.mp4", script: path);
 
         exit.Should().Be(1, "the boot show never finished, so the run never started");
         errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not finish.", "the browser engine's shutdown can end the process, so the run's result is out before it");
@@ -125,7 +126,7 @@ public sealed class DiagnosticsCliTests
     {
         using Launch launch = Prepare((startup, _) => startup.ShowFinished());
 
-        int exit = await Launch.RunAsync("gui", "--duration", "1");
+        int exit = await launch.RunAsync(duration: TimeSpan.FromSeconds(1));
 
         exit.Should().Be(0, launch.Console.Error);
         launch.Console.Output.Should().NotContain("diagnostics run");
@@ -142,6 +143,7 @@ public sealed class DiagnosticsCliTests
             currentDirectory: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
+        RunSettingStandIns.AddWhereMissing(t);
         t.Use(FakeDesktop.Create(0, null, during: during, atShutdown: () => atShutdown?.Invoke(console)));
         if (unreadableFacts)
         {
@@ -163,6 +165,13 @@ public sealed class DiagnosticsCliTests
             return path;
         }
 
-        internal static Task<int> RunAsync(params string[] arguments) => new Program(arguments).Run();
+        // Opens the desktop with the run settings the test gives, as the command line would.
+        internal Task<int> RunAsync(string? record = null, string? script = null, TimeSpan? duration = null)
+        {
+            Layer.Settings(s => s.Override(RunInputs.Find<string?>(RunInputs.Record), record)
+                .Override(RunInputs.Find<string?>(RunInputs.DiagnosticsScript), script)
+                .Override(RunInputs.Find<TimeSpan?>(RunInputs.Duration), duration));
+            return new Program(["gui"]).Run();
+        }
     }
 }

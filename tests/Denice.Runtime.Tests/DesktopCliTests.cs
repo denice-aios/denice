@@ -12,8 +12,9 @@ using Xunit;
 namespace Denice.Runtime.Tests;
 
 /// <summary>
-/// Checks that desktop recording failures reach the invoking CI process, and that the run's results are written before the
-/// desktop shuts down, its browser engine last.
+/// Checks that desktop recording failures reach the invoking CI process, that the run's results are written before the
+/// desktop shuts down, its browser engine last, and that a run setting the command line gives a refused value stops the
+/// launch before the desktop opens.
 /// </summary>
 public sealed class DesktopCliTests
 {
@@ -85,6 +86,27 @@ public sealed class DesktopCliTests
         console.Error.Should().Contain($"DENICE audio failed: {StreamsOpen}");
     }
 
+    [Theory]
+    [InlineData("soon")]
+    [InlineData("0")]
+    public async Task ARefusedRunSettingOnTheCommandLine_StopsTheLaunch_NamingTheSettingAndWhy(string seconds)
+    {
+        var console = new RecordingConsole();
+        bool opened = false;
+        IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) => opened = true);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Use(console.Console);
+        t.Use(desktop);
+        RunSettingStandIns.AddWhereMissing(t);
+
+        int exit = await new Program(["gui", "--run.duration", seconds]).Run();
+
+        exit.Should().Be(1);
+        console.Error.Should().Contain($"--run.duration: '{seconds}' is not a valid value for run.duration");
+        opened.Should().BeFalse("a refused setting stops the launch before the desktop opens");
+        console.Output.Should().NotContain("startup event=");
+    }
+
     private static async Task<int> RunAsync(RecordingConsole console, IPlatformDesktop desktop, bool record)
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
@@ -95,8 +117,9 @@ public sealed class DesktopCliTests
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
         t.Use(desktop);
+        RunSettingStandIns.AddWhereMissing(t);
+        t.Settings(s => s.Override(RunInputs.Find<TimeSpan?>(RunInputs.Duration), TimeSpan.FromSeconds(1)).Override(RunInputs.Find<string?>(RunInputs.Record), record ? "capture.mp4" : null));
 
-        string[] arguments = record ? ["gui", "--duration", "1", "--record", "capture.mp4"] : ["gui", "--duration", "1"];
-        return await new Program(arguments).Run().ConfigureAwait(false);
+        return await new Program(["gui"]).Run().ConfigureAwait(false);
     }
 }
