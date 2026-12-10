@@ -21,6 +21,12 @@ internal readonly record struct ShapeView(SKPoint Centre, double Focal, double C
     /// <summary>Gets the points one of the orb's units covers, as seen at the orb's centre.</summary>
     internal double Unit => Focal / CameraZ;
 
+    /// <summary>
+    /// Gets the Degraded jerk's slices tearing the frame, as this view shows them, worked out once for the frame
+    /// (<see cref="OrbSlices.Worked"/>); none by default.
+    /// </summary>
+    internal OrbSlices Slices { get; init; }
+
     /// <summary>Shows a point of the orb.</summary>
     /// <param name="point">The point, in the orb's units.</param>
     /// <returns>Where it shows in the scene.</returns>
@@ -54,14 +60,13 @@ internal readonly record struct ShapeView(SKPoint Centre, double Focal, double C
             (float)w);
     }
 
-    /// <summary>A Degraded jerk's slices as this view shows them.</summary>
+    /// <summary>This view torn by a Degraded jerk.</summary>
     /// <param name="jerk">The jerk, or <see langword="null"/> for none.</param>
-    /// <returns>The slices.</returns>
-    internal OrbSlices Slices(OrbJerk? jerk) => new(jerk, Centre, Unit);
+    /// <returns>The view, its slices those of the jerk.</returns>
+    internal ShapeView TornBy(OrbJerk? jerk) => this with { Slices = new(jerk, Centre, Unit) };
 
-    /// <summary>A shown point moved by a Degraded jerk's shove, which is in the orb's units as seen.</summary>
+    /// <summary>A shown point moved by the frame's Degraded jerk, if any.</summary>
     /// <param name="point">The shown point.</param>
-    /// <param name="jerk">The jerk, or <see langword="null"/> for none.</param>
     /// <returns>The point, shoved.</returns>
-    internal SKPoint Jerked(SKPoint point, OrbJerk? jerk) => Slices(jerk).Shoved(point);
+    internal SKPoint Jerked(SKPoint point) => Slices.Shoved(point);
 }

@@ -34,6 +34,12 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
 
     internal List<SKSizeI> CreatedSurfaces { get; } = [];
 
+    /// <summary>Gets the windows whose draw context each surface was made on, in order.</summary>
+    internal List<MetalWindowState> SurfaceWindows { get; } = [];
+
+    /// <summary>Gets the windows this fake opened, in order.</summary>
+    internal List<MetalWindowState> Opened { get; } = [];
+
     internal List<SKSizeI> PresentedSizes { get; } = [];
 
     internal List<SharedRead> SharedReads { get; } = [];
@@ -67,10 +73,13 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     /// <summary>Gets or sets a value indicating whether the fake GPU holds back its signals, as if still working.</summary>
     internal bool HoldGpu { get; set; }
 
-    public MetalWindowState Open(string title, int width, int height) =>
-
+    public MetalWindowState Open(string title, int width, int height)
+    {
         // No Metal device, queue, context, window or layer: the desktop window only hands the state back to this fake.
-        new(Empty(), Empty(), null!, Empty(), Empty());
+        MetalWindowState window = new(Empty(), Empty(), null!, Empty(), Empty());
+        Opened.Add(window);
+        return window;
+    }
 
     public void Close(MetalWindowState window)
     {
@@ -85,6 +94,7 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     public SKSurface CreateSurface(MetalWindowState window, int width, int height)
     {
         CreatedSurfaces.Add(new SKSizeI(width, height));
+        SurfaceWindows.Add(window);
         return SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
     }
 

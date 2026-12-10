@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Denice.Desktop.Frames;
 
@@ -25,39 +26,63 @@ internal static class OrbRibbonPlaces
     /// <returns>How many places are kept: the first and the last always, and every one when there are 2 or fewer.</returns>
     internal static int Keep(ReadOnlySpan<Vector3> places, ReadOnlySpan<float> widths, float tolerance, Span<int> kept)
     {
-        int count = places.Length;
-        if (count <= 2)
-        {
-            return All(count, kept);
-        }
-
         int kepts = 0;
-        kept[kepts++] = 0;
-        var run = new OrbRibbonRun(places[0], places[1], widths[0], tolerance);
-        for (int place = 2; place < count; place++)
+        var walk = new Walk(tolerance);
+        for (int place = 0; place < places.Length; place++)
         {
-            if (!run.Takes(places[place], widths[place]))
+            int keep = walk.Next(place, places[place], widths[place]);
+            if (keep >= 0)
             {
-                kept[kepts++] = place - 1;
-                run = new OrbRibbonRun(places[place - 1], places[place], widths[place - 1], tolerance);
+                kept[kepts++] = keep;
             }
         }
 
-        kept[kepts++] = count - 1;
+        if (places.Length > 1)
+        {
+            kept[kepts++] = places.Length - 1;
+        }
+
         return kepts;
     }
 
-    /// <summary>Keeps every place: when nothing may be left out.</summary>
-    /// <param name="count">The ribbon's places.</param>
-    /// <param name="kept">Receives every place's index, head first.</param>
-    /// <returns>The count.</returns>
-    internal static int All(int count, Span<int> kept)
+    /// <summary>
+    /// A walk along a ribbon's places, one at a time, choosing as it goes the places the ribbon is drawn through: so whoever
+    /// walks them can use each place kept as it is found, in the same pass. Its last place, when it has more than one, is
+    /// always kept as well.
+    /// </summary>
+    /// <param name="tolerance">How far a place may lie off its run's line and still be left out, in the places' units.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal struct Walk(float tolerance)
     {
-        for (int place = 0; place < count; place++)
-        {
-            kept[place] = place;
-        }
+        private OrbRibbonRun _run;
+        private Vector3 _before;
+        private float _beforeWidth;
 
-        return count;
+        /// <summary>Takes the ribbon's next place.</summary>
+        /// <param name="place">Which place, counted from the first.</param>
+        /// <param name="at">Where it is.</param>
+        /// <param name="width">Its width.</param>
+        /// <returns>The place this one shows is kept: the first, or the one before this when its run ends there; or -1.</returns>
+        internal int Next(int place, Vector3 at, float width)
+        {
+            int keep = -1;
+            if (place == 0)
+            {
+                keep = 0;
+            }
+            else if (place == 1)
+            {
+                _run = new OrbRibbonRun(_before, at, _beforeWidth, tolerance);
+            }
+            else if (!_run.Takes(at, width))
+            {
+                keep = place - 1;
+                _run = new OrbRibbonRun(_before, at, _beforeWidth, tolerance);
+            }
+
+            _before = at;
+            _beforeWidth = width;
+            return keep;
+        }
     }
 }

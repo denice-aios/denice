@@ -144,6 +144,20 @@ public sealed class MacGpuWindowTests : IDisposable
     }
 
     [Fact]
+    public void TheOrbsSpriteSurfaceIsMadeOnThisWindowsDrawContext()
+    {
+        // The sprite's size is the orb's, checked once for every system (DesktopRunTests); here only where it is made.
+        using var gpu = new FakeMetalWindow();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
+        using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
+
+        using (OrbScene scene = OrbScene.Create(window.CreateSurface))
+        {
+            gpu.SurfaceWindows.Should().Equal([gpu.Opened.Single()], "the orb's sprite surface is made on this window's Metal draw context");
+        }
+    }
+
+    [Fact]
     public void EachImportGoesIntoThePictureTheCoreGaveAndTheLayoutPicksWhichIsDrawn()
     {
         using var gpu = new FakeMetalWindow();

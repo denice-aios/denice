@@ -55,10 +55,9 @@ internal sealed class ShapePainter : IDisposable
     /// <param name="view">How the frame sees it.</param>
     /// <param name="light">The light it is drawn with, 0 to 1, before its material's opacity.</param>
     /// <param name="lineWidth">Its lines' half-width, in points.</param>
-    /// <param name="jerk">A Degraded jerk, or <see langword="null"/>.</param>
     /// <param name="amber">How far Degraded has come in, 0 to 1.</param>
     /// <param name="index">Its index among the frame's objects, which picks whether it turns amber.</param>
-    internal void Draw(SKCanvas canvas, ShapeObject shape, Matrix4x4 world, in ShapeView view, double light, float lineWidth, OrbJerk? jerk, double amber, int index)
+    internal void Draw(SKCanvas canvas, ShapeObject shape, Matrix4x4 world, in ShapeView view, double light, float lineWidth, double amber, int index)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(shape);
@@ -69,13 +68,13 @@ internal sealed class ShapePainter : IDisposable
 
         if (shape.Base.Dimension == 0)
         {
-            DrawPoint(canvas, shape, world, view, light, jerk, amber, index);
+            DrawPoint(canvas, shape, world, view, light, amber, index);
             return;
         }
 
         if (shape.Material.Fills && shape.Base.Dimension == 2 && shape.Base.Surface == ShapeSurface.Plane)
         {
-            if (jerk is { } shoving)
+            if (view.Slices.Jerk is { } shoving)
             {
                 DrawSliced(canvas, shape, world, view, light, shoving, amber, index);
             }
@@ -87,7 +86,7 @@ internal sealed class ShapePainter : IDisposable
 
         if (shape.Material.Outlines || shape.Base.Dimension < 2 || shape.Base.Surface != ShapeSurface.Plane)
         {
-            AddOutlines(shape, world, Matrix4x4.Identity, view, new Outline(light, lineWidth, jerk, amber, index), null, 0);
+            AddOutlines(shape, world, Matrix4x4.Identity, view, new Outline(light, lineWidth, amber, index), null, 0);
         }
     }
 
@@ -99,7 +98,7 @@ internal sealed class ShapePainter : IDisposable
     /// <param name="local">Its transform into its layer's units, before the layer turns.</param>
     /// <param name="turn">The layer's turn into the orb's units as seen.</param>
     /// <param name="view">How the frame sees it.</param>
-    /// <param name="outline">The light, width, jerk, amber and index it is drawn with.</param>
+    /// <param name="outline">The light, width, amber and index it is drawn with.</param>
     /// <param name="bend">The layer rig's field.</param>
     /// <param name="share">The share of the field it moves by.</param>
     internal void DrawCarried(ShapeObject shape, Matrix4x4 local, Matrix4x4 turn, in ShapeView view, in Outline outline, OrbRigField bend, float share)
@@ -181,10 +180,10 @@ internal sealed class ShapePainter : IDisposable
     }
 
     /// <summary>A point: a round spot of its material's light, brightest at its centre, as wide as its size, facing the viewer.</summary>
-    private void DrawPoint(SKCanvas canvas, ShapeObject shape, Matrix4x4 world, in ShapeView view, double light, OrbJerk? jerk, double amber, int index)
+    private void DrawPoint(SKCanvas canvas, ShapeObject shape, Matrix4x4 world, in ShapeView view, double light, double amber, int index)
     {
         Vector3 centre = Vector3.Transform(Vector3.Zero, world);
-        SKPoint shown = view.Jerked(view.Project(centre), jerk);
+        SKPoint shown = view.Jerked(view.Project(centre));
         float radius = Math.Abs(view.Project(centre + new Vector3((Vector3.Transform(Vector3.UnitX, world) - centre).Length(), 0, 0)).X - view.Project(centre).X);
         SKColor color = OrbAmber.Of(index, shape.Material.Color, shape.Material.Surface(light, 1), amber);
         using var glow = SKShader.CreateRadialGradient(shown, Math.Max(radius, 0.5f), [color, color.WithAlpha((byte)(color.Alpha / 3)), color.WithAlpha(0)], [0, 0.35f, 1], SKShaderTileMode.Clamp);
@@ -373,17 +372,16 @@ internal sealed class ShapePainter : IDisposable
                     _colors[at] = OrbAmber.Of(outline.Index, shape.Material.Color, edge * lit, outline.Amber);
                 }
 
-                _lines.Add(_strip.AsSpan(0, count), _widths.AsSpan(0, count), _colors.AsSpan(0, count), view.Slices(outline.Jerk));
+                _lines.Add(_strip.AsSpan(0, count), _widths.AsSpan(0, count), _colors.AsSpan(0, count), view.Slices);
             }
         }
     }
 
-    /// <summary>How an object's outlines are drawn: their light, half-width, the jerk, the amber and the object's index.</summary>
+    /// <summary>How an object's outlines are drawn: their light, half-width, the amber and the object's index.</summary>
     /// <param name="Light">The light, 0 to 1, before the material's opacity.</param>
     /// <param name="Width">The half-width, in points.</param>
-    /// <param name="Jerk">A Degraded jerk, or <see langword="null"/>.</param>
     /// <param name="Amber">How far Degraded has come in.</param>
     /// <param name="Index">The object's index, which picks whether it turns amber.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    internal readonly record struct Outline(double Light, float Width, OrbJerk? Jerk, double Amber, int Index);
+    internal readonly record struct Outline(double Light, float Width, double Amber, int Index);
 }

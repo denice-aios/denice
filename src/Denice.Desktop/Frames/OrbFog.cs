@@ -83,6 +83,13 @@ internal sealed class OrbFog
         return new OrbFog(motion.Fog);
     }
 
+    /// <summary>Gets the frames behind the place now of a particle of an age that a place of its ribbon lies.</summary>
+    /// <param name="age">How many frames the particle has been on its way.</param>
+    /// <param name="place">The place along its ribbon.</param>
+    /// <returns>The frames.</returns>
+    internal static int FramesBehindAt(int age, int place) =>
+        place == 0 ? 0 : (place * PlaceFrames) - ((OrbFogLanes.KnotFrames - (age % OrbFogLanes.KnotFrames)) % OrbFogLanes.KnotFrames);
+
     /// <summary>Moves the fog to a time of the frame clock.</summary>
     /// <param name="seconds">The frame clock's time.</param>
     /// <param name="faster">Whether the faster mode plays: the OS Reduce Motion setting is off.</param>
@@ -201,11 +208,7 @@ internal sealed class OrbFog
     /// <param name="particle">The particle.</param>
     /// <param name="place">The place along its ribbon.</param>
     /// <returns>The frames.</returns>
-    internal int FramesBehind(int particle, int place)
-    {
-        int age = _age[particle];
-        return place == 0 ? 0 : (place * PlaceFrames) - ((OrbFogLanes.KnotFrames - (age % OrbFogLanes.KnotFrames)) % OrbFogLanes.KnotFrames);
-    }
+    internal int FramesBehind(int particle, int place) => FramesBehindAt(_age[particle], place);
 
     private static long Ring(long frames) => ((frames % OrbFogLanes.RingFrames) + OrbFogLanes.RingFrames) % OrbFogLanes.RingFrames;
 

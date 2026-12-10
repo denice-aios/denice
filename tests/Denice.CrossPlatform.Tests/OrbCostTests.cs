@@ -62,6 +62,8 @@ public sealed class OrbCostTests(ITestOutputHelper output)
         Measured idle = Measure(Parts[1], reduced: false);
         Measured degraded = Measure(Parts[2], reduced: false);
         output.WriteLine($"Idle {idle.Built:0.00} ms a frame built; Degraded {degraded.Built:0.00} ms.");
+        output.WriteLine($"Idle by stage: {idle.Stages}.");
+        output.WriteLine($"Degraded by stage: {degraded.Stages}.");
         degraded.Built.Should().BeLessThan(idle.Built * 1.25, "cutting the lines at the slices costs little");
         degraded.Vertices.Should().BeLessThan(idle.Vertices * 6 / 5, "a jerk leaves out what does not show, as idle does");
     }

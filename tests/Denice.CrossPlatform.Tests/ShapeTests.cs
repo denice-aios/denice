@@ -134,8 +134,8 @@ public sealed class ShapeTests
         OrbLines lines = OrbLines.Create(16, 64);
         using (var painter = new ShapePainter(lines))
         {
-            var view = new ShapeView(new SKPoint(Size / 2f, Size / 2f), Size * 2, 10);
-            painter.Draw(canvas, shape, Matrix4x4.CreateRotationY(0.3f) * Matrix4x4.CreateScale(3), view, 1, 1.5f, jerk, 0, 0);
+            ShapeView view = new ShapeView(new SKPoint(Size / 2f, Size / 2f), Size * 2, 10).TornBy(jerk);
+            painter.Draw(canvas, shape, Matrix4x4.CreateRotationY(0.3f) * Matrix4x4.CreateScale(3), view, 1, 1.5f, 0, 0);
         }
 
         using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
