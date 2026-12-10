@@ -8,8 +8,10 @@ description: >
   with `source: <dir>` is keyed on that subtree instead of the whole source, and its proof is reused only while the
   inputs it learned on its passing run (manifest `learned`: files with object ids, environment variables with values)
   still match. Branch,
-  event, PR number, attempt, commit metadata, other jobs and comments never change it. Outputs the run plan: which units
-  run, the matrices of the matrix jobs, which outputs to restore and every unit's result for the gate.
+  event, PR number, attempt, commit metadata, other jobs, comments and the pull request's CI line never change it.
+  Which units the run considers: the stage's defaults (a unit's `stages:` in .github/ci-units.yml), plus, on a pull
+  request, the systems its description's `CI: +name ...` line adds. Outputs the run plan: which units run, the matrices
+  of the matrix jobs, which outputs to restore and every unit's result for the gate.
 inputs:
   probe-request:
     description: The authored YAML from the dispatch.
@@ -30,7 +32,7 @@ inputs:
     required: true
 outputs:
   mode:
-    description: normal, probe or legacy.
+    description: normal, probe, legacy or noop (a pull request edit that left its CI line as it was).
     value: ${{ steps.plan.outputs.mode }}
   tasks:
     description: Selected probe tasks keyed by the job's ordinary unit id.
@@ -111,6 +113,11 @@ runs:
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
+        # A pull request's `CI: +name ...` line (probe.py read_ci_line) and, on an edit, what the edit changed. Passed as
+        # environment values only, never written into a script.
+        PR_BODY: ${{ github.event.pull_request.body }}
+        PR_ACTION: ${{ github.event.action }}
+        PR_CHANGES: ${{ toJSON(github.event.changes) }}
       run: |
         set -euo pipefail
         command -v yq > /dev/null || { echo "::error::yq is not on this runner"; exit 1; }
