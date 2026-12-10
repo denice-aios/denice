@@ -102,8 +102,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts", "desktop-" + scenario);
         string browserLibrary = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), LoaderProtocol.BrowserLibraryMacOS);
         Dictionary<string, string> addedEnvironment = new(StringComparer.Ordinal) { [InsertLibrariesVariable] = browserLibrary };
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, RemovedEnvironment, CaptureHangSampleAsync, addedEnvironment);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(output, scenario, directory, RemovedEnvironment, CaptureHangSampleAsync, addedEnvironment);
     }
 
     /// <summary>
@@ -206,7 +205,11 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     }
 
     /// <summary>Runs only a selected native fixture, on the OS main thread.</summary>
-    private static int Main(string[] args)
+    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
+    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+
+    /// <summary>The fixture child's Main body.</summary>
+    private static int RunFixture(string[] args)
     {
         // The fixture child's one scenario runs on a process-wide layer, which the threads CEF, AppKit and Core Audio start see.
         using TestLayer layer = TestLookup.BeginForProcess(Unfaked.Production);

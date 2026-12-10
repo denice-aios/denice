@@ -26,8 +26,7 @@ public sealed partial class DesktopGpuTests
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, ScreenSlice.Scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, ScreenSlice.Scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     /// <summary>The Diagnostics display driven by the core (<see cref="DiagnosticsSlice"/>), recorded to hardware-fixture-output/diagnostics-linux.mp4.</summary>
@@ -41,8 +40,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, DiagnosticsSlice.Scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, DiagnosticsSlice.Scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);

@@ -71,8 +71,7 @@ public sealed partial class DesktopGpuTests
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, SpeechRecoveryScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, SpeechRecoveryScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     private static void AssertSpeechRecovery(TestLayer t, string output)

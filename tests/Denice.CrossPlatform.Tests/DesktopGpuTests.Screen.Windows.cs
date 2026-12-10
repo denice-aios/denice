@@ -25,8 +25,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, ScreenSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, ScreenSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
     }
 
     /// <summary>The Diagnostics display driven by the core (<see cref="DiagnosticsSlice"/>), recorded to hardware-fixture-output/diagnostics-windows.mp4.</summary>
@@ -37,8 +36,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, DiagnosticsSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, DiagnosticsSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
     }
 
     private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
