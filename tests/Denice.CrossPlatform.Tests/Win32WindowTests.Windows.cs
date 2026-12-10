@@ -157,9 +157,104 @@ public sealed class Win32WindowTests
         Assert.False(two.IsOpen, "The second platform's window did not get its WM_CLOSE.");
     }
 
+    [Fact]
+    public void AWindowOpensWhenAnotherThreadSetTheProcessesDpiAwarenessBetweenItsReadAndItsSet()
+    {
+        // Issue #106: two windows created at once on two threads. This one reads the process unaware, the other thread then
+        // sets per-monitor awareness, and this one's set fails because Windows sets it only once. The process is aware, so
+        // the window opens.
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        RacedDpiAwareness raced = null!;
+        t.Wrap<IWin32Window>(real => raced = new RacedDpiAwareness(real, laterAwareness: null));
+
+        using var window = WindowsWindow.Create(320, 240, new CallbackFailures());
+
+        Assert.True(window.IsOpen);
+        Assert.Equal(1, raced.Sets);
+        Assert.Equal(2, ServiceLookup.Get<IWin32Window>().ReadProcessDpiAwareness());
+    }
+
+    [Fact]
+    public void NoWindowIsCreatedWhenTheProcessIsStillNotPerMonitorAwareAfterTheSet()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        RacedDpiAwareness raced = null!;
+        t.Wrap<IWin32Window>(real => raced = new RacedDpiAwareness(real, laterAwareness: 1));
+
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => WindowsWindow.Create(320, 240, new CallbackFailures()));
+
+        Assert.Equal("DENICE requires per-monitor DPI awareness before native windows are created.", refused.Message);
+        Assert.Equal(1, raced.Sets);
+    }
+
     /// <summary>A window procedure target that handles nothing.</summary>
     private sealed class IgnoringProcedure : IWindowProcedureTarget
     {
         public bool Handle(nint window, uint message, nuint wParam, nint lParam) => false;
+    }
+
+    /// <summary>
+    /// The real Win32 owner whose first awareness read reports the process unaware and whose set reports failure, as when
+    /// another thread sets the process's awareness between this thread's read and set. The set still reaches Windows, so
+    /// the process really is per-monitor aware afterwards; every later read is the real one, or
+    /// <c>laterAwareness</c> when given. Every other step is the real owner's.
+    /// </summary>
+    /// <param name="inner">The real owner.</param>
+    /// <param name="laterAwareness">What reads after the first report, or <see langword="null"/> for the real awareness.</param>
+    private sealed class RacedDpiAwareness(IWin32Window inner, int? laterAwareness) : IWin32Window
+    {
+        private bool _read;
+
+        /// <summary>Gets how many times the awareness was set.</summary>
+        internal int Sets { get; private set; }
+
+        public bool ReadClientAreaAnimation() => inner.ReadClientAreaAnimation();
+
+        public int ReadProcessDpiAwareness()
+        {
+            if (!_read)
+            {
+                _read = true;
+                return 0;
+            }
+
+            return laterAwareness ?? inner.ReadProcessDpiAwareness();
+        }
+
+        public bool SetProcessDpiAwareness(int awareness)
+        {
+            Sets++;
+            _ = inner.SetProcessDpiAwareness(awareness);
+            return false;
+        }
+
+        public int WindowDpi(nint window) => inner.WindowDpi(window);
+
+        public ushort RegisterClass(string className, nint instance) => inner.RegisterClass(className, instance);
+
+        public nint CreateWindow(string className, string title, uint style, int x, int y, int width, int height, nint instance, IWindowProcedureTarget procedure) =>
+            inner.CreateWindow(className, title, style, x, y, width, height, instance, procedure);
+
+        public nint DefaultProcedure(nint window, uint message, nuint wParam, nint lParam) => inner.DefaultProcedure(window, message, wParam, lParam);
+
+        public bool DestroyWindow(nint window) => inner.DestroyWindow(window);
+
+        public void ShowWindow(nint window, int command) => inner.ShowWindow(window, command);
+
+        public bool PumpMessage(out WindowMessage message) => inner.PumpMessage(out message);
+
+        public bool GetClientRect(nint window, out WindowRectangle rectangle) => inner.GetClientRect(window, out rectangle);
+
+        public void CaptureMouse(nint window, bool capture) => inner.CaptureMouse(window, capture);
+
+        public bool TrackMouseLeave(nint window) => inner.TrackMouseLeave(window);
+
+        public bool ScreenToClient(nint window, ref WindowPoint point) => inner.ScreenToClient(window, ref point);
+
+        public bool SetWindowPosition(nint window, WindowRectangle rectangle) => inner.SetWindowPosition(window, rectangle);
+
+        public WindowRectangle ReadRectangle(nint rectangle) => inner.ReadRectangle(rectangle);
+
+        public bool SetWindowText(nint window, string text) => inner.SetWindowText(window, text);
     }
 }

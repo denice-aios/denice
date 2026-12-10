@@ -203,7 +203,10 @@ internal sealed class WindowsWindow : IDisposable
             return;
         }
 
-        if (!win32.SetProcessDpiAwareness(2) || win32.ReadProcessDpiAwareness() != 2)
+        // Windows sets a process's awareness once: when another thread's window set it after the read above, this set
+        // fails as already set. What decides is the awareness the process ends up with, not whether this call set it.
+        _ = win32.SetProcessDpiAwareness(2);
+        if (win32.ReadProcessDpiAwareness() != 2)
         {
             throw new InvalidOperationException("DENICE requires per-monitor DPI awareness before native windows are created.");
         }
