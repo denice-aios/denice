@@ -49,10 +49,22 @@ public static class TestLookup
     /// </summary>
     /// <param name="unfaked">What a service the test does not fake is: a failure by name, or production's.</param>
     /// <returns>The test layer; dispose it when the scenario ends.</returns>
-    public static TestLayer BeginForProcess(Unfaked unfaked)
+    public static TestLayer BeginForProcess(Unfaked unfaked) => BeginForProcess(unfaked, home: null);
+
+    /// <summary>
+    /// Begins a fixture child process's test layer for the whole process (<see cref="BeginForProcess(Unfaked)"/>) with the
+    /// fixture's output folder as the test run's home (<see cref="RunHome"/>), instead of a temp one: what the scenario
+    /// writes to the per-user data folder (the browser's cache and chromium.log) stays with the fixture's evidence, which is
+    /// kept and never removed at exit. The process makes no temp home of its own.
+    /// </summary>
+    /// <param name="unfaked">What a service the test does not fake is: a failure by name, or production's.</param>
+    /// <param name="home">The fixture's output folder, made when it does not exist; null for the temp test-run home.</param>
+    /// <returns>The test layer; dispose it when the scenario ends.</returns>
+    public static TestLayer BeginForProcess(Unfaked unfaked, string? home)
     {
-        StartProduction();
-        return new TestLayer(ServiceLookup.Process.BeginForProcess(fallsThrough: unfaked == Unfaked.Production)).InRunHome().WithTestSettings();
+        StartLookup();
+        string folder = home is null ? TestRunHome.Value : PrepareHome(home);
+        return new TestLayer(ServiceLookup.Process.BeginForProcess(fallsThrough: unfaked == Unfaked.Production)).InHome(folder).WithTestSettings();
     }
 
     /// <summary>
@@ -65,14 +77,15 @@ public static class TestLookup
     public static TestLayer BeginReal()
     {
         StartProduction();
-        return new TestLayer(ServiceLookup.Process.BeginReal()).InRunHome().WithTestSettings();
+        return new TestLayer(ServiceLookup.Process.BeginReal()).InHome(TestRunHome.Value).WithTestSettings();
     }
 
     /// <summary>
     /// Gets the test run's home: one folder on the real disk this test process makes at its start (test-run-home; Tim
-    /// approved 2026-12-10) and removes when it ends. A fixture child process is its own test process, so it makes its
-    /// own. Real layers point the per-user data folder into it, where a settings.yaml with comments and no values waits, so
-    /// every setting has its shipped default and a changed default reaches every test.
+    /// approved 2026-12-10) and removes when it ends. A fixture child process's home is instead its fixture output folder
+    /// (<see cref="BeginForProcess(Unfaked, string)"/>), which is kept. Real layers point the per-user data folder into it,
+    /// where a settings.yaml with comments and no values waits, so every setting has its shipped default and a changed
+    /// default reaches every test.
     /// </summary>
     /// <returns>The test run's home folder.</returns>
     public static string RunHome()
@@ -90,35 +103,47 @@ public static class TestLookup
     /// </summary>
     internal static void StartProduction()
     {
-        ServiceLookup.Process.StartForTests(
-            Denice.Runtime.Registration.Register,
-            layer => new TestLayer(layer).SimulateFileSystem().SimulateUserDataFolder(new UserDataFolder(null, UserDataFolderName)));
+        StartLookup();
         _ = TestRunHome.Value;
     }
 
     /// <summary>
-    /// Points this real layer's per-user data folder into the test run's home: the home folder and the one variable the
-    /// platform's user data folder is built from answer the test-run home; everything else is the real environment.
+    /// Starts production for this test process, once, as <see cref="StartProduction"/> does, without making the test run's
+    /// home: for a fixture child process, whose home is its fixture output folder, and for reading the real host.
+    /// </summary>
+    internal static void StartLookup() =>
+        ServiceLookup.Process.StartForTests(
+            Denice.Runtime.Registration.Register,
+            layer => new TestLayer(layer).SimulateFileSystem().SimulateUserDataFolder(new UserDataFolder(null, UserDataFolderName)));
+
+    /// <summary>
+    /// Points this real layer's per-user data folder into the test process's home: the home folder and the one variable the
+    /// platform's user data folder is built from answer the home; everything else is the real environment.
     /// </summary>
     /// <param name="layer">The real layer.</param>
+    /// <param name="home">The test process's home.</param>
     /// <returns>The layer.</returns>
-    private static TestLayer InRunHome(this TestLayer layer)
+    private static TestLayer InHome(this TestLayer layer, string home)
     {
-        string home = TestRunHome.Value;
         string? variable = ServiceLookup.Process.Production<IPlatformFileSystem>().UserDataFolder.EnvironmentVariable;
         return layer.Wrap<IEnvironment>(real => RunHomeEnvironment.Create(real, home, variable));
     }
 
-    // Makes the test run's home on the real disk, with the per-user data folder's settings.yaml holding comments only,
-    // and removes it when the process ends. The home folder and the user data folder's variable both answer this home,
-    // so the folder is the platform's relative path inside it.
+    // Makes the test run's home in a temp folder on the real disk (PrepareHome) and removes it when the process ends.
     private static string MakeRunHome()
     {
-        string home = ServiceLookup.Process.Production<IDirectoryWriter>().CreateTempSubdirectory("denice-test-run-");
+        string home = PrepareHome(ServiceLookup.Process.Production<IDirectoryWriter>().CreateTempSubdirectory("denice-test-run-"));
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => ServiceLookup.Process.Production<IDirectoryWriter>().DeleteDirectory(home, recursive: true);
+        return home;
+    }
+
+    // Makes the per-user data folder in the home, with its settings.yaml holding comments only. The home folder and the
+    // user data folder's variable both answer this home, so the folder is the platform's relative path inside it.
+    private static string PrepareHome(string home)
+    {
         string folder = Path.Combine(home, ServiceLookup.Process.Production<IPlatformFileSystem>().UserDataFolder.RelativePath);
         ServiceLookup.Process.Production<IDirectoryWriter>().CreateDirectory(folder);
         ServiceLookup.Process.Production<IFileWriter>().WriteAllText(Path.Combine(folder, "settings.yaml"), RunSettingsText);
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => ServiceLookup.Process.Production<IDirectoryWriter>().DeleteDirectory(home, recursive: true);
         return home;
     }
 }

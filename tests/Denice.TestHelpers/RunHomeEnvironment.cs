@@ -12,8 +12,8 @@ namespace Denice.TestHelpers;
 /// 2026-12-10): it answers exactly what the user data folder is built from, the home folder and the one variable the
 /// platform's <see cref="UserDataFolder"/> names (<c>LOCALAPPDATA</c> on Windows), from the test-run home, and passes
 /// every other question to the real environment. A real layer (<see cref="TestLookup.BeginReal"/>,
-/// <see cref="TestLookup.BeginForProcess"/>) wraps the real environment with it, so its settings providers work as in
-/// production but on the test run's files, never the developer's.
+/// <see cref="TestLookup.BeginForProcess(Unfaked, string)"/>) wraps the real environment with it, so its settings providers
+/// work as in production but on the test run's files, never the developer's.
 /// </summary>
 internal sealed class RunHomeEnvironment : IEnvironment
 {
