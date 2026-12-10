@@ -11,10 +11,10 @@ internal enum OrbFrameStage
     /// <summary>The crust's glow where the flow is taken in.</summary>
     Glow,
 
-    /// <summary>The crust's dots and links placed and lit.</summary>
+    /// <summary>The crust's dots placed and lit, and its map.</summary>
     Crust,
 
-    /// <summary>The fog's ribbons built.</summary>
+    /// <summary>The fog's ribbons and the crust's links built, split across the workers.</summary>
     Ribbons,
 
     /// <summary>The lines, ribbons and crust dots handed to Skia.</summary>

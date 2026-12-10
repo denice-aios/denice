@@ -102,20 +102,6 @@ internal sealed class OrbLines : OrbStripBuilder
         End();
     }
 
-    /// <summary>Adds one line broken by a Degraded jerk's slices, as <see cref="Add(ReadOnlySpan{SKPoint}, ReadOnlySpan{float}, ReadOnlySpan{SKColor}, in OrbSlices)"/>.</summary>
-    /// <param name="from">The line's start, in scene coordinates, before any shove.</param>
-    /// <param name="to">The line's end, before any shove.</param>
-    /// <param name="width">The line's width, in scene coordinates.</param>
-    /// <param name="color">The line's colour and light along its middle.</param>
-    /// <param name="slices">The jerk's slices.</param>
-    internal void Add(SKPoint from, SKPoint to, float width, SKColor color, in OrbSlices slices)
-    {
-        Begin(slices);
-        Put(from, width, color);
-        Put(to, width, color);
-        End();
-    }
-
     /// <summary>
     /// Adds one strip through its places broken by a Degraded jerk's slices: while the orb is torn, the strip is cut
     /// where it crosses from one slice to another whose shove differs, and each piece is moved by its own slice's shove, so a

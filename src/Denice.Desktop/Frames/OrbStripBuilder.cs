@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.CompilerServices;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -73,6 +74,12 @@ internal abstract class OrbStripBuilder
     /// <param name="place">The place, in scene coordinates, before any shove.</param>
     /// <param name="halfWidth">The strip's half-width there.</param>
     /// <param name="color">The strip's colour and light along its middle there.</param>
+    /// <remarks>
+    /// A whole strip's place is only appended, inlined where it is given; a cut strip's place goes through
+    /// <see cref="PutCutting"/>, kept out of line so the path every place takes stays small enough to inline (with both in
+    /// one method, Degraded's frame measured slower).
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Put(SKPoint place, float halfWidth, SKColor color)
     {
         if (!_cutting)
@@ -81,6 +88,45 @@ internal abstract class OrbStripBuilder
             return;
         }
 
+        PutCutting(place, halfWidth, color);
+    }
+
+    /// <summary>Ends the strip begun, handing on its last piece; one place adds nothing.</summary>
+    internal void End() => EndPiece();
+
+    /// <summary>
+    /// Adds one line (a strip of two places) broken by a Degraded jerk's slices: cut where it crosses from one slice to
+    /// another whose shove differs, each piece moved by its own slice's shove.
+    /// </summary>
+    /// <param name="from">The line's start, in scene coordinates, before any shove.</param>
+    /// <param name="to">The line's end, before any shove.</param>
+    /// <param name="width">The line's width, in scene coordinates.</param>
+    /// <param name="color">The line's colour and light along its middle.</param>
+    /// <param name="slices">The jerk's slices.</param>
+    internal void Add(SKPoint from, SKPoint to, float width, SKColor color, in OrbSlices slices)
+    {
+        Begin(slices);
+        Put(from, width, color);
+        Put(to, width, color);
+        End();
+    }
+
+    /// <summary>Keeps one finished strip, or piece of one: at least 2 places, <see cref="Across"/> vertices each.</summary>
+    /// <param name="edges">Its vertices, place by place, edge by edge.</param>
+    /// <param name="colors">Their colours.</param>
+    protected abstract void Keep(ReadOnlySpan<SKPoint> edges, ReadOnlySpan<SKColor> colors);
+
+    /// <summary>The colour a share of the way from one colour to another.</summary>
+    private static SKColor Mix(SKColor from, SKColor to, float t) => new(
+        (byte)(from.Red + ((to.Red - from.Red) * t)),
+        (byte)(from.Green + ((to.Green - from.Green) * t)),
+        (byte)(from.Blue + ((to.Blue - from.Blue) * t)),
+        (byte)(from.Alpha + ((to.Alpha - from.Alpha) * t)));
+
+    /// <summary>Gives the strip begun, cut at a jerk's slices, its next place (<see cref="Put"/>).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void PutCutting(SKPoint place, float halfWidth, SKColor color)
+    {
         // A place in the last place's slice is moved by the shove already looked up; only a place in another slice can be
         // cut from the last.
         double across = _slices.Across(place);
@@ -102,21 +148,6 @@ internal abstract class OrbStripBuilder
         _lastSlice = to;
         Append(place + _lastShove, halfWidth, color);
     }
-
-    /// <summary>Ends the strip begun, handing on its last piece; one place adds nothing.</summary>
-    internal void End() => EndPiece();
-
-    /// <summary>Keeps one finished strip, or piece of one: at least 2 places, <see cref="Across"/> vertices each.</summary>
-    /// <param name="edges">Its vertices, place by place, edge by edge.</param>
-    /// <param name="colors">Their colours.</param>
-    protected abstract void Keep(ReadOnlySpan<SKPoint> edges, ReadOnlySpan<SKColor> colors);
-
-    /// <summary>The colour a share of the way from one colour to another.</summary>
-    private static SKColor Mix(SKColor from, SKColor to, float t) => new(
-        (byte)(from.Red + ((to.Red - from.Red) * t)),
-        (byte)(from.Green + ((to.Green - from.Green) * t)),
-        (byte)(from.Blue + ((to.Blue - from.Blue) * t)),
-        (byte)(from.Alpha + ((to.Alpha - from.Alpha) * t)));
 
     /// <summary>
     /// Cuts the strip where it crosses, from its last place to this one, from one slice to another whose shove differs: the

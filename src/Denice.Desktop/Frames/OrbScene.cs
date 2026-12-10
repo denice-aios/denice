@@ -146,8 +146,8 @@ internal sealed class OrbScene : IDisposable
     private readonly float[] _fogNear;
     private readonly FogPlaces _fogPlaces;
     private readonly OrbWorkers _workers;
-    private readonly FogShare[] _fogShares;
-    private readonly Action<int> _fogPart;
+    private readonly WorkShare[] _shares;
+    private readonly Action<int> _sharedPart;
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
     private readonly SKPoint[] _sliceShoves = new SKPoint[512];
     private readonly double[] _crustLight = new double[OrbParticles.CrustCount];
@@ -166,6 +166,7 @@ internal sealed class OrbScene : IDisposable
     private double _lastSeconds = double.NaN;
     private bool _tumbling;
     private FogGather _fogGather;
+    private LinkGather _linkGather;
 
     private OrbScene(SKImage sprite, OrbMark mark, OrbMotion motion, int workers)
     {
@@ -202,8 +203,11 @@ internal sealed class OrbScene : IDisposable
         _fogNear = new float[places];
         _fogPlaces = new FogPlaces(_fogX, _fogY, _fogZ, _fogWidth, _fogPlaceX, _fogPlaceY, _fogFront, _fogNear);
         _workers = OrbWorkers.Create(workers);
-        _fogShares = [.. Enumerable.Range(0, workers).Select(_ => new FogShare(workers > 1 ? OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count) : null))];
-        _fogPart = GatherFogPart;
+        int linksEach = ((_particles.CrustLinks.Length / 2) + workers - 1) / workers;
+        _shares = [.. Enumerable.Range(0, workers).Select(_ => workers > 1
+            ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count), OrbStrips.Create(2, linksEach * Broken))
+            : new WorkShare(null, null))];
+        _sharedPart = SharedPart;
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
         Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
     }
@@ -499,6 +503,7 @@ internal sealed class OrbScene : IDisposable
         DrawMap(frame, view, amber);
         Cost?.Lap(OrbFrameStage.Crust);
         GatherFog(frame, look, amber);
+        BuildShared();
         Cost?.Lap(OrbFrameStage.Ribbons);
         _lines.Draw(canvas, lines);
         _shapeLines.Draw(canvas, lines);
@@ -525,7 +530,7 @@ internal sealed class OrbScene : IDisposable
         ribbons.Put(
             new SKPoint(places.PlaceX[at], places.PlaceY[at]),
             (float)(look.HalfWidth * places.Widths[at] * (0.65 + (0.5 * front)) * Taper[behind] * (1 + (HeartWider * near))),
-            OrbAmber.Of(id, Blue, light * Fade[behind] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), look.Amber));
+            look.Tint.At(id, light * Fade[behind] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near))));
     }
 
     private static SKColor Lit(SKColor color, double alpha) => color.WithAlpha(OrbAmber.Alpha(alpha));
@@ -649,7 +654,8 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>
     /// The crust: each dot lit by the fixed light, its surface feature and the flow's feeding, dimmer and smaller on the far
-    /// side, with the edge's glow (brighter on the day side, never gone on the night side); and its faint links.
+    /// side, with the edge's glow (brighter on the day side, never gone on the night side); and what its faint links share,
+    /// for the workers to build them (<see cref="GatherLinksPart"/>).
     /// </summary>
     private void ProjectCrust(in Frame frame, in OrbLook look, double amber)
     {
@@ -662,6 +668,7 @@ internal sealed class OrbScene : IDisposable
         double radius = OrbParticles.CrustRadius * frame.Scale;
         int shake = OrbParticles.SphereCount * 2;
         Turn turn = frame.CrustTurn;
+        OrbAmber.Tint tint = OrbAmber.TintOf(Blue, amber);
         for (int index = 0; index < OrbParticles.CrustCount; index++)
         {
             Placed p = frame.Place(turn, crust, index, shake);
@@ -681,26 +688,43 @@ internal sealed class OrbScene : IDisposable
             double side = size * dots[index] * (1 - (OrbCrust.DepthSize / 2) + (OrbCrust.DepthSize * front));
             double alpha = ((OrbCrust.Surface * light) + limb) * brightness[index] * Math.Min(1, side * side) * frame.Light;
             _crustTransforms[index] = Square(shown.X, shown.Y, side, DotSize);
-            _crustColors[index] = OrbAmber.Of(index, Blue, alpha, amber);
+            _crustColors[index] = tint.At(index, alpha);
         }
 
+        _linkGather = new LinkGather((0.03 + (0.06 * look.Density)) * OrbCrust.Links * frame.Light, (float)frame.LineWidth, tint);
+    }
+
+    /// <summary>
+    /// One worker's part of the crust's faint links (<see cref="BuildShared"/>): its own run of links, each lit by its two
+    /// dots and cut at a Degraded jerk's slices, built into the frame's lines directly when one worker does it all, or held
+    /// for the drawing thread to gather in order.
+    /// </summary>
+    /// <param name="part">The worker's part.</param>
+    private void GatherLinksPart(int part)
+    {
+        WorkShare share = _shares[part];
+        share.Links?.Clear();
+        OrbStripBuilder lines = share.Links ?? (OrbStripBuilder)_lines;
         ReadOnlySpan<int> links = _particles.CrustLinks;
-        double linkLight = (0.03 + (0.06 * look.Density)) * OrbCrust.Links * frame.Light;
-        float width = (float)frame.LineWidth;
-        for (int link = 0; link < links.Length; link += 2)
+        int count = links.Length / 2;
+        int step = (count + _shares.Length - 1) / _shares.Length;
+        int first = Math.Min(count, part * step);
+        int end = Math.Min(count, first + step);
+        ref readonly LinkGather gather = ref _linkGather;
+        for (int link = first; link < end; link++)
         {
-            int from = links[link];
-            int to = links[link + 1];
+            int from = links[2 * link];
+            int to = links[(2 * link) + 1];
             if (from < 0 || to < 0)
             {
                 continue;
             }
 
             // A link no brighter than one 8-bit step of light (most of the night side and the far side's) is not handed to Skia.
-            SKColor color = OrbAmber.Of(link / 2, Blue, linkLight * (_crustLight[from] + _crustLight[to]) / 2, amber);
+            SKColor color = gather.Tint.At(link, gather.Light * (_crustLight[from] + _crustLight[to]) / 2);
             if (color.Alpha > (EveryPlace ? 0 : 1))
             {
-                _lines.Add(_crustProjected[from], _crustProjected[to], width, color, _slices);
+                lines.Add(_crustProjected[from], _crustProjected[to], gather.LineWidth, color, _slices);
             }
         }
     }
@@ -710,7 +734,8 @@ internal sealed class OrbScene : IDisposable
     /// its own changing thickness, narrowing behind. It fades in as it leaves the core and dims in its last stretch, as it
     /// is taken into the crust; a break-away is a little brighter. The feeding heart is the same ribbons near the centre,
     /// wider and brighter as the core pushes, as much as the core is idle (the active core shows instead). The ribbons are
-    /// as bright as the orb is dense, the same as idle's at idle's density.
+    /// as bright as the orb is dense, the same as idle's at idle's density. Sets what the workers' parts of the fog share;
+    /// they build it (<see cref="BuildShared"/>).
     /// </summary>
     private void GatherFog(in Frame frame, in OrbLook look, double amber)
     {
@@ -726,33 +751,48 @@ internal sealed class OrbScene : IDisposable
         float tolerance = (float)(RibbonTolerance * (CameraZ - (OrbParticles.CrustRadius * frame.Scale)) / (frame.Scale * frame.Focal));
         var ribbon = new RibbonLook(halfWidth, brightest, amber, tolerance, !EveryPlace);
         _fogGather = new FogGather(frame, heartReach * heartReach, push * heart, gain, ribbon);
-        _workers.Run(_fogPart);
+    }
 
-        // Each worker's ribbons, gathered in its particles' order: the same strips, in the same batches, as one thread's.
+    /// <summary>
+    /// Builds the crust's links and the fog's ribbons, split across the workers (<see cref="SharedPart"/>), then gathers each
+    /// worker's in its links' and particles' order: the same strips, in the same batches, as one thread's.
+    /// </summary>
+    private void BuildShared()
+    {
+        _workers.Run(_sharedPart);
         if (_workers.Count > 1)
         {
-            foreach (FogShare share in _fogShares)
+            foreach (WorkShare share in _shares)
             {
-                _ribbons.Add(share.Strips!);
+                _lines.Add(share.Links!);
+                _ribbons.Add(share.Ribbons!);
             }
         }
     }
 
+    /// <summary>One worker's part of the frame's shared work: its run of the crust's links, then its run of the fog.</summary>
+    /// <param name="part">The worker's part.</param>
+    private void SharedPart(int part)
+    {
+        GatherLinksPart(part);
+        GatherFogPart(part);
+    }
+
     /// <summary>
-    /// One worker's part of the fog (<see cref="GatherFog"/>): its own run of particles, each particle's places and ribbon
+    /// One worker's part of the fog (<see cref="BuildShared"/>): its own run of particles, each particle's places and ribbon
     /// its own. Its ribbons are read, carried by the core and fog layer's rig, placed and built, each into the ribbons
     /// directly when one worker does it all, or held for the drawing thread to gather in order.
     /// </summary>
     /// <param name="part">The worker's part.</param>
     private void GatherFogPart(int part)
     {
-        FogShare share = _fogShares[part];
-        share.Strips?.Clear();
-        OrbStripBuilder ribbons = share.Strips ?? (OrbStripBuilder)_ribbons;
+        WorkShare share = _shares[part];
+        share.Ribbons?.Clear();
+        OrbStripBuilder ribbons = share.Ribbons ?? (OrbStripBuilder)_ribbons;
 
         // Each part's run of particles starts a whole number of vectors of places in, so no two parts' vectors overlap.
         int many = Vector<float>.Count;
-        int step = ((((_fog.Count + _fogShares.Length) - 1) / _fogShares.Length) + many - 1) / many * many;
+        int step = ((((_fog.Count + _shares.Length) - 1) / _shares.Length) + many - 1) / many * many;
         int first = Math.Min(_fog.Count, part * step);
         int end = Math.Min(_fog.Count, first + step);
         if (first == end)
@@ -955,7 +995,11 @@ internal sealed class OrbScene : IDisposable
     /// <param name="Tolerance">How far, in the orb's units, a ribbon may pass from a place it leaves out.</param>
     /// <param name="LeaveOut">Whether what does not show is left out; if not, every place is drawn.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    internal readonly record struct RibbonLook(double HalfWidth, double Brightest, double Amber, float Tolerance, bool LeaveOut);
+    internal readonly record struct RibbonLook(double HalfWidth, double Brightest, double Amber, float Tolerance, bool LeaveOut)
+    {
+        /// <summary>Gets the ribbons' tint, as far as the amber has come in.</summary>
+        internal OrbAmber.Tint Tint { get; } = OrbAmber.TintOf(Blue, Amber);
+    }
 
     /// <summary>What every worker's part of a frame's fog shares, set before the parts run (<see cref="GatherFogPart"/>).</summary>
     /// <param name="Frame">The frame.</param>
@@ -965,6 +1009,13 @@ internal sealed class OrbScene : IDisposable
     /// <param name="Ribbon">What the frame's ribbons share.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
     private readonly record struct FogGather(Frame Frame, double Reach, double HeartPush, double Gain, RibbonLook Ribbon);
+
+    /// <summary>What every worker's part of a frame's crust links shares, set before the parts run (<see cref="GatherLinksPart"/>).</summary>
+    /// <param name="Light">The links' light before their dots'.</param>
+    /// <param name="LineWidth">The links' width.</param>
+    /// <param name="Tint">The links' tint, as far as Degraded's amber has come in.</param>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct LinkGather(double Light, float LineWidth, OrbAmber.Tint Tint);
 
     /// <summary>A projected point: its place in the scene and its depth from the camera.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
@@ -1213,16 +1264,20 @@ internal sealed class OrbScene : IDisposable
     internal sealed record FogPlaces(float[] X, float[] Y, float[] Z, float[] Widths, float[] PlaceX, float[] PlaceY, float[] Front, float[] Near);
 
     /// <summary>
-    /// One worker's own room for its part of the fog, kept from frame to frame: the window its ribbons are read through, the
-    /// scratch its places are carried in, and, when the fog is split, the ribbons it builds for the drawing thread to gather.
+    /// One worker's own room for its part of the frame's shared work, kept from frame to frame: the window its ribbons are
+    /// read through, the scratch its places are carried in, and, when the work is split, the ribbons and crust links it
+    /// builds for the drawing thread to gather.
     /// </summary>
-    /// <param name="strips">Its ribbons, or <see langword="null"/> when one worker builds them straight into the frame's.</param>
-    private sealed class FogShare(OrbStrips? strips)
+    /// <param name="ribbons">Its ribbons, or <see langword="null"/> when one worker builds them straight into the frame's.</param>
+    /// <param name="links">Its crust links, or <see langword="null"/> when one worker builds them straight into the frame's.</param>
+    private sealed class WorkShare(OrbStrips? ribbons, OrbStrips? links)
     {
         internal float[] Window { get; } = new float[OrbFog.WindowLength];
 
         internal OrbRigField.Scratch Scratch { get; } = new();
 
-        internal OrbStrips? Strips { get; } = strips;
+        internal OrbStrips? Ribbons { get; } = ribbons;
+
+        internal OrbStrips? Links { get; } = links;
     }
 }
