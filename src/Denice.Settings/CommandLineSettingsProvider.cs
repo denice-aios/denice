@@ -43,4 +43,9 @@ internal sealed class CommandLineSettingsProvider : ISettingsProvider
     /// <param name="setting">The setting.</param>
     /// <returns><see langword="true"/> when the command line may give it.</returns>
     internal static bool Takes(Setting setting) => setting.CommandLine;
+
+    /// <summary>The command-line option that gives a setting: <c>--&lt;setting name&gt;</c>.</summary>
+    /// <param name="setting">The setting.</param>
+    /// <returns>The option's name.</returns>
+    internal static string OptionName(Setting setting) => "--" + setting.Name;
 }

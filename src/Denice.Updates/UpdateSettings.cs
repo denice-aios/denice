@@ -2,7 +2,6 @@
 
 using System;
 using System.Globalization;
-using System.Linq;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.Updates;
@@ -51,7 +50,7 @@ public static class UpdateSettings
         {
             True => new Ok<bool>(true),
             False => new Ok<bool>(false),
-            _ => Refuse<bool>(EnabledName, text, EnabledAllowed),
+            _ => Setting.Refuse<bool>(EnabledName, text, EnabledAllowed),
         },
         value => value ? True : False,
         SettingTakesEffect.Immediately,
@@ -68,7 +67,7 @@ public static class UpdateSettings
             StableChannel => new Ok<UpdateChannel>(UpdateChannel.Stable),
             PreReleaseChannel => new Ok<UpdateChannel>(UpdateChannel.PreRelease),
             InternalChannel => new Ok<UpdateChannel>(UpdateChannel.Internal),
-            _ => Refuse<UpdateChannel>(ChannelName, text, ChannelAllowed),
+            _ => Setting.Refuse<UpdateChannel>(ChannelName, text, ChannelAllowed),
         },
         value => value switch
         {
@@ -90,13 +89,10 @@ public static class UpdateSettings
         CheckIntervalName,
         "Hours a running Denice waits between update checks.",
         TimeSpan.FromHours(6),
-        text => text.Length is > 0 and <= 3
-            && text[0] != '0'
-            && text.All(char.IsAsciiDigit)
-            && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is var hours and <= MaxCheckIntervalHours
-                ? new Ok<TimeSpan>(TimeSpan.FromHours(hours))
-                : Refuse<TimeSpan>(CheckIntervalName, text, CheckIntervalAllowed),
-        value => ((int)value.TotalHours).ToString(CultureInfo.InvariantCulture),
+        text => Setting.TryParseWhole(text, out int hours) && hours is >= 1 and <= MaxCheckIntervalHours
+            ? new Ok<TimeSpan>(TimeSpan.FromHours(hours))
+            : Setting.Refuse<TimeSpan>(CheckIntervalName, text, CheckIntervalAllowed),
+        value => Setting.FormatWhole((int)value.TotalHours),
         SettingTakesEffect.Immediately,
         saved: true,
         commandLine: false);
@@ -104,8 +100,4 @@ public static class UpdateSettings
     /// <summary>Gets the values <c>updates.checkIntervalHours</c> accepts, for messages.</summary>
     internal static string CheckIntervalAllowed =>
         string.Create(CultureInfo.InvariantCulture, $"a whole number of hours from 1 to {MaxCheckIntervalHours}");
-
-    // One wording for every refused value: the value, the setting, and what it accepts.
-    private static Refused<T> Refuse<T>(string name, string text, string allowed) =>
-        new($"'{text}' is not a valid value for {name}; use {allowed}");
 }

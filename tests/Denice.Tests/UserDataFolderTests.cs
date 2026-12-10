@@ -13,8 +13,7 @@ using Xunit;
 namespace Denice.Tests;
 
 /// <summary>
-/// Denice's per-user data folder (<see cref="IUserDataFolder"/>, moved from <c>SettingsFile.ResolveFolder</c> and
-/// <c>AtomicTextFile</c>), where <c>settings.yaml</c> lives: Windows <c>%LOCALAPPDATA%\Denice\</c>, macOS
+/// Denice's per-user data folder (<see cref="IUserDataFolder"/>), where <c>settings.yaml</c> lives: Windows <c>%LOCALAPPDATA%\Denice\</c>, macOS
 /// <c>~/Library/Application Support/Denice/</c>, Linux <c>~/.config/denice/</c>. The real platform this test runs on
 /// must report its own OS's folder — told apart without an OS branch by the platform's code-signature format, the one
 /// per-OS value that already distinguishes all three — and the resolution of every OS's folder runs on every OS through

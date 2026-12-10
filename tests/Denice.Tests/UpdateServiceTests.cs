@@ -638,9 +638,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task ABrokenSettingsFile_IsRestoredToTheLastKnownGood_AndTheCheckGoesOn()
     {
-        using TestLayer t = Begin();
+        using TestLayer t = Begin(settingsFile: "updates.enabled: maybe\n");
         t.Settings(s => s.PassThrough(UpdateSettings.Channel));
-        string settings = WriteSettingsFile("updates.enabled: maybe\n");
+        string settings = SettingsFilePath();
         ServeReleases();
 
         (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Result.Should().Be(UpdateResult.NoNewerVersion);
@@ -824,8 +824,8 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_WithABrokenSettingsFile_RestoresItAndKeepsGoing()
     {
-        using TestLayer t = Begin();
-        string settings = WriteSettingsFile("updates.checkIntervalHours: soon\n");
+        using TestLayer t = Begin(settingsFile: "updates.checkIntervalHours: soon\n");
+        string settings = SettingsFilePath();
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -1193,21 +1193,23 @@ public sealed class UpdateServiceTests : IDisposable
     private static DateTimeOffset? LastCheck() => new LastUpdateCheck().Read();
 
     // Writes settings.yaml in the user data folder by hand, before anything reads it; returns its path.
-    private static string WriteSettingsFile(string text)
+    private static string SettingsFilePath() => Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, SettingsFileProvider.FileName);
+
+    // Writes settings.yaml by hand, as it is when Denice starts: before anything reads a setting, since a hand edit is read
+    // only at the next start.
+    private static void WriteSettingsFile(string text)
     {
-        string folder = ServiceLookup.Get<IUserDataFolder>().Path;
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(folder);
-        string path = Path.Combine(folder, SettingsFileProvider.FileName);
-        ServiceLookup.Get<IFileWriter>().WriteAllText(path, text);
-        return path;
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(ServiceLookup.Get<IUserDataFolder>().Path);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(SettingsFilePath(), text);
     }
 
     // The test's layer: an install of the running version on the simulated disk, whose temporary install root is also the
     // user's home, started by the loader (or not) with the given entry in its version folder, with the fake clock and the
     // recorded console. The running version is a pre-release, so its user is on the pre-release channel; a test of the
     // default channel passes that setting through. The layer has its own restart signal for the update loop's waits, so a
-    // settings change in another test never restarts this test's wait.
-    private TestLayer Begin(bool loader = true, string? entry = Entry, string running = Running)
+    // settings change in another test never restarts this test's wait. A settings file given is written before any setting
+    // is read, as a hand-written file is there before Denice starts.
+    private TestLayer Begin(bool loader = true, string? entry = Entry, string running = Running, string? settingsFile = null)
     {
         TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.SimulateFileSystem();
@@ -1219,9 +1221,14 @@ public sealed class UpdateServiceTests : IDisposable
             .Use(FixedBuildInfo.Create(running))
             .Use<TimeProvider>(clock)
             .Use(console.Console)
-            .Shared(_ => new UpdateWaits())
-            .Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.PreRelease));
+            .Shared(_ => new UpdateWaits());
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(root);
+        if (settingsFile is not null)
+        {
+            WriteSettingsFile(settingsFile);
+        }
+
+        t.Settings(s => s.Override(UpdateSettings.Channel, UpdateChannel.PreRelease));
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(versionDirectory);
         if (entry is not null)
         {

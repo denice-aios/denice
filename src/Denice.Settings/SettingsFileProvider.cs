@@ -140,7 +140,7 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
     public Result<SettingsVersion> Restore(int number)
     {
         SettingsVersion version;
-        IReadOnlyCollection<string> changed;
+        IReadOnlyDictionary<string, SettingAnswer> changed;
         lock (gate)
         {
             Loaded file = File();
@@ -179,9 +179,9 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
         return $"version {version.Number} ({saved}; {settings})";
     }
 
-    // The settings the file may hold, in the order they are registered.
     private static string CannotSave(string problem) => $"Denice cannot save settings: {problem}";
 
+    // The settings the file may hold, in the order they are registered.
     private static List<Setting> SavedSettings() =>
         [.. ServiceLookup.Get<ISettingsCatalog>().All.Where(setting => setting.Saved)];
 
@@ -261,7 +261,7 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
     // Changes the file; a file that cannot be read refuses the change with the reason.
     private string? Write(Action<Dictionary<string, string>> change)
     {
-        IReadOnlyCollection<string> changed;
+        IReadOnlyDictionary<string, SettingAnswer> changed;
         lock (gate)
         {
             Loaded file = File();
@@ -281,7 +281,7 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
     }
 
     // Tells the settings door which settings changed, outside the lock, so a listener may read settings.
-    private void Report(IReadOnlyCollection<string> changed)
+    private void Report(IReadOnlyDictionary<string, SettingAnswer> changed)
     {
         if (changed.Count > 0)
         {
@@ -351,11 +351,16 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
 
         internal string? Problem { get; }
 
-        // Makes `values` the current values and names every setting whose value changed.
-        internal List<string> Replace(IReadOnlyDictionary<string, string> values)
+        // Makes `values` the current values and names every setting whose value in the file changed, with its value before
+        // (pass through when the file did not set it).
+        internal Dictionary<string, SettingAnswer> Replace(IReadOnlyDictionary<string, string> values)
         {
-            List<string> changed = [.. Current.Keys.Union(values.Keys, StringComparer.Ordinal)
-                .Where(name => !string.Equals(Current.GetValueOrDefault(name), values.GetValueOrDefault(name), StringComparison.Ordinal))];
+            Dictionary<string, SettingAnswer> changed = Current.Keys.Union(values.Keys, StringComparer.Ordinal)
+                .Where(name => !string.Equals(Current.GetValueOrDefault(name), values.GetValueOrDefault(name), StringComparison.Ordinal))
+                .ToDictionary(
+                    name => name,
+                    name => Current.TryGetValue(name, out string? was) ? SettingAnswer.Value(was) : SettingAnswer.PassThrough,
+                    StringComparer.Ordinal);
             Current = new Dictionary<string, string>(values, StringComparer.Ordinal);
             return changed;
         }

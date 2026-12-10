@@ -26,7 +26,7 @@ internal static class WebEngineSettings
         {
             InProcessText => new Ok<GpuProcess>(Settings.GpuProcess.InProcess),
             OwnProcessText => new Ok<GpuProcess>(Settings.GpuProcess.OwnProcess),
-            _ => SettingText.Refuse<GpuProcess>(GpuProcessName, text, $"{InProcessText} or {OwnProcessText}"),
+            _ => Setting.Refuse<GpuProcess>(GpuProcessName, text, $"{InProcessText} or {OwnProcessText}"),
         },
         value => value == Settings.GpuProcess.InProcess ? InProcessText : OwnProcessText,
         SettingTakesEffect.NextStart,

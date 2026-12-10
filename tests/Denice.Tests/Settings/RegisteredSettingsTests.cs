@@ -63,6 +63,8 @@ public sealed class RegisteredSettingsTests
     [InlineData("80")]
     [InlineData("65536")]
     [InlineData("-1")]
+    [InlineData("09223")]
+    [InlineData("00")]
     public void BrowserDebugging_RejectsInvalidPorts(string port)
     {
         using var bed = SettingsTestBed.Begin();
@@ -115,6 +117,7 @@ public sealed class RegisteredSettingsTests
     [InlineData("-1")]
     [InlineData("1.5")]
     [InlineData("ten")]
+    [InlineData("010")] // a leading zero: a YAML 1.1 reader takes it as octal (8)
     public void BrowserGpuCopyTimeout_RejectsValuesOutsideOneToThreeHundredSeconds(string seconds)
     {
         using var bed = SettingsTestBed.Begin();

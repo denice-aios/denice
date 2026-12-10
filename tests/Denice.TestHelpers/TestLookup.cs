@@ -57,7 +57,7 @@ public static class TestLookup
 
     /// <summary>
     /// Begins a test layer for this test's flow of work directly on production, below the test process's own layer: the
-    /// real file system and the real file system (real-platform-tests; Tim approved 2026-12-09), with the per-user data folder in
+    /// real platform and the real file system (real-platform-tests; Tim approved 2026-12-09), with the per-user data folder in
     /// the test run's home (<see cref="RunHome"/>), so the settings providers work as in production on the test run's
     /// files, never the developer's. For a test of the real platform itself, or one that hands real paths to native code.
     /// </summary>

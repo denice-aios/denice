@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 namespace Denice.Composition;
@@ -200,6 +201,61 @@ internal sealed class Lookup : Resolver
 
         Layer layer = Current;
         long changes = layer.Changes;
+        if (Remembered<T>(layer, changes) is { } remembered)
+        {
+            return remembered;
+        }
+
+        var service = (T)new Resolution(layer).Answer(typeof(T));
+        if (layer.Find(typeof(T)) is { IsShared: true })
+        {
+            Remember(layer, changes, service);
+        }
+
+        return service;
+    }
+
+    /// <summary>
+    /// Gets every item added for a type, from the current layer: production's first, then each test layer's on top. A
+    /// factory that asks while it builds records the need, like <see cref="Fast{T}"/>. Fast in the same way as
+    /// <see cref="Fast{T}"/>: the list already handed out for the current layer, with no registration of that layer's chain
+    /// changed since, is handed back with no lock and nothing allocated, so code that reads items every frame costs nothing.
+    /// </summary>
+    /// <typeparam name="T">The type the items were added as.</typeparam>
+    /// <returns>The items, lowest layer first.</returns>
+    internal IReadOnlyList<T> AllOf<T>()
+        where T : class
+    {
+        if (Resolution.Building is { } scope)
+        {
+            return scope.All<T>();
+        }
+
+        Layer layer = Current;
+        long changes = layer.Changes;
+        if (Remembered<Items<T>>(layer, changes) is { } remembered)
+        {
+            return remembered.All;
+        }
+
+        var items = new Items<T>([.. layer.All(typeof(T)).Cast<T>()]);
+        Remember(layer, changes, items);
+        return items.All;
+    }
+
+    /// <inheritdoc />
+    protected override object Resolve(Type type) => new Resolution(Current).Answer(type);
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<object> ResolveAll(Type type) => Current.All(type);
+
+    /// <summary>
+    /// The <typeparamref name="T"/> already answered for <paramref name="layer"/> under <paramref name="changes"/>, by this
+    /// thread or the last one to ask, or null when there is none to trust.
+    /// </summary>
+    private static T? Remembered<T>(Layer layer, long changes)
+        where T : class
+    {
         if (Answered<T>.Mine is { } mine && mine.Holds(layer, changes))
         {
             return mine.Service;
@@ -211,31 +267,19 @@ internal sealed class Lookup : Resolver
             return last.Service;
         }
 
-        var service = (T)new Resolution(layer).Answer(typeof(T));
-        if (layer.Find(typeof(T)) is { IsShared: true })
-        {
-            var answered = new Answered<T>(layer, changes, service);
-            Answered<T>.Mine = answered;
-            Answered<T>.Last = answered;
-        }
-
-        return service;
+        return null;
     }
 
     /// <summary>
-    /// Gets every item added for a type, from the current layer: production's first, then each test layer's on top. A
-    /// factory that asks while it builds records the need, like <see cref="Fast{T}"/>.
+    /// Remembers an answer for <paramref name="layer"/> under <paramref name="changes"/>, as this thread's and the last one.
     /// </summary>
-    /// <typeparam name="T">The type the items were added as.</typeparam>
-    /// <returns>The items, lowest layer first.</returns>
-    internal IReadOnlyList<T> AllOf<T>()
-        where T : class => Resolution.Building is { } scope ? scope.All<T>() : All<T>();
-
-    /// <inheritdoc />
-    protected override object Resolve(Type type) => new Resolution(Current).Answer(type);
-
-    /// <inheritdoc />
-    protected override IReadOnlyList<object> ResolveAll(Type type) => Current.All(type);
+    private static void Remember<T>(Layer layer, long changes, T answer)
+        where T : class
+    {
+        var answered = new Answered<T>(layer, changes, answer);
+        Answered<T>.Mine = answered;
+        Answered<T>.Last = answered;
+    }
 
     /// <summary>
     /// Builds production: runs the registrations, locks the layer and runs the startup check.

@@ -9,8 +9,9 @@ using Xunit;
 namespace Denice.Tests.Settings;
 
 /// <summary>
-/// A test layer that fails what it does not fake still has production's settings services (Tim: "Core services must be
-/// setup"), with its own test provider on top; the settings.yaml provider reads the user data folder the test fakes
+/// A test layer that fails what it does not fake still has the settings services (Tim: "Core services must be setup"): the
+/// settings assembly's own registration runs on the layer, with production's registered settings and the layer's own test
+/// provider on top; the settings.yaml provider reads the user data folder the test fakes
 /// (<see cref="FakeUserDataFolder"/>), and every other service it does not fake still fails by name.
 /// </summary>
 public sealed class FailLayerSettingsTests

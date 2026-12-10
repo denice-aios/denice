@@ -52,7 +52,7 @@ public sealed class SettingsCliTests : IDisposable
 
         CliResult list = CliRunner.RunInHome(home!, "settings");
 
-        list.StandardOutput.Should().Contain("cli-sample.colour: blue (default: red; from: test; overridden by: test)");
+        list.StandardOutput.Should().Contain("cli-sample.colour: blue (default: red; from: test 2; overridden by: test 2)");
     }
 
     [Fact]
@@ -67,8 +67,8 @@ public sealed class SettingsCliTests : IDisposable
             "shipped",
             "settings.yaml (writable; keeps history)",
             "command-line",
-            "test",
-            "test 2");
+            "test 2",
+            "test 3");
     }
 
     [Fact]

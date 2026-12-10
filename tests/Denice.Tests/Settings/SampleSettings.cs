@@ -2,8 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.Tests.Settings;
@@ -23,7 +21,7 @@ internal static class SampleSettings
         {
             "true" => new Ok<bool>(true),
             "false" => new Ok<bool>(false),
-            _ => new Refused<bool>($"'{text}' is not a valid value for sample.enabled; use true or false"),
+            _ => Setting.Refuse<bool>("sample.enabled", text, "true or false"),
         },
         value => value ? "true" : "false",
         SettingTakesEffect.Immediately,
@@ -37,7 +35,7 @@ internal static class SampleSettings
         "stable",
         text => text is "stable" or "internal" or "pre-release"
             ? new Ok<string>(text)
-            : new Refused<string>($"'{text}' is not a valid value for sample.channel; use pre-release, internal or stable"),
+            : Setting.Refuse<string>("sample.channel", text, "pre-release, internal or stable"),
         value => value,
         SettingTakesEffect.Immediately,
         saved: true,
@@ -48,11 +46,10 @@ internal static class SampleSettings
         "sample.checkIntervalHours",
         "Hours between the sample's checks.",
         TimeSpan.FromHours(6),
-        text => text.Length is > 0 and <= 3 && text[0] != '0' && text.All(char.IsAsciiDigit)
-            && int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture) is var hours && hours <= 720
-                ? new Ok<TimeSpan>(TimeSpan.FromHours(hours))
-                : new Refused<TimeSpan>($"'{text}' is not a valid value for sample.checkIntervalHours; use a whole number of hours from 1 to 720"),
-        value => ((int)value.TotalHours).ToString(CultureInfo.InvariantCulture),
+        text => Setting.TryParseWhole(text, out int hours) && hours is >= 1 and <= 720
+            ? new Ok<TimeSpan>(TimeSpan.FromHours(hours))
+            : Setting.Refuse<TimeSpan>("sample.checkIntervalHours", text, "a whole number of hours from 1 to 720"),
+        value => Setting.FormatWhole((int)value.TotalHours),
         SettingTakesEffect.Immediately,
         saved: true,
         commandLine: false);
@@ -64,7 +61,7 @@ internal static class SampleSettings
         "own-process",
         text => text is "own-process" or "in-process"
             ? new Ok<string>(text)
-            : new Refused<string>($"'{text}' is not a valid value for sample.gpuProcess; use in-process or own-process"),
+            : Setting.Refuse<string>("sample.gpuProcess", text, "in-process or own-process"),
         value => value,
         SettingTakesEffect.NextStart,
         saved: true,

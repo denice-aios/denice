@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Settings;
@@ -18,7 +19,8 @@ internal sealed class SettingsProviderStub : ISettingsProvider
     {
         Id = new SettingsProviderId(id);
         SettingsProviderId reporting = Id;
-        report = names => ServiceLookup.Get<ISettingsChanges>().Changed(reporting, names);
+        report = names => ServiceLookup.Get<ISettingsChanges>().Changed(
+            reporting, names.ToDictionary(name => name, _ => SettingAnswer.PassThrough, StringComparer.Ordinal));
     }
 
     /// <inheritdoc />

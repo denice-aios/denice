@@ -27,7 +27,7 @@ internal static class CliSampleSettings
         words[0],
         text => System.Array.IndexOf(words, text) >= 0
             ? new Ok<string>(text)
-            : new Refused<string>($"'{text}' is not a valid value for {name}; use {string.Join(" or ", words)}"),
+            : Setting.Refuse<string>(name, text, string.Join(" or ", words)),
         value => value,
         takesEffect,
         saved: true,

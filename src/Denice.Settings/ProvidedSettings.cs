@@ -88,12 +88,47 @@ internal sealed class ProvidedSettings : ISettings
         return new SettingsProviderInfo(provider.Id.Value, provider is IWritableSettingsProvider);
     }
 
+    /// <summary>
+    /// Whether the value code reads for a setting changed when one provider's answer for it changed: the answer that
+    /// decides it now against the one that decided it while that provider still gave its answer from before. A change a
+    /// higher provider overrides, or one that leaves the read value as it was (a reset of a value equal to the one below),
+    /// is not one. The providers below are asked only when the changed provider passes through before or after.
+    /// </summary>
+    /// <param name="setting">The setting.</param>
+    /// <param name="providers">The registered providers, lowest first.</param>
+    /// <param name="changed">The provider whose answer changed.</param>
+    /// <param name="before">That provider's answer before the change.</param>
+    /// <returns><see langword="true"/> when the read value changed.</returns>
+    internal static bool ReadValueChanged(
+        Setting setting, IReadOnlyList<ISettingsProvider> providers, SettingsProviderId changed, SettingAnswer before)
+    {
+        int index = providers.ToList().FindIndex(provider => provider.Id == changed);
+        if (index < 0 || !providers[index].Holds(setting))
+        {
+            return false;
+        }
+
+        SettingAnswer now = providers[index].Answer(setting);
+        if (now == before || !Decide(setting, providers, providers.Count, index + 1).Answer.PassesThrough)
+        {
+            return false;
+        }
+
+        if (!now.PassesThrough && !before.PassesThrough)
+        {
+            return true;
+        }
+
+        SettingAnswer below = Decide(setting, providers, index, lowest: 0).Answer;
+        return (now.PassesThrough ? below : now) != (before.PassesThrough ? below : before);
+    }
+
     // The providers, after checking the setting is the registered one of its name: an unregistered setting fails when used.
     private static IReadOnlyList<ISettingsProvider> ProvidersFor(Setting setting)
     {
-        if (!Equals(ServiceLookup.Get<ISettingsCatalog>().Find(setting.Name), setting))
+        if (SettingsCatalog.UnregisteredProblem(setting) is { } problem)
         {
-            throw new InvalidOperationException($"{setting.Name} is not a registered setting; register it with r.Add<Setting>(...).");
+            throw new InvalidOperationException(problem + ".");
         }
 
         return ServiceLookup.All<ISettingsProvider>();
@@ -103,7 +138,23 @@ internal sealed class ProvidedSettings : ISettings
     // through decides. A halt fails the read, naming the setting and the provider.
     private static Answered Resolve(Setting setting, IReadOnlyList<ISettingsProvider> providers, int below)
     {
-        for (int index = below - 1; index >= 0; index--)
+        Decided decided = Decide(setting, providers, below, lowest: 0);
+        if (decided.Answer.Halts)
+        {
+            throw new InvalidOperationException($"{setting.Name} is halted by the {providers[decided.Index].Id} settings provider.");
+        }
+
+        return decided.Answer.Text is { } text
+            ? new Answered(text, decided.Index)
+            : throw new InvalidOperationException($"No settings provider answers {setting.Name}.");
+    }
+
+    // Asks the providers from just below index `below` down to index `lowest` that hold the setting, from the top down, for
+    // the first answer that is not pass through, with the index of the provider that gave it; pass through at -1 when none
+    // does.
+    private static Decided Decide(Setting setting, IReadOnlyList<ISettingsProvider> providers, int below, int lowest)
+    {
+        for (int index = below - 1; index >= lowest; index--)
         {
             ISettingsProvider provider = providers[index];
             if (!provider.Holds(setting))
@@ -112,18 +163,13 @@ internal sealed class ProvidedSettings : ISettings
             }
 
             SettingAnswer answer = provider.Answer(setting);
-            if (answer.Halts)
+            if (!answer.PassesThrough)
             {
-                throw new InvalidOperationException($"{setting.Name} is halted by the {provider.Id} settings provider.");
-            }
-
-            if (answer.Text is { } text)
-            {
-                return new Answered(text, index);
+                return new Decided(answer, index);
             }
         }
 
-        throw new InvalidOperationException($"No settings provider answers {setting.Name}.");
+        return new Decided(SettingAnswer.PassThrough, -1);
     }
 
     // The index of the highest writable provider that holds the setting, or -1 when none does.
@@ -178,4 +224,8 @@ internal sealed class ProvidedSettings : ISettings
 
     // The text that decided a read and the index of the provider that gave it.
     private readonly record struct Answered(string Text, int Index);
+
+    // The answer that decided a setting (a value, a halt, or pass through when none did) and the index of the provider that
+    // gave it.
+    private readonly record struct Decided(SettingAnswer Answer, int Index);
 }

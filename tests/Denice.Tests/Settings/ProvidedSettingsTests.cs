@@ -25,7 +25,7 @@ public sealed class ProvidedSettingsTests
 
     private static readonly SettingsProviderId Shipped = new("shipped");
     private static readonly SettingsProviderId File = new("settings.yaml");
-    private static readonly SettingsProviderId Test = new("test");
+    private static readonly SettingsProviderId Test = new("test 2"); // the test layer sits at depth 2, on the test process's own layer
 
     [Fact]
     public void TheProviders_AreShippedThenTheFileThenTheCommandLine_WithTheTestProviderOnTop()
@@ -33,7 +33,7 @@ public sealed class ProvidedSettingsTests
         using var bed = SettingsTestBed.Begin();
 
         ServiceLookup.All<ISettingsProvider>().Select(provider => provider.Id.Value)
-            .Should().Equal("shipped", "settings.yaml", "command-line", "test");
+            .Should().Equal("shipped", "settings.yaml", "command-line", "test 2");
         ServiceLookup.Get<ISettings>().Provider(File).Should().Be(new SettingsProviderInfo("settings.yaml", Writable: true));
         ServiceLookup.Get<ISettings>().Provider(Shipped).Should().Be(new SettingsProviderInfo("shipped", Writable: false));
         FluentActions.Invoking(() => ServiceLookup.Get<ISettings>().Provider(new SettingsProviderId("server"))).Should()
@@ -76,7 +76,7 @@ public sealed class ProvidedSettingsTests
         ServiceLookup.Get<ISettings>().Describe(SampleSettings.Channel).Should().Be(
             new SettingValue(SampleSettings.Channel, "pre-release", Test, File, Test, null));
         FluentActions.Invoking(() => ServiceLookup.Get<ISettings>().Read(SampleSettings.Enabled)).Should().Throw<InvalidOperationException>()
-            .WithMessage("sample.enabled is halted by the test settings provider.");
+            .WithMessage("sample.enabled is halted by the test 2 settings provider.");
 
         bed.Layer.Settings(s => s.PassThrough(SampleSettings.Channel));
         ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("internal");
@@ -158,6 +158,44 @@ public sealed class ProvidedSettingsTests
         ServiceLookup.Get<ISettings>().Reset(SampleSettings.Interval);
 
         heard.Should().Equal("sample.checkIntervalHours", "sample.channel", "sample.checkIntervalHours");
+    }
+
+    [Fact]
+    public void Listeners_HearNothing_WhenAChangeOrResetLeavesTheReadValueAsItWas()
+    {
+        using var bed = SettingsTestBed.Begin();
+        SettingsTestBed.Write("sample.checkIntervalHours: 6\n");
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Interval).Should().Be(SampleSettings.Interval.Default);
+        var heard = new List<string>();
+        bed.Layer.Add(SettingsListenerStub.Create(heard));
+
+        ServiceLookup.Get<ISettings>().Reset(SampleSettings.Interval).Should().BeOfType<Ok<SettingValue>>();
+        ServiceLookup.Get<ISettings>().Change(SampleSettings.Interval, "6").Should().BeOfType<Ok<SettingValue>>();
+        bed.Layer.Settings(s => s.Override(SampleSettings.Interval, TimeSpan.FromHours(6)));
+
+        SettingsTestBed.Read().Should().Contain("\nsample.checkIntervalHours: 6\n", "the change was saved");
+        heard.Should().BeEmpty("each value equals the shipped default code read before, so the read value never changed");
+    }
+
+    [Fact]
+    public void Listeners_HearARestore_ForEachSettingWhoseReadValueChanges()
+    {
+        using var bed = SettingsTestBed.Begin();
+        ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically(
+            "settings-history/000001-20261116T093000Z.yaml", "sample.checkIntervalHours: 12\nsample.channel: stable\n");
+        SettingsTestBed.Write("sample.enabled: false\nsample.channel: internal\nsample.checkIntervalHours: 6\nsample.gpuProcess: in-process\n");
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Enabled).Should().BeFalse();
+        bed.Layer.Settings(s => s.Override(SampleSettings.Channel, "pre-release"));
+        var heard = new List<string>();
+        bed.Layer.Add(SettingsListenerStub.Create(heard));
+        int number = ServiceLookup.Get<ISettings>().Versions(File)
+            .Single(version => string.Equals(version.Values.GetValueOrDefault("sample.checkIntervalHours"), "12", StringComparison.Ordinal)).Number;
+
+        ServiceLookup.Get<ISettings>().Restore(File, number).Should().BeOfType<Ok<SettingsVersion>>();
+
+        heard.Should().BeEquivalentTo(
+            ["sample.enabled", "sample.checkIntervalHours"],
+            "sample.channel is overridden by the test provider and sample.gpuProcess waits for the restart");
     }
 
     [Fact]

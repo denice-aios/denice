@@ -35,9 +35,6 @@ internal static class RunSettings
         "run.diagnosticsScript",
         "Run a diagnostics script once the boot show finishes. With --run.record, its end stops the recording and closes Denice.");
 
-    /// <summary>Gets every run setting, in the order they are registered.</summary>
-    internal static Setting[] All => [Record, Duration, DiagnosticsScript];
-
     // A path given for this run; empty text is none.
     private static Setting<string?> Path(string name, string description) => new(
         name,
@@ -60,6 +57,6 @@ internal static class RunSettings
         return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
             && double.IsFinite(seconds) && seconds > 0 && seconds <= TimeSpan.MaxValue.TotalSeconds
                 ? new Ok<TimeSpan?>(TimeSpan.FromSeconds(seconds))
-                : new Refused<TimeSpan?>($"'{text}' is not a valid value for run.duration; use a positive number of seconds");
+                : Setting.Refuse<TimeSpan?>(Duration.Name, text, "a positive number of seconds");
     }
 }

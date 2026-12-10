@@ -62,19 +62,10 @@ internal static class RecordingSettings
             && TryParseEven(text[..separator], MinWidth, MaxWidth, out int width)
             && TryParseEven(text[(separator + 1)..], MinHeight, MaxHeight, out int height)
                 ? new Ok<Size?>(new Size(width, height))
-                : SettingText.Refuse<Size?>(SizeName, text, SizeAllowed);
+                : Setting.Refuse<Size?>(SizeName, text, SizeAllowed);
     }
 
     // An even whole number in plain decimal digits with no sign and no leading zero, inside the bounds.
-    private static bool TryParseEven(string text, int min, int max, out int number)
-    {
-        number = 0;
-        if (text.Length is 0 or > 4 || text[0] == '0' || !text.All(char.IsAsciiDigit))
-        {
-            return false;
-        }
-
-        number = int.Parse(text, NumberStyles.None, CultureInfo.InvariantCulture);
-        return number >= min && number <= max && number % 2 == 0;
-    }
+    private static bool TryParseEven(string text, int min, int max, out int number) =>
+        Setting.TryParseWhole(text, out number) && number >= min && number <= max && number % 2 == 0;
 }

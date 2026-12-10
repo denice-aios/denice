@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
+
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
@@ -49,4 +51,36 @@ public abstract record Setting
     /// <param name="text">The text.</param>
     /// <returns>Why the text is refused, or <see langword="null"/> when it is accepted.</returns>
     public abstract string? Problem(string text);
+
+    /// <summary>
+    /// Refuses a value a setting does not accept, in the one wording every setting uses: the value, the setting, and what it
+    /// accepts.
+    /// </summary>
+    /// <typeparam name="T">The setting's value type.</typeparam>
+    /// <param name="name">The setting's name.</param>
+    /// <param name="text">The refused text.</param>
+    /// <param name="allowed">What the setting accepts, for the message.</param>
+    /// <returns>The refusal.</returns>
+    public static Refused<T> Refuse<T>(string name, string text, string allowed) =>
+        new($"'{text}' is not a valid value for {name}; use {allowed}");
+
+    /// <summary>
+    /// Reads a whole number written in plain decimal digits, with no sign and no leading zero, so every YAML reader reads the
+    /// same integer (YAML 1.1 reads a leading-zero number such as <c>010</c> as octal). <c>0</c> on its own is a whole number.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <param name="number">The number, or zero when the text is not one.</param>
+    /// <returns><see langword="true"/> when the text is a whole number.</returns>
+    public static bool TryParseWhole(string text, out int number)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        number = 0;
+        return (text.Length == 1 || !text.StartsWith('0'))
+            && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+    }
+
+    /// <summary>Writes a whole number in plain decimal digits, as <see cref="TryParseWhole"/> reads it back.</summary>
+    /// <param name="number">The number.</param>
+    /// <returns>The text.</returns>
+    public static string FormatWhole(int number) => number.ToString(CultureInfo.InvariantCulture);
 }

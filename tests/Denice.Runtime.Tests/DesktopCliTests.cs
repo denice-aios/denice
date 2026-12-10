@@ -123,6 +123,44 @@ public sealed class DesktopCliTests
     }
 
     [Fact]
+    public async Task TheDesktopsCommandLineSettings_ReachTheRunThroughISettings()
+    {
+        var console = new RecordingConsole();
+        string? gpuProcess = null;
+        string? size = null;
+        IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) =>
+        {
+            gpuProcess = ServiceLookup.Get<ISettings>().Describe(Registered("webengine.gpuProcess")).Text;
+            size = ServiceLookup.Get<ISettings>().Describe(Registered("recording.size")).Text;
+        });
+        using TestLayer t = BeginWithOwnCommandLine(console, desktop);
+
+        int exit = await new Program(["gui", "--webengine.gpuProcess", "in-process", "--recording.size", "1280x720", "--run.duration", "1"]).Run();
+
+        exit.Should().Be(0, console.Error);
+        gpuProcess.Should().Be("in-process");
+        size.Should().Be("1280x720");
+        ServiceLookup.Get<ISettings>().Describe(Registered("webengine.gpuProcess")).From.Should().Be(new SettingsProviderId("command-line"));
+        ServiceLookup.Get<ISettings>().Describe(Registered("recording.size")).From.Should().Be(new SettingsProviderId("command-line"));
+    }
+
+    [Theory]
+    [InlineData("--webengine.gpuProcess", "elsewhere", "in-process or own-process")]
+    [InlineData("--recording.size", "1281x720", "window, or <width>x<height> in even pixels from 320x240 to 3840x2160")]
+    public async Task ARefusedDesktopSettingOnTheCommandLine_StopsTheLaunch_NamingTheSettingAndWhy(string option, string text, string allowed)
+    {
+        var console = new RecordingConsole();
+        bool opened = false;
+        using TestLayer t = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null, during: (_, _) => opened = true));
+
+        int exit = await new Program(["gui", option, text]).Run();
+
+        exit.Should().Be(1);
+        console.Error.Should().Contain($"{option}: '{text}' is not a valid value for {option[2..]}; use {allowed}");
+        opened.Should().BeFalse("a refused setting stops the launch before the desktop opens");
+    }
+
+    [Fact]
     public async Task ACommandLineATestGaveItsOwnRun_IsNotSeenByALaterTest()
     {
         var console = new RecordingConsole();
@@ -136,6 +174,9 @@ public sealed class DesktopCliTests
 
         ServiceLookup.Get<ISettings>().Read(RunInputs.Find<string?>(RunInputs.Record)).Should().BeNull("the earlier test's command line was its own");
     }
+
+    private static Setting Registered(string name) =>
+        ServiceLookup.Get<ISettingsCatalog>().Find(name) ?? throw new InvalidOperationException($"{name} is not registered.");
 
     // A layer over production with its own command line (command-line-values), an in-memory home, and the fake desktop.
     private static TestLayer BeginWithOwnCommandLine(RecordingConsole console, IPlatformDesktop desktop)

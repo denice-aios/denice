@@ -40,6 +40,28 @@ public sealed class AllTests
     }
 
     [Fact]
+    public void All_HandsBackTheListItAlreadyMade_UntilARegistrationChanges_AndSeesATestLayersAddAndEnd()
+    {
+        lookup.StartForTests(r => r.Add<IDep>(new Dep("production")));
+        IReadOnlyList<IDep> production = lookup.AllOf<IDep>();
+        Assert.Same(production, lookup.AllOf<IDep>());
+
+        Layer test = lookup.Begin(fallsThrough: true);
+        IReadOnlyList<IDep> before = lookup.AllOf<IDep>();
+        Assert.Equal(["production"], Names(before));
+        Assert.Same(before, lookup.AllOf<IDep>());
+        test.Add<IDep>(new Dep("test"));
+        IReadOnlyList<IDep> added = lookup.AllOf<IDep>();
+        Assert.NotSame(before, added);
+        Assert.Equal(["production", "test"], Names(added));
+        Assert.Same(added, lookup.AllOf<IDep>());
+
+        lookup.End(test);
+        Assert.Equal(["production"], Names(lookup.AllOf<IDep>()));
+        Assert.Throws<InvalidOperationException>(() => test.Add<IDep>(new Dep("late")));
+    }
+
+    [Fact]
     public void All_OfATypeNothingAdded_IsEmpty_AndALayerThatDoesNotFallThrough_SeesOnlyItsOwn()
     {
         lookup.StartForTests(r => r.Add<IDep>(new Dep("production")));

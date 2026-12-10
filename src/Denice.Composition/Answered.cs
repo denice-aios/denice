@@ -5,8 +5,9 @@ using System.Threading;
 namespace Denice.Composition;
 
 /// <summary>
-/// A shared <typeparamref name="T"/> once handed out, the layer it was answered from, and the registration count of that
-/// layer's chain it was answered under. <see cref="Lookup.Fast{T}"/> hands it back again with no lock and nothing allocated
+/// A shared <typeparamref name="T"/> once handed out (or, as <see cref="Items{T}"/>, the items of a type), the layer it was
+/// answered from, and the registration count of that layer's chain it was answered under. <see cref="Lookup.Fast{T}"/>
+/// (and <see cref="Lookup.AllOf{T}"/>) hands it back again with no lock and nothing allocated
 /// while the request starts at the same layer and nothing in that chain has changed since. Two are kept: this thread's
 /// own, checked first, so tests running side by side on their own layers never evict each other's answer; and the last
 /// one any thread was handed, checked next, so a thread that never asked before (Core Audio's real-time thread, the frames

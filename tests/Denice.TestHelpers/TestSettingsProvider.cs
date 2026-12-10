@@ -8,8 +8,8 @@ namespace Denice.TestHelpers;
 /// <summary>
 /// The test provider (Tim, 2026-12-09: "we add a new settings provier (with highest priority) then the test can override
 /// any setting, halt it , or pass it through."): every test layer starts with one, empty, on top of production's
-/// providers. A setting the test does not name passes through (or, on a real-platform layer, halts). It is not a production provider and is
-/// never in the production registration. A test never builds one; it gives instructions through
+/// providers. A setting the test does not name passes through. It is not a production provider and is never in the
+/// production registration. A test never builds one; it gives instructions through
 /// <see cref="TestLayer.Settings"/>. No mocks of settings: tests read through the real <see cref="ISettings"/>.
 /// </summary>
 internal sealed class TestSettingsProvider : ISettingsProvider

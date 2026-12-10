@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
@@ -10,9 +9,10 @@ namespace Denice.Settings;
 
 /// <summary>
 /// Turns a provider's change into calls to the registered <see cref="ISettingsListener"/>s: each named setting whose read
-/// value changes is reported once. None for a restart setting (pending until restart) or when a higher provider overrides
-/// it. It keeps nothing: the providers, the catalog and the listeners are fetched at each change, so a test layer's
-/// listener is called only while its layer is open.
+/// value changes is reported once (approved rule: a change, reset or restore raises Changed for each setting whose read
+/// value changes). None for a restart setting (pending until restart), when a higher provider overrides it, or when the
+/// value code reads stays as it was (a reset of a value equal to the one below it). It keeps nothing: the providers, the
+/// catalog and the listeners are fetched at each change, so a test layer's listener is called only while its layer is open.
 /// </summary>
 internal sealed class SettingsChanges : ISettingsChanges
 {
@@ -22,18 +22,17 @@ internal sealed class SettingsChanges : ISettingsChanges
     }
 
     /// <inheritdoc />
-    public void Changed(SettingsProviderId provider, IReadOnlyCollection<string> names)
+    public void Changed(SettingsProviderId provider, IReadOnlyDictionary<string, SettingAnswer> before)
     {
-        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(before);
         IReadOnlyList<ISettingsProvider> providers = ServiceLookup.All<ISettingsProvider>();
-        int index = providers.ToList().FindIndex(each => each.Id == provider);
         ISettingsCatalog catalog = ServiceLookup.Get<ISettingsCatalog>();
         var changed = new List<Setting>();
-        foreach (string name in names)
+        foreach ((string name, SettingAnswer was) in before)
         {
             Setting setting = catalog.Find(name)
                 ?? throw new InvalidOperationException($"{provider} reported a change to '{name}', which is not a setting.");
-            if (setting.TakesEffect == SettingTakesEffect.Immediately && !OverriddenAbove(setting, providers, index))
+            if (setting.TakesEffect == SettingTakesEffect.Immediately && ProvidedSettings.ReadValueChanged(setting, providers, provider, was))
             {
                 changed.Add(setting);
             }
@@ -46,18 +45,5 @@ internal sealed class SettingsChanges : ISettingsChanges
                 listener.Changed(setting);
             }
         }
-    }
-
-    private static bool OverriddenAbove(Setting setting, IReadOnlyList<ISettingsProvider> providers, int index)
-    {
-        for (int above = index + 1; above < providers.Count; above++)
-        {
-            if (providers[above].Holds(setting) && !providers[above].Answer(setting).PassesThrough)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

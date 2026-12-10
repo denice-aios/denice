@@ -32,7 +32,7 @@ internal static class BrowserSettings
         "default",
         text => text.Length is > 0 and <= 64 && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')
             ? new Ok<string>(text)
-            : SettingText.Refuse<string>(ProfileName, text, ProfileAllowed),
+            : Setting.Refuse<string>(ProfileName, text, ProfileAllowed),
         value => value,
         SettingTakesEffect.NextStart,
         saved: true,
@@ -43,10 +43,10 @@ internal static class BrowserSettings
         DebugPortName,
         "The optional localhost browser debugging port.",
         0,
-        text => SettingText.TryWhole(text, out int port) && (port == 0 || port is >= 1024 and <= 65535)
+        text => Setting.TryParseWhole(text, out int port) && (port == 0 || port is >= 1024 and <= 65535)
             ? new Ok<int>(port)
-            : SettingText.Refuse<int>(DebugPortName, text, DebugPortAllowed),
-        SettingText.Whole,
+            : Setting.Refuse<int>(DebugPortName, text, DebugPortAllowed),
+        Setting.FormatWhole,
         SettingTakesEffect.NextStart,
         saved: true,
         commandLine: false);
@@ -59,10 +59,10 @@ internal static class BrowserSettings
         GpuCopyTimeoutName,
         "How long the Windows browser compositor waits for one GPU frame copy before ending the process.",
         TimeSpan.FromSeconds(10),
-        text => SettingText.TryWhole(text, out int seconds) && seconds is >= 1 and <= MaxGpuCopyTimeoutSeconds
+        text => Setting.TryParseWhole(text, out int seconds) && seconds is >= 1 and <= MaxGpuCopyTimeoutSeconds
             ? new Ok<TimeSpan>(TimeSpan.FromSeconds(seconds))
-            : SettingText.Refuse<TimeSpan>(GpuCopyTimeoutName, text, GpuCopyTimeoutAllowed),
-        value => SettingText.Whole((int)value.TotalSeconds),
+            : Setting.Refuse<TimeSpan>(GpuCopyTimeoutName, text, GpuCopyTimeoutAllowed),
+        value => Setting.FormatWhole((int)value.TotalSeconds),
         SettingTakesEffect.Immediately,
         saved: true,
         commandLine: false);

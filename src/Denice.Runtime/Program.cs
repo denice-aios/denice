@@ -16,7 +16,6 @@ using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Settings;
 using Denice.Updates;
-using SettingsVersion = Denice.Abstractions.Contracts.SettingsVersion;
 
 namespace Denice.Runtime;
 
@@ -178,7 +177,7 @@ internal sealed class Program
         var command = new Command(LoaderProtocol.BrowserCommand, "Open the DENICE desktop.");
         foreach (Setting setting in CommandLineSettings())
         {
-            command.Options.Add(new Option<string>(OptionName(setting)) { Description = setting.Description });
+            command.Options.Add(new Option<string>(CommandLineSettingsProvider.OptionName(setting)) { Description = setting.Description });
         }
 
         command.SetAction(_ => RunGui(started));
@@ -187,9 +186,7 @@ internal sealed class Program
 
     // Every setting accepted on the command line, as the catalog lists them: each is one option, --<setting name>.
     private static IEnumerable<Setting> CommandLineSettings() =>
-        ServiceLookup.Get<ISettingsCatalog>().All.Where(setting => setting.CommandLine);
-
-    private static string OptionName(Setting setting) => "--" + setting.Name;
+        ServiceLookup.Get<ISettingsCatalog>().All.Where(CommandLineSettingsProvider.Takes);
 
     /// <summary>
     /// Gives the command-line provider the settings options the command line set (<see cref="ICommandLineSettings"/>), before
@@ -208,7 +205,8 @@ internal sealed class Program
         var values = new Dictionary<Setting, string>();
         foreach (Setting setting in CommandLineSettings())
         {
-            if (parsed.GetResult(OptionName(setting)) is OptionResult { Implicit: false } && parsed.GetValue<string>(OptionName(setting)) is { } text)
+            string option = CommandLineSettingsProvider.OptionName(setting);
+            if (parsed.GetResult(option) is OptionResult { Implicit: false } && parsed.GetValue<string>(option) is { } text)
             {
                 values[setting] = text;
             }
@@ -430,7 +428,7 @@ internal sealed class Program
     {
         if (ServiceLookup.Get<ISettingsCatalog>().Find(name) is not { } setting)
         {
-            return Refuse($"'{name}' is not a setting; the settings are {string.Join(", ", ServiceLookup.Get<ISettingsCatalog>().All.Select(each => each.Name))}.");
+            return Refuse(SettingsYaml.UnknownNameProblem(name, ServiceLookup.Get<ISettingsCatalog>().All) + ".");
         }
 
         return write(setting).Match(

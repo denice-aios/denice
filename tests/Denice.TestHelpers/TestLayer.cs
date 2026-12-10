@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Globalization;
 using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -144,7 +145,8 @@ public sealed class TestLayer : IDisposable
 
     /// <summary>
     /// Puts this layer's one empty test settings provider on top of the providers below, so every setting the test does not
-    /// name passes through. Its id is <c>test</c>, numbered when a test layer below already has one. On a layer that fails
+    /// name passes through. Its id is <c>test</c> and the layer's depth (<c>test 2</c> for a test
+    /// layer on the test process's own layer), so a test layer inside another has its own. On a layer that fails
     /// what it does not fake, the settings services are set up on the layer itself (Tim: "Core services must be setup"):
     /// the settings assembly's own registration runs on it, as a test registers any assembly's services, and production's
     /// registered settings are added to it, so it has its own settings services, providers and settings, with its test
@@ -162,8 +164,7 @@ public sealed class TestLayer : IDisposable
             }
         }
 
-        int below = layer.All(typeof(ISettingsProvider)).Count(provider => ((ISettingsProvider)provider).Id.Value.StartsWith(TestProviderName, StringComparison.Ordinal));
-        var id = new SettingsProviderId(below == 0 ? TestProviderName : $"{TestProviderName} {below + 1}");
+        var id = new SettingsProviderId(string.Create(CultureInfo.InvariantCulture, $"{TestProviderName} {layer.Depth}"));
         settings = new TestSettings(id);
         layer.Add(TestSettingsProvider.Create(id, settings));
         return this;

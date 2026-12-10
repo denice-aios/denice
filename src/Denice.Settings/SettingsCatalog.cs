@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Settings;
 
@@ -40,4 +41,15 @@ internal sealed class SettingsCatalog : ISettingsCatalog
         ArgumentNullException.ThrowIfNull(name);
         return byName.GetValueOrDefault(name);
     }
+
+    /// <summary>
+    /// Checks that a setting is the registered one of its name, the one check every door into the settings makes: a
+    /// setting nobody registered (or another of the same name) fails when used.
+    /// </summary>
+    /// <param name="setting">The setting.</param>
+    /// <returns>Why it is not the registered setting, or <see langword="null"/> when it is.</returns>
+    internal static string? UnregisteredProblem(Setting setting) =>
+        Equals(ServiceLookup.Get<ISettingsCatalog>().Find(setting.Name), setting)
+            ? null
+            : $"{setting.Name} is not a registered setting; register it with r.Add<Setting>(...)";
 }

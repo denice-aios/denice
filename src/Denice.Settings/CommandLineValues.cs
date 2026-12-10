@@ -27,21 +27,12 @@ internal sealed class CommandLineValues : ICommandLineSettings
     public IReadOnlyList<string> Apply(IReadOnlyDictionary<Setting, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        ISettingsCatalog catalog = ServiceLookup.Get<ISettingsCatalog>();
         var problems = new List<string>();
         foreach ((Setting setting, string text) in values)
         {
-            if (!Equals(catalog.Find(setting.Name), setting))
+            if (Problem(setting, text) is { } problem)
             {
-                problems.Add($"--{setting.Name}: {setting.Name} is not a registered setting.");
-            }
-            else if (!CommandLineSettingsProvider.Takes(setting))
-            {
-                problems.Add($"--{setting.Name}: {setting.Name} is not accepted on the command line.");
-            }
-            else if (setting.Problem(text) is { } problem)
-            {
-                problems.Add($"--{setting.Name}: {problem}");
+                problems.Add($"{CommandLineSettingsProvider.OptionName(setting)}: {problem}");
             }
         }
 
@@ -50,15 +41,16 @@ internal sealed class CommandLineValues : ICommandLineSettings
             return problems;
         }
 
-        var changed = new List<string>();
+        var changed = new Dictionary<string, SettingAnswer>(StringComparer.Ordinal);
         lock (gate)
         {
             foreach ((Setting setting, string text) in values)
             {
-                if (!this.values.TryGetValue(setting.Name, out string? was) || !string.Equals(was, text, StringComparison.Ordinal))
+                bool had = this.values.TryGetValue(setting.Name, out string? was);
+                if (!had || !string.Equals(was, text, StringComparison.Ordinal))
                 {
                     this.values[setting.Name] = text;
-                    changed.Add(setting.Name);
+                    changed[setting.Name] = had ? SettingAnswer.Value(was!) : SettingAnswer.PassThrough;
                 }
             }
         }
@@ -79,5 +71,17 @@ internal sealed class CommandLineValues : ICommandLineSettings
         {
             return values.TryGetValue(setting.Name, out string? text) ? SettingAnswer.Value(text) : SettingAnswer.PassThrough;
         }
+    }
+
+    // Why the command line may not give a setting this text: it is not the registered setting, the command line may not
+    // give it, or the setting refuses the text; null when it may.
+    private static string? Problem(Setting setting, string text)
+    {
+        if (SettingsCatalog.UnregisteredProblem(setting) is { } unregistered)
+        {
+            return unregistered + ".";
+        }
+
+        return CommandLineSettingsProvider.Takes(setting) ? setting.Problem(text) : $"{setting.Name} is not accepted on the command line.";
     }
 }

@@ -61,12 +61,14 @@ public sealed class TestSettings
     private TestSettings Answer(Setting setting, SettingAnswer answer)
     {
         ArgumentNullException.ThrowIfNull(setting);
+        SettingAnswer before;
         lock (gate)
         {
+            before = answers.GetValueOrDefault(setting.Name, SettingAnswer.PassThrough);
             answers[setting.Name] = answer;
         }
 
-        ServiceLookup.Get<ISettingsChanges>().Changed(provider, [setting.Name]);
+        ServiceLookup.Get<ISettingsChanges>().Changed(provider, new Dictionary<string, SettingAnswer>(StringComparer.Ordinal) { [setting.Name] = before });
         return this;
     }
 }

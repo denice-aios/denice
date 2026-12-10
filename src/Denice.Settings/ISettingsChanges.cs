@@ -16,8 +16,9 @@ internal interface ISettingsChanges
 {
     /// <summary>Reports that a provider's values for some settings changed.</summary>
     /// <param name="provider">The provider whose values changed.</param>
-    /// <param name="names">The names of the settings that changed in it.</param>
+    /// <param name="before">The name of each setting that changed in it, with the provider's own value for it before the
+    /// change (pass through when it had none), so the door can tell whether the value code reads changed.</param>
     /// <exception cref="System.InvalidOperationException">A name is not a registered setting; names the provider and the
     /// name.</exception>
-    void Changed(SettingsProviderId provider, IReadOnlyCollection<string> names);
+    void Changed(SettingsProviderId provider, IReadOnlyDictionary<string, SettingAnswer> before);
 }
