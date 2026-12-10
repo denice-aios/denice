@@ -2175,7 +2175,9 @@ jobs:
         run: eng/test-devsetup.sh
       - name: CI planning, probe launcher and rerun command fixture tests (OS-independent, Linux only)
         if: runner.os == 'Linux'
-        run: python3 -IB .github/actions/ci-proof-plan/test_probe.py
+        run: |
+          bash eng/devsetup.sh install probe
+          python3 -IB .github/actions/ci-proof-plan/test_probe.py
       - name: devsetup finds, checks, installs and runs as designed (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
