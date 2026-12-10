@@ -1,5 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Numerics;
+using System.Runtime.CompilerServices;
+
 namespace Denice.Desktop.Frames;
 
 /// <summary>
@@ -9,17 +12,27 @@ namespace Denice.Desktop.Frames;
 /// by the shell rig's. A coarse lattice over the layer's space ties each of its nodes once to its nearest primary control
 /// points, nearer ones weighing more; each frame the nodes take the rig's displacement, and a place's displacement is the
 /// lattice's, smoothly between its nodes (trilinear), so neighbouring places move together and a string never kinks.
-/// Used by one thread at a time.
+/// Every buffer is kept from frame to frame. Used by one thread at a time.
 /// </summary>
 internal sealed class OrbRigField
 {
     private const int Nodes = 9;
     private const int Ties = 3;
 
+    // The steps through _node from a node to the next along x, y and z.
+    private const int CornerZ = 3;
+    private const int CornerY = Nodes * CornerZ;
+    private const int CornerX = Nodes * CornerY;
+
     private readonly double _reach;
     private readonly int[] _ties;
     private readonly double[] _weights;
     private readonly double[] _node = new double[Nodes * Nodes * Nodes * 3];
+    private readonly long[] _cornerBase = new long[Vector<float>.Count];
+    private readonly double[] _cornerWeights = new double[8 * Vector<float>.Count];
+    private readonly float[] _spareX = new float[Vector<float>.Count];
+    private readonly float[] _spareY = new float[Vector<float>.Count];
+    private readonly float[] _spareZ = new float[Vector<float>.Count];
 
     private OrbRigField(OrbRig rig, double reach)
     {
@@ -44,6 +57,9 @@ internal sealed class OrbRigField
             }
         }
     }
+
+    /// <summary>Gets the lattice's nodes' displacement, as last taken: x, y and z for each node, z fastest, then y, then x.</summary>
+    internal ReadOnlySpan<double> Lattice => _node;
 
     /// <summary>Creates the field of a rig over a cube of its layer's space.</summary>
     /// <param name="rig">The rig.</param>
@@ -79,44 +95,104 @@ internal sealed class OrbRigField
         }
     }
 
-    /// <summary>Moves places by the field, a share of its displacement: each smoothly between the lattice's nodes about it.</summary>
+    /// <summary>
+    /// Moves places by the field, a share of its displacement: each smoothly between the lattice's eight nodes about it. The
+    /// places are taken many at a time (<see cref="Vector{T}"/>): where each lies in the lattice and its eight corners' weights
+    /// as vector math, without branches; then each place's eight corners read and blended in one sum (the CPU has no vector
+    /// gather on every OS). In double precision, in the same order as one place at a time, so the result is the same.
+    /// </summary>
     /// <param name="x">The places' x, moved in place.</param>
     /// <param name="y">The places' y.</param>
     /// <param name="z">The places' z.</param>
     /// <param name="share">The share of the field's displacement to move by.</param>
     internal void Move(Span<float> x, Span<float> y, Span<float> z, float share)
     {
-        double scale = (Nodes - 1) / (2 * _reach);
-        for (int at = 0; at < x.Length; at++)
+        int many = Vector<float>.Count;
+        int at = 0;
+        for (; at <= x.Length - many; at += many)
         {
-            double gx = Math.Clamp((x[at] + _reach) * scale, 0, Nodes - 1.001);
-            double gy = Math.Clamp((y[at] + _reach) * scale, 0, Nodes - 1.001);
-            double gz = Math.Clamp((z[at] + _reach) * scale, 0, Nodes - 1.001);
-            int ix = (int)gx;
-            int iy = (int)gy;
-            int iz = (int)gz;
-            double fx = gx - ix;
-            double fy = gy - iy;
-            double fz = gz - iz;
-            double dx = 0;
-            double dy = 0;
-            double dz = 0;
-            for (int corner = 0; corner < 8; corner++)
-            {
-                int cx = corner >> 2;
-                int cy = (corner >> 1) & 1;
-                int cz = corner & 1;
-                double w = (cx == 1 ? fx : 1 - fx) * (cy == 1 ? fy : 1 - fy) * (cz == 1 ? fz : 1 - fz);
-                int node = ((((ix + cx) * Nodes) + iy + cy) * Nodes) + iz + cz;
-                dx += w * _node[node * 3];
-                dy += w * _node[(node * 3) + 1];
-                dz += w * _node[(node * 3) + 2];
-            }
-
-            x[at] += (float)(dx * share);
-            y[at] += (float)(dy * share);
-            z[at] += (float)(dz * share);
+            MoveMany(x.Slice(at, many), y.Slice(at, many), z.Slice(at, many), share);
         }
+
+        // The last few, fewer than a vector holds: moved in the spare places, as many at a time.
+        int rest = x.Length - at;
+        if (rest > 0)
+        {
+            Array.Clear(_spareX);
+            Array.Clear(_spareY);
+            Array.Clear(_spareZ);
+            x[at..].CopyTo(_spareX);
+            y[at..].CopyTo(_spareY);
+            z[at..].CopyTo(_spareZ);
+            MoveMany(_spareX, _spareY, _spareZ, share);
+            _spareX.AsSpan(0, rest).CopyTo(x[at..]);
+            _spareY.AsSpan(0, rest).CopyTo(y[at..]);
+            _spareZ.AsSpan(0, rest).CopyTo(z[at..]);
+        }
+    }
+
+    // One axis of a place's displacement: its eight corners' values (from its first corner's, one axis's) by their weights,
+    // added from nothing in the corners' order.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double Blend(ReadOnlySpan<double> node, ReadOnlySpan<double> w, int place, int many) =>
+        0d + (w[place] * node[0]) + (w[many + place] * node[CornerZ]) + (w[(2 * many) + place] * node[CornerY])
+        + (w[(3 * many) + place] * node[CornerY + CornerZ]) + (w[(4 * many) + place] * node[CornerX])
+        + (w[(5 * many) + place] * node[CornerX + CornerZ]) + (w[(6 * many) + place] * node[CornerX + CornerY])
+        + (w[(7 * many) + place] * node[CornerX + CornerY + CornerZ]);
+
+    private void MoveMany(Span<float> x, Span<float> y, Span<float> z, float share)
+    {
+        Vector.Widen(new Vector<float>(x), out Vector<double> xLow, out Vector<double> xHigh);
+        Vector.Widen(new Vector<float>(y), out Vector<double> yLow, out Vector<double> yHigh);
+        Vector.Widen(new Vector<float>(z), out Vector<double> zLow, out Vector<double> zHigh);
+        Corners(xLow, yLow, zLow, 0);
+        Corners(xHigh, yHigh, zHigh, Vector<double>.Count);
+
+        // Each place's eight corners (corner c is one node on in x if c has its 4 bit, in y its 2 bit, in z its 1 bit), blended from
+        // nothing in the corners' order.
+        ReadOnlySpan<double> node = _node;
+        ReadOnlySpan<double> w = _cornerWeights;
+        double by = share;
+        int many = x.Length;
+        for (int place = 0; place < many; place++)
+        {
+            int b = (int)_cornerBase[place];
+            x[place] += (float)(Blend(node[b..], w, place, many) * by);
+            y[place] += (float)(Blend(node[(b + 1)..], w, place, many) * by);
+            z[place] += (float)(Blend(node[(b + 2)..], w, place, many) * by);
+        }
+    }
+
+    // Where places lie in the lattice, many at a time, from the first given place on: each one's first corner (into
+    // _cornerBase, as an index of _node) and its eight corners' weights (into _cornerWeights, corner by corner).
+    private void Corners(Vector<double> x, Vector<double> y, Vector<double> z, int first)
+    {
+        var reach = new Vector<double>(_reach);
+        var scale = new Vector<double>((Nodes - 1) / (2 * _reach));
+        var top = new Vector<double>(Nodes - 1.001);
+        Vector<double> gx = Vector.Min(Vector.Max((x + reach) * scale, Vector<double>.Zero), top);
+        Vector<double> gy = Vector.Min(Vector.Max((y + reach) * scale, Vector<double>.Zero), top);
+        Vector<double> gz = Vector.Min(Vector.Max((z + reach) * scale, Vector<double>.Zero), top);
+        Vector<double> ix = Vector.Floor(gx);
+        Vector<double> iy = Vector.Floor(gy);
+        Vector<double> iz = Vector.Floor(gz);
+        Vector<double> fx = gx - ix;
+        Vector<double> fy = gy - iy;
+        Vector<double> fz = gz - iz;
+        Vector<double> nx = Vector<double>.One - fx;
+        Vector<double> ny = Vector<double>.One - fy;
+        Vector<double> nz = Vector<double>.One - fz;
+        Vector.ConvertToInt64((ix * CornerX) + (iy * CornerY) + (iz * CornerZ)).CopyTo(_cornerBase.AsSpan(first));
+        int many = _cornerBase.Length;
+        Span<double> w = _cornerWeights;
+        (nx * ny * nz).CopyTo(w[first..]);
+        (nx * ny * fz).CopyTo(w[(many + first)..]);
+        (nx * fy * nz).CopyTo(w[((2 * many) + first)..]);
+        (nx * fy * fz).CopyTo(w[((3 * many) + first)..]);
+        (fx * ny * nz).CopyTo(w[((4 * many) + first)..]);
+        (fx * ny * fz).CopyTo(w[((5 * many) + first)..]);
+        (fx * fy * nz).CopyTo(w[((6 * many) + first)..]);
+        (fx * fy * fz).CopyTo(w[((7 * many) + first)..]);
     }
 
     private double At(int index) => -_reach + (2 * _reach * index / (Nodes - 1));
