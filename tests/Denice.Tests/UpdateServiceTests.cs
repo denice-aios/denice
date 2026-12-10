@@ -1209,9 +1209,8 @@ public sealed class UpdateServiceTests : IDisposable
     // settings change in another test never restarts this test's wait.
     private TestLayer Begin(bool loader = true, string? entry = Entry, string running = Running)
     {
-        // The test process's in-memory file system, not one of the test's own: its temporary folders are unique across the
-        // process, so each test's settings.yaml has its own path and the settings.yaml provider loads it afresh.
         TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.SimulateFileSystem();
         root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-update-");
         versionDirectory = Path.Combine(root, LoaderProtocol.VersionsDirectory, Running);
         Dictionary<string, string> variables = loader ? LoaderVariables() : new(StringComparer.Ordinal);

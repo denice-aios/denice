@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.TestHelpers;
 
@@ -18,7 +19,7 @@ namespace Denice.TestHelpers;
 /// never mutated. Per filesystem call the resolution chain is three layers, in order: a per-path <see cref="PathHandler"/>
 /// the test installed through <c>FileSystemOverlay.Handle(path, ...)</c>, then this in-memory overlay, then the real base.
 /// It owns the ONE segment-by-segment multi-hop symlink resolver both fakes call, the owned path comparer (default
-/// <see cref="StringComparer.Ordinal"/>, injectable), and the <c>CreateTempSubdirectory</c> uniqueness counter. It is
+/// <see cref="StringComparer.Ordinal"/>, injectable), and the <c>CreateTempSubdirectory</c> unique names. It is
 /// <c>internal</c> to <c>Denice.TestHelpers</c> with no <c>InternalsVisibleTo</c> to the <c>.Tests</c> projects, and
 /// is constructed only inside <see cref="FileSystemOverlay"/> (DN0027), so both fakes are guaranteed the SAME overlay
 /// instance by construction — a symlink created via the platform fake resolves for the filesystem fake.
@@ -41,7 +42,6 @@ internal sealed class InMemoryFileSystemStore
     private IEqualityComparer<string> _comparer;
     private bool? _executableOverride;
     private UserDataFolder? _userDataFolderOverride;
-    private int _tempCounter;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryFileSystemStore"/> class over an optional real read-only base.
@@ -393,8 +393,11 @@ internal sealed class InMemoryFileSystemStore
     {
         lock (_gate)
         {
-            int ordinal = ++_tempCounter;
-            string name = (prefix ?? string.Empty) + ordinal.ToString(CultureInfo.InvariantCulture);
+            // Named as a real temporary folder is, never repeating in the test process: two tests' stores share no nodes,
+            // but a path one test was given is never given to another (a service keyed by a path, such as the settings.yaml
+            // provider, would otherwise reuse the first test's state). Production's generator, so a test's own fake never
+            // decides it.
+            string name = (prefix ?? string.Empty) + ServiceLookup.Process.Production<IRandomGenerator>().NewGuid().ToString("N");
             string path = Path.Combine(TempRoot, name);
             CreateDirectoryCore(path);
             return path;
