@@ -122,7 +122,7 @@ $env:LOCALAPPDATA = $localAppData
 $env:APPDATA = $appData
 try {
     $process = Start-Process -FilePath $loader -WorkingDirectory $payload `
-        -ArgumentList @('gui', '--duration', $duration, '--record', ('"' + $video + '"')) `
+        -ArgumentList @('gui', '--run.duration', $duration, '--run.record', ('"' + $video + '"')) `
         -RedirectStandardOutput (Join-Path $output 'application.stdout.txt') `
         -RedirectStandardError (Join-Path $output 'application.stderr.txt') -PassThru
 } finally {

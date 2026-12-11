@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform;
 
 /// <summary>
 /// Registers the OS-uniform services this assembly owns: the file adapters, the entry views, the environment, the
-/// random source, and the callback-failure recorder.
+/// random source, the per-user data folder, and the callback-failure recorder.
 /// </summary>
 internal static class Registration
 {
@@ -29,6 +29,7 @@ internal static class Registration
         r.Shared<FileSystemInfoMaker>(_ => entry => new AbstractedFileSystemInfo(entry));
         r.Shared<IEnvironment>(_ => new EnvironmentAdapter());
         r.Shared<IRandomGenerator>(_ => new RandomGeneratorAdapter());
+        r.Shared<IUserDataFolder>(_ => new UserDataFolderFiles());
         r.Shared<ICallbackFailures>(_ => new CallbackFailureRecorder());
     }
 }

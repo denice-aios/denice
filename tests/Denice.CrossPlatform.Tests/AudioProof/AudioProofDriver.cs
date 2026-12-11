@@ -8,6 +8,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
@@ -27,7 +28,6 @@ internal static class AudioProofDriver
     /// <summary>Runs every case and returns the evidence.</summary>
     /// <param name="browser">The browser created with the proof's mixer.</param>
     /// <param name="core">The started mixer core.</param>
-    /// <param name="cache">The browser cache directory.</param>
     /// <param name="explicitDevice">The label of the output device the explicit-device case selects.</param>
     /// <param name="stage">Writes a progress marker.</param>
     /// <param name="started">Runs once the page has loaded, before the first case (the OS fixture adds always-on sources here,
@@ -35,10 +35,10 @@ internal static class AudioProofDriver
     /// <param name="only">The page cases to run instead of the whole table (the Windows media-element reference pass runs
     /// only "concurrent"), or null for the whole table.</param>
     /// <returns>The evidence.</returns>
-    internal static Evidence Run(IPlatformBrowser browser, MixerCore core, string cache, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
+    internal static Evidence Run(IPlatformBrowser browser, MixerCore core, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
     {
         using LoopbackPageServer server = LoopbackPageServer.Start(AudioProofPage.Html);
-        return Drive(browser, core, cache, server.First, stage, started, driving =>
+        return Drive(browser, core, server.First, stage, started, driving =>
         {
             if (only is null)
             {
@@ -60,14 +60,13 @@ internal static class AudioProofDriver
     /// </summary>
     /// <param name="browser">The browser created with the proof's mixer.</param>
     /// <param name="core">The started mixer core.</param>
-    /// <param name="cache">The browser cache directory.</param>
     /// <param name="start">The page the browser starts on.</param>
     /// <param name="stage">Writes a progress marker.</param>
     /// <param name="started">Runs once the page has loaded, before the DevTools session attaches, or null.</param>
     /// <param name="steps">The run's steps, on the thread that owns CEF.</param>
     /// <returns>The evidence.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
-    internal static Evidence Drive(IPlatformBrowser browser, MixerCore core, string cache, Uri start, Action<string> stage, Action? started, Action<Driving> steps)
+    internal static Evidence Drive(IPlatformBrowser browser, MixerCore core, Uri start, Action<string> stage, Action? started, Action<Driving> steps)
     {
         ArgumentNullException.ThrowIfNull(steps);
 
@@ -80,11 +79,14 @@ internal static class AudioProofDriver
         int port = FreePort();
         stage("starting the browser at " + start);
 
-        // The browser delivers its frames and drained audio to the sinks on this run's layer, over the caller's.
+        // The browser delivers its frames and drained audio to the sinks on this run's layer, over the caller's, and opens
+        // DevTools on the free port that layer's settings give it. Its cache is the browser profile's folder in the
+        // caller's home.
         using TestLayer sinks = TestLookup.Begin(Unfaked.Production)
             .Use(RecordingFrameSink.Create(new FrameLog()))
-            .Use(LoggingSink.Create(evidence.Log));
-        browser.Start(start, 400, 200, cache, port);
+            .Use(LoggingSink.Create(evidence.Log))
+            .Settings(s => s.Override(BrowserSettings.DebugPort, port));
+        browser.Start(start, 400, 200);
         stage($"browser started, DevTools port {port}");
         var driving = new Driving(browser, clock, evidence, stage, port);
         try

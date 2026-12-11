@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 
 namespace Denice.Composition;
 
@@ -42,4 +43,15 @@ public static class ServiceLookup
     /// </exception>
     public static T Get<T>()
         where T : class => Process.Fast<T>();
+
+    /// <summary>
+    /// Gets every item added for a type with <see cref="Registrar.Add{T}"/>, from the current layer, at the point of use:
+    /// production's first, then each test layer's on top, each in the order it was added. Hold the list only in a local
+    /// variable, like a service from <see cref="Get{T}"/>.
+    /// </summary>
+    /// <typeparam name="T">The type the items were added as.</typeparam>
+    /// <returns>The items; empty when none were added.</returns>
+    /// <exception cref="InvalidOperationException"><see cref="Start"/> has not completed.</exception>
+    public static IReadOnlyList<T> All<T>()
+        where T : class => Process.AllOf<T>();
 }

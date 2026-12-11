@@ -27,11 +27,11 @@ internal interface IPlatformBrowser
     /// <param name="url">The document URL.</param>
     /// <param name="width">The width in pixels.</param>
     /// <param name="height">The height in pixels.</param>
-    /// <param name="cachePath">The selected browser profile directory.</param>
-    /// <param name="debugPort">The optional localhost debugging port, or zero.</param>
-    /// <param name="gpuOwnProcess">Whether Chromium's graphics run as their own process (setting webengine.gpuProcess), so
-    /// the graphics process announces itself and its state is reported to the status door.</param>
-    void Start(Uri url, int width, int height, string cachePath, int debugPort, bool gpuOwnProcess);
+    /// <remarks>
+    /// When Chromium's graphics run as their own process (setting webengine.gpuProcess, read here), the graphics process
+    /// announces itself and its state is reported to the status door.
+    /// </remarks>
+    void Start(Uri url, int width, int height);
 
     /// <summary>Runs pending browser work on the main thread.</summary>
     void Pump();

@@ -2,7 +2,7 @@
 # Tests the channel rule the published-release proofs use, in both of its forms against ONE table: the bash one
 # (eng/install/release-channel.sh, for macOS and Linux) and the PowerShell one (eng/windows/release-channel.ps1, for
 # Windows). It also holds the channel names to the values Denice's updates.channel setting accepts
-# (src/Denice.Updates/SettingDefinition.cs), so the proofs never set a channel Denice would refuse.
+# (src/Denice.Updates/UpdateSettings.cs), so the proofs never set a channel Denice would refuse.
 #
 # Usage: eng/install/test-release-channel.sh
 # Requires: pwsh (PowerShell 7).
@@ -10,7 +10,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PS_RULE="$HERE/../windows/release-channel.ps1"
-SETTINGS="$HERE/../../src/Denice.Updates/SettingDefinition.cs"
+SETTINGS="$HERE/../../src/Denice.Updates/UpdateSettings.cs"
 # shellcheck source=eng/install/release-channel.sh
 . "$HERE/release-channel.sh"
 
@@ -20,7 +20,7 @@ ok() { passed=$((passed + 1)); printf '  ok   %s\n' "$*"; }
 command -v pwsh > /dev/null || die "pwsh (PowerShell 7) is required to test eng/windows/release-channel.ps1"
 pwsh_rule() { pwsh -NoProfile -NonInteractive -Command ". '$PS_RULE'; $1"; }
 
-# tag -> the updates.channel its users are on ("" = the default; "error" = on no release channel)
+# tag -> the updates.channel its users are on ("" = the default, stable; "error" = on no release channel)
 CHANNELS="0.1.300-internal=internal 0.1.300-pre-release=pre-release 0.1.300= 0.1.300-working=error 0.1.300-pr-12=error"
 for row in $CHANNELS; do
   tag="${row%%=*}"; want="${row#*=}"
@@ -61,8 +61,8 @@ while read -r b a want; do
 done <<< "$STARTS"
 
 # The channel names are values updates.channel accepts.
-grep -qF 'internal const string Internal = "internal";' "$SETTINGS" || die "SettingDefinition.cs no longer names the internal channel 'internal'"
-grep -qF 'private const string PreRelease = "pre-release";' "$SETTINGS" || die "SettingDefinition.cs no longer names the pre-release channel 'pre-release'"
-ok "internal and pre-release are values of updates.channel (SettingDefinition.cs)"
+grep -qF 'internal const string InternalChannel = "internal";' "$SETTINGS" || die "UpdateSettings.cs no longer names the internal channel 'internal'"
+grep -qF 'internal const string PreReleaseChannel = "pre-release";' "$SETTINGS" || die "UpdateSettings.cs no longer names the pre-release channel 'pre-release'"
+ok "internal and pre-release are values of updates.channel (UpdateSettings.cs)"
 
 echo "release-channel: $passed cases passed"

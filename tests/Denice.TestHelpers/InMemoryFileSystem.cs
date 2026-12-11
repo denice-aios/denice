@@ -60,11 +60,11 @@ internal sealed class InMemoryFileSystem : IFileReader, IDirectoryEnumerator, IF
 
     /// <inheritdoc />
     public IReadOnlyList<string> EnumerateFiles(string directoryPath, string pattern, EnumerationOptions options) =>
-        _store.EnumerateFiles(directoryPath, pattern);
+        Recursing(directoryPath, options, directory => _store.EnumerateFiles(directory, pattern));
 
     /// <inheritdoc />
     public IReadOnlyList<string> EnumerateDirectories(string directoryPath, string pattern, EnumerationOptions options) =>
-        _store.EnumerateDirectories(directoryPath, pattern);
+        Recursing(directoryPath, options, directory => _store.EnumerateDirectories(directory, pattern));
 
     /// <inheritdoc />
     public Task WriteAllBytesAsync(string path, ReadOnlyMemory<byte> bytes, CancellationToken ct)
@@ -130,4 +130,21 @@ internal sealed class InMemoryFileSystem : IFileReader, IDirectoryEnumerator, IF
     /// <param name="store">The shared copy-on-write overlay.</param>
     /// <returns>The directory writer, as its interface.</returns>
     internal static IDirectoryWriter AsDirectoryWriter(InMemoryFileSystemStore store) => new InMemoryFileSystem(store);
+
+    // Lists one directory's matches, and with RecurseSubdirectories every directory's below it, as the real enumerator
+    // does.
+    private List<string> Recursing(string directoryPath, EnumerationOptions options, Func<string, IReadOnlyList<string>> list)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        List<string> found = [.. list(directoryPath)];
+        if (options.RecurseSubdirectories)
+        {
+            foreach (string directory in _store.EnumerateDirectories(directoryPath, "*"))
+            {
+                found.AddRange(Recursing(directory, options, list));
+            }
+        }
+
+        return found;
+    }
 }

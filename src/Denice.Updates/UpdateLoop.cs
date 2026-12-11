@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
@@ -13,8 +12,9 @@ namespace Denice.Updates;
 /// The update checks of a long-running Denice session. Tim: "Check at every start in the background (never delaying the
 /// start) and every 6 hours while running, with the interval and an off switch also in Settings (rule 7). A ready newer
 /// version triggers the decided restart." The start check is <see cref="UpdateRequest.AtStart"/>, run at every launch;
-/// this loop does the checks while running: it waits <c>updates.checkIntervalHours</c> (read again before every wait,
-/// so a change in Settings takes effect at the next wait) on the lookup's clock, checks once
+/// this loop does the checks while running: it waits <c>updates.checkIntervalHours</c> (read again before every wait;
+/// a change to it or to <c>updates.enabled</c> restarts the wait under way, through <see cref="UpdateSettingsListener"/>)
+/// on the lookup's clock, checks once
 /// (<see cref="UpdateRequest.WhileRunning"/>, which honours the off switch), and repeats until a newer version is
 /// installed. A one-shot command never runs it: it finishes once, and a newer version is used from the next launch.
 /// </summary>
@@ -76,10 +76,11 @@ public sealed class UpdateLoop
 
             while (true)
             {
-                TimeSpan interval = Interval();
-                Task wait = Task.Delay(interval, ServiceLookup.Get<TimeProvider>(), ct);
-                _waiting?.Invoke(interval);
-                await wait.ConfigureAwait(false);
+                if (!await WaitAsync(ct).ConfigureAwait(false))
+                {
+                    continue;
+                }
+
                 UpdateOutcome outcome = await _updates.CheckAndInstallAsync(UpdateRequest.WhileRunning, null, ct).ConfigureAwait(false);
                 if (Ready(outcome) is { } ready)
                 {
@@ -124,18 +125,24 @@ public sealed class UpdateLoop
         return null;
     }
 
-    // The interval as Settings now say (a broken settings file is restored to the last known good as it is read); a
-    // settings folder that cannot be read means the default, and the check itself then fails with the reason and is
-    // retried at the next interval.
-    private static TimeSpan Interval()
+    // One wait of updates.checkIntervalHours on the lookup's clock: true when it ran its course, false when a change to the
+    // update settings restarted it. The restart signal is taken before the interval is read, so no change is missed.
+    private async Task<bool> WaitAsync(CancellationToken ct)
     {
-        try
+        Task restarted = ServiceLookup.Get<UpdateWaits>().Restarted;
+        TimeSpan interval = ServiceLookup.Get<ISettings>().Read(UpdateSettings.CheckInterval);
+        using var waitEnd = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task wait = Task.Delay(interval, ServiceLookup.Get<TimeProvider>(), waitEnd.Token);
+        _waiting?.Invoke(interval);
+        if (await Task.WhenAny(wait, restarted).ConfigureAwait(false) == wait)
         {
-            return UpdateSettings.Read().CheckInterval;
+            await wait.ConfigureAwait(false);
+            return true;
         }
-        catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
-        {
-            return UpdateSettings.Defaults.CheckInterval;
-        }
+
+        // Restarted: the wait under way is dropped from the clock.
+        await waitEnd.CancelAsync().ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return false;
     }
 }

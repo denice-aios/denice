@@ -3,6 +3,7 @@
 using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using Xilium.CefGlue;
 using Xunit;
@@ -35,9 +36,8 @@ internal static class SecondBrowserScenario
     /// <param name="speakers">The mixer's output, pulling it like a device without reaching one.</param>
     /// <param name="pump">Makes one pump of the browser and of what the OS's main thread must also run.</param>
     /// <param name="clock">The real clock the fixture child runs on, from its real-time fixture.</param>
-    /// <param name="output">The fixture's working directory.</param>
     /// <param name="stage">Writes a progress marker.</param>
-    internal static void RunOnSilentMixer(TestLayer layer, IMixerOutput speakers, Func<IPlatformBrowser, Action> pump, TimeProvider clock, string output, Action<string> stage)
+    internal static void RunOnSilentMixer(TestLayer layer, IMixerOutput speakers, Func<IPlatformBrowser, Action> pump, TimeProvider clock, Action<string> stage)
     {
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(pump);
@@ -46,7 +46,7 @@ internal static class SecondBrowserScenario
         using BrowserMixer mixer = ServiceLookup.Get<BrowserMixer>();
         mixer.Start(clock);
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        Run(browser, pump(browser), clock, Path.Combine(output, "second-browser-cache"), stage);
+        Run(browser, pump(browser), clock, stage);
         stage($"DENICE's own browser handed over {frames.Frames} frames");
     }
 
@@ -57,9 +57,8 @@ internal static class SecondBrowserScenario
     /// <param name="browser">DENICE's browser, not started yet.</param>
     /// <param name="pump">One pump of the browser and of what the OS's main thread must also run.</param>
     /// <param name="clock">The real clock the fixture child runs on.</param>
-    /// <param name="cache">The browser's root cache folder.</param>
     /// <param name="stage">Writes a progress marker.</param>
-    internal static void Run(IPlatformBrowser browser, Action pump, TimeProvider clock, string cache, Action<string> stage)
+    internal static void Run(IPlatformBrowser browser, Action pump, TimeProvider clock, Action<string> stage)
     {
         ArgumentNullException.ThrowIfNull(browser);
         ArgumentNullException.ThrowIfNull(pump);
@@ -67,13 +66,13 @@ internal static class SecondBrowserScenario
         var second = new SecondClient();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(MainPage)), 400, 200, cache, 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(MainPage)), 400, 200);
             BrowserAudioScenario.PumpUntil(pump, clock, Limit, () => browser.IsReady);
             Assert.True(browser.IsReady, $"DENICE's own page did not load: {browser.LastLoadError}");
             stage("DENICE's own page loaded");
 
-            // Its own context: a cache folder of its own under the root cache, as CEF requires.
-            using CefRequestContext context = CefRequestContext.CreateContext(new CefRequestContextSettings { CachePath = Path.Combine(cache, "second-instance") }, null!);
+            // Its own context: a cache folder of its own under the root cache (the selected browser profile's), as CEF requires.
+            using CefRequestContext context = CefRequestContext.CreateContext(new CefRequestContextSettings { CachePath = Path.Combine(BrowserSettings.CachePath(), "second-instance") }, null!);
             Assert.False(context.IsGlobal, "The second instance must not use the global request context.");
             Assert.False(context.IsSame(CefRequestContext.GetGlobalContext()), "The second instance's request context must be its own.");
             var window = CefWindowInfo.Create();

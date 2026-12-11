@@ -73,7 +73,7 @@ public sealed class PlatformFileSystemSharedTests : IDisposable
             return;
         }
 
-        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        using TestLayer cleanup = TestLookup.BeginReal();
         try
         {
             ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(root, recursive: true);
@@ -84,10 +84,11 @@ public sealed class PlatformFileSystemSharedTests : IDisposable
         }
     }
 
-    /// <summary>Begins the test's layer over production and makes the test's fresh temporary directory.</summary>
+    /// <summary>Begins the test's layer over production and makes the test's fresh temporary directory. It sits
+    /// directly on production (real-platform-tests): this tests the real platform on the real disk.</summary>
     private TestLayer Begin()
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        TestLayer layer = TestLookup.BeginReal();
         root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-shared-spec-");
         return layer;
     }

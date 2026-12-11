@@ -514,7 +514,7 @@ home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 mkdir -p "$home/.config/denice" && printf 'updates.enabled: false\n' > "$home/.config/denice/settings.yaml"
 HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" \
-  timeout --kill-after=5s 120s "$loader" gui --duration 2.5 --record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
+  timeout --kill-after=5s 120s "$loader" gui --run.duration 2.5 --run.record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
 if [[ ! -s "$video" ]]; then echo 'DENICE did not produce a nonempty MP4.' >&2; exit 1; fi
 # Denice Runtime writes .started only when the loader handshake reached it, so its presence proves the loader path.
 if [[ ! -f $version_dir/.started ]]; then echo 'Denice Runtime did not record a start through the loader (no .started marker).' >&2; exit 1; fi

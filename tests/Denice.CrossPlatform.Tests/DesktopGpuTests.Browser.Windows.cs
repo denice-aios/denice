@@ -31,10 +31,9 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "SoftwareGraphics")]
     public async Task CefBrowserPaintsAndStopsCleanlyWithSoftwareGraphics()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "software-fixture-output", SoftwareBrowserScenario);
-        int exitCode = await FixtureChildProcess.RunAsync(_output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
     }
 
     /// <summary>
@@ -54,24 +53,28 @@ public sealed partial class DesktopGpuTests
 
     private static async Task RunBrowserScenarioAsync(ITestOutputHelper output, string scenario)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
     }
 
     /// <summary>Runs only the selected browser fixture, on the OS main thread.</summary>
-    private static int Main(string[] args)
+    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
+    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+
+    /// <summary>The fixture child's Main body.</summary>
+    private static int RunFixture(string[] args)
     {
         // The child runs one scenario: its layer is the whole process's, so threads the OS starts (Chromium's audio
-        // and COM calls, the mixer's render) see the scenario's fakes.
-        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
+        // and COM calls, the mixer's render) see the scenario's fakes. Its home is its scenario's folder in the fixture's
+        // output folder, so the browser's cache and chromium.log stay with the fixture's evidence.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, FixtureChildProcess.Home(args));
         FixtureChildProcess.Begin(t);
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             SoftwareBrowserScenario => AssertSoftwareBrowser,
-            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
-            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
+            SecondBrowserScenario.Name => (layer, _) => AssertSecondBrowser(layer, software: false),
+            SoftwareSecondBrowserScenario => (layer, _) => AssertSecondBrowser(layer, software: true),
             ScreenSlice.Scenario => AssertScreen,
             DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
@@ -110,7 +113,7 @@ public sealed partial class DesktopGpuTests
         Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage);
         }
@@ -124,7 +127,7 @@ public sealed partial class DesktopGpuTests
         BrowserAudioScenario.AssertEndedCleanly(log, mixer);
     }
 
-    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    private static void AssertSecondBrowser(TestLayer t, bool software)
     {
         if (software)
         {
@@ -132,7 +135,7 @@ public sealed partial class DesktopGpuTests
         }
 
         using var speakers = new FakeMixerOutput();
-        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), FixtureChildProcess.Stage);
     }
 
     /// <summary>Writes the redirection's trace events to the fixture log.</summary>

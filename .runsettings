@@ -18,12 +18,19 @@
   display and an audio server, so it is gated like Denice.CrossPlatform.Linux.Hardware.
 -->
 <RunSettings>
+  <!-- Issue #30's logging, on every run, not only in CI (ci.yml sets the same variable): the in-process coverage
+       collector writes any failure to flush a module's hits into the test host's diagnostic log instead of dropping it. -->
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED>1</COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED>
+    </EnvironmentVariables>
+  </RunConfiguration>
   <DataCollectionRunSettings>
     <DataCollectors>
       <DataCollector friendlyName="XPlat Code Coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.Desktop]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Linux.Hardware]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Windows.Hardware]*,[Denice.CrossPlatform.Windows.Native]*,[Denice.CrossPlatform.Linux.Native]*,[Denice.CrossPlatform.Posix]*,[Denice.Yaml]*,[Denice.Scripting]*,[Denice.Composition]*</Include>
+          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.Desktop]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Linux.Hardware]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Windows.Hardware]*,[Denice.CrossPlatform.Windows.Native]*,[Denice.CrossPlatform.Linux.Native]*,[Denice.CrossPlatform.Posix]*,[Denice.Yaml]*,[Denice.Scripting]*,[Denice.Settings]*,[Denice.Composition]*</Include>
           <Exclude>[Denice.Analyzers]*,[*.Tests]*</Exclude>
           <SkipAutoProps>true</SkipAutoProps>
           <UseSourceLink>false</UseSourceLink>

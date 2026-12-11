@@ -32,7 +32,7 @@ fn nul_in_an_argument_is_refused() {
 fn only_a_browser_command_preloads_the_browser_library() {
     let dir = Path::new("/v");
     for (args, preloads) in [
-        (vec!["gui", "--record", "x.mp4"], true),
+        (vec!["gui", "--run.record", "x.mp4"], true),
         (vec!["version"], false),
         (vec![], false),
         (vec!["settings", "gui"], false),

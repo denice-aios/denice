@@ -1,10 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Settings;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -122,17 +124,18 @@ internal sealed class LinuxSharedFrame : IDisposable
 
     /// <summary>
     /// Copies a borrowed DMA-BUF image into a picture and waits for that copy's fence only, at most the browser's GPU copy
-    /// timeout; when the fence did not pass, the import context's work is finished before the failure is reported, so the
-    /// borrowed buffer is never read after the callback returns.
+    /// timeout (setting browser.gpuCopyTimeoutSeconds, read at each copy); when the fence did not pass, the import
+    /// context's work is finished before the failure is reported, so the borrowed buffer is never read after the callback
+    /// returns.
     /// </summary>
     /// <param name="buffer">The borrowed native pixmap.</param>
     /// <param name="format">The CEF color format.</param>
     /// <param name="picture">The picture, at the frame's size.</param>
-    /// <param name="timeout">How long the copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
     /// <exception cref="BrowserFrameException">EGL rejected the image, GLES could not sample it, or the copy did not complete.</exception>
-    internal void Copy(scoped in BrowserGpuBuffer buffer, int format, GpuTexture picture, TimeSpan timeout)
+    internal void Copy(scoped in BrowserGpuBuffer buffer, int format, GpuTexture picture)
     {
         ArgumentNullException.ThrowIfNull(picture);
+        TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
         int[] attributes = LinuxDmaBufAttributes.Create(in buffer, format, picture.Width, picture.Height);
         IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
         nint image = egl.CreateDmaBufImage(attributes);

@@ -38,7 +38,7 @@ public sealed class RecordingSpecTests : IDisposable
             return;
         }
 
-        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        using TestLayer cleanup = TestLookup.BeginReal();
         ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(_directory, recursive: true);
     }
 
@@ -256,12 +256,13 @@ public sealed class RecordingSpecTests : IDisposable
 
     /// <summary>
     /// Begins the test's layer over production, which gives the real writer, pool buffers, Core Media and AAC input, with
-    /// the given clock or production's own real one, and makes the test's fresh temporary directory. The real clock is
-    /// taken inside the layer: no lookup may be started before it, when this test runs first in its process.
+    /// the given clock or production's own real one, and makes the test's fresh temporary directory. It sits directly on
+    /// production (real-platform-tests): the encoder writes a real file, so the directory is on the real disk. The real
+    /// clock is taken inside the layer: no lookup may be started before it, when this test runs first in its process.
     /// </summary>
     private TestLayer Begin(TimeProvider? clock = null)
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        TestLayer layer = TestLookup.BeginReal();
         if (clock is not null)
         {
             _ = layer.Use(clock);

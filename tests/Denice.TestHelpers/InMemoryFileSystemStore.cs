@@ -6,7 +6,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.TestHelpers;
 
@@ -17,7 +19,7 @@ namespace Denice.TestHelpers;
 /// never mutated. Per filesystem call the resolution chain is three layers, in order: a per-path <see cref="PathHandler"/>
 /// the test installed through <c>FileSystemOverlay.Handle(path, ...)</c>, then this in-memory overlay, then the real base.
 /// It owns the ONE segment-by-segment multi-hop symlink resolver both fakes call, the owned path comparer (default
-/// <see cref="StringComparer.Ordinal"/>, injectable), and the <c>CreateTempSubdirectory</c> uniqueness counter. It is
+/// <see cref="StringComparer.Ordinal"/>, injectable), and the <c>CreateTempSubdirectory</c> unique names. It is
 /// <c>internal</c> to <c>Denice.TestHelpers</c> with no <c>InternalsVisibleTo</c> to the <c>.Tests</c> projects, and
 /// is constructed only inside <see cref="FileSystemOverlay"/> (DN0027), so both fakes are guaranteed the SAME overlay
 /// instance by construction — a symlink created via the platform fake resolves for the filesystem fake.
@@ -31,12 +33,15 @@ internal sealed class InMemoryFileSystemStore
     private readonly IFileReader? _baseReader;
     private readonly IDirectoryEnumerator? _baseEnumerator;
     private readonly IPlatformFileSystem? _basePlatform;
+
+    // One store may serve every test of a test process at once (the process-wide test layer simulates the file system),
+    // so every entry point holds this; it is reentrant, so a handler may call back into the store on its own thread.
+    private readonly Lock _gate = new();
     private Dictionary<string, OverlayNode> _nodes;
     private Dictionary<string, PathHandler> _handlers;
     private IEqualityComparer<string> _comparer;
     private bool? _executableOverride;
     private UserDataFolder? _userDataFolderOverride;
-    private int _tempCounter;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="InMemoryFileSystemStore"/> class over an optional real read-only base.
@@ -107,8 +112,11 @@ internal sealed class InMemoryFileSystemStore
     /// <param name="handler">The handler invoked first for every operation on <paramref name="path"/>.</param>
     internal void Handle(string path, PathHandler handler)
     {
-        ArgumentNullException.ThrowIfNull(handler);
-        _handlers[Normalize(path)] = handler;
+        lock (_gate)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            _handlers[Normalize(path)] = handler;
+        }
     }
 
     /// <summary>
@@ -118,14 +126,17 @@ internal sealed class InMemoryFileSystemStore
     /// <param name="path">The directory path to mark inaccessible.</param>
     internal void MarkInaccessible(string path)
     {
-        string key = Normalize(path);
-        if (!_nodes.TryGetValue(key, out OverlayNode? node))
+        lock (_gate)
         {
-            node = OverlayNode.ForDirectory(DefaultTimestamp);
-            _nodes[key] = node;
-        }
+            string key = Normalize(path);
+            if (!_nodes.TryGetValue(key, out OverlayNode? node))
+            {
+                node = OverlayNode.ForDirectory(DefaultTimestamp);
+                _nodes[key] = node;
+            }
 
-        node.Inaccessible = true;
+            node.Inaccessible = true;
+        }
     }
 
     /// <summary>
@@ -152,31 +163,34 @@ internal sealed class InMemoryFileSystemStore
     /// case-insensitive one.</param>
     internal void SetCaseSensitive(bool caseSensitive)
     {
-        if (caseSensitive == CaseSensitive)
+        lock (_gate)
         {
-            return;
-        }
-
-        IEqualityComparer<string> comparer = caseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-        if (!caseSensitive)
-        {
-            var folded = new Dictionary<string, string>(comparer);
-            foreach (string key in _nodes.Keys)
+            if (caseSensitive == CaseSensitive)
             {
-                if (folded.TryGetValue(key, out string? existing) && !StringComparer.Ordinal.Equals(existing, key))
-                {
-                    throw new InvalidOperationException(
-                        $"Cannot switch the simulator to case-insensitive: '{existing}' and '{key}' collide under case-folding.");
-                }
-
-                folded[key] = key;
+                return;
             }
-        }
 
-        _comparer = comparer;
-        _nodes = Rekey(_nodes, comparer);
-        _handlers = Rekey(_handlers, comparer);
-        CaseSensitive = caseSensitive;
+            IEqualityComparer<string> comparer = caseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            if (!caseSensitive)
+            {
+                var folded = new Dictionary<string, string>(comparer);
+                foreach (string key in _nodes.Keys)
+                {
+                    if (folded.TryGetValue(key, out string? existing) && !StringComparer.Ordinal.Equals(existing, key))
+                    {
+                        throw new InvalidOperationException(
+                            $"Cannot switch the simulator to case-insensitive: '{existing}' and '{key}' collide under case-folding.");
+                    }
+
+                    folded[key] = key;
+                }
+            }
+
+            _comparer = comparer;
+            _nodes = Rekey(_nodes, comparer);
+            _handlers = Rekey(_handlers, comparer);
+            CaseSensitive = caseSensitive;
+        }
     }
 
     /// <summary>
@@ -188,18 +202,21 @@ internal sealed class InMemoryFileSystemStore
     /// <returns><see langword="true"/> when the executable bit is set.</returns>
     internal bool IsExecutable(string path)
     {
-        RequireExecutableSupport();
-        string resolved = Resolve(path, followFinal: true);
-        if (_nodes.TryGetValue(Normalize(resolved), out OverlayNode? node))
+        lock (_gate)
         {
-            return node.Kind == NodeKind.File
-                ? node.Executable
+            RequireExecutableSupport();
+            string resolved = Resolve(path, followFinal: true);
+            if (_nodes.TryGetValue(Normalize(resolved), out OverlayNode? node))
+            {
+                return node.Kind == NodeKind.File
+                    ? node.Executable
+                    : throw new FileNotFoundException($"Could not find file '{resolved}'.", resolved);
+            }
+
+            return _baseReader is not null && _baseReader.Exists(resolved)
+                ? false
                 : throw new FileNotFoundException($"Could not find file '{resolved}'.", resolved);
         }
-
-        return _baseReader is not null && _baseReader.Exists(resolved)
-            ? false
-            : throw new FileNotFoundException($"Could not find file '{resolved}'.", resolved);
     }
 
     /// <summary>
@@ -300,14 +317,17 @@ internal sealed class InMemoryFileSystemStore
     /// <param name="overwrite"><see langword="true"/> to replace an existing destination.</param>
     internal void Copy(string source, string destination, bool overwrite)
     {
-        byte[] bytes = ReadAllBytes(source);
-        string resolvedDestination = Resolve(destination, followFinal: true);
-        if (!overwrite && FileExistsCore(resolvedDestination))
+        lock (_gate)
         {
-            throw new IOException($"The destination file '{destination}' already exists.");
-        }
+            byte[] bytes = ReadAllBytes(source);
+            string resolvedDestination = Resolve(destination, followFinal: true);
+            if (!overwrite && FileExistsCore(resolvedDestination))
+            {
+                throw new IOException($"The destination file '{destination}' already exists.");
+            }
 
-        WriteFileCore(resolvedDestination, bytes);
+            WriteFileCore(resolvedDestination, bytes);
+        }
     }
 
     /// <summary>Moves a file.</summary>
@@ -371,11 +391,17 @@ internal sealed class InMemoryFileSystemStore
     /// <returns>The absolute path of the created temporary subdirectory.</returns>
     internal string CreateTempSubdirectory(string prefix)
     {
-        int ordinal = ++_tempCounter;
-        string name = (prefix ?? string.Empty) + ordinal.ToString(CultureInfo.InvariantCulture);
-        string path = Path.Combine(TempRoot, name);
-        CreateDirectoryCore(path);
-        return path;
+        lock (_gate)
+        {
+            // Named as a real temporary folder is, never repeating in the test process: two tests' stores share no nodes,
+            // but a path one test was given is never given to another (a service keyed by a path, such as the settings.yaml
+            // provider, would otherwise reuse the first test's state). Production's generator, so a test's own fake never
+            // decides it.
+            string name = (prefix ?? string.Empty) + ServiceLookup.Process.Production<IRandomGenerator>().NewGuid().ToString("N");
+            string path = Path.Combine(TempRoot, name);
+            CreateDirectoryCore(path);
+            return path;
+        }
     }
 
     /// <summary>Determines whether the entry at the path is a symlink; the final component is not followed.</summary>
@@ -383,9 +409,12 @@ internal sealed class InMemoryFileSystemStore
     /// <returns><see langword="true"/> when the entry is a symlink.</returns>
     internal bool IsLinkTarget(string linkPath)
     {
-        string entry = Resolve(linkPath, followFinal: false);
-        return OverlaySymlinkTarget(entry) is not null
-            || (!_nodes.ContainsKey(Normalize(entry)) && (_basePlatform?.IsLinkTarget(entry) ?? false));
+        lock (_gate)
+        {
+            string entry = Resolve(linkPath, followFinal: false);
+            return OverlaySymlinkTarget(entry) is not null
+                || (!_nodes.ContainsKey(Normalize(entry)) && (_basePlatform?.IsLinkTarget(entry) ?? false));
+        }
     }
 
     /// <summary>Reads a symlink's raw (unresolved) target string; the final component is not followed.</summary>
@@ -393,14 +422,17 @@ internal sealed class InMemoryFileSystemStore
     /// <returns>The raw target the link points at, or <see langword="null"/> when it is not a symlink.</returns>
     internal string? ReadLinkTarget(string linkPath)
     {
-        string entry = Resolve(linkPath, followFinal: false);
-        string? overlayTarget = OverlaySymlinkTarget(entry);
-        if (overlayTarget is not null)
+        lock (_gate)
         {
-            return overlayTarget;
-        }
+            string entry = Resolve(linkPath, followFinal: false);
+            string? overlayTarget = OverlaySymlinkTarget(entry);
+            if (overlayTarget is not null)
+            {
+                return overlayTarget;
+            }
 
-        return _nodes.ContainsKey(Normalize(entry)) ? null : _basePlatform?.ReadLinkTarget(entry);
+            return _nodes.ContainsKey(Normalize(entry)) ? null : _basePlatform?.ReadLinkTarget(entry);
+        }
     }
 
     /// <summary>Atomically points a symlink at a relative target, refusing when a real entry exists there.</summary>
@@ -408,24 +440,30 @@ internal sealed class InMemoryFileSystemStore
     /// <param name="relativeTarget">The relative target the link should resolve to.</param>
     internal void MakeLinkTarget(string linkPath, string relativeTarget)
     {
-        string entry = Resolve(linkPath, followFinal: false);
-        RefuseIfRealEntry(entry, "point");
-        string? parent = Path.GetDirectoryName(entry);
-        if (parent is not null)
+        lock (_gate)
         {
-            CreateDirectoryCore(parent);
-        }
+            string entry = Resolve(linkPath, followFinal: false);
+            RefuseIfRealEntry(entry, "point");
+            string? parent = Path.GetDirectoryName(entry);
+            if (parent is not null)
+            {
+                CreateDirectoryCore(parent);
+            }
 
-        _nodes[Normalize(entry)] = OverlayNode.ForSymlink(relativeTarget, DefaultTimestamp);
+            _nodes[Normalize(entry)] = OverlayNode.ForSymlink(relativeTarget, DefaultTimestamp);
+        }
     }
 
     /// <summary>Removes a symlink, and only the link, refusing when a real entry exists there.</summary>
     /// <param name="linkPath">The symlink path to remove.</param>
     internal void RemoveLinkTarget(string linkPath)
     {
-        string entry = Resolve(linkPath, followFinal: false);
-        RefuseIfRealEntry(entry, "remove");
-        _nodes[Normalize(entry)] = OverlayNode.ForTombstone();
+        lock (_gate)
+        {
+            string entry = Resolve(linkPath, followFinal: false);
+            RefuseIfRealEntry(entry, "remove");
+            _nodes[Normalize(entry)] = OverlayNode.ForTombstone();
+        }
     }
 
     // A write to the final path targets the entry the last component names, so writes do not follow the final symlink;
@@ -491,9 +529,12 @@ internal sealed class InMemoryFileSystemStore
 
     private void SetExecutable(string path, bool executable)
     {
-        RequireExecutableSupport();
-        string resolved = Resolve(path, followFinal: true);
-        MaterializeFile(resolved).Executable = executable;
+        lock (_gate)
+        {
+            RequireExecutableSupport();
+            string resolved = Resolve(path, followFinal: true);
+            MaterializeFile(resolved).Executable = executable;
+        }
     }
 
     // The copy-on-write step behind the executable bit: return the overlay file node at the path, or materialize one from
@@ -521,31 +562,37 @@ internal sealed class InMemoryFileSystemStore
 
     private T Dispatch<T>(string path, FileSystemOperation operation, Func<string, T> core)
     {
-        string resolved = Resolve(path, followFinal: OperationFollowsFinal(operation));
-        if (_handlers.TryGetValue(Normalize(path), out PathHandler? handler))
+        lock (_gate)
         {
-            return (T)handler(operation, () => core(resolved))!;
-        }
+            string resolved = Resolve(path, followFinal: OperationFollowsFinal(operation));
+            if (_handlers.TryGetValue(Normalize(path), out PathHandler? handler))
+            {
+                return (T)handler(operation, () => core(resolved))!;
+            }
 
-        return core(resolved);
+            return core(resolved);
+        }
     }
 
     private void DispatchVoid(string path, FileSystemOperation operation, Action<string> core)
     {
-        string resolved = Resolve(path, followFinal: OperationFollowsFinal(operation));
-        if (_handlers.TryGetValue(Normalize(path), out PathHandler? handler))
+        lock (_gate)
         {
-            handler(
-                operation,
-                () =>
-                {
-                    core(resolved);
-                    return null;
-                });
-            return;
-        }
+            string resolved = Resolve(path, followFinal: OperationFollowsFinal(operation));
+            if (_handlers.TryGetValue(Normalize(path), out PathHandler? handler))
+            {
+                handler(
+                    operation,
+                    () =>
+                    {
+                        core(resolved);
+                        return null;
+                    });
+                return;
+            }
 
-        core(resolved);
+            core(resolved);
+        }
     }
 
     // The one segment-by-segment multi-hop symlink resolver both fakes call. An intermediate component is always

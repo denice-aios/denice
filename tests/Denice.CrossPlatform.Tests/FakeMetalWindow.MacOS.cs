@@ -256,7 +256,7 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
             .Use(FakePlatformSystem.Create("Macmini9,1"))
             .Use<IMetalRendererProbe>(new FakeMetalRendererProbe());
         var window = new MacGpuWindow();
-        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(1));
+        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures());
         return window;
     }
 

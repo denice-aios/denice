@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
-using System.Drawing;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.TestHelpers;
 
@@ -47,12 +47,11 @@ public sealed class FakeDesktop : IPlatformDesktop
 
     /// <summary>Reports the screen ready on the start's timeline at once, runs <c>during</c>, then returns the selected outcome.</summary>
     /// <inheritdoc />
-    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, bool webEngineGpuOwnProcess, Size? recordingSize)
+    public int Run(IApplicationSession application, IStartupTimeline startup)
     {
         ArgumentNullException.ThrowIfNull(startup);
-        ArgumentNullException.ThrowIfNull(control);
         startup.Ready();
-        during?.Invoke(startup, control);
+        during?.Invoke(startup, ServiceLookup.Get<IRunControl>());
         return exit;
     }
 

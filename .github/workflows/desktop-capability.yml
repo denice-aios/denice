@@ -645,7 +645,7 @@ jobs:
       hardware_selection_empty: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection == 'empty' }}
     env:
       # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
-      # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --record GPU case's AAC to check its audio
+      # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --run.record GPU case's AAC to check its audio
       # content (DENICE's bundled FFmpeg has no decoders). The product payload is unchanged.
       LINUX_GPU_TOOL_PACKAGES: pulseaudio pulseaudio-utils gdb ffmpeg
     steps:

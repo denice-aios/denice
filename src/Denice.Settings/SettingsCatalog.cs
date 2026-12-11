@@ -1,0 +1,55 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
+
+namespace Denice.Settings;
+
+/// <summary>
+/// Every registered setting, by name: the settings each assembly added with <c>r.Add&lt;Setting&gt;(...)</c>, in that
+/// order. Two settings with the same name stop the start, naming both.
+/// </summary>
+internal sealed class SettingsCatalog : ISettingsCatalog
+{
+    private readonly Dictionary<string, Setting> byName;
+
+    /// <summary>Initializes a new instance of the <see cref="SettingsCatalog"/> class.</summary>
+    /// <param name="all">Every registered setting, in the order they were registered.</param>
+    /// <exception cref="InvalidOperationException">Two settings have the same name.</exception>
+    internal SettingsCatalog(IReadOnlyList<Setting> all)
+    {
+        ArgumentNullException.ThrowIfNull(all);
+        if (all.GroupBy(setting => setting.Name, StringComparer.Ordinal).FirstOrDefault(same => same.Count() > 1) is { } twice)
+        {
+            throw new InvalidOperationException(
+                $"Two settings are registered with the name {twice.Key}: \"{twice.First().Description}\" and \"{twice.ElementAt(1).Description}\".");
+        }
+
+        byName = all.ToDictionary(setting => setting.Name, StringComparer.Ordinal);
+        All = [.. all];
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<Setting> All { get; }
+
+    /// <inheritdoc />
+    public Setting? Find(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return byName.GetValueOrDefault(name);
+    }
+
+    /// <summary>
+    /// Checks that a setting is the registered one of its name, the one check every door into the settings makes: a
+    /// setting nobody registered (or another of the same name) fails when used.
+    /// </summary>
+    /// <param name="setting">The setting.</param>
+    /// <returns>Why it is not the registered setting, or <see langword="null"/> when it is.</returns>
+    internal static string? UnregisteredProblem(Setting setting) =>
+        Equals(ServiceLookup.Get<ISettingsCatalog>().Find(setting.Name), setting)
+            ? null
+            : $"{setting.Name} is not a registered setting; register it with r.Add<Setting>(...)";
+}

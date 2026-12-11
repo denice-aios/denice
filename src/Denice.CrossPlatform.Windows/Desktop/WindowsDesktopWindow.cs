@@ -72,7 +72,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     /// adapter, both layers' pictures and the shared fence. The draw context is released from the calling thread at the
     /// end, for the frames thread to bind. What was opened is released if a later step fails.
     /// </remarks>
-    public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
+    public void Open(int width, int height, CallbackFailures graphics)
     {
         ArgumentNullException.ThrowIfNull(graphics);
         if (_window is not null)
@@ -90,8 +90,8 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
             _context.AttachWindow(_window.Handle);
             GpuDeviceState draw = _context.Device;
             _import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
-            _page = new WindowsSharedFrame(_import, draw, browserGpuCopyTimeout);
-            _popup = new WindowsSharedFrame(_import, draw, browserGpuCopyTimeout);
+            _page = new WindowsSharedFrame(_import, draw);
+            _popup = new WindowsSharedFrame(_import, draw);
             OpenSignal(draw, _import);
             _context.ReleaseCurrent();
         }

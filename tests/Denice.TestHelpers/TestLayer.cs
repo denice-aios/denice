@@ -1,8 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Globalization;
+using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Settings;
 
 namespace Denice.TestHelpers;
 
@@ -13,13 +16,45 @@ namespace Denice.TestHelpers;
 /// </summary>
 public sealed class TestLayer : IDisposable
 {
+    private const string TestProviderName = "test";
+
     private readonly Layer layer;
+    private TestSettings? settings;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TestLayer"/> class over the lookup's layer.
     /// </summary>
     /// <param name="layer">The layer <c>Begin</c> pushed.</param>
     internal TestLayer(Layer layer) => this.layer = layer;
+
+    /// <summary>
+    /// Adds one item of a type that has many on this layer, with the same <see cref="Registrar.Add{T}"/> production uses:
+    /// <c>ServiceLookup.All</c> hands out production's items, then this layer's on top.
+    /// </summary>
+    /// <typeparam name="T">The type the item is handed out as.</typeparam>
+    /// <param name="item">The item.</param>
+    /// <returns>This layer, to fake the next service.</returns>
+    public TestLayer Add<T>(T item)
+        where T : class
+    {
+        layer.Add(item);
+        return this;
+    }
+
+    /// <summary>
+    /// Gives this layer's one test settings provider instructions: override a setting, halt it, or pass it through
+    /// (<c>t.Settings(s =&gt; s.Override(WebEngineSettings.GpuProcess, GpuProcess.InProcess).Halt(RecordingSettings.Size))</c>).
+    /// Every setting the test does not name passes through.
+    /// </summary>
+    /// <param name="instruct">Gives the provider its instructions.</param>
+    /// <returns>This layer, to fake the next service.</returns>
+    public TestLayer Settings(Action<TestSettings> instruct)
+    {
+        ArgumentNullException.ThrowIfNull(instruct);
+        instruct(settings ?? throw new InvalidOperationException(
+            "This layer has no test settings provider: begin it with TestLookup.Begin, BeginForProcess or BeginReal."));
+        return this;
+    }
 
     /// <summary>
     /// Fakes a service with one the test made and keeps owning: handed out as it is, never disposed by the layer.
@@ -107,6 +142,33 @@ public sealed class TestLayer : IDisposable
     /// Ends the layer: the test's flow of work returns to the layer below, and everything the layer built is disposed.
     /// </summary>
     public void Dispose() => ServiceLookup.Process.End(layer);
+
+    /// <summary>
+    /// Puts this layer's one empty test settings provider on top of the providers below, so every setting the test does not
+    /// name passes through. Its id is <c>test</c> and the layer's depth (<c>test 2</c> for a test
+    /// layer on the test process's own layer), so a test layer inside another has its own. On a layer that fails
+    /// what it does not fake, the settings services are set up on the layer itself (Tim: "Core services must be setup"):
+    /// the settings assembly's own registration runs on it, as a test registers any assembly's services, and production's
+    /// registered settings are added to it, so it has its own settings services, providers and settings, with its test
+    /// provider on top. Every other service it does not fake still fails by name.
+    /// </summary>
+    /// <returns>This layer.</returns>
+    internal TestLayer WithTestSettings()
+    {
+        if (!layer.FallsThrough)
+        {
+            _ = Register(Denice.Settings.Registration.Register);
+            foreach (Setting setting in ServiceLookup.Process.Production<ISettingsCatalog>().All)
+            {
+                layer.Add(setting);
+            }
+        }
+
+        var id = new SettingsProviderId(string.Create(CultureInfo.InvariantCulture, $"{TestProviderName} {layer.Depth}"));
+        settings = new TestSettings(id);
+        layer.Add(TestSettingsProvider.Create(id, settings));
+        return this;
+    }
 
     private FileSystemOverlay Overlay(FileSystemOverlay overlay)
     {

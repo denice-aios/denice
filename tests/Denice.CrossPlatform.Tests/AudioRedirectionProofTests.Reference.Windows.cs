@@ -31,20 +31,19 @@ public sealed partial class AudioRedirectionProofTests
     public void CefCaptureHoldsTheMediaElementFromItsFirstSample()
     {
         // The browser's own audio handler captures what Chromium plays; the redirection is not installed. The pass runs
-        // alone in its test process, so its layer is the whole process's: CEF's capture threads see it.
-        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production)
+        // alone in its test process, so its layer is the whole process's: CEF's capture threads see it. Its home is in the
+        // pass's output folder (BeginPass).
+        string directory = ProofOutput("reference");
+        using TestLayer t = BeginPass(directory)
             .Use<IBrowserAudioRedirection>(new NoRedirection())
             .Wrap<IChromiumHost>(host => new ReferenceCaptureHost(host));
         AudioProofLog.Install(t);
-        IEnvironment environment = ServiceLookup.Get<IEnvironment>();
-        string root = environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(environment.GetBaseDirectory(), "audio-proof");
-        string directory = Path.Combine(root, "reference");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
 
         // No source registers with this mixer: the reference pass redirects nothing; the driver reads only its speech count.
         var core = new MixerCore();
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, Path.Combine(directory, "cache"), string.Empty, text => Stage(directory, text), only: ReferenceCases);
+        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, string.Empty, text => Stage(directory, text), only: ReferenceCases);
 
         string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
         var facts = new JsonObject { ["capture"] = "CefAudioHandler", ["redirection"] = "not installed", ["captureErrors"] = errors };

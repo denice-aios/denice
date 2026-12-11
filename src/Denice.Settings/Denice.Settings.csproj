@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The settings code (settings-assembly, Tim 2026-12-09: "Okay approved, update the spec."): the ISettings door, the
+       catalog of registered settings, the production providers (shipped, settings.yaml, command line) and the
+       settings.yaml handling moved from Denice.Updates (20-copy history, version 0, broken-file recovery). The shapes code
+       reads against live in Denice.Abstractions; everything here is internal, and only Denice.Runtime references this
+       assembly (settings-guards): Runtime.Registration.Register calls its Registration.Register. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.Settings</RootNamespace>
+    <AssemblyName>Denice.Settings</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.Runtime" />
+    <InternalsVisibleTo Include="Denice.Tests" />
+    <!-- A Runtime test gives its run its own command line: t.Use<ICommandLineSettings>(new CommandLineValues())
+         (command-line-values). -->
+    <InternalsVisibleTo Include="Denice.Runtime.Tests" />
+    <!-- The test provider tells ISettings about a change through the same internal ISettingsChanges as the production
+         providers (settings-listeners). -->
+    <InternalsVisibleTo Include="Denice.TestHelpers" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+    <!-- The strict YAML scalar rules settings.yaml shares with the diagnostics script language (one copy). -->
+    <ProjectReference Include="../Denice.Yaml/Denice.Yaml.csproj" />
+  </ItemGroup>
+
+</Project>

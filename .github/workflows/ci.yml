@@ -1109,6 +1109,8 @@ jobs:
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
+          include-hidden-files: true
           path: |
             evidence/*.binlog
             evidence/*.lcov
@@ -1464,6 +1466,8 @@ jobs:
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
+          include-hidden-files: true
           path: |
             evidence/*.binlog
             evidence/*.lcov
@@ -1618,6 +1622,8 @@ jobs:
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
+          include-hidden-files: true
           path: |
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx

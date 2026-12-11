@@ -5,6 +5,7 @@ using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
@@ -39,14 +40,14 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Start_LoadsCefThenRedirectsAudioThenInitializesThenCreatesTheBrowser()
     {
-        using TestLayer layer = Begin();
+        using TestLayer layer = Begin().Settings(s => s.Override(WebEngineSettings.GpuProcess, GpuProcess.InProcess));
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
 
         // The setting webengine.gpuProcess: in-process (not what ships): CEF starts with the graphics inside Denice.
-        browser.Start(Page, 640, 360, "/cache", 9222, gpuOwnProcess: false);
+        browser.Start(Page, 640, 360);
 
-        Assert.Equal(["load", "redirect audio", "initialize /cache 9222 in-process", "create " + Page.AbsoluteUri], _runtime.Events);
+        Assert.Equal(["load", "redirect audio", "initialize in-process", "create " + Page.AbsoluteUri], _runtime.Events);
         Assert.Same(_core, _redirection.Core);
         Assert.Same(_clock, _redirection.Clock);
         Assert.False(browser.IsClosed);
@@ -66,9 +67,9 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
 
-        browser.Start(Page, 640, 360, "/cache", 0, gpuOwnProcess: true);
+        browser.Start(Page, 640, 360);
         string initialize = Assert.Single(_runtime.Events, entry => entry.StartsWith("initialize ", StringComparison.Ordinal));
-        string announce = initialize["initialize /cache 0 ".Length..];
+        string announce = initialize["initialize ".Length..];
         Assert.Matches("^[0-9]+:0{30}aa$", announce);
 
         // The graphics process announces itself on that port: it is the current one, but not Up until the page draws.
@@ -96,7 +97,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        browser.Start(Page, 10, 10);
         _runtime.Events.Clear();
 
         browser.Pump();
@@ -116,7 +117,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        browser.Start(Page, 10, 10);
         BrowserState state = _runtime.State!;
         BrowserHandle old = _runtime.Handle!;
         state.OnLoadStart(true);
@@ -153,7 +154,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        browser.Start(Page, 10, 10);
         BrowserState state = _runtime.State!;
         _runtime.View.OnClose = state.OnBeforeClose;
         _runtime.Events.Clear();
@@ -175,7 +176,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        browser.Start(Page, 10, 10);
         BrowserState state = _runtime.State!;
         ServiceLookup.Get<GraphicsLosses>().Ask();
         browser.Pump();
@@ -198,7 +199,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         var browser = new CefPlatformBrowser();
 
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10));
 
         Assert.Contains("must start before the browser", error.Message, StringComparison.Ordinal);
         Assert.Equal(["load"], _runtime.Events);
@@ -213,9 +214,9 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
 
-        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess));
+        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10));
     }
 
     [Fact]
@@ -227,7 +228,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         _runtime.CreateFailure = failure;
         var browser = new CefPlatformBrowser();
 
-        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess)));
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10)));
 
         Assert.Equal("close", _runtime.Events[^1]);
         Assert.True(_runtime.State!.Closing);
@@ -243,7 +244,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         _runtime.CreatesBeforeFailing = false;
         var browser = new CefPlatformBrowser();
 
-        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess));
+        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10));
 
         Assert.Equal("shutdown", _runtime.Events[^1]);
         Assert.True(browser.IsClosed);
@@ -256,7 +257,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
         browser.BeginFrame();
-        browser.Start(Page, 640, 360, "/cache", 9222, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 640, 360);
 
         browser.BeginFrame();
         browser.RequestClose();
@@ -284,7 +285,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
         _ = _core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
         _runtime.OnMessageLoop = () => _runtime.State!.OnCpuPaint();
 
@@ -303,7 +304,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
         BrowserState state = _runtime.State!;
         state.OnLoadStart(true);
         state.OnLoadEnd(true, Page.AbsoluteUri, 500);
@@ -326,7 +327,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
 
         browser.Resize(1280, 720);
 
@@ -341,7 +342,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
         browser.MouseMove(1, 2, false);
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
 
         browser.MouseMove(3, 4, true);
         browser.MouseClick(5, 6, 2, true, 2);
@@ -359,7 +360,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
 
         Assert.Throws<InvalidOperationException>(browser.Shutdown);
         browser.RequestClose();
@@ -382,7 +383,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
         browser.RequestClose();
         _runtime.State!.OnBeforeClose();
         int pumps = 0;
@@ -407,7 +408,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+        browser.Start(Page, 10, 10);
         browser.RequestClose();
         _runtime.State!.OnBeforeClose();
         _runtime.OnMessageLoop = _runtime.State.OnPaint;
@@ -419,8 +420,8 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
     }
 
     /// <summary>
-    /// Begins the test's layer: the browser gets this test's runtime, view, mixer, output, redirection, audio sink and
-    /// clock, and any other service fails.
+    /// Begins the test's layer: the browser gets this test's runtime, view, mixer, output, redirection, audio sink, clock
+    /// and an in-memory user data folder (its cache path and settings.yaml), and any other service fails.
     /// </summary>
     /// <summary>Starts the layer's browser mixer, which the browser needs before it starts; the test stops it on its layer.</summary>
     /// <returns>The started mixer.</returns>
@@ -431,7 +432,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         return mixer;
     }
 
-    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
+    private TestLayer Begin() => FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))
         .Shared<IGraphicsCrashTrigger>(_ => new GraphicsCrashTrigger())
         .RecordsCallbackFailures()
         .Use(RecordingStatus.Create(_status))

@@ -1,10 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
+using Denice.Desktop.Settings;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 
@@ -23,19 +25,15 @@ internal sealed class WindowsSharedFrame : IDisposable
     private readonly GpuDeviceState _import;
     private readonly GpuDeviceState _draw;
     private readonly GpuFenceState _completion;
-    private readonly TimeSpan _copyTimeout;
     private readonly WindowsPicture?[] _pictures = new WindowsPicture?[LayerPictures.Count];
 
     /// <summary>Initializes a new instance of the <see cref="WindowsSharedFrame"/> class on the import and draw devices.</summary>
     /// <param name="import">The main thread's import device, borrowed; it outlives this layer.</param>
     /// <param name="draw">The compositor's draw device, borrowed; it outlives this layer.</param>
-    /// <param name="copyTimeout">How long one copy may stay pending (browser.gpuCopyTimeoutSeconds).</param>
-    internal WindowsSharedFrame(GpuDeviceState import, GpuDeviceState draw, TimeSpan copyTimeout)
+    internal WindowsSharedFrame(GpuDeviceState import, GpuDeviceState draw)
     {
         ArgumentNullException.ThrowIfNull(import);
         ArgumentNullException.ThrowIfNull(draw);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(copyTimeout, TimeSpan.Zero);
-        _copyTimeout = copyTimeout;
         _import = import;
         _draw = draw;
         _completion = ServiceLookup.Get<IGpuDevice>().CreateFence(import);
@@ -162,6 +160,9 @@ internal sealed class WindowsSharedFrame : IDisposable
     {
         IGpuFence fence = ServiceLookup.Get<IGpuFence>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+
+        // How long this copy may stay pending (browser.gpuCopyTimeoutSeconds), read at each copy.
+        TimeSpan copyTimeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
         fence.Signal(_completion);
         long submitted = clock.GetTimestamp();
         SpinWait spin = default;
@@ -169,7 +170,7 @@ internal sealed class WindowsSharedFrame : IDisposable
         {
             int status = fence.Poll(_completion);
             int removed = status == 0 ? 0 : device.RemovedReason(_import);
-            switch (Classify(status, removed, clock.GetElapsedTime(submitted), _copyTimeout))
+            switch (Classify(status, removed, clock.GetElapsedTime(submitted), copyTimeout))
             {
                 case CompletionStep.Done:
                     return;
@@ -178,7 +179,7 @@ internal sealed class WindowsSharedFrame : IDisposable
                 case CompletionStep.DeadlinePassed:
                     // A live device still owns a read of CEF's texture: returning it, or unwinding, could let CEF reuse
                     // memory the GPU is reading. The process ends instead.
-                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {_copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
+                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
                     break;
                 case CompletionStep.QueryFailed:
                     BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));

@@ -60,6 +60,19 @@ internal sealed class Resolution
     }
 
     /// <summary>
+    /// Gets every item added for a type for whoever is being built, and records the type into
+    /// <paramref name="needs"/>, so what is built from the items is kept no lower than the highest layer that added one.
+    /// </summary>
+    /// <param name="type">The type the items were added as.</param>
+    /// <param name="needs">What the asker needs so far; the type is added.</param>
+    /// <returns>The items, lowest layer first.</returns>
+    internal IReadOnlyList<object> ResolveAll(Type type, HashSet<Type> needs)
+    {
+        needs.Add(type);
+        return start.All(type);
+    }
+
+    /// <summary>
     /// Makes <paramref name="scope"/> the resolver of the factory running on this thread.
     /// </summary>
     /// <returns>The one it replaces, to put back when the factory returns.</returns>
@@ -97,7 +110,7 @@ internal sealed class Resolution
     {
         foreach (Type need in needs)
         {
-            if (start.Find(need)!.Owner.Depth > layer.Depth)
+            if (start.Answering(need)?.Depth > layer.Depth)
             {
                 return false;
             }
@@ -115,8 +128,7 @@ internal sealed class Resolution
         Layer home = owner;
         foreach (Type need in needs)
         {
-            Layer answered = start.Find(need)!.Owner;
-            if (answered.Depth > home.Depth)
+            if (start.Answering(need) is { } answered && answered.Depth > home.Depth)
             {
                 home = answered;
             }

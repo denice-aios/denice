@@ -57,6 +57,7 @@ DN0042  | Denice.Architecture | Warning | NoRealClockInTestsAnalyzer (test code 
 DN0044  | Denice.Architecture | Warning | NoStoredServiceAnalyzer (never store a service: no instance field, auto-property or captured primary-constructor parameter holds one; call ServiceLookup.Get where it is used)
 DN0045  | Denice.Architecture | Warning | ConstructionOnlyInRegisterAnalyzer (a service is made only in its assembly's Register method; its constructors are internal or private)
 DN0043  | Denice.Architecture | Warning | DesktopRunOneDoorAnalyzer (a per-OS library reaches the shared desktop run only through DesktopRun.Create(), called from its PlatformServices)
+DN0046  | Denice.Architecture | Warning | SettingReadAtUseAnalyzer (setting-read-at-use: the value ISettings.Read returns is never stored in a field or property, instance or static, auto-property or captured primary-constructor parameter; read the setting where it is used and hold it only in a local)
 DN0101  | Denice.Architecture | Warning | OsDivergentFilesystemOnlyInCrossPlatformAnalyzer (shrunk to static OS-divergent members, Marshal, and P/Invoke; in every assembly, the six native-use shapes are confined to their library's owner class by the native owner table, which replaced the per-OS DesktopNativeInterop lists)
 DN0102  | Denice.Architecture | Warning | PInvokeSignatureMustBeBlittableAnalyzer (no object/dynamic/unconstrained-generic/variadic in a P/Invoke signature)
 DN0103  | Denice.Architecture | Warning | MacOsNativeBoolMustBeI1Analyzer (macOS native bool marshalled as UnmanagedType.I1)

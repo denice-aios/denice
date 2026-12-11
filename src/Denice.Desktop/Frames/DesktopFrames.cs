@@ -6,6 +6,7 @@ using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -38,7 +39,6 @@ internal sealed class DesktopFrames
     private readonly FrameStatistics _statistics;
     private readonly BootShow _show;
     private readonly LayoutNumbers _layout;
-    private readonly TimeSpan _pictureTimeout;
     private readonly LayerPictures _page = new();
     private readonly LayerPictures _popup = new();
     private readonly SKSizeI? _fixed;
@@ -58,13 +58,12 @@ internal sealed class DesktopFrames
     private long _lastSignaled = -1;
     private bool _degraded;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition, TimeSpan pictureTimeout)
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition)
     {
         _recording = recording;
         _statistics = statistics;
         _show = show;
         _layout = layout;
-        _pictureTimeout = pictureTimeout;
         _fixed = composition;
         _window = window.PixelSize;
         _pixels = composition ?? _window;
@@ -171,19 +170,14 @@ internal sealed class DesktopFrames
     /// <param name="composition">
     /// The fixed size the scene is drawn and recorded at, one pixel per point, or <see langword="null"/> to follow the window.
     /// </param>
-    /// <param name="pictureTimeout">
-    /// How long an import may wait for the GPU to finish the frame that last drew a picture, when none is free
-    /// (browser.gpuCopyTimeoutSeconds, the bound on every browser frame's GPU wait).
-    /// </param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition, TimeSpan pictureTimeout)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(show);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(pictureTimeout, TimeSpan.Zero);
-        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen, composition, pictureTimeout);
+        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen, composition);
     }
 
     /// <summary>
@@ -499,7 +493,10 @@ internal sealed class DesktopFrames
     private static BrowserFrameException PictureTimeout(BrowserLayer layer, long frame, TimeSpan timeout) =>
         new(string.Create(CultureInfo.InvariantCulture, $"No {layer} picture came free: the GPU did not finish frame {frame} within {timeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds)."));
 
-    /// <summary>Takes a free picture of the layer, waiting without the lock for the GPU to free one when none is.</summary>
+    /// <summary>
+    /// Takes a free picture of the layer, waiting without the lock for the GPU to free one when none is, at most as long as
+    /// browser.gpuCopyTimeoutSeconds (the bound on every browser frame's GPU wait), read at each wait.
+    /// </summary>
     private int TakeFreePicture(BrowserLayer layer, LayerPictures pictures, TimeProvider clock)
     {
         long started = clock.GetTimestamp();
@@ -519,11 +516,12 @@ internal sealed class DesktopFrames
 
             // The GPU is at least two frames behind: wait for the oldest retiring picture's frame, holding nothing.
             long frame = awaited ?? throw new InvalidOperationException("Every picture of the layer is in use, and none is retiring.");
+            TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
             while (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frame)
             {
-                if (clock.GetElapsedTime(started) > _pictureTimeout)
+                if (clock.GetElapsedTime(started) > timeout)
                 {
-                    throw PictureTimeout(layer, frame, _pictureTimeout);
+                    throw PictureTimeout(layer, frame, timeout);
                 }
 
                 Task.Delay(PictureWaitPoll, clock).GetAwaiter().GetResult();

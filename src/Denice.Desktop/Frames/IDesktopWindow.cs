@@ -56,8 +56,7 @@ internal interface IDesktopWindow : IDisposable
     /// <param name="width">The scene's logical width, the window's initial size.</param>
     /// <param name="height">The scene's logical height, the window's initial size.</param>
     /// <param name="graphics">The run's graphics failures, which the window's own native callbacks record into.</param>
-    /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
-    void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout);
+    void Open(int width, int height, CallbackFailures graphics);
 
     /// <summary>
     /// Releases the window's native resources, the pictures included; <see cref="ReleaseFailed"/> then tells whether that

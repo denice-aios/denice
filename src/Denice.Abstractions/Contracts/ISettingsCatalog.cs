@@ -1,0 +1,18 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+namespace Denice.Abstractions.Contracts;
+
+/// <summary>
+/// Every registered setting, by name. Each assembly registers its own settings in its own <c>Registration.Register</c>
+/// with <c>r.Add&lt;Setting&gt;(...)</c>; two settings with the same name stop the start, naming both.
+/// </summary>
+public interface ISettingsCatalog
+{
+    /// <summary>Gets every registered setting, in the order they were registered.</summary>
+    IReadOnlyList<Setting> All { get; }
+
+    /// <summary>Finds the setting with exactly this name (names are case-sensitive).</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>The setting, or <see langword="null"/> when no registered setting has that name.</returns>
+    Setting? Find(string name);
+}
