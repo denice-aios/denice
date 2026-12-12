@@ -9,6 +9,7 @@
       binaries:
         - name: <.NET assembly name, or Rust package name>
           type: production | test | analyzer
+          references: [<names of the binaries this one references directly>]
 
     The rule:
       analyzer    a .NET project referenced as an analyzer (OutputItemType="Analyzer", ReferenceOutputAssembly="false"),
@@ -18,6 +19,10 @@
                   and so taken as the union over every OS; and the Rust programs the packaging builds
                   (eng/build-install-layout.sh, eng/build-browser-helper.sh) with their local (path) dependencies;
       test        every other built binary.
+
+    The references: a .NET project's direct ProjectReferences that it compiles against (analyzer references, whose
+    ReferenceOutputAssembly is false, are not included) and its file references to a built assembly, taken as the union over every OS because the per-OS references
+    are chosen by RID; a Rust package's local (path) normal and build dependencies.
 
     DeniceWriteBinaryCategories runs after restore and before compile: once before the projects of a solution build
     (Directory.Solution.targets), and before CoreCompile of each project for a build of a single project
@@ -54,6 +59,23 @@
     </MSBuild>
     <ItemGroup>
       <_DeniceShippedBinaryName Include="$(AssemblyName)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Query: this project's direct assembly references, as the referenced assembly names with this project's assembly name
+       as From: its project references (analyzer references, whose ReferenceOutputAssembly is false, are not included) and
+       its file references to a built assembly (a Reference with a HintPath, as eng/release-probe compiles against a
+       release's own assemblies). -->
+  <Target Name="DeniceBinaryReferences" Returns="@(_DeniceBinaryReference)">
+    <ItemGroup>
+      <_DeniceDirectReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false'" />
+    </ItemGroup>
+    <MSBuild Projects="@(_DeniceDirectReference)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceDirectReferencePath" />
+    </MSBuild>
+    <ItemGroup>
+      <_DeniceBinaryReference Include="@(_DeniceDirectReferencePath->'%(Filename)')" From="$(AssemblyName)" />
+      <_DeniceBinaryReference Include="@(Reference->HasMetadata('HintPath')->'%(Identity)')" From="$(AssemblyName)" />
     </ItemGroup>
   </Target>
 
@@ -121,6 +143,10 @@
              Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryShipped" />
     </MSBuild>
+    <MSBuild Projects="@(_DeniceDotnetProject)" Targets="DeniceBinaryReferences"
+             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryReference" />
+    </MSBuild>
 
     <!-- Rust: each workspace's packages as cargo reports them (no dependency resolution, so no network). Run from rust/
          so cargo is the pinned toolchain the desktop build already uses for the browser helper. -->
@@ -136,19 +162,22 @@
       <Output TaskParameter="Binaries" ItemName="_DeniceBinary" />
       <Output TaskParameter="Shipped" ItemName="_DeniceBinaryShipped" />
       <Output TaskParameter="Analyzers" ItemName="_DeniceBinaryAnalyzer" />
+      <Output TaskParameter="References" ItemName="_DeniceBinaryReference" />
     </DeniceReadCargoBinaries>
     <Delete Files="@(_DeniceCargoMetadata)" />
 
     <!-- Written beside, then moved over the file, so a compilation running in parallel never reads a torn file. -->
     <DeniceWriteBinaryCategoriesFile OutputFile="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp"
-                                     Binaries="@(_DeniceBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)" />
+                                     Binaries="@(_DeniceBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
+                                     References="@(_DeniceBinaryReference)" />
     <Move SourceFiles="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp" DestinationFiles="$(DeniceBinaryCategoriesFile)" OverwriteReadOnlyFiles="true" />
     <Message Importance="high" Text="Denice binary categories written: $(DeniceBinaryCategoriesFile)" />
   </Target>
 
   <!-- Reads `cargo metadata - -no-deps` output. Binaries: every package. Shipped: the packaging's packages and their
        local (path) normal and build dependencies, transitively. Analyzers: every dylint library, a package with a
-       cdylib target that depends on dylint_linting. -->
+       cdylib target that depends on dylint_linting. References: each package's local (path) normal and build dependencies,
+       as the dependency's name with the package's name as From. -->
   <UsingTask TaskName="DeniceReadCargoBinaries" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <MetadataFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
@@ -156,6 +185,7 @@
       <Binaries ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
       <Shipped ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
       <Analyzers ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
     </ParameterGroup>
     <Task>
       <Using Namespace="System.Collections.Generic" />
@@ -209,19 +239,28 @@
                 && p.Element("dependencies").Elements("item").Any(d => (string)d.Element("name") == "dylint_linting" && (string)d.Element("kind") != "dev"))
             .Select(p => (ITaskItem)new TaskItem((string)p.Element("name")))
             .ToArray();
+        References = localDependencies
+            .SelectMany(entry => entry.Value.Select(dependency =>
+            {
+                var item = new TaskItem(dependency);
+                item.SetMetadata("From", entry.Key);
+                return (ITaskItem)item;
+            }))
+            .ToArray();
       ]]></Code>
     </Task>
   </UsingTask>
 
   <!-- Applies the rule (analyzer, else production, else test) and writes the file, sorted so it is byte-identical on
-       every OS. A name that is not one binary, or a shipped or analyzer name that is not a built binary, fails the
-       build rather than being guessed. -->
+       every OS. A name that is not one binary, or a shipped, analyzer or referenced name that is not a built binary,
+       fails the build rather than being guessed. -->
   <UsingTask TaskName="DeniceWriteBinaryCategoriesFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <OutputFile ParameterType="System.String" Required="true" />
       <Binaries ParameterType="System.String[]" Required="true" />
       <Shipped ParameterType="System.String[]" Required="true" />
       <Analyzers ParameterType="System.String[]" Required="true" />
+      <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
     </ParameterGroup>
     <Task>
       <Using Namespace="System.Collections.Generic" />
@@ -243,6 +282,18 @@
             return false;
         }
 
+        ITaskItem strayReference = References.FirstOrDefault(r =>
+            !Binaries.Contains(r.ItemSpec, StringComparer.Ordinal) || !Binaries.Contains(r.GetMetadata("From"), StringComparer.Ordinal));
+        if (strayReference != null)
+        {
+            Log.LogError("Binary categories: the reference '" + strayReference.GetMetadata("From") + "' -> '" + strayReference.ItemSpec + "' names a binary that is not built.");
+            return false;
+        }
+
+        var referencesOf = References
+            .GroupBy(r => r.GetMetadata("From"), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.ItemSpec).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+
         var shipped = new HashSet<string>(Shipped, StringComparer.Ordinal);
         var analyzers = new HashSet<string>(Analyzers, StringComparer.Ordinal);
         Func<string, string> typeOf = name => analyzers.Contains(name) ? "analyzer" : shipped.Contains(name) ? "production" : "test";
@@ -253,6 +304,10 @@
         {
             yaml.Append("  - name: ").Append(name).Append('\n');
             yaml.Append("    type: ").Append(typeOf(name)).Append('\n');
+            List<string> references;
+            yaml.Append("    references: [")
+                .Append(referencesOf.TryGetValue(name, out references) ? string.Join(", ", references) : string.Empty)
+                .Append("]\n");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
