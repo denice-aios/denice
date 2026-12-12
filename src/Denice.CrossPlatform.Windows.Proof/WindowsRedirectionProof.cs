@@ -7,7 +7,7 @@ using Denice.Desktop.Audio;
 namespace Denice.CrossPlatform.Windows.Proof;
 
 /// <summary>
-/// The Windows audio redirection proof's probe: it patches the activation diagnostics (<see cref="ActivationDiagnostics"/>),
+/// The Windows audio redirection proof's probe: it patches the activation probe (<see cref="ActivationProof"/>),
 /// supplies the virtual render endpoint on hosts with none (<see cref="VirtualEndpointEnumerator"/>) and keeps each
 /// redirected client's position history (<see cref="ClientHistory"/>) against the client's queue. It is registered in
 /// this assembly's <see cref="Registration.Register"/>; a proof test registers that on its layer before it creates the
@@ -23,7 +23,7 @@ internal sealed class WindowsRedirectionProof : IWindowsRedirectionProbe
     }
 
     /// <inheritdoc />
-    public void OnInstalled(PeImports cef) => ActivationDiagnostics.Install(cef);
+    public void OnInstalled(PeImports cef) => ActivationProof.Install(cef);
 
     /// <inheritdoc />
     public IMMDeviceEnumerator Endpoints(IMMDeviceEnumerator system) => new VirtualEndpointEnumerator(system);

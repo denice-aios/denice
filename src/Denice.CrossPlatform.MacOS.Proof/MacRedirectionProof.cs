@@ -7,16 +7,16 @@ using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 
-namespace Denice.CrossPlatform.MacOS.Diagnostics;
+namespace Denice.CrossPlatform.MacOS.Proof;
 
 /// <summary>
-/// The macOS browser-audio diagnostics probe: the browser-audio event log, a ring of the latest render cycles, each stream's
+/// The macOS browser-audio redirection proof's probe: the browser-audio event log, a ring of the latest render cycles, each stream's
 /// first and latest pulled and sounding cycles, and the timed control-thread events, written to the system log (Foundation
 /// NSLog, through <see cref="IObjectiveCRuntime"/>) after CEF shutdown. The render-thread members make plain stores only.
-/// A run that wants it registers it in place of the normal run's probe (<see cref="Registration.Register"/>) before the
+/// A proof test registers it in place of the normal run's probe (<see cref="Registration.Register"/>) before the
 /// desktop host is created.
 /// </summary>
-internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
+internal sealed class MacRedirectionProof : ICoreAudioProbe
 {
     private const int MaximumLogLength = 64000;
     private const int CycleRingSize = 16384;
@@ -33,10 +33,10 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
     private long _cycles;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="CoreAudioDiagnostics"/> class. Made only in the assembly's Register
+    /// Initializes a new instance of the <see cref="MacRedirectionProof"/> class. Made only in the assembly's Register
     /// method.
     /// </summary>
-    internal CoreAudioDiagnostics()
+    internal MacRedirectionProof()
     {
     }
 
@@ -142,7 +142,7 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
             events = _log.ToString();
         }
 
-        runtime.Log($"DENICE audio diagnostics after CefRuntime.Shutdown: {ServiceLookup.Get<AudioOutputRedirection>().Report}; speech: {ServiceLookup.Get<SpeechRedirection>().Report}; mixer: {mixer}; events: {events}");
+        runtime.Log($"DENICE audio proof after CefRuntime.Shutdown: {ServiceLookup.Get<AudioOutputRedirection>().Report}; speech: {ServiceLookup.Get<SpeechRedirection>().Report}; mixer: {mixer}; events: {events}");
         long completed = Interlocked.Read(ref _cycles);
         for (long cycle = Math.Max(0, completed - CycleRingSize); cycle < completed; cycle++)
         {

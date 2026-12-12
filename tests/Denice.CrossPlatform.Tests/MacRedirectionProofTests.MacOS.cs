@@ -2,8 +2,8 @@
 
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
-using Denice.CrossPlatform.MacOS.Diagnostics;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Proof;
 using Denice.Desktop.Audio;
 using Denice.TestHelpers;
 using Xunit;
@@ -11,18 +11,18 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The macOS browser-audio diagnostics (Denice.CrossPlatform.MacOS.Diagnostics): the probe records the render cycles,
+/// The macOS browser-audio redirection proof (Denice.CrossPlatform.MacOS.Proof): the probe records the render cycles,
 /// each stream's pulls and the timed events from spans and plain values, and writes its report through the Objective-C
-/// runtime owner's NSLog; registering the diagnostics on a layer makes one probe the diagnostics and trace probe there, and
+/// runtime owner's NSLog; registering the proof on a layer makes one probe the core-audio and trace probe there, and
 /// without them neither is on.
 /// </summary>
-public sealed class MacAudioDiagnosticsTests
+public sealed class MacRedirectionProofTests
 {
     [Fact]
     public void TheProbeRecordsCyclesPullsAndEventsAndReportsThem()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        var probe = new CoreAudioDiagnostics();
+        var probe = new MacRedirectionProof();
         var core = new MixerCore();
         using var stream = new RedirectedStream(0x51);
         float[] silent = new float[4];
@@ -53,11 +53,11 @@ public sealed class MacAudioDiagnosticsTests
     }
 
     [Fact]
-    public void RegisteringTheDiagnosticsMakesOneProbeTheDiagnosticsAndTraceProbe()
+    public void RegisteringTheProofMakesOneProbeTheCoreAudioAndTraceProbe()
     {
-        using (TestLookup.Begin(Unfaked.Production).Register(Denice.CrossPlatform.MacOS.Diagnostics.Registration.Register))
+        using (TestLookup.Begin(Unfaked.Production).Register(Denice.CrossPlatform.MacOS.Proof.Registration.Register))
         {
-            CoreAudioDiagnostics probe = Assert.IsType<CoreAudioDiagnostics>(ServiceLookup.Get<ICoreAudioProbe>());
+            MacRedirectionProof probe = Assert.IsType<MacRedirectionProof>(ServiceLookup.Get<ICoreAudioProbe>());
             Assert.Same(probe, ServiceLookup.Get<IRedirectionProbe>());
             Assert.True(AudioTrace.IsOn);
         }

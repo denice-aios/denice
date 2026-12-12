@@ -53,7 +53,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.Window
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.Linux.Native", "src\Denice.CrossPlatform.Linux.Native\Denice.CrossPlatform.Linux.Native.csproj", "{460AD446-83B5-4087-AD9C-238E44BD3B97}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.MacOS.Diagnostics", "src\Denice.CrossPlatform.MacOS.Diagnostics\Denice.CrossPlatform.MacOS.Diagnostics.csproj", "{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.MacOS.Proof", "src\Denice.CrossPlatform.MacOS.Proof\Denice.CrossPlatform.MacOS.Proof.csproj", "{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.Posix", "src\Denice.CrossPlatform.Posix\Denice.CrossPlatform.Posix.csproj", "{33013BFA-0004-4844-B9FA-8A1618C6EEE1}"
 EndProject

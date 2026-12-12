@@ -31,8 +31,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
-    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), registered by a run that wants it. -->
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
+    <!-- The browser-audio redirection proof's probe (ICoreAudioProbe), registered by a proof test. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Proof" />
   </ItemGroup>
 
   <PropertyGroup>

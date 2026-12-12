@@ -5,8 +5,8 @@ using Denice.Desktop.Audio;
 namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
-/// The macOS browser audio's diagnostics probe in a normal run: it observes nothing, so every diagnostics call site does
-/// nothing. A run that wants the diagnostics registers the Denice.CrossPlatform.MacOS.Diagnostics probe in its place.
+/// The macOS browser audio's probe in a normal run: it observes nothing, so every probe call site does
+/// nothing. A proof test registers the Denice.CrossPlatform.MacOS.Proof probe in its place.
 /// </summary>
 internal sealed class NoCoreAudioProbe : ICoreAudioProbe
 {

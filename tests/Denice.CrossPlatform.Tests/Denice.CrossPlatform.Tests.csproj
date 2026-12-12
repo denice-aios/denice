@@ -63,9 +63,9 @@
     <ProjectReference Include="../../src/Denice.CrossPlatform.Linux.Proof/Denice.CrossPlatform.Linux.Proof.csproj" />
   </ItemGroup>
 
-  <!-- The macOS browser-audio diagnostics probe, a separate assembly over the macOS library: macOS targets only. -->
+  <!-- The macOS browser-audio redirection proof, a separate assembly over the macOS library: macOS targets only. -->
   <ItemGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
-    <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Diagnostics/Denice.CrossPlatform.MacOS.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Proof/Denice.CrossPlatform.MacOS.Proof.csproj" />
   </ItemGroup>
 
   <!-- The Windows browser-audio redirection proof, a test-only assembly over the Windows library: Windows proof builds only. -->
@@ -83,7 +83,7 @@
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
     <Compile Remove="MacNativeOwnersTests.MacOS.cs" />
-    <Compile Remove="MacAudioDiagnosticsTests.MacOS.cs" />
+    <Compile Remove="MacRedirectionProofTests.MacOS.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
