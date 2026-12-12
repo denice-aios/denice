@@ -2,3 +2,13 @@
 # eng/native-owner.globalconfig). Every change there needs the owner's review.
 /src/*.Native/** @tistocks
 /eng/native-owner.globalconfig @tistocks
+
+# Review routing only. Separate human approval requires the server-side activation described in frontend/tooling/enforcement/PROTECTION.md.
+/frontend/ @tistocks
+/.github/CODEOWNERS @tistocks
+/.github/workflows/ @tistocks
+/.github/actions/ @tistocks
+/.gitignore @tistocks
+/eng/build-install-layout.sh @tistocks
+/Directory.Build.targets @tistocks
+/Directory.Solution.targets @tistocks

@@ -1,0 +1,15 @@
+{
+  "name": "@denice/design-guide",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@denice/ui": "0.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

@@ -1872,6 +1872,31 @@ jobs:
           retention-days: 90
           overwrite: true
 
+  frontend:
+    if: github.event.action != 'labeled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install the locked frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Check both applications and stage production-only frontend assets
+        working-directory: frontend
+        run: npm run check
+      - name: Retain production frontend assets for the pending native integration
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-frontend
+          path: frontend/dist/production
+          if-no-files-found: error
+
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
