@@ -21,7 +21,7 @@
 
     DeniceWriteBinaryCategories runs after restore and before compile: once before the projects of a solution build
     (Directory.Solution.targets), and before CoreCompile of each project for a build of a single project
-    (Directory.Build.targets), where its inputs and outputs make it run only when a project or Cargo file changed. Each
+    (Directory.Build.targets), where its inputs and outputs make it run only when a project, Cargo or roots file changed. Each
     build computes the whole file itself, for every OS, so a CI job that restores only its own OS still writes the same
     file as every other job.
   -->
@@ -29,10 +29,8 @@
   <PropertyGroup>
     <DeniceRepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</DeniceRepoRoot>
     <DeniceBinaryCategoriesFile>$(MSBuildThisFileDirectory)obj/binary-categories.yaml</DeniceBinaryCategoriesFile>
-    <!-- The packaging roots: the .NET project eng/build-install-layout.sh publishes, and the Rust packages it and
-         eng/build-browser-helper.sh build (cargo -p). -->
-    <_DeniceShippedProject>$(DeniceRepoRoot)src/Denice.Runtime/Denice.Runtime.csproj</_DeniceShippedProject>
-    <_DeniceShippedCrates>denice-entry;denice-loader;denice-browser-helper</_DeniceShippedCrates>
+    <!-- The packaging roots, in the one file the packaging scripts also read. -->
+    <_DeniceShippedRootsFile>$(MSBuildThisFileDirectory)shipped-roots.conf</_DeniceShippedRootsFile>
     <!-- One target RID per OS: PlatformImplementation.targets picks the per-OS projects by the RID's OS prefix alone. -->
     <_DeniceShippedOsRids>osx-arm64;win-x64;linux-x64</_DeniceShippedOsRids>
     <!-- The Rust workspaces: the product's (rust/, where the packaging scripts run cargo) and each dylint library's own
@@ -85,9 +83,27 @@
     </ItemGroup>
   </Target>
 
+  <!-- The packaging roots from eng/shipped-roots.conf (KEY=value lines; '#' starts a comment): the .NET project the
+       packaging publishes (SHIPPED_DOTNET_PROJECT) and the Rust packages it builds (every *_CRATE key). -->
+  <Target Name="_DeniceReadShippedRoots">
+    <ReadLinesFromFile File="$(_DeniceShippedRootsFile)">
+      <Output TaskParameter="Lines" ItemName="_DeniceShippedRootsLine" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_DeniceShippedRootsLine Remove="@(_DeniceShippedRootsLine)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('#'))" />
+      <_DeniceShippedRoot Include="$([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').Substring($([MSBuild]::Add($([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').IndexOf('=')), 1))))">
+        <Key>$([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').Substring(0, $([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').IndexOf('='))))</Key>
+      </_DeniceShippedRoot>
+      <_DeniceShippedProject Include="@(_DeniceShippedRoot->WithMetadataValue('Key', 'SHIPPED_DOTNET_PROJECT')->'$(DeniceRepoRoot)%(Identity)')" />
+      <_DeniceShippedCrate Include="@(_DeniceShippedRoot)" Condition="$([System.String]::Copy('%(Key)').EndsWith('_CRATE'))" />
+    </ItemGroup>
+    <Error Condition="'@(_DeniceShippedProject->Count())' != '1' or '@(_DeniceShippedCrate)' == ''"
+           Text="Binary categories: $(_DeniceShippedRootsFile) must name one SHIPPED_DOTNET_PROJECT and at least one *_CRATE." />
+  </Target>
+
   <Target Name="DeniceWriteBinaryCategories"
-          DependsOnTargets="_DeniceFindBinaryCategoryInputs"
-          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCargoManifest)"
+          DependsOnTargets="_DeniceFindBinaryCategoryInputs;_DeniceReadShippedRoots"
+          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCargoManifest);$(_DeniceShippedRootsFile)"
           Outputs="$(DeniceBinaryCategoriesFile)">
     <!-- .NET: every project's assembly name, the analyzers they reference, and the packaged project's closure per OS. -->
     <MSBuild Projects="@(_DeniceDotnetProject)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
@@ -101,7 +117,7 @@
       <_DeniceShippedOsRid Include="$(_DeniceShippedOsRids)" />
       <_DeniceBinary Include="@(_DeniceDotnetTargetPath->'%(Filename)')" />
     </ItemGroup>
-    <MSBuild Projects="$(_DeniceShippedProject)" Targets="DeniceShippedBinaryNames"
+    <MSBuild Projects="@(_DeniceShippedProject)" Targets="DeniceShippedBinaryNames"
              Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryShipped" />
     </MSBuild>
@@ -116,7 +132,7 @@
     <MakeDir Directories="$(MSBuildThisFileDirectory)obj/cargo-metadata" />
     <Exec Command="&quot;$(_DeniceCargo)&quot; metadata --format-version 1 --no-deps --offline --manifest-path &quot;%(_DeniceCargoMetadata.Manifest)&quot; &gt; &quot;%(_DeniceCargoMetadata.FullPath)&quot;"
           WorkingDirectory="$(DeniceRepoRoot)rust" StandardOutputImportance="low" />
-    <DeniceReadCargoBinaries MetadataFiles="@(_DeniceCargoMetadata)" ShippedPackages="$(_DeniceShippedCrates)">
+    <DeniceReadCargoBinaries MetadataFiles="@(_DeniceCargoMetadata)" ShippedPackages="@(_DeniceShippedCrate)">
       <Output TaskParameter="Binaries" ItemName="_DeniceBinary" />
       <Output TaskParameter="Shipped" ItemName="_DeniceBinaryShipped" />
       <Output TaskParameter="Analyzers" ItemName="_DeniceBinaryAnalyzer" />
