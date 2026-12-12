@@ -36,7 +36,7 @@ CHECKS = ("rust-gate", "requirements", "release-checks", "backmerge-checks", "de
 TEST_JOBS = {"tests", "target-tests", "coverage", "gpu-linux", "gpu-windows",
              "rust-gate", "release-checks", "backmerge-checks", "devsetup-checks"}
 JOB_TYPES = {"build", "diagnostics", "gpu-proof-save", "requirements"} | TEST_JOBS
-ELIGIBILITY = "Category!=GpuHardware"
+ELIGIBILITY = "Category!=GpuHardware&Category!=Proof"
 POLICIES = ("fresh", "reuse")
 
 

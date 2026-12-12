@@ -12,7 +12,7 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Windows media-element reference pass (part of the W1 proof), compiled only with DeniceAudioRedirectionProof. Chromium
+/// The Windows media-element reference pass (part of the W1 proof), run only when selected by category (Category=Proof). Chromium
 /// fades a media element's first 240 samples in before any OS stream, so the redirected pass's media row needs an
 /// unredirected reference, as the Linux baseline gives. Here no redirection is installed; CEF's own audio capture records
 /// Chromium's audio-service output after the fade (hosted runners have no endpoint, and the capture runs on its own
@@ -28,6 +28,7 @@ public sealed partial class AudioRedirectionProofTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionReference")]
+    [Trait("Category", "Proof")]
     public void CefCaptureHoldsTheMediaElementFromItsFirstSample()
     {
         // The browser's own audio handler captures what Chromium plays; the redirection is not installed. The pass runs

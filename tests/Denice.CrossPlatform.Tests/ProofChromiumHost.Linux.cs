@@ -10,7 +10,7 @@ namespace Denice.CrossPlatform.Tests;
 /// The Linux redirection proof's CEF switches over the product's Linux host (core-layering design §7): Chromium's own
 /// Linux page speech runs only with enable-speech-dispatcher, left out when the speech extension speaks instead, and the
 /// explicit-device case needs media permission granted without a prompt. A proof's test layer wraps the product host with
-/// it (<c>t.Wrap&lt;IChromiumHost&gt;</c>); the page speech the browser runs with is the layer's. Linux proof builds only.
+/// it (<c>t.Wrap&lt;IChromiumHost&gt;</c>); the page speech the browser runs with is the layer's. Linux targets only.
 /// </summary>
 /// <param name="inner">The product host.</param>
 internal sealed class ProofChromiumHost(IChromiumHost inner) : IChromiumHost

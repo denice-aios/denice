@@ -1,7 +1,7 @@
 # Experimental browser-audio redirection proofs on free standard hosted runners (approved 2026-11-28: CoTaskMemAlloc and
-# getpagesize in experimental builds; stages W1 and L2 of windows-linux-audio-proof.md). Test-only and compile-selected:
-# only this workflow passes -p:DeniceAudioRedirectionProof=true, so normal builds never contain the proof. No paid GPU
-# runner. GitHub registers workflow_dispatch only on the default branch, so one hand-applied label on the pull request
+# getpagesize in experimental builds; stages W1 and L2 of windows-linux-audio-proof.md). Test-only and selected by test
+# category: every build compiles the proof tests on their OS, CI's default filter leaves out Category=Proof, and this
+# workflow runs them by their own categories. No paid GPU runner. GitHub registers workflow_dispatch only on the default branch, so one hand-applied label on the pull request
 # starts it, as the other diagnostics do.
 name: Audio redirection proof
 
@@ -40,7 +40,7 @@ jobs:
       - uses: ./.github/actions/build-patched-cefglue
       - uses: ./.github/actions/install-pinned-rust
       - name: Restore the target RID with the proof selected
-        run: dotnet restore tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -r ${{ matrix.rid }} -p:DeniceAudioRedirectionProof=true
+        run: dotnet restore tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -r ${{ matrix.rid }}
       - name: Browser-audio redirection proof W1 (fake mixer output, virtual endpoint; nothing reaches a device)
         shell: pwsh
         run: pwsh eng/audio-proof/windows/run-proof.ps1 -Rid ${{ matrix.rid }} -Out "$env:RUNNER_TEMP/audio-proof"

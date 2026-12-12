@@ -59,7 +59,7 @@ if [ "$SERVER" != none ]; then
   P3=$!
 fi
 cd /src
-perl -e 'alarm 1200; exec @ARGV' dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $RID -p:DeniceAudioRedirectionProof=true >"$OUT/build.log" 2>&1
+perl -e 'alarm 1200; exec @ARGV' dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $RID >"$OUT/build.log" 2>&1
 echo "build exit=$?" >"$OUT/build-exit.txt"
 # The Linux packaging publishes icudtl.dat, the .pak files and locales beside libcef.so (3ab198f); the build must show it.
 CEFDIR=tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/$RID/CEF
@@ -76,7 +76,7 @@ CEFDIR=tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/$RID/CEF
     done; } >"$OUT/timeout-ps.txt" 2>&1 ) &
 WATCHDOG=$!
 DENICE_AUDIO_PROOF_OUT=$OUT/evidence perl -e 'alarm 1500; exec @ARGV' dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj \
-  -c Release -r $RID -p:DeniceAudioRedirectionProof=true --no-build --filter Category=$CATEGORY \
+  -c Release -r $RID --no-build --filter Category=$CATEGORY \
   --logger "console;verbosity=detailed" --diag "$OUT/diag/vstest.log" --blame --blame-hang-timeout 20m --blame-hang-dump-type mini >"$OUT/test.log" 2>&1
 echo "test exit=$?" | tee "$OUT/test-exit.txt"
 kill $WATCHDOG 2>/dev/null

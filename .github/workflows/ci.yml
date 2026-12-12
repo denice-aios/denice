@@ -769,7 +769,7 @@ jobs:
       PROBE_BUILD_RUN: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].build.run }}
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filtered }}
-      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filter || 'Category!=GpuHardware' }}
+      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
@@ -1277,7 +1277,7 @@ jobs:
       PROBE_BUILD_RUN: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].build.run }}
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filtered }}
-      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filter || 'Category!=GpuHardware' }}
+      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}

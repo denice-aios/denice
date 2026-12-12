@@ -14,7 +14,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Linux browser-audio redirection proof (stage L1), compiled only with DeniceAudioRedirectionProof and run by
+/// The Linux browser-audio redirection proof (stage L1), run only when selected by category (Category=Proof) and run by
 /// handoff/audio-proofs/linux/run-proof.sh in a container whose sinks are all null sinks. With a PulseAudio-compatible
 /// server the mixer plays through DENICE's own libpulse stream and page speech comes from a private speech-dispatcher
 /// playing to DENICE's speech sink; with no server (DENICE_AUDIO_SERVER=none) the mixer plays through DENICE's ALSA output and the
@@ -32,6 +32,7 @@ public sealed class AudioRedirectionProofTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
+    [Trait("Category", "Proof")]
     public void ChromiumAudioReachesOnlyTheMixer()
     {
         // The whole process's layer: PulseAudio and ALSA callbacks and Chromium's audio threads see what the run puts on it.

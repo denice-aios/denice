@@ -12,7 +12,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Windows browser-audio redirection proof (stage W1), compiled only with DeniceAudioRedirectionProof. Hosted runners
+/// The Windows browser-audio redirection proof (stage W1), run only when selected by category (Category=Proof). Hosted runners
 /// have no audio endpoint, so the mixer runs on the test-only timer-driven <see cref="FakeMixerOutput"/> and the
 /// redirected enumerator supplies one virtual default endpoint; nothing reaches any device. Evidence goes to
 /// DENICE_AUDIO_PROOF_OUT. The explicit-device case selects the first audio output that is not "default" or
@@ -33,6 +33,7 @@ public sealed partial class AudioRedirectionProofTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
+    [Trait("Category", "Proof")]
     public void ChromiumAudioReachesOnlyTheMixer()
     {
         // The redirection reports its calls to the proof log from the browser's creation on, the proof (virtual endpoint,

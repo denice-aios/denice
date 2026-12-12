@@ -2,7 +2,7 @@
 
   <!-- The Linux browser-audio redirection proof's own code (core-layering design §7: proof code out of the product, in a
        test-only assembly): the private speech sink whose monitor the proof mixes as page speech. It is not part of the
-       application: only the test project references it, in Linux proof builds (DeniceAudioRedirectionProof). It has no
+       application: only the test project references it, on Linux targets. It has no
        native code of its own and no unsafe code: the sink's module, record and peek calls are IPulseAudio's
        (Denice.CrossPlatform.Linux.Native), and the captured samples arrive as spans. -->
   <PropertyGroup>
