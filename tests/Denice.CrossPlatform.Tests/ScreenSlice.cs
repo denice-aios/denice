@@ -37,14 +37,15 @@ internal static class ScreenSlice
     /// <summary>The run's length from the first application page: None, Golden Right, None again, then the flash and tone.</summary>
     internal const double RunSeconds = 17;
 
+    /// <summary>Finds the Diagnostics button in the page, as script.</summary>
+    internal const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
+
     /// <summary>
     /// The one size every OS's screen fixtures record at (setting recording.size), as the diagnostics run does. Tim, #149:
     /// "Once they are the same size (and from now on they should stay so) we can then merge the together and make a composit
     /// showing denice on every OS."
     /// </summary>
     internal static readonly Size RecordingSize = new(1920, 1080);
-
-    private const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
 
     /// <summary>What the screen shows, read from its own elements: the Diagnostics button, the display and the orb slot.</summary>
     private const string StateScript = "(() => { const b = " + Diagnostics + ", d = document.querySelector('.dn-display'), o = document.querySelector('.dn-orb');"

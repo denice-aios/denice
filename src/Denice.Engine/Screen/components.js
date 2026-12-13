@@ -582,11 +582,18 @@
       if (!g.display) return shell;
       const region = regions.display, motion = matchMedia('(prefers-reduced-motion: reduce)');
       const move = (away) => display.set(Object.assign({}, p.display, { away, awayDistance: p.width - g.display.x + 24 }));
-      // Each step waits for the display's own slide to finish (its transform transition ends). A slide cut short by a
-      // real set() ends the warm-up there, so a cancelled slide is never taken for a finished one.
+      // Each step waits for the display's own slide to finish (its transform transition ends). A slide cancelled for any
+      // reason ends the warm-up there, so a cancelled slide is never taken for a finished one, and the warm-up can never
+      // stay running: the first open waits for it.
       const slid = (next) => {
-        const end = (e) => { if (e.target !== display.el || e.propertyName !== 'transform') return; display.el.removeEventListener('transitionend', end); next(); };
+        const end = (e) => {
+          if (e.target !== display.el || e.propertyName !== 'transform') return;
+          display.el.removeEventListener('transitionend', end); display.el.removeEventListener('transitioncancel', end);
+          if (e.type === 'transitioncancel') { if (warm) finish(); return; }
+          next();
+        };
         display.el.addEventListener('transitionend', end);
+        display.el.addEventListener('transitioncancel', end);
       };
       const finish = () => {
         warm = null; motion.removeEventListener('change', start);
