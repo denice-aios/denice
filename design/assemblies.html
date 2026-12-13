@@ -15,6 +15,8 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 #tests{--c:rgb(var(--dn-warn-rgb));display:flow-root;background:color-mix(in srgb,rgb(var(--dn-warn-rgb)) 6%,var(--dn-surface));border:1px solid color-mix(in srgb,rgb(var(--dn-warn-rgb)) 45%,transparent);border-radius:var(--dn-radius-m);padding:0 var(--dn-space-4) var(--dn-space-3) 0}
 #tests>.band,#tests>.cell{margin-left:var(--dn-space-4)}
 #tests>.band{margin-top:var(--dn-space-3)}
+#tests{position:relative}
+#analyzers{--c:var(--dn-edge);position:absolute;right:var(--dn-space-3);bottom:var(--dn-space-3);width:320px;box-sizing:border-box;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-edge);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 #map{--c:var(--dn-accent);float:left;width:960px;box-sizing:border-box;margin:-1px var(--dn-space-2) var(--dn-space-2) -1px;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 .band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
 .band span{color:var(--dn-muted);font-weight:400}
@@ -47,7 +49,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <body class="dn-theme" data-dn-theme="dark">
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
-  <div id="tests"><div id="map"></div></div>
+  <div id="tests"><div id="map"></div><div id="analyzers"></div></div>
   <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds the Rust binaries; the rest are .NET.</div>
   <svg id="lines"></svg>
 </div>
@@ -121,15 +123,15 @@ function rows(nodes, level, rowClass) {
 
 // Production is a panel at the top left; the test binaries' panel wraps it on the right and below, as an L.
 function draw(list) {
-  all = list.filter(b => b.type === "production" || b.type === "test");
+  all = list;
   const level = levels(all);
-  for (const [type, title, id] of [["production", "Production", "map"], ["test", "Tests", "tests"]]) {
+  for (const [type, title, id] of [["production", "Production", "map"], ["test", "Tests", "tests"], ["analyzer", "Analyzers", "analyzers"]]) {
     const panel = document.getElementById(id), these = all.filter(b => b.type === type);
     const h = document.createElement("div"); h.className = "band";
     h.innerHTML = `${title} <span>${these.length}</span>`;
-    panel.append(h, ...rows(tree(these.filter(b => !rust(b.name))), level, "cell"));
-    // The Rust binaries sit in their own group at the bottom of Production, stacked by dependency.
-    const native = these.filter(b => rust(b.name));
+    // Production's Rust binaries sit in their own group at the bottom of Production, stacked by dependency.
+    const native = type === "production" ? these.filter(b => rust(b.name)) : [];
+    panel.append(h, ...rows(tree(these.filter(b => !native.includes(b))), level, "cell"));
     if (native.length) {
       const g = document.createElement("div"); g.className = "group rust";
       const name = document.createElement("div"); name.className = "gname"; name.textContent = "Kernel / Loader"; g.append(name);
@@ -138,7 +140,7 @@ function draw(list) {
     }
   }
   const count = type => all.filter(b => b.type === type).length;
-  document.getElementById("src").textContent = `${count("production")} production and ${count("test")} test binaries · from the build's eng/obj/binary-categories.yaml`;
+  document.getElementById("src").textContent = `${count("production")} production, ${count("test")} test and ${count("analyzer")} analyzer binaries · from the build's eng/obj/binary-categories.yaml`;
 }
 
 // Lines from the binary under the pointer: down to each binary it references, and up from each binary that references it.
