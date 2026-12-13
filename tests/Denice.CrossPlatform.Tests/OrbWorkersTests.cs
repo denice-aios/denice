@@ -239,7 +239,7 @@ public sealed class OrbWorkersTests
 
     private static byte[] Drawn(OrbScene scene, SKSurface surface, double seconds, SKRect slot, in OrbPose pose)
     {
-        surface.Canvas.Clear(OrbScene.Ground);
+        surface.Canvas.Clear(SceneDrawing.Ground);
         scene.Draw(surface.Canvas, seconds, slot, pose);
         surface.Flush();
         using SKImage image = surface.Snapshot();

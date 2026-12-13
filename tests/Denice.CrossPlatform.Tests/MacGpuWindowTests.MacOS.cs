@@ -239,8 +239,8 @@ public sealed class MacGpuWindowTests : IDisposable
 
         window.Present(0, Layout(window), toScreen: true);
 
-        gpu.LastPresented!.GetPixel(100, 384).Should().Be(OrbScene.Ground, "the scene is the window's whole content");
-        gpu.LastPresented.GetPixel(2040, 10).Should().Be(OrbScene.Ground);
+        gpu.LastPresented!.GetPixel(100, 384).Should().Be(SceneDrawing.Ground, "the scene is the window's whole content");
+        gpu.LastPresented.GetPixel(2040, 10).Should().Be(SceneDrawing.Ground);
     }
 
     [Fact]
@@ -252,8 +252,8 @@ public sealed class MacGpuWindowTests : IDisposable
 
         window.Present(1.5, Layout(window) with { OrbSlot = SKRect.Create(100, 100, 276, 276) }, toScreen: true);
 
-        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(OrbScene.Ground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
-        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(OrbScene.Ground, "the orb stays inside its slot");
+        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(SceneDrawing.Ground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
+        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(SceneDrawing.Ground, "the orb stays inside its slot");
     }
 
     [Fact]
@@ -308,7 +308,7 @@ public sealed class MacGpuWindowTests : IDisposable
         }
 
         int corner = ((10 * recording.Width) + 10) * 4;
-        pixels.AsSpan(corner, 4).ToArray().Should().Equal(OrbScene.Ground.Blue, OrbScene.Ground.Green, OrbScene.Ground.Red, (byte)255);
+        pixels.AsSpan(corner, 4).ToArray().Should().Equal(SceneDrawing.Ground.Blue, SceneDrawing.Ground.Green, SceneDrawing.Ground.Red, (byte)255);
     }
 
     [Fact]
@@ -340,8 +340,8 @@ public sealed class MacGpuWindowTests : IDisposable
         gpu.CreatedSurfaces.Should().Equal([Size(1920, 1080)], "the composition, at the fixed size");
         gpu.CreatedPictures.Should().Equal([Size(1920, 1080)], "the page's picture, at the fixed size");
         gpu.LastPresented!.GetPixel(512, 384).Should().Be(SKColors.Red, "the composition is shown in the window");
-        gpu.LastPresented.GetPixel(512, 90).Should().Be(OrbScene.Ground, "1920x1080 fits 1024x768 as 1024x576, with bars of the ground above");
-        gpu.LastPresented.GetPixel(512, 680).Should().Be(OrbScene.Ground, "and below");
+        gpu.LastPresented.GetPixel(512, 90).Should().Be(SceneDrawing.Ground, "1920x1080 fits 1024x768 as 1024x576, with bars of the ground above");
+        gpu.LastPresented.GetPixel(512, 680).Should().Be(SceneDrawing.Ground, "and below");
         gpu.LastPresented.GetPixel(512, 100).Should().Be(SKColors.Red);
     }
 

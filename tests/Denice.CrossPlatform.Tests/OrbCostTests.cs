@@ -156,7 +156,7 @@ public sealed class OrbCostTests(ITestOutputHelper output)
             long start = _clock.GetTimestamp();
             for (int frame = 0; frame < _poses.Length; frame++)
             {
-                raster.Canvas.Clear(OrbScene.Ground);
+                raster.Canvas.Clear(SceneDrawing.Ground);
                 _scene.Draw(raster.Canvas, Seconds(frame), _slot, _poses[frame]);
             }
 

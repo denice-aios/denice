@@ -34,10 +34,10 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public bool IsOpen => OpenWhen?.Invoke() ?? Shown;
 
     /// <inheritdoc />
-    public SKSizeI PixelSize { get; set; } = new(OrbScene.Width, OrbScene.Height);
+    public SKSizeI PixelSize { get; set; } = new(SceneDrawing.Width, SceneDrawing.Height);
 
     /// <inheritdoc />
-    public SKSizeI PointSize { get; set; } = new(OrbScene.Width, OrbScene.Height);
+    public SKSizeI PointSize { get; set; } = new(SceneDrawing.Width, SceneDrawing.Height);
 
     /// <inheritdoc />
     public string Renderer => "fake renderer";

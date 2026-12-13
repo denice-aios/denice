@@ -301,7 +301,7 @@ public sealed class BootShowTests
         using var host = FakeDesktopHost.Begin(_clock);
         var slot = SKRect.Create(100, 200, 276, 276);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
-        using SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using SKSurface target = SKSurface.Create(new SKImageInfo(SceneDrawing.Width, SceneDrawing.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);
         BootShow show = Show();
         show.FollowMotion(!faster);

@@ -31,13 +31,13 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// window's geometry or title. The one registered window opens on screen in <see cref="Open"/> and releases everything
 /// native in <see cref="Close"/>, after which it may open again.
 /// </summary>
-internal sealed class MacGpuWindow : IDesktopWindow
+internal sealed class MacGpuWindow : IDesktopWindow, ILayerPainter
 {
     /// <summary>The window's initial content width in points.</summary>
-    internal const int Width = OrbScene.Width;
+    internal const int Width = SceneDrawing.Width;
 
     /// <summary>The window's initial content height in points.</summary>
-    internal const int Height = OrbScene.Height;
+    internal const int Height = SceneDrawing.Height;
 
     private const string Title = "DENICE — Native GPU Prototype";
     private readonly MetalPicture?[] _page = new MetalPicture?[LayerPictures.Count];
@@ -220,7 +220,10 @@ internal sealed class MacGpuWindow : IDesktopWindow
     {
         using var pool = new Pool();
         SKSurface presentation = Surface(ref _presentation, ref _presentationSize, layout.PixelSize);
-        Compose(presentation.Canvas, seconds, layout);
+        SKCanvas canvas = presentation.Canvas;
+        canvas.Save();
+        layout.Compose(canvas, seconds, this);
+        canvas.Restore();
         presentation.Flush();
         if (!toScreen)
         {
@@ -231,9 +234,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _ = ServiceLookup.Get<IMetalWindow>().Present(Gpu, window.Width, window.Height, destination =>
         {
             using SKImage presented = presentation.Snapshot();
-            OrbScene.DrawFitted(destination, presented, window.Width, window.Height, new SKSamplingOptions(SKFilterMode.Linear));
+            SceneDrawing.DrawFitted(destination, presented, window.Width, window.Height, new SKSamplingOptions(SKFilterMode.Linear));
         });
     }
+
+    /// <inheritdoc />
+    public void DrawLayer(SKCanvas canvas, SceneLayer layer, PictureSource source, SKRect destination) =>
+        DrawPicture(canvas, layer == SceneLayer.Popup ? _popup : _page, source, destination);
 
     /// <inheritdoc />
     public void SignalFrame(long frame)
@@ -266,7 +273,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
         using (presentation)
         {
             recording = Surface(ref _recording, ref _recordingSize, size);
-            OrbScene.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
+            SceneDrawing.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
         }
 
         if (!recording.ReadPixels(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
@@ -286,7 +293,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
         ArgumentNullException.ThrowIfNull(pixelBuffer);
         using var pool = new Pool();
         using SKImage presentation = SnapshotPresentation();
-        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), size.Width, size.Height, target => OrbScene.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
+        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), size.Width, size.Height, target => SceneDrawing.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
     }
 
     /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>
@@ -331,19 +338,6 @@ internal sealed class MacGpuWindow : IDesktopWindow
         WindowPoint point = gpu.EventLocation(evt);
         WindowGeometry bounds = gpu.Geometry(Gpu);
         return fit.TryToScene(point.X, bounds.Height - point.Y, bounds.Width, bounds.Height, PointSize, out location);
-    }
-
-    /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
-    private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
-    {
-        canvas.Clear(OrbScene.Ground);
-        canvas.Save();
-        layout.MapScene(canvas);
-        layout.DrawOrb(canvas, seconds);
-        DrawPicture(canvas, _page, layout.PageSource, layout.SceneBounds);
-        DrawPicture(canvas, _popup, layout.PopupSource, layout.PopupDestination);
-
-        canvas.Restore();
     }
 
     private SKImage SnapshotPresentation() =>

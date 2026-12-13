@@ -23,7 +23,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// thread. While recording, the presented frame is drawn (aspect-fitted when its size differs) into one recording texture
 /// at the encoder's size, which CUDA copies on its stream.
 /// </summary>
-internal sealed class LinuxDesktopWindow : IDesktopWindow
+internal sealed class LinuxDesktopWindow : IDesktopWindow, ILayerPainter
 {
     private readonly GpuTexture?[] _page = new GpuTexture?[LayerPictures.Count];
     private readonly GpuTexture?[] _popup = new GpuTexture?[LayerPictures.Count];
@@ -187,7 +187,10 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     {
         PollFences(Graphics.Egl);
         LinuxOwnedTexture presentation = PresentationTexture(layout.PixelSize);
-        Compose(presentation.Surface.Canvas, seconds, layout);
+        SKCanvas canvas = presentation.Surface.Canvas;
+        canvas.Save();
+        layout.Compose(canvas, seconds, this);
+        canvas.Restore();
         presentation.Surface.Flush();
         if (!toScreen)
         {
@@ -198,12 +201,16 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         using SKSurface target = Graphics.CreateWindowTarget();
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            OrbScene.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
+            SceneDrawing.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         target.Flush();
         Graphics.Present();
     }
+
+    /// <inheritdoc />
+    public void DrawLayer(SKCanvas canvas, SceneLayer layer, PictureSource source, SKRect destination) =>
+        DrawPicture(canvas, layer == SceneLayer.Popup ? _popup : _page, source, destination);
 
     /// <inheritdoc />
     public void SignalFrame(long frame)
@@ -239,7 +246,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         LinuxOwnedTexture recording = RecordingTexture();
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            OrbScene.DrawFitted(recording.Surface.Canvas, image, recording.Width, recording.Height, new SKSamplingOptions(SKFilterMode.Linear));
+            SceneDrawing.DrawFitted(recording.Surface.Canvas, image, recording.Width, recording.Height, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         recording.Surface.Flush();
@@ -296,18 +303,6 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         {
             egl.DeleteSync(pending.Fence);
         }
-    }
-
-    /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
-    private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
-    {
-        canvas.Clear(OrbScene.Ground);
-        canvas.Save();
-        layout.MapScene(canvas);
-        layout.DrawOrb(canvas, seconds);
-        DrawPicture(canvas, _page, layout.PageSource, layout.SceneBounds);
-        DrawPicture(canvas, _popup, layout.PopupSource, layout.PopupDestination);
-        canvas.Restore();
     }
 
     /// <summary>Returns the presentation texture at the composition's pixel size, replacing it when that size changes.</summary>

@@ -198,7 +198,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowSubmitsDistinctGpuFramesAndCloses()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
+        using var window = WindowsWindow.Create(SceneDrawing.Width, SceneDrawing.Height, new CallbackFailures());
         var context = WindowsGpuContext.Create();
         using (context)
         {

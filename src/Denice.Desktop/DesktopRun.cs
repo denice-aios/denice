@@ -241,7 +241,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private IDesktopWindow OpenWindow()
     {
         IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
-        window.Open(OrbScene.Width, OrbScene.Height, _graphics);
+        window.Open(SceneDrawing.Width, SceneDrawing.Height, _graphics);
         _windowRetained = true;
         _statistics.Renderer = window.Renderer;
         return window;

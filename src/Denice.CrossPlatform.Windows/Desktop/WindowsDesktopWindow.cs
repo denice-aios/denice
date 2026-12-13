@@ -25,7 +25,7 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// Nothing on the frames thread waits for the GPU per frame. It is registered once per process; the run opens it
 /// (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again.
 /// </summary>
-internal sealed class WindowsDesktopWindow : IDesktopWindow
+internal sealed class WindowsDesktopWindow : IDesktopWindow, ILayerPainter
 {
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
@@ -180,12 +180,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         WindowsGpuContext context = Gpu;
         using (SKSurface target = context.CreatePresentationTarget(size.Width, size.Height))
         {
-            SKCanvas canvas = target.Canvas;
-            canvas.Clear(OrbScene.Ground);
-            layout.MapScene(canvas);
-            layout.DrawOrb(canvas, seconds);
-            DrawLayer(canvas, _page, _pageDrawn, layout.PageSource, layout.SceneBounds);
-            DrawLayer(canvas, _popup, _popupDrawn, layout.PopupSource, layout.PopupDestination);
+            layout.Compose(target.Canvas, seconds, this);
             target.Flush();
         }
 
@@ -200,10 +195,23 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         context.ResetSkia();
         SKSizeI window = layout.WindowSize;
         using SKSurface screen = context.CreateWindowTarget(window.Width, window.Height);
-        screen.Canvas.Clear(OrbScene.Ground);
+        screen.Canvas.Clear(SceneDrawing.Ground);
         context.DrawPresentation(screen.Canvas, layout.WindowDestination);
         screen.Flush();
         context.Present();
+    }
+
+    /// <inheritdoc />
+    public void DrawLayer(SKCanvas canvas, SceneLayer layer, PictureSource source, SKRect destination)
+    {
+        if (layer == SceneLayer.Popup)
+        {
+            DrawLayer(canvas, _popup, _popupDrawn, source, destination);
+        }
+        else
+        {
+            DrawLayer(canvas, _page, _pageDrawn, source, destination);
+        }
     }
 
     /// <inheritdoc />
