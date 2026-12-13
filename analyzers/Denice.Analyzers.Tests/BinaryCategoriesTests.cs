@@ -133,7 +133,7 @@ public class BinaryCategoriesTests
     }
 
     [Theory]
-    [InlineData("Denice.Updates", "[Denice.ReleaseCheck, Denice.Runtime, Denice.Tests]")]
+    [InlineData("Denice.Updates", "[Denice.ReleaseCheck, Denice.Tests]")]
     [InlineData("Denice.Yaml", "[]")]
     [InlineData("denice-core", "[]")]
     public void TheBuildsOwnFile_ListsEachBinarysInternalsVisibleToGrants(string name, string expected)
