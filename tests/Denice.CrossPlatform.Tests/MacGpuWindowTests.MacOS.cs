@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.Desktop.Browser;
@@ -97,11 +98,9 @@ public sealed class MacGpuWindowTests : IDisposable
         using var gpu = new FakeMetalWindow();
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
-        BrowserGpuPlane[] planes = [new BrowserGpuPlane(3, 0, 64, 4096)];
-
-        Action noSurface = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, default, (int)CefColorType.Bgra8888, 10, 10);
-        Action pixmap = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new BrowserGpuBuffer(planes, 0), (int)CefColorType.Bgra8888, 10, 10);
-        Action unknown = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new BrowserGpuBuffer(FakeSurfaces.Page), 99, 100, 100);
+        Action noSurface = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, null!, (int)CefColorType.Bgra8888, 10, 10);
+        Action pixmap = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new FakeFrame(3), (int)CefColorType.Bgra8888, 10, 10);
+        Action unknown = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new MacBrowserFrame(new IOSurfaceReference(FakeSurfaces.Page)), 99, 100, 100);
 
         noSurface.Should().Throw<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
         pixmap.Should().Throw<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
@@ -516,7 +515,7 @@ public sealed class MacGpuWindowTests : IDisposable
 
     /// <summary>Imports the layer's fake IOSurface into one of its pictures.</summary>
     private static void Import(MacGpuWindow window, BrowserLayer layer, int picture, CefColorType format, int width, int height) =>
-        window.ImportBrowserFrame(layer, picture, new BrowserGpuBuffer(layer == BrowserLayer.Popup ? FakeSurfaces.Popup : FakeSurfaces.Page), (int)format, width, height);
+        window.ImportBrowserFrame(layer, picture, new MacBrowserFrame(new IOSurfaceReference(layer == BrowserLayer.Popup ? FakeSurfaces.Popup : FakeSurfaces.Page)), (int)format, width, height);
 
     /// <summary>Opens a window and presents a red page over a fixed 1920x1080 composition.</summary>
     private MacGpuWindow PresentFixedPage(FakeMetalWindow gpu, TestLayer layer)

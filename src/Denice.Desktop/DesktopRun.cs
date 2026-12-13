@@ -138,7 +138,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <inheritdoc />
-    public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+    public void OnAcceleratedFrame(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
         // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.
         if (!DesktopFrames.TryVisible(width, height, visibleX, visibleY, visibleWidth, visibleHeight, out SKRect visible))
@@ -155,7 +155,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
         try
         {
-            frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, in buffer, format, width, height, visible);
+            frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, frame, format, width, height, visible);
         }
         catch (Exception error) when (_graphics.Record(CallbackSites.BrowserFrame, error))
         {

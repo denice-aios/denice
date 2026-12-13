@@ -879,10 +879,16 @@ public sealed partial class DesktopGpuTests
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A native Chromium callback cannot propagate a managed exception; the fixture rethrows it from its pump loop.")]
-        public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+        public void OnAcceleratedFrame(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
         {
             if (popup)
             {
+                return;
+            }
+
+            if (!frame.TryValue<DmaBuffer>(out DmaBuffer? buffer))
+            {
+                _stats.Failure ??= new InvalidOperationException("The browser frame is not a Linux DMA-BUF.");
                 return;
             }
 
@@ -908,7 +914,7 @@ public sealed partial class DesktopGpuTests
                     _stats.Picture = picture = made;
                 }
 
-                _importer.Copy(in buffer, format, picture);
+                _importer.Copy(buffer, format, picture);
                 if (first)
                 {
                     FixtureChildProcess.Stage("first frame imported");

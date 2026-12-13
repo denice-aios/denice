@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
@@ -193,7 +194,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
     {
         Guard(nameof(ImportBrowserFrame));
         if (ImportFailure is { } failure)
@@ -204,7 +205,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
         DuringImport?.Invoke();
         lock (Imports)
         {
-            Imports.Add(new Import(layer, picture, buffer.SharedTexture, format, width, height));
+            Imports.Add(new Import(layer, picture, frame is not null && frame.TryValue(out nint texture) ? texture : 0, format, width, height));
         }
     }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
@@ -170,10 +171,15 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         Graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate an offscreen GPU surface.");
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
     {
+        if (frame is null || !frame.TryValue<DmaBuffer>(out DmaBuffer? buffer))
+        {
+            throw new BrowserFrameException("A Linux native pixmap with one to four planes is required.");
+        }
+
         GpuTexture target = Picture(layer == BrowserLayer.Popup ? _popup : _page, picture, width, height);
-        Import.Copy(in buffer, format, target);
+        Import.Copy(buffer, format, target);
     }
 
     /// <inheritdoc />

@@ -3,6 +3,7 @@
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -113,22 +114,22 @@ internal sealed class WindowsSharedFrame : IDisposable
     /// copy only: CEF may reuse its texture once this returns.
     /// </summary>
     /// <param name="picture">The picture written, 0 to <see cref="LayerPictures.Count"/> - 1, which the core gave the main thread.</param>
-    /// <param name="buffer">The borrowed CEF NT shared texture descriptor.</param>
+    /// <param name="texture">The borrowed CEF NT shared texture.</param>
     /// <param name="width">The reported coded width.</param>
     /// <param name="height">The reported coded height.</param>
-    internal void Copy(int picture, scoped in BrowserGpuBuffer buffer, int width, int height)
+    internal void Copy(int picture, D3D11SharedTexture texture, int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(picture);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(picture, _pictures.Length);
-        if (buffer.IsNativePixmap || buffer.SharedTexture == 0 || width <= 0 || height <= 0)
+        if (texture.SharedHandle == 0 || width <= 0 || height <= 0)
         {
-            throw new ArgumentException("CEF supplied an invalid shared texture or dimensions.", nameof(buffer));
+            throw new ArgumentException("CEF supplied an invalid shared texture or dimensions.", nameof(texture));
         }
 
         // The opened reference is ours; the original HANDLE remains CEF-owned and is not closed.
         IGpuDevice device = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState source = device.OpenSharedTexture(_import, buffer.SharedTexture);
+        GpuTextureState source = device.OpenSharedTexture(_import, texture.SharedHandle);
         try
         {
             GpuTextureLayout layout = textures.Layout(source);

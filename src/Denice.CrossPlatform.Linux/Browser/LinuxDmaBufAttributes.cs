@@ -15,12 +15,9 @@ internal static class LinuxDmaBufAttributes
     /// <param name="width">The coded width.</param>
     /// <param name="height">The coded height.</param>
     /// <returns>The EGL image import attribute list.</returns>
-    internal static int[] Create(scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    internal static int[] Create(DmaBuffer buffer, int format, int width, int height)
     {
-        if (!buffer.IsNativePixmap || buffer.Planes.Length > 4)
-        {
-            throw new ArgumentException("A Linux native pixmap with one to four planes is required.", nameof(buffer));
-        }
+        ArgumentNullException.ThrowIfNull(buffer);
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
@@ -36,7 +33,7 @@ internal static class LinuxDmaBufAttributes
         var result = new List<int>(7 + (buffer.Planes.Length * 10)) { 0x3057, width, 0x3056, height, 0x3271, fourcc };
         for (int index = 0; index < buffer.Planes.Length; index++)
         {
-            BrowserGpuPlane plane = buffer.Planes[index];
+            DmaBufferPlane plane = buffer.Planes[index];
             if (plane.FileDescriptor < 0 || plane.Stride == 0 || plane.Stride > int.MaxValue
                 || plane.Offset > int.MaxValue || plane.Size == 0)
             {

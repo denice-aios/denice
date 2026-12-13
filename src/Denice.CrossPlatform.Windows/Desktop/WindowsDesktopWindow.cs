@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -155,15 +157,20 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     public SKSurface CreateSurface(int width, int height) => Gpu.CreateSurface(width, height);
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
     {
+        if (frame is null || !frame.TryValue(out D3D11SharedTexture texture))
+        {
+            throw new BrowserFrameException("CEF supplied an invalid shared texture.");
+        }
+
         if ((CefColorType)format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
         {
             throw new BrowserFrameException("CEF supplied an unsupported Windows GPU color format.");
         }
 
-        WindowsSharedFrame? frame = layer == BrowserLayer.Popup ? _popup : _page;
-        (frame ?? throw NotOpen()).Copy(picture, in buffer, width, height);
+        WindowsSharedFrame? shared = layer == BrowserLayer.Popup ? _popup : _page;
+        (shared ?? throw NotOpen()).Copy(picture, texture, width, height);
     }
 
     /// <inheritdoc />

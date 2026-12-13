@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 using SkiaSharp;
@@ -101,12 +102,12 @@ internal interface IDesktopWindow : IDisposable
     /// </summary>
     /// <param name="layer">The layer the frame belongs to.</param>
     /// <param name="picture">The layer's picture written, 0 to <see cref="LayerPictures.Count"/> - 1.</param>
-    /// <param name="buffer">The callback-borrowed GPU buffer.</param>
+    /// <param name="frame">The callback-borrowed GPU buffer.</param>
     /// <param name="format">The Chromium color type.</param>
     /// <param name="width">The frame's pixel width.</param>
     /// <param name="height">The frame's pixel height.</param>
     /// <exception cref="BrowserFrameException">The frame cannot be imported.</exception>
-    void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height);
+    void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height);
 
     /// <summary>
     /// Draws the layout at the drawable size it carries, with the pictures it names, on the draw context, and presents it to

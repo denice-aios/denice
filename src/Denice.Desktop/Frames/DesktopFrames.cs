@@ -330,13 +330,13 @@ internal sealed class DesktopFrames
     /// that last drew the oldest retiring one.
     /// </summary>
     /// <param name="layer">The frame's layer.</param>
-    /// <param name="buffer">The callback-borrowed GPU buffer.</param>
+    /// <param name="frame">The callback-borrowed GPU buffer.</param>
     /// <param name="format">The Chromium color type.</param>
     /// <param name="width">The frame's pixel width.</param>
     /// <param name="height">The frame's pixel height.</param>
     /// <param name="visible">The frame's visible rectangle, from <see cref="TryVisible"/>.</param>
     /// <exception cref="BrowserFrameException">The window cannot import the frame, or no picture came free in time.</exception>
-    internal void Import(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
+    internal void Import(BrowserLayer layer, Handle frame, int format, int width, int height, SKRect visible)
     {
         LayerPictures pictures = layer == BrowserLayer.Popup ? _popup : _page;
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -345,7 +345,7 @@ internal sealed class DesktopFrames
         TimeSpan waited = clock.GetElapsedTime(started);
         try
         {
-            ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, picture, in buffer, format, width, height);
+            ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, picture, frame, format, width, height);
         }
         catch
         {

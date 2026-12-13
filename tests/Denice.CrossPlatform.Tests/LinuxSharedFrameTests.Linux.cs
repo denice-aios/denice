@@ -206,7 +206,7 @@ public sealed class LinuxSharedFrameTests
     private static void Copy(TestLayer t, LinuxSharedFrame frame, GpuTexture picture)
     {
         _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(2)));
-        var buffer = new BrowserGpuBuffer([new BrowserGpuPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
-        frame.Copy(in buffer, (int)CefColorType.Rgba8888, picture);
+        var buffer = new DmaBuffer([new DmaBufferPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
+        frame.Copy(buffer, (int)CefColorType.Rgba8888, picture);
     }
 }

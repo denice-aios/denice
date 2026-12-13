@@ -38,6 +38,9 @@ internal sealed class WindowsChromiumHost : IChromiumHost
     }
 
     /// <inheritdoc />
-    public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) =>
-        ChromiumFrames.ForwardSharedTexture(sink, type, info);
+    public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        ChromiumFrames.Forward(sink, type, info, new WindowsBrowserFrame(new D3D11SharedTexture(info.SharedTexture)));
+    }
 }

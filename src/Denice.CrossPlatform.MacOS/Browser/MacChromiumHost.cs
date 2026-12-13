@@ -60,6 +60,9 @@ internal sealed class MacChromiumHost : IChromiumHost
     }
 
     /// <inheritdoc />
-    public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) =>
-        ChromiumFrames.ForwardSharedTexture(sink, type, info);
+    public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        ChromiumFrames.Forward(sink, type, info, new MacBrowserFrame(new IOSurfaceReference(info.SharedTexture)));
+    }
 }

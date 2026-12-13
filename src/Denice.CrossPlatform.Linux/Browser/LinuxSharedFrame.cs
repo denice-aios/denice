@@ -132,11 +132,11 @@ internal sealed class LinuxSharedFrame : IDisposable
     /// <param name="format">The CEF color format.</param>
     /// <param name="picture">The picture, at the frame's size.</param>
     /// <exception cref="BrowserFrameException">EGL rejected the image, GLES could not sample it, or the copy did not complete.</exception>
-    internal void Copy(scoped in BrowserGpuBuffer buffer, int format, GpuTexture picture)
+    internal void Copy(DmaBuffer buffer, int format, GpuTexture picture)
     {
         ArgumentNullException.ThrowIfNull(picture);
         TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
-        int[] attributes = LinuxDmaBufAttributes.Create(in buffer, format, picture.Width, picture.Height);
+        int[] attributes = LinuxDmaBufAttributes.Create(buffer, format, picture.Width, picture.Height);
         IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
         nint image = egl.CreateDmaBufImage(attributes);
         if (image == 0)
