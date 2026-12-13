@@ -11,13 +11,13 @@ namespace Denice.CrossPlatform;
 /// Registers the OS-uniform services this assembly owns: the file adapters, the entry views, the environment, the
 /// random source, the per-user data folder, and the callback-failure recorder.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IFileReader>(_ => new FileReaderAdapter());

@@ -11,13 +11,13 @@ namespace Denice.CrossPlatform.Windows.Proof;
 /// probe. A proof test registers it on its own layer, on top of the Windows platform services; the Windows platform
 /// services cannot, as this assembly is built on theirs.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IWindowsRedirectionProbe>(_ => new WindowsRedirectionProof());

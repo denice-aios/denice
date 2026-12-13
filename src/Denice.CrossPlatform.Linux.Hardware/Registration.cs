@@ -10,13 +10,13 @@ namespace Denice.CrossPlatform.Linux.Hardware;
 /// Registers the Linux hardware owners: the EGL/GLES/Skia GPU, the packaged GStreamer runtime and the CUDA driver. The
 /// Linux platform services call it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IEglGraphics>(_ => new EglGraphics());

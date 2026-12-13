@@ -15,13 +15,11 @@
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
   </ItemGroup>
 
-  <!-- The owned adapters and this assembly's Registration stay internal, each adapter made only in a Register method
-       (DN0045). Denice.Engine reaches Registration.Register through this grant, and only from
-       Denice.Engine.Registration.Register (DN0023). The three per-OS implementation assemblies reach the internals
-       too, so each PlatformServices.Register and the shared POSIX assembly build their file systems on the shared base. Keyless in source; the signing target injects the public key on a signed build
+  <!-- The owned adapters stay internal, each made only in a Register method (DN0045); Registration.Register is public,
+       so Denice.Engine calls it without a grant (DN0023 limits the call to Denice.Engine.Registration.Register). The three
+       per-OS implementation assemblies reach the internals, so each PlatformServices.Register and the shared POSIX assembly build their file systems on the shared base. Keyless in source; the signing target injects the public key on a signed build
        (decision 35). -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />

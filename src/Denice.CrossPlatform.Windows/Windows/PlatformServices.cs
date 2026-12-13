@@ -23,13 +23,13 @@ namespace Denice.CrossPlatform;
 /// its parts, and the page speech of a desktop whose speech travels with the redirected audio. <c>Denice.Engine</c>'s
 /// Register method is the one caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
-internal static class PlatformServices
+public static class PlatformServices
 {
     /// <summary>
     /// Registers Windows's platform services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         Windows.Native.Registration.Register(r);

@@ -12,11 +12,11 @@ namespace Denice.CrossPlatform.MacOS.Proof;
 /// references the macOS platform, so the platform's own Register cannot call it: a proof test
 /// registers it in a layer above the platform's, replacing the normal run's probes.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>Registers this assembly's services.</summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<ICoreAudioProbe>(_ => new MacRedirectionProof());
