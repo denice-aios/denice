@@ -12,7 +12,10 @@ body{overflow-x:hidden;overflow-y:auto}
 header{display:flex;align-items:baseline;gap:var(--dn-space-4)}
 header h1{margin:0;font-size:var(--dn-text-xl);font-weight:600}
 header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
-#map{display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+#tests{--c:rgb(var(--dn-warn-rgb));display:flow-root;background:color-mix(in srgb,rgb(var(--dn-warn-rgb)) 6%,var(--dn-surface));border:1px solid color-mix(in srgb,rgb(var(--dn-warn-rgb)) 45%,transparent);border-radius:var(--dn-radius-m);padding:0 var(--dn-space-4) var(--dn-space-3) 0}
+#tests>.band,#tests>.cell{margin-left:var(--dn-space-4)}
+#tests>.band{margin-top:var(--dn-space-3)}
+#map{--c:var(--dn-accent);float:left;width:960px;box-sizing:border-box;margin:-1px var(--dn-space-2) var(--dn-space-2) -1px;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 .band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
 .band span{color:var(--dn-muted);font-weight:400}
 .group{display:flex;flex-direction:column;gap:var(--dn-space-2);padding:var(--dn-space-2) var(--dn-space-3) var(--dn-space-3);border:1px dashed var(--dn-secondary);border-radius:var(--dn-radius-m)}
@@ -20,14 +23,14 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .grow{display:flex;flex-wrap:wrap;gap:var(--dn-space-2)}
 .colname{color:var(--dn-secondary);font-size:var(--dn-text-s);padding:var(--dn-space-2) 0}
 .cell{display:flex;flex-wrap:wrap;gap:var(--dn-space-2) var(--dn-space-3);align-items:flex-start;align-content:flex-start;padding:var(--dn-space-2) 0;border-top:1px solid color-mix(in srgb,var(--dn-divider) 45%,transparent)}
-.rect{--c:var(--dn-accent);position:relative;z-index:1;background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap;cursor:default;transition:opacity .12s}
+.rect{position:relative;z-index:1;background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap;cursor:default;transition:opacity .12s}
 .production{--c:var(--dn-accent)}
 .test{--c:rgb(var(--dn-warn-rgb))}
 .analyzer{--c:var(--dn-secure)}
 .rect.rust{--c:var(--dn-secure)}
 .key .rust{color:var(--dn-secure)}
-#map.focus .rect{opacity:.25}
-#map.focus .rect.on,#map.focus .rect.ref,#map.focus .rect.user{opacity:1}
+#stage.focus .rect{opacity:.25}
+#stage.focus .rect.on,#stage.focus .rect.ref,#stage.focus .rect.user{opacity:1}
 .rect.on{box-shadow:0 0 0 2px var(--c)}
 #lines{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:visible}
 #lines path{fill:none;stroke-width:1.5}
@@ -42,7 +45,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <body class="dn-theme" data-dn-theme="dark">
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
-  <div id="map"></div>
+  <div id="tests"><div id="map"></div></div>
   <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
   <svg id="lines"></svg>
 </div>
@@ -114,19 +117,23 @@ function rows(nodes, level, rowClass) {
   });
 }
 
+// Production is a panel at the top left; the test binaries' panel wraps it on the right and below, as an L.
 function draw(list) {
-  all = list.filter(b => b.type === "production");
+  all = list.filter(b => b.type === "production" || b.type === "test");
   const level = levels(all);
-  const map = document.getElementById("map");
-  const h = document.createElement("div"); h.className = "band production";
-  h.innerHTML = `Production <span>${all.length}</span>`; map.append(h);
-  map.append(...rows(tree(all), level, "cell"));
-  document.getElementById("src").textContent = `${all.length} production binaries · from the build's eng/obj/binary-categories.yaml`;
+  for (const [type, title, id] of [["production", "Production", "map"], ["test", "Tests", "tests"]]) {
+    const panel = document.getElementById(id), these = all.filter(b => b.type === type);
+    const h = document.createElement("div"); h.className = "band";
+    h.innerHTML = `${title} <span>${these.length}</span>`;
+    panel.append(h, ...rows(tree(these), level, "cell"));
+  }
+  const count = type => all.filter(b => b.type === type).length;
+  document.getElementById("src").textContent = `${count("production")} production and ${count("test")} test binaries · from the build's eng/obj/binary-categories.yaml`;
 }
 
 // Lines from the binary under the pointer: down to each binary it references, and up from each binary that references it.
 function focus(b) {
-  const map = document.getElementById("map"), svg = document.getElementById("lines"), stage = document.getElementById("stage");
+  const map = document.getElementById("stage"), svg = document.getElementById("lines"), stage = document.getElementById("stage");
   const users = all.filter(x => x.references.includes(b.name)).map(x => x.name);
   map.classList.add("focus");
   boxes.get(b.name).classList.add("on");
@@ -143,7 +150,7 @@ function focus(b) {
   users.forEach(n => path(at(n, "bottom"), at(b.name, "top"), "user"));
 }
 function unfocus() {
-  document.getElementById("map").classList.remove("focus");
+  document.getElementById("stage").classList.remove("focus");
   document.querySelectorAll(".rect.on,.rect.ref,.rect.user").forEach(r => r.classList.remove("on", "ref", "user"));
   document.getElementById("lines").replaceChildren();
 }
