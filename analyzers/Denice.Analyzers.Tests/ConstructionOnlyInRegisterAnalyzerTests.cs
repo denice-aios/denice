@@ -104,7 +104,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     [InlineData("")]
     public async Task AServiceWithAPublicConstructor_IsReported(string constructor)
     {
-        string source = ServiceRuleSources.Types + $$"""
+        string source = ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Widget());") + $$"""
             namespace App
             {
                 public class Widget : IFoo
@@ -124,7 +124,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     [Fact]
     public async Task AnAbstractServiceBase_MayHaveAProtectedConstructor()
     {
-        string source = ServiceRuleSources.Types + """
+        string source = ServiceRuleSources.Registration("r.Shared<WidgetBase>(_ => new Widget());") + """
             namespace App
             {
                 public abstract class WidgetBase : IFoo
@@ -133,6 +133,13 @@ public class ConstructionOnlyInRegisterAnalyzerTests
 
                     public abstract void Run();
                 }
+
+                internal sealed class Widget : WidgetBase
+                {
+                    internal Widget() { }
+
+                    public override void Run() { }
+                }
             }
             """;
 
@@ -140,9 +147,59 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     }
 
     [Fact]
+    public async Task AClassImplementingADeniceInterface_ThatIsNotLocated_IsMadeAnywhere()
+    {
+        string source = ServiceRuleSources.Registration(string.Empty) + """
+            namespace App
+            {
+                public class Widget : IFoo
+                {
+                    public Widget() { }
+
+                    public void Run() { }
+
+                    internal static IFoo Make() => new Foo();
+                }
+            }
+            """;
+
+        Assert.Empty(await RunAsync(source));
+    }
+
+    [Fact]
+    public async Task ATypeLocatedInAReferencedAssembly_IsMadeOnlyInThatAssemblysRegister()
+    {
+        string source = """
+            namespace Consumer
+            {
+                internal static class Elsewhere
+                {
+                    internal static App.IFoo Make() => new App.Shared();
+                }
+            }
+            """;
+        string reference = ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Shared());") + """
+            namespace App
+            {
+                public sealed class Shared : IFoo
+                {
+                    public Shared() { }
+
+                    public void Run() { }
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<ConstructionOnlyInRegisterAnalyzer>(
+            source, ServiceRuleSources.DeniceAssembly, reference, "Denice.Settings"));
+
+        Assert.StartsWith("'Shared' is a service, made only in its assembly's Register method", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ATestAssembly_MakesWhatItNeeds()
     {
-        string source = ServiceRuleSources.Types + """
+        string source = ServiceRuleSources.Located + """
             namespace App
             {
                 public static class Tests

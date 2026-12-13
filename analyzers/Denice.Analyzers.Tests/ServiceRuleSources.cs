@@ -4,9 +4,10 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The fixture text the service rules (DN0024, DN0044 and DN0045) and the lookup rules (DN0017, DN0042) share, spelled
-/// once: the lookup's types as the rules recognise them, a service interface with its class, a Denice class with no
-/// interface, and a COM interface. A fixture compiled into an assembly whose name starts with
-/// <c>Denice</c> makes these Denice types; one compiled into <see cref="LookupAssembly"/> is the real lookup.
+/// once: the lookup's types as the rules recognise them, an interface with a class that implements it, a class with no
+/// interface, and a COM interface. None of them is a service until a registration locates it: <see cref="Located"/>
+/// locates the interface, the class its factory makes, and the clock. One compiled into <see cref="LookupAssembly"/> is the
+/// real lookup.
 /// </summary>
 internal static class ServiceRuleSources
 {
@@ -56,7 +57,7 @@ internal static class ServiceRuleSources
         """;
 
     /// <summary>
-    /// A service interface, the class that implements it, a Denice class with no interface, and a COM interface.
+    /// An interface, the class that implements it, a class with no interface, and a COM interface.
     /// </summary>
     internal const string Types = """
         namespace App
@@ -91,12 +92,22 @@ internal static class ServiceRuleSources
 
         """;
 
+    /// <summary>
+    /// The Register method body that locates <c>IFoo</c> (made as <c>Foo</c>, so <c>Foo</c> is located too) and the clock,
+    /// <c>System.TimeProvider</c>, as production's registrations do.
+    /// </summary>
+    internal const string LocatesFooAndClock = "r.Shared<IFoo>(_ => new Foo()); r.Shared<System.TimeProvider>(_ => System.TimeProvider.System);";
+
     /// <summary>The assembly name every fixture is compiled into unless it tests another kind of assembly.</summary>
     internal const string DeniceAssembly = "Denice.Engine";
 
     /// <summary>The lookup's own assembly name: <see cref="Lookup"/> compiled into it is the real lookup, by namespace, name
     /// and assembly.</summary>
     internal const string LookupAssembly = "Denice.Composition";
+
+    /// <summary>Gets the fixture types with <see cref="LocatesFooAndClock"/> registered: <c>IFoo</c>, <c>Foo</c> and the
+    /// clock are services.</summary>
+    internal static string Located => Registration(LocatesFooAndClock);
 
     /// <summary>The fixture types and an assembly's Register method with the given body.</summary>
     /// <param name="body">The Register method's statements.</param>

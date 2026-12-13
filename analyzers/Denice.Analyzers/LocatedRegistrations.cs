@@ -19,7 +19,8 @@ namespace Denice.Analyzers;
 /// service, returns a maker lambda, calls a method, chooses between results) publishes no implementation, and a type that
 /// cannot be named in an assembly attribute (a type parameter, a private or protected nested type, a file-local type) is
 /// not published; each of these leaves a comment line in the generated file saying so. This is the one place that decides
-/// what is located; <see cref="LocatedGenerator"/> writes its lines and the service rules read the attributes back.
+/// what is located; <see cref="LocatedGenerator"/> writes its lines and <see cref="Published"/> reads the attributes back,
+/// from the compilation and every assembly it references, for the service rules (<see cref="ServiceType"/>).
 /// </summary>
 internal static class LocatedRegistrations
 {
@@ -85,11 +86,41 @@ internal static class LocatedRegistrations
     }
 
     /// <summary>
+    /// Gets every type <paramref name="compilation"/>'s own assembly and every assembly it references publish as located
+    /// (<c>Located</c> or <c>LocatedImplementation</c>), as read back from their assembly attributes. The compilation's own
+    /// attributes include the ones <see cref="LocatedGenerator"/> wrote for it.
+    /// </summary>
+    /// <param name="compilation">The compilation under analysis.</param>
+    /// <returns>The located types.</returns>
+    internal static ImmutableHashSet<ITypeSymbol> Published(Compilation compilation)
+    {
+        ImmutableHashSet<ITypeSymbol>.Builder types = ImmutableHashSet.CreateBuilder<ITypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (IAssemblySymbol assembly in compilation.SourceModule.ReferencedAssemblySymbols.Prepend(compilation.Assembly))
+        {
+            foreach (AttributeData attribute in assembly.GetAttributes())
+            {
+                if (IsPublishing(attribute.AttributeClass)
+                    && attribute.ConstructorArguments.Length == 1
+                    && attribute.ConstructorArguments[0].Value is ITypeSymbol type)
+                {
+                    types.Add(type);
+                }
+            }
+        }
+
+        return types.ToImmutable();
+    }
+
+    /// <summary>
     /// Gets the fully qualified form of an attribute in the lookup's namespace, as the generated file writes it.
     /// </summary>
     /// <param name="attributeName">The attribute's name.</param>
     /// <returns>The <c>global::</c>-qualified name.</returns>
     internal static string Qualified(string attributeName) => $"global::{KnownNamespaces.DeniceComposition}.{attributeName}";
+
+    private static bool IsPublishing(INamedTypeSymbol? attribute) =>
+        WellKnownType.Is(attribute, KnownNamespaces.DeniceComposition, LocatedAttributeName)
+        || WellKnownType.Is(attribute, KnownNamespaces.DeniceComposition, LocatedImplementationAttributeName);
 
     private static string Line(string attributeName, ITypeSymbol type)
     {

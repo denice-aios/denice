@@ -45,7 +45,7 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A static field or property must not hold a service (an interface declared in a Denice assembly other than a COM interface, a Denice class or struct implementing one, or TimeProvider), anywhere in its type or inside the fields of the Denice types it holds, and must not be mutable state (a non-readonly field, a settable auto-property, or a mutable collection). The state belongs to a registered service, fetched with ServiceLookup.Get at the point of use. The only exemption is a native callback slot: a private static field read only inside an [UnmanagedCallersOnly] method of its own type.",
+        description: "A static field or property must not hold a service (a type located through Registrar.Shared or Registrar.Each in this assembly or any assembly it references: the registered type, or the class its factory makes with new), anywhere in its type or inside the fields of the Denice types it holds, and must not be mutable state (a non-readonly field, a settable auto-property, or a mutable collection). The state belongs to a registered service, fetched with ServiceLookup.Get at the point of use. The only exemption is a native callback slot: a private static field read only inside an [UnmanagedCallersOnly] method of its own type.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
@@ -73,10 +73,11 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        ServiceType services = ServiceType.Of(context.Compilation);
         var slots = new CallbackSlot();
         var found = new ConcurrentBag<Finding>();
         context.RegisterOperationAction(slots.Observe, OperationKind.FieldReference);
-        context.RegisterSymbolAction(symbolContext => Inspect(symbolContext.Symbol, found), SymbolKind.Field, SymbolKind.Property);
+        context.RegisterSymbolAction(symbolContext => Inspect(symbolContext.Symbol, found, services), SymbolKind.Field, SymbolKind.Property);
         context.RegisterCompilationEndAction(endContext =>
         {
             foreach (Finding finding in found)
@@ -91,7 +92,7 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
         });
     }
 
-    private static void Inspect(ISymbol holder, ConcurrentBag<Finding> found)
+    private static void Inspect(ISymbol holder, ConcurrentBag<Finding> found, ServiceType services)
     {
         if (!holder.IsStatic || holder.IsImplicitlyDeclared)
         {
@@ -101,9 +102,9 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
         string? why = holder switch
         {
             IFieldSymbol { IsConst: true } => null,
-            IFieldSymbol field => Why(field.Type, mutable: !field.IsReadOnly),
-            IPropertySymbol property when IsAutoProperty(property) => Why(property.Type, mutable: property.SetMethod is not null),
-            IPropertySymbol property => ServiceType.InTree(property.Type) ? HoldsService : null,
+            IFieldSymbol field => Why(field.Type, mutable: !field.IsReadOnly, services),
+            IPropertySymbol property when IsAutoProperty(property) => Why(property.Type, mutable: property.SetMethod is not null, services),
+            IPropertySymbol property => services.InTree(property.Type) ? HoldsService : null,
             _ => null,
         };
 
@@ -113,14 +114,14 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static string? Why(ITypeSymbol type, bool mutable)
+    private static string? Why(ITypeSymbol type, bool mutable, ServiceType services)
     {
-        if (ServiceType.InTree(type))
+        if (services.InTree(type))
         {
             return HoldsService;
         }
 
-        if (ServiceType.HeldInside(type))
+        if (services.HeldInside(type))
         {
             return HoldsServiceInside;
         }

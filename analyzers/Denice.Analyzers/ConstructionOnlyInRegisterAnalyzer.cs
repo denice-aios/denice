@@ -9,8 +9,8 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The construction rule (Tim, 2026-12-02 ~9 PM, "keep-old-loosened"): a service class (a Denice class or struct that
-/// implements a Denice interface, <see cref="ServiceType.IsServiceClass"/>) is made only inside its own assembly's
+/// The construction rule (Tim, 2026-12-02 ~9 PM, "keep-old-loosened"): a service class (a located class or struct,
+/// <see cref="ServiceType.IsServiceClass"/>) is made only inside its own assembly's
 /// <c>Register</c> method (<see cref="RegisterMethod"/>), lambdas included, and its constructors are <c>internal</c> or
 /// <c>private</c>, never <c>public</c> or <c>protected</c>. Every copy of a service then comes from the lookup, so a test's
 /// fake reaches every class that asks for it. A test assembly may make a class directly with what it needs.
@@ -32,7 +32,7 @@ public sealed class ConstructionOnlyInRegisterAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A Denice class or struct that implements a Denice interface (other than a COM interface) is a service: it is made only inside its own assembly's Register method (a static Register(Registrar) method, lambdas included), and its constructors are internal or private, never public or protected. Code anywhere else calls ServiceLookup.Get for it.");
+        description: "A located class or struct (one registered through Registrar.Shared or Registrar.Each, or made with new by such a registration's factory, in this assembly or any assembly it references) is a service: it is made only inside its own assembly's Register method (a static Register(Registrar) method, lambdas included), and its constructors are internal or private, never public or protected. Code anywhere else calls ServiceLookup.Get for it.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -69,14 +69,15 @@ public sealed class ConstructionOnlyInRegisterAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        context.RegisterOperationAction(AnalyzeCreation, OperationKind.ObjectCreation);
-        context.RegisterSymbolAction(AnalyzeConstructors, SymbolKind.NamedType);
+        ServiceType services = ServiceType.Of(context.Compilation);
+        context.RegisterOperationAction(operationContext => AnalyzeCreation(operationContext, services), OperationKind.ObjectCreation);
+        context.RegisterSymbolAction(symbolContext => AnalyzeConstructors(symbolContext, services), SymbolKind.NamedType);
     }
 
-    private static void AnalyzeCreation(OperationAnalysisContext context)
+    private static void AnalyzeCreation(OperationAnalysisContext context, ServiceType services)
     {
         if (context.Operation.Type is INamedTypeSymbol made
-            && ServiceType.IsServiceClass(made)
+            && services.IsServiceClass(made)
             && IsOutsideRegister(made, context.ContainingSymbol))
         {
             context.ReportDiagnostic(Diagnostic.Create(
@@ -86,10 +87,10 @@ public sealed class ConstructionOnlyInRegisterAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static void AnalyzeConstructors(SymbolAnalysisContext context)
+    private static void AnalyzeConstructors(SymbolAnalysisContext context, ServiceType services)
     {
         var type = (INamedTypeSymbol)context.Symbol;
-        if (!ServiceType.IsServiceClass(type) || type.IsAbstract || type.TypeKind == TypeKind.Struct)
+        if (!services.IsServiceClass(type) || type.IsAbstract || type.TypeKind == TypeKind.Struct)
         {
             return;
         }

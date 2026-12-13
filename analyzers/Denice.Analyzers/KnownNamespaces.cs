@@ -33,9 +33,6 @@ internal static class KnownNamespaces
     /// <summary>The <c>System.Runtime.InteropServices</c> namespace.</summary>
     internal const string SystemRuntimeInteropServices = "System.Runtime.InteropServices";
 
-    /// <summary>The source-generated COM namespace, whose <c>[GeneratedComInterface]</c> marks a COM interface.</summary>
-    internal const string SystemRuntimeInteropServicesMarshalling = "System.Runtime.InteropServices.Marshalling";
-
     /// <summary>The lookup's namespace: <c>ServiceLookup</c>, <c>Registrar</c>, <c>Resolver</c>.</summary>
     internal const string DeniceComposition = "Denice.Composition";
 
