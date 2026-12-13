@@ -1,8 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -11,126 +9,108 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// What an assembly locates (Tim: a service is anything we locate), read from its registrations: each
-/// <c>Registrar.Shared&lt;T&gt;(...)</c> and <c>Registrar.Each&lt;T&gt;(...)</c> call locates its <c>T</c>, published as
-/// <c>[assembly: Denice.Composition.Located(typeof(T))]</c>; when the call's factory makes its result directly with
-/// <c>new X(...)</c>, that object is the service, and <c>X</c> is published as
-/// <c>[assembly: Denice.Composition.LocatedImplementation(typeof(X))]</c>. A factory of any other shape (it gets another
-/// service, returns a maker lambda, calls a method, chooses between results) publishes no implementation, and a type that
-/// cannot be named in an assembly attribute (a type parameter, a private or protected nested type, a file-local type) is
-/// not published; each of these leaves a comment line in the generated file saying so. This is the one place that decides
-/// what is located; <see cref="LocatedGenerator"/> writes its lines and <see cref="Published"/> reads the attributes back,
-/// from the compilation and every assembly it references, for the service rules (<see cref="ServiceType"/>).
+/// What is located (Tim: a service is anything we locate), read from a registration: each
+/// <c>Registrar.Shared&lt;T&gt;(...)</c> and <c>Registrar.Each&lt;T&gt;(...)</c> call locates its <c>T</c>; when the call's
+/// factory makes its result directly with <c>new X(...)</c>, that object is the service, so <c>X</c> is a located
+/// implementation. A factory of any other shape (it gets another service, returns a maker lambda, calls a method, chooses
+/// between results) locates only <c>T</c>. This is the one place that decides it: the build's located-types pass
+/// (eng/located-types) applies it to every project of the solution and writes the names into the binary categories file
+/// (<see cref="NameOf"/> spells them), and the service rules read them back from there (<see cref="ServiceType"/>).
 /// </summary>
 internal static class LocatedRegistrations
 {
-    /// <summary>The attribute that publishes a located type, by its name in <c>Denice.Composition</c>.</summary>
-    internal const string LocatedAttributeName = "LocatedAttribute";
-
-    /// <summary>The attribute that publishes the class a factory makes with <c>new</c>, by its name in <c>Denice.Composition</c>.</summary>
-    internal const string LocatedImplementationAttributeName = "LocatedImplementationAttribute";
-
     private const string SharedMethodName = "Shared";
 
     private const string EachMethodName = "Each";
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="node"/> may be a <c>Shared</c> or <c>Each</c> registration call,
-    /// by syntax alone: the cheap filter before the semantic check in <see cref="Lines"/>.
+    /// by syntax alone: the cheap filter before the semantic check in <see cref="Read"/>.
     /// </summary>
     /// <param name="node">The syntax node to test.</param>
-    /// <param name="cancellationToken">Cancels the test.</param>
-    /// <returns><see langword="true"/> when the node is a call to a method named <c>Shared</c> or <c>Each</c>.</returns>
-    internal static bool IsCandidate(SyntaxNode node, CancellationToken cancellationToken)
+    /// <returns><see langword="true"/> when the node is a one-argument call to a method named <c>Shared</c> or <c>Each</c>.</returns>
+    internal static bool IsCandidate(SyntaxNode node)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         return node is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 1 } invocation
             && CalledName(invocation.Expression) is SharedMethodName or EachMethodName;
     }
 
     /// <summary>
-    /// Gets the generated-file lines for one candidate call: the attribute lines for what it locates, and a comment line
-    /// for each thing it could not publish. A call that is not <c>Denice.Composition.Registrar</c>'s <c>Shared</c> or
-    /// <c>Each</c> gives no lines.
+    /// Reads every registration in <paramref name="tree"/>.
+    /// </summary>
+    /// <param name="tree">The syntax tree to read.</param>
+    /// <param name="model">The semantic model of the tree.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>The registrations, in source order.</returns>
+    internal static IEnumerable<LocatedRegistration> In(SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    {
+        foreach (SyntaxNode node in tree.GetRoot(cancellationToken).DescendantNodes())
+        {
+            if (IsCandidate(node) && Read((InvocationExpressionSyntax)node, model, cancellationToken) is { } registration)
+            {
+                yield return registration;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads one candidate call: what it locates, and the class its factory makes with <c>new</c>, if it does. A call that
+    /// is not <c>Denice.Composition.Registrar</c>'s <c>Shared</c> or <c>Each</c> gives <see langword="null"/>.
     /// </summary>
     /// <param name="invocation">The candidate call.</param>
     /// <param name="model">The semantic model of the call's syntax tree.</param>
     /// <param name="cancellationToken">Cancels the work.</param>
-    /// <returns>The lines, in the order they are found.</returns>
-    internal static ImmutableArray<string> Lines(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
+    /// <returns>The registration, or <see langword="null"/>.</returns>
+    internal static LocatedRegistration? Read(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
     {
         if (model.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol { TypeArguments.Length: 1 } method
             || method.Name is not (SharedMethodName or EachMethodName)
             || !WellKnownType.Is(method.ContainingType, KnownNamespaces.DeniceComposition, RegisterMethod.RegistrarTypeName))
         {
-            return ImmutableArray<string>.Empty;
+            return null;
         }
-
-        ITypeSymbol located = method.TypeArguments[0];
-        ImmutableArray<string>.Builder lines = ImmutableArray.CreateBuilder<string>();
-        lines.Add(Line(LocatedAttributeName, located));
 
         ExpressionSyntax factory = invocation.ArgumentList.Arguments[0].Expression;
         ExpressionSyntax? result = Result(factory);
-        if (result is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
-            && model.GetTypeInfo(result, cancellationToken).Type is { } made)
-        {
-            lines.Add(Line(LocatedImplementationAttributeName, made));
-        }
-        else
-        {
-            lines.Add($"// No {LocatedImplementationAttributeName} for {Show(located)}: {Describe(factory, result)}, not a new expression.");
-        }
-
-        return lines.ToImmutable();
+        return result is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
+            && model.GetTypeInfo(result, cancellationToken).Type is { } made
+            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation())
+            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result), invocation.GetLocation());
     }
 
     /// <summary>
-    /// Gets every type <paramref name="compilation"/>'s own assembly and every assembly it references publish as located
-    /// (<c>Located</c> or <c>LocatedImplementation</c>), as read back from their assembly attributes. The compilation's own
-    /// attributes include the ones <see cref="LocatedGenerator"/> wrote for it.
+    /// Gets the name a located type is written under in the binary categories file: its CLR metadata name
+    /// (<c>Namespace.Outer+Inner`1</c>), the name <see cref="Compilation.GetTypesByMetadataName"/> finds it by. A constructed
+    /// generic type is named by its definition.
     /// </summary>
-    /// <param name="compilation">The compilation under analysis.</param>
-    /// <returns>The located types.</returns>
-    internal static ImmutableHashSet<ITypeSymbol> Published(Compilation compilation)
+    /// <param name="type">The located type.</param>
+    /// <param name="whyNot">Why the type has no such name, when it has none.</param>
+    /// <returns>The name, or <see langword="null"/> for a type parameter, a type that does not resolve, or a type that is
+    /// not a named type.</returns>
+    internal static string? NameOf(ITypeSymbol type, out string? whyNot)
     {
-        ImmutableHashSet<ITypeSymbol>.Builder types = ImmutableHashSet.CreateBuilder<ITypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (IAssemblySymbol assembly in compilation.SourceModule.ReferencedAssemblySymbols.Prepend(compilation.Assembly))
+        whyNot = type switch
         {
-            foreach (AttributeData attribute in assembly.GetAttributes())
-            {
-                if (IsPublishing(attribute.AttributeClass)
-                    && attribute.ConstructorArguments.Length == 1
-                    && attribute.ConstructorArguments[0].Value is ITypeSymbol type)
-                {
-                    types.Add(type);
-                }
-            }
+            ITypeParameterSymbol => "is a type parameter",
+            INamedTypeSymbol { TypeKind: TypeKind.Error } => "does not resolve",
+            INamedTypeSymbol => null,
+            _ => "is not a named type",
+        };
+
+        return whyNot is null ? MetadataName(((INamedTypeSymbol)type).OriginalDefinition) : null;
+    }
+
+    private static string MetadataName(INamedTypeSymbol type)
+    {
+        if (type.ContainingType is { } outer)
+        {
+            return MetadataName(outer) + "+" + type.MetadataName;
         }
 
-        return types.ToImmutable();
+        return type.ContainingNamespace is { IsGlobalNamespace: false } ns
+            ? ns.ToDisplayString() + "." + type.MetadataName
+            : type.MetadataName;
     }
-
-    /// <summary>
-    /// Gets the fully qualified form of an attribute in the lookup's namespace, as the generated file writes it.
-    /// </summary>
-    /// <param name="attributeName">The attribute's name.</param>
-    /// <returns>The <c>global::</c>-qualified name.</returns>
-    internal static string Qualified(string attributeName) => $"global::{KnownNamespaces.DeniceComposition}.{attributeName}";
-
-    private static bool IsPublishing(INamedTypeSymbol? attribute) =>
-        WellKnownType.Is(attribute, KnownNamespaces.DeniceComposition, LocatedAttributeName)
-        || WellKnownType.Is(attribute, KnownNamespaces.DeniceComposition, LocatedImplementationAttributeName);
-
-    private static string Line(string attributeName, ITypeSymbol type)
-    {
-        string? whyNot = WhyNotWritable(type);
-        return whyNot is null
-            ? $"[assembly: {Qualified(attributeName)}(typeof({Show(type)}))]"
-            : $"// Not published as {attributeName}: {Show(type)} {whyNot}.";
-    }
-
-    private static string Show(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     // What the factory gives instead of a new expression: its result's syntax kind, or what the factory itself is.
     private static string Describe(ExpressionSyntax factory, ExpressionSyntax? result) => (result, factory) switch
@@ -155,54 +135,4 @@ internal static class LocatedRegistrations
 
     private static ExpressionSyntax Unparenthesized(ExpressionSyntax expression) =>
         expression is ParenthesizedExpressionSyntax parenthesized ? Unparenthesized(parenthesized.Expression) : expression;
-
-    // Why the type cannot be named in an assembly attribute's typeof, or null when it can.
-    private static string? WhyNotWritable(ITypeSymbol type)
-    {
-        switch (type)
-        {
-            case ITypeParameterSymbol:
-                return "is a type parameter";
-            case IArrayTypeSymbol array:
-                return WhyNotWritable(array.ElementType);
-            case INamedTypeSymbol { TypeKind: TypeKind.Error }:
-                return "does not resolve";
-            case INamedTypeSymbol named:
-                return WhyNotWritable(named);
-            default:
-                return "is not a named type";
-        }
-    }
-
-    private static string? WhyNotWritable(INamedTypeSymbol type)
-    {
-        if (type.IsFileLocal)
-        {
-            return "is file-local";
-        }
-
-        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected or Accessibility.ProtectedAndInternal)
-            {
-                return $"is inside {current.Name}, whose accessibility is {current.DeclaredAccessibility}";
-            }
-        }
-
-        IEnumerable<ITypeSymbol> arguments = type.ContainingType is null
-            ? type.TypeArguments
-            : type.TypeArguments.Concat(ContainingTypeArguments(type.ContainingType));
-        return arguments.Select(WhyNotWritable).FirstOrDefault(reason => reason is not null);
-    }
-
-    private static IEnumerable<ITypeSymbol> ContainingTypeArguments(INamedTypeSymbol type)
-    {
-        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
-            foreach (ITypeSymbol argument in current.TypeArguments)
-            {
-                yield return argument;
-            }
-        }
-    }
 }

@@ -32,7 +32,7 @@ public sealed class ConstructionOnlyInRegisterAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A located class or struct (one registered through Registrar.Shared or Registrar.Each, or made with new by such a registration's factory, in this assembly or any assembly it references) is a service: it is made only inside its own assembly's Register method (a static Register(Registrar) method, lambdas included), and its constructors are internal or private, never public or protected. Code anywhere else calls ServiceLookup.Get for it.");
+        description: "A located class or struct (one registered through Registrar.Shared or Registrar.Each, or made with new by such a registration's factory, in any project of the solution) is a service: it is made only inside its own assembly's Register method (a static Register(Registrar) method, lambdas included), and its constructors are internal or private, never public or protected. Code anywhere else calls ServiceLookup.Get for it.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -69,7 +69,7 @@ public sealed class ConstructionOnlyInRegisterAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        ServiceType services = ServiceType.Of(context.Compilation);
+        ServiceType services = ServiceType.Of(context.Compilation, context.Options, context.CancellationToken);
         context.RegisterOperationAction(operationContext => AnalyzeCreation(operationContext, services), OperationKind.ObjectCreation);
         context.RegisterSymbolAction(symbolContext => AnalyzeConstructors(symbolContext, services), SymbolKind.NamedType);
     }

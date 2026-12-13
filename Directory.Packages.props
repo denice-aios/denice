@@ -4,6 +4,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <DeniceCefVersion>156.0.15</DeniceCefVersion>
     <DeniceSkiaVersion>4.157.0</DeniceSkiaVersion>
+    <DeniceWorkspaceRoslynVersion>5.0.0</DeniceWorkspaceRoslynVersion>
   </PropertyGroup>
 
   <ItemGroup Label="Embedded Chromium">
@@ -43,6 +44,9 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Analyzer.Testing.XUnit" Version="1.1.2" />
+    <!-- The located-types pass (eng/located-types) loads the whole solution with resolved symbols. Its Roslyn is the
+         .NET 10 one: Workspaces.MSBuild 4.14 brings MSBuild 17.7 packages with known vulnerabilities, 5.0 brings none. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="$(DeniceWorkspaceRoslynVersion)" />
   </ItemGroup>
 
   <ItemGroup Label="Test stack">

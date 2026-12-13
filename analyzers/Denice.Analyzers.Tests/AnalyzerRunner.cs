@@ -82,6 +82,32 @@ internal static class AnalyzerRunner
     }
 
     /// <summary>
+    /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs <typeparamref name="TAnalyzer"/>
+    /// over it with the given additional files, as a build hands a project's AdditionalFiles items, and returns its
+    /// diagnostics. This is how a rule that reads the binary categories file is exercised on one assembly.
+    /// </summary>
+    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="assemblyName">The assembly name to compile the source into.</param>
+    /// <param name="additionalFiles">The additional files the analyzer receives.</param>
+    /// <returns>The diagnostics the analyzer reported.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunAsync<TAnalyzer>(
+        string source,
+        string assemblyName,
+        ImmutableArray<AdditionalText> additionalFiles)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
+        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
+        CSharpCompilation compilation = CSharpCompilation.Create(
+            assemblyName: assemblyName,
+            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source) },
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        return await RunAnalyzerAsync(new TAnalyzer(), compilation, Array.Empty<string>(), additionalFiles).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Compiles <paramref name="source"/> with the given preprocessor symbols defined for the whole compilation, as a
     /// project's DefineConstants defines them, runs <typeparamref name="TAnalyzer"/> over it, and returns its
     /// diagnostics. Rules that apply only in a compile-selected build turn on these symbols.
@@ -108,10 +134,9 @@ internal static class AnalyzerRunner
     /// Compiles <paramref name="referenceSource"/> into a separate assembly named
     /// <paramref name="referenceAssemblyName"/>, references it from a compilation of <paramref name="source"/> named
     /// <paramref name="assemblyName"/>, runs <typeparamref name="TAnalyzer"/> over the latter, and returns its
-    /// diagnostics. The located generator runs over both compilations, as in a build. This is how the assembly-crossing
-    /// rules are exercised — a rule that turns on the assembly a referenced type lives in (the test helpers, the boundaries
-    /// container, the assembly that locates a service) needs that type to come from a real second assembly, not the
-    /// compilation under test.
+    /// diagnostics. This is how the assembly-crossing rules are exercised — a rule that turns on the assembly a referenced
+    /// type lives in (the test helpers, the boundaries container) needs that type to come from a real second assembly, not
+    /// the compilation under test.
     /// </summary>
     /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
     /// <param name="source">The C# source to analyze.</param>
@@ -165,11 +190,11 @@ internal static class AnalyzerRunner
     {
         ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
 
-        CSharpCompilation referenceCompilation = LocatedGeneration.Run(CSharpCompilation.Create(
+        CSharpCompilation referenceCompilation = CSharpCompilation.Create(
             assemblyName: referenceAssemblyName,
             syntaxTrees: new[] { CSharpSyntaxTree.ParseText(referenceSource) },
             references: references,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)));
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         ThrowOnUnexpectedCompilerErrors(referenceCompilation, referenceAssemblyName, Array.Empty<string>());
 
@@ -233,8 +258,7 @@ internal static class AnalyzerRunner
 
     /// <summary>
     /// Runs <paramref name="analyzer"/> over <paramref name="compilation"/> and returns exactly the
-    /// diagnostics it produced. The located generator runs over the compilation first, as it does in every Denice build
-    /// before the analyzers, so the rules see the assembly attributes it writes.
+    /// diagnostics it produced.
     /// </summary>
     /// <param name="analyzer">The analyzer to run.</param>
     /// <param name="compilation">The compilation to analyze.</param>
@@ -248,7 +272,6 @@ internal static class AnalyzerRunner
         string[] expectedCompilerErrors,
         ImmutableArray<AdditionalText> additionalFiles = default)
     {
-        compilation = LocatedGeneration.Run(compilation);
         ThrowOnUnexpectedCompilerErrors(
             compilation, compilation.AssemblyName ?? "<unnamed>", expectedCompilerErrors);
 

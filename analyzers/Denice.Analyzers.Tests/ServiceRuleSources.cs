@@ -1,19 +1,22 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The fixture text the service rules (DN0024, DN0044 and DN0045) and the lookup rules (DN0017, DN0042) share, spelled
 /// once: the lookup's types as the rules recognise them, an interface with a class that implements it, a class with no
-/// interface, and a COM interface. None of them is a service until a registration locates it: <see cref="Located"/>
-/// locates the interface, the class its factory makes, and the clock. One compiled into <see cref="LookupAssembly"/> is the
-/// real lookup.
+/// interface, and a COM interface. None of them is a service until the binary categories file lists it as located:
+/// <see cref="FooAndClock"/> lists the interface, the class that implements it, and the clock, as the build lists what
+/// production's registrations locate. One compiled into <see cref="LookupAssembly"/> is the real lookup.
 /// </summary>
 internal static class ServiceRuleSources
 {
     /// <summary>
     /// The lookup's registrar, resolver and process-wide entry, by namespace and name, as the registration method's shape
-    /// and the lookup's <c>Start</c> and <c>Get</c> are recognised, and the two attributes the located generator writes.
+    /// and the lookup's <c>Start</c> and <c>Get</c> are recognised.
     /// </summary>
     internal const string Lookup = """
         namespace Denice.Composition
@@ -28,22 +31,6 @@ internal static class ServiceRuleSources
                 public void Shared<T>(System.Func<Resolver, T> make) where T : class { }
 
                 public void Each<T>(System.Func<Resolver, T> make) where T : class { }
-            }
-
-            [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = true)]
-            public sealed class LocatedAttribute : System.Attribute
-            {
-                public LocatedAttribute(System.Type type) => Type = type;
-
-                public System.Type Type { get; }
-            }
-
-            [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = true)]
-            public sealed class LocatedImplementationAttribute : System.Attribute
-            {
-                public LocatedImplementationAttribute(System.Type type) => Type = type;
-
-                public System.Type Type { get; }
             }
 
             public static class ServiceLookup
@@ -92,12 +79,6 @@ internal static class ServiceRuleSources
 
         """;
 
-    /// <summary>
-    /// The Register method body that locates <c>IFoo</c> (made as <c>Foo</c>, so <c>Foo</c> is located too) and the clock,
-    /// <c>System.TimeProvider</c>, as production's registrations do.
-    /// </summary>
-    internal const string LocatesFooAndClock = "r.Shared<IFoo>(_ => new Foo()); r.Shared<System.TimeProvider>(_ => System.TimeProvider.System);";
-
     /// <summary>The assembly name every fixture is compiled into unless it tests another kind of assembly.</summary>
     internal const string DeniceAssembly = "Denice.Engine";
 
@@ -105,9 +86,32 @@ internal static class ServiceRuleSources
     /// and assembly.</summary>
     internal const string LookupAssembly = "Denice.Composition";
 
-    /// <summary>Gets the fixture types with <see cref="LocatesFooAndClock"/> registered: <c>IFoo</c>, <c>Foo</c> and the
-    /// clock are services.</summary>
-    internal static string Located => Registration(LocatesFooAndClock);
+    /// <summary>Gets a binary categories file in which a binary locates <c>App.IFoo</c> (made as <c>App.Foo</c>) and the
+    /// clock, <c>System.TimeProvider</c>: those three are services.</summary>
+    internal static ImmutableArray<AdditionalText> FooAndClock => Locating("Denice.Engine", "App.IFoo, System.TimeProvider", "App.Foo");
+
+    /// <summary>
+    /// Gets a binary categories file, in the shape eng/binary-categories.targets writes, in which one binary locates the
+    /// given types.
+    /// </summary>
+    /// <param name="binary">The binary that locates them; it need not be the compilation under analysis or one it references.</param>
+    /// <param name="located">The metadata names of the located types, comma-separated.</param>
+    /// <param name="implementations">The metadata names of the located implementations, comma-separated.</param>
+    /// <returns>The file, as the build hands it to every compilation.</returns>
+    internal static ImmutableArray<AdditionalText> Locating(string binary, string located, string implementations)
+    {
+        string yaml = $"""
+            binaries:
+              - name: {binary}
+                type: production
+                language: dotnet
+                references: []
+                internalsVisibleTo: []
+                located: [{located}]
+                locatedImplementations: [{implementations}]
+            """;
+        return ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, yaml));
+    }
 
     /// <summary>The fixture types and an assembly's Register method with the given body.</summary>
     /// <param name="body">The Register method's statements.</param>

@@ -32,7 +32,7 @@ public sealed class NoStoredServiceAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An instance field, auto-property or captured primary-constructor parameter must not hold a service (a type located through Registrar.Shared or Registrar.Each in this assembly or any assembly it references: the registered type, or the class its factory makes with new), anywhere in its type. A service is fetched with ServiceLookup.Get at the point of use and held only in a local variable, so a swapped registration reaches the code on its next call.");
+        description: "An instance field, auto-property or captured primary-constructor parameter must not hold a service (a type located through Registrar.Shared or Registrar.Each in any project of the solution: the registered type, or the class its factory makes with new), anywhere in its type. A service is fetched with ServiceLookup.Get at the point of use and held only in a local variable, so a swapped registration reaches the code on its next call.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -60,7 +60,7 @@ public sealed class NoStoredServiceAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        ServiceType services = ServiceType.Of(context.Compilation);
+        ServiceType services = ServiceType.Of(context.Compilation, context.Options, context.CancellationToken);
         context.RegisterSymbolAction(symbolContext => AnalyzeType(symbolContext, services), SymbolKind.NamedType);
     }
 

@@ -45,7 +45,7 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A static field or property must not hold a service (a type located through Registrar.Shared or Registrar.Each in this assembly or any assembly it references: the registered type, or the class its factory makes with new), anywhere in its type or inside the fields of the Denice types it holds, and must not be mutable state (a non-readonly field, a settable auto-property, or a mutable collection). The state belongs to a registered service, fetched with ServiceLookup.Get at the point of use. The only exemption is a native callback slot: a private static field read only inside an [UnmanagedCallersOnly] method of its own type.",
+        description: "A static field or property must not hold a service (a type located through Registrar.Shared or Registrar.Each in any project of the solution: the registered type, or the class its factory makes with new), anywhere in its type or inside the fields of the Denice types it holds, and must not be mutable state (a non-readonly field, a settable auto-property, or a mutable collection). The state belongs to a registered service, fetched with ServiceLookup.Get at the point of use. The only exemption is a native callback slot: a private static field read only inside an [UnmanagedCallersOnly] method of its own type.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
@@ -73,7 +73,7 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        ServiceType services = ServiceType.Of(context.Compilation);
+        ServiceType services = ServiceType.Of(context.Compilation, context.Options, context.CancellationToken);
         var slots = new CallbackSlot();
         var found = new ConcurrentBag<Finding>();
         context.RegisterOperationAction(slots.Observe, OperationKind.FieldReference);

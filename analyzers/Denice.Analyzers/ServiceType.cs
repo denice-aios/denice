@@ -3,15 +3,18 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Denice.Analyzers;
 
 /// <summary>
-/// What a service is (Tim: a service is anything we locate): a type that the compilation's own assembly, or any assembly
-/// it references, publishes as located, that is, the <c>T</c> of a <c>Registrar.Shared&lt;T&gt;</c> or
-/// <c>Registrar.Each&lt;T&gt;</c> call, or the class such a call's factory makes with <c>new</c>
-/// (<see cref="LocatedRegistrations"/>). A service is fetched with Get at the point of use, never stored in a field or a
+/// What a service is (Tim: a service is anything we locate): a type that any project of the solution locates, that is, the
+/// <c>T</c> of a <c>Registrar.Shared&lt;T&gt;</c> or <c>Registrar.Each&lt;T&gt;</c> call, or the class such a call's factory
+/// makes with <c>new</c> (<see cref="LocatedRegistrations"/>). The build's located-types pass reads every project and
+/// writes the names into the binary categories file (<see cref="BinaryCategories.Located"/>), so every compilation sees what
+/// the whole solution locates, not only what it and its references do. A service is fetched with Get at the point of use, never stored in a field or a
 /// static, and made only in its assembly's Register method. A type of the lookup's own assembly is never a service (it holds
 /// the services). The rules that ask "is this a service" (DN0024, DN0044, DN0045) all ask here, so the answer is spelled
 /// once. One instance answers for one compilation.
@@ -35,12 +38,23 @@ internal sealed class ServiceType
     }
 
     /// <summary>
-    /// Gets what a service is in <paramref name="compilation"/>: every type it and the assemblies it references publish as
-    /// located.
+    /// Gets what a service is in <paramref name="compilation"/>: every type of it or its references whose metadata name the
+    /// binary categories file lists as located.
     /// </summary>
     /// <param name="compilation">The compilation under analysis.</param>
+    /// <param name="options">The compilation's analyzer options, which carry the binary categories file.</param>
+    /// <param name="cancellationToken">The analysis cancellation token.</param>
     /// <returns>The answer for that compilation.</returns>
-    internal static ServiceType Of(Compilation compilation) => new(LocatedRegistrations.Published(compilation));
+    internal static ServiceType Of(Compilation compilation, AnalyzerOptions options, CancellationToken cancellationToken)
+    {
+        ImmutableHashSet<ITypeSymbol>.Builder types = ImmutableHashSet.CreateBuilder<ITypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (string name in BinaryCategories.Read(options, cancellationToken).Located)
+        {
+            types.UnionWith(compilation.GetTypesByMetadataName(name));
+        }
+
+        return new ServiceType(types.ToImmutable());
+    }
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="assembly"/> is a Denice assembly other than the lookup's own.
@@ -86,7 +100,7 @@ internal sealed class ServiceType
     /// <returns><see langword="true"/> when the type is a service type.</returns>
     internal bool Is(INamedTypeSymbol type)
     {
-        return located.Contains(type) && !IsLookup(type.ContainingAssembly);
+        return located.Contains(type.OriginalDefinition) && !IsLookup(type.ContainingAssembly);
     }
 
     /// <summary>

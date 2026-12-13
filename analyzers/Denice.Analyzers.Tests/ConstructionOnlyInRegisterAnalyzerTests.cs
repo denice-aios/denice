@@ -15,6 +15,10 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 public class ConstructionOnlyInRegisterAnalyzerTests
 {
+    // What the fixtures' registrations locate, as the build lists it in the binary categories file.
+    private static readonly ImmutableArray<AdditionalText> Located =
+        ServiceRuleSources.Locating("Denice.Engine", "App.IFoo, App.WidgetBase", "App.Foo, App.Widget, App.Shared");
+
     [Fact]
     public async Task AServiceMadeOnlyInRegister_IsNotReported()
     {
@@ -163,7 +167,8 @@ public class ConstructionOnlyInRegisterAnalyzerTests
             }
             """;
 
-        Assert.Empty(await RunAsync(source));
+        Assert.Empty(await AnalyzerRunner.RunAsync<ConstructionOnlyInRegisterAnalyzer>(
+            source, ServiceRuleSources.DeniceAssembly, ServiceRuleSources.Locating("Denice.Engine", "App.IOther", string.Empty)));
     }
 
     [Fact]
@@ -191,7 +196,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
             """;
 
         Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<ConstructionOnlyInRegisterAnalyzer>(
-            source, ServiceRuleSources.DeniceAssembly, reference, "Denice.Settings"));
+            source, ServiceRuleSources.DeniceAssembly, reference, "Denice.Settings", Located));
 
         Assert.StartsWith("'Shared' is a service, made only in its assembly's Register method", diagnostic.Message(), StringComparison.Ordinal);
     }
@@ -199,7 +204,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     [Fact]
     public async Task ATestAssembly_MakesWhatItNeeds()
     {
-        string source = ServiceRuleSources.Located + """
+        string source = ServiceRuleSources.Types + """
             namespace App
             {
                 public static class Tests
@@ -213,5 +218,5 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     }
 
     private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assembly = ServiceRuleSources.DeniceAssembly) =>
-        AnalyzerRunner.RunAsync<ConstructionOnlyInRegisterAnalyzer>(source, assembly);
+        AnalyzerRunner.RunAsync<ConstructionOnlyInRegisterAnalyzer>(source, assembly, Located);
 }

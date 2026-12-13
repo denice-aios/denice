@@ -144,14 +144,15 @@ public class NoStaticServiceHolderAnalyzerTests
     }
 
     [Fact]
-    public async Task AnInterfaceNoRegistrationLocates_IsNotAService_ButMutableStateStillIs()
+    public async Task AnInterfaceNothingLocates_IsNotAService_ButMutableStateStillIs()
     {
-        string source = ServiceRuleSources.Registration(string.Empty) + HolderOf("""
+        string source = Holder("""
             private static readonly IFoo Service = new Foo();
             private static int count;
             """);
 
-        Diagnostic diagnostic = Assert.Single(await RunAsync(source));
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(
+            source, ServiceRuleSources.DeniceAssembly, ServiceRuleSources.Locating("Denice.Engine", "App.IOther", string.Empty)));
 
         Assert.Contains("'count' is mutable state", diagnostic.Message(), StringComparison.Ordinal);
     }
@@ -174,9 +175,7 @@ public class NoStaticServiceHolderAnalyzerTests
         Assert.Empty(await RunAsync(Holder("private readonly IFoo service = new Foo();")));
     }
 
-    private static string Holder(string members) => ServiceRuleSources.Located + HolderOf(members);
-
-    private static string HolderOf(string members) => $$"""
+    private static string Holder(string members) => ServiceRuleSources.Types + $$"""
         namespace App
         {
             internal sealed class Holder
@@ -187,5 +186,5 @@ public class NoStaticServiceHolderAnalyzerTests
         """;
 
     private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assembly = ServiceRuleSources.DeniceAssembly) =>
-        AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, assembly);
+        AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, assembly, ServiceRuleSources.FooAndClock);
 }
