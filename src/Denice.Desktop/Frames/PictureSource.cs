@@ -9,4 +9,4 @@ namespace Denice.Desktop.Frames;
 /// <param name="Picture">The layer's picture, 0 to <see cref="LayerPictures.Count"/> - 1.</param>
 /// <param name="Visible">The visible rectangle in pixels of the picture.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct PictureSource(int Picture, SKRect Visible);
+public readonly record struct PictureSource(int Picture, SKRect Visible);

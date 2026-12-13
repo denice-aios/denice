@@ -244,7 +244,7 @@ public sealed class AudioTrackTests : IDisposable
         public void Write(float[] interleaved, int frames, long samplePosition) =>
             Blocks.Add(new Block(interleaved.Length == SilenceLength && interleaved.All(sample => sample == 0f), samplePosition, frames, [.. interleaved]));
 
-        public void End() => Ends++;
+        public void Complete() => Ends++;
 
         /// <summary>One written block.</summary>
         /// <param name="Silent">Whether it is a silence block.</param>

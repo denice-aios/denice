@@ -290,7 +290,7 @@ public sealed class LinuxVideoEncoderTests
 
         encoder.EndVideo();
         encoder.EndVideo();
-        encoder.Audio.End();
+        encoder.Audio.Complete();
         encoder.FinishWriting().Should().BeTrue();
 
         _media.Calls.Should().ContainInOrder("EndStream compositor-input", "EndStream browser-audio-input", "SetState 1");

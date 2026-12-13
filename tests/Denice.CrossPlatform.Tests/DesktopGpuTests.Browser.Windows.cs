@@ -148,7 +148,7 @@ public sealed partial class DesktopGpuTests
         {
         }
 
-        public void Call(nint handle, string call, string? detail)
+        public void RecordCall(nint handle, string name, string? detail)
         {
         }
 

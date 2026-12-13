@@ -215,7 +215,7 @@ internal sealed class FakeDesktopHost : IDisposable
 
         public void Start(IApplicationSession application, TimeProvider clock) => events.Add("speech start");
 
-        public void Stop() => events.Add("speech stop");
+        public void Shutdown() => events.Add("speech stop");
     }
 
     /// <summary>Records the mixer output's start and stop in the event log; a scripted failure fails the start.</summary>

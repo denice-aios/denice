@@ -84,7 +84,7 @@ public sealed class AudioTraceTests
 
         public void Count(string name, long amount) => Add($"count {name} {amount}");
 
-        public void Call(nint handle, string call, string? detail) => Add($"call {handle} {call} {detail}");
+        public void RecordCall(nint handle, string name, string? detail) => Add($"call {handle} {name} {detail}");
 
         public void OwnHandle(nint handle) => Add($"own {handle}");
 

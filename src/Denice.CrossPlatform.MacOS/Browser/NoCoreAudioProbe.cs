@@ -29,7 +29,7 @@ internal sealed class NoCoreAudioProbe : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void Call(nint handle, string call, string? detail)
+    public void RecordCall(nint handle, string name, string? detail)
     {
     }
 

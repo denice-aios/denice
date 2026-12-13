@@ -35,7 +35,7 @@ public sealed class MacRedirectionProofTests
         probe.OnControl("dispose", 0x52, null, null);
         probe.Note("an event");
         probe.Count("a counter", 2);
-        probe.Call(0x51, "start", null);
+        probe.RecordCall(0x51, "start", null);
         probe.OwnHandle(0x51);
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();

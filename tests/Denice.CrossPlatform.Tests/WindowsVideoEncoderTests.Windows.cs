@@ -358,7 +358,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         CaptureAndSubmit(encoder, 0);
 
         encoder.EndVideo();
-        encoder.Audio.End();
+        encoder.Audio.Complete();
         encoder.FinishWriting().Should().BeTrue();
         encoder.ThrowIfFailed();
         encoder.Dispose();

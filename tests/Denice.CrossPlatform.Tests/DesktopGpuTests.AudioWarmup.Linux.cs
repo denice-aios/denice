@@ -297,7 +297,7 @@ public sealed partial class DesktopGpuTests
         {
         }
 
-        void IRedirectionProbe.Call(nint handle, string call, string? detail)
+        void IRedirectionProbe.RecordCall(nint handle, string name, string? detail)
         {
         }
 
@@ -546,7 +546,7 @@ public sealed partial class DesktopGpuTests
                 _completedWrites++;
             }
 
-            public void End() => input.End();
+            public void Complete() => input.Complete();
         }
     }
 }

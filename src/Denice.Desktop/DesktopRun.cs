@@ -133,7 +133,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         // After CEF shutdown: page speech is detached, closing its connections, before the mixer it plays through.
-        ServiceLookup.Get<IPageSpeech>().Stop();
+        ServiceLookup.Get<IPageSpeech>().Shutdown();
         return Release();
     }
 

@@ -3,7 +3,7 @@
 namespace Denice.Desktop.Recording;
 
 /// <summary>The encoder input of a recording's audio track, one per recorder: the planned writes of <see cref="AudioTrack"/> land here.</summary>
-internal interface IAudioTrackInput
+public interface IAudioTrackInput
 {
     /// <summary>Gets a value indicating whether the input accepts another block now.</summary>
     bool IsReady { get; }
@@ -15,5 +15,5 @@ internal interface IAudioTrackInput
     void Write(float[] interleaved, int frames, long samplePosition);
 
     /// <summary>Ends the track after its last block.</summary>
-    void End();
+    void Complete();
 }

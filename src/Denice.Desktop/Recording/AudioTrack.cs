@@ -123,7 +123,7 @@ internal sealed class AudioTrack
             }
         }
 
-        ServiceLookup.Get<IVideoEncoder>().Audio.End();
+        ServiceLookup.Get<IVideoEncoder>().Audio.Complete();
         _ended = true;
     }
 

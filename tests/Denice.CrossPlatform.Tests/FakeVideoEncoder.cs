@@ -204,6 +204,6 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
             Writes.Add(new AudioBlock(samplePosition, frames, interleaved.AsSpan(0, frames * 2).IndexOfAnyExcept(0f) < 0));
 
         /// <inheritdoc />
-        public void End() => Ended = true;
+        public void Complete() => Ended = true;
     }
 }

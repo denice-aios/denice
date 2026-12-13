@@ -7,7 +7,7 @@ namespace Denice.Desktop.Browser;
 /// on macOS, a process file descriptor (pidfd) on Linux, and the process handle on Windows. It watches a process Denice
 /// did not start through .NET, such as Chromium's graphics process, without polling.
 /// </summary>
-internal interface IProcessExits
+public interface IProcessExits
 {
     /// <summary>Blocks the calling thread until the process has ended; returns at once when it has already ended.</summary>
     /// <param name="processId">The process's id.</param>

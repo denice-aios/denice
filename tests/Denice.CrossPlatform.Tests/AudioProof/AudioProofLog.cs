@@ -101,9 +101,9 @@ internal sealed class AudioProofLog : IRedirectionProbe
     }
 
     /// <inheritdoc />
-    public void Call(nint handle, string call, string? detail)
+    public void RecordCall(nint handle, string name, string? detail)
     {
-        Count("alsa " + call, 1);
+        Count("alsa " + name, 1);
         lock (_gate)
         {
             if (!_sequences.TryGetValue(handle, out StringBuilder? sequence))
@@ -112,7 +112,7 @@ internal sealed class AudioProofLog : IRedirectionProbe
                 _sequences[handle] = sequence;
             }
 
-            if (detail is null && string.Equals(_lastCall.GetValueOrDefault(handle), call, StringComparison.Ordinal))
+            if (detail is null && string.Equals(_lastCall.GetValueOrDefault(handle), name, StringComparison.Ordinal))
             {
                 _repeats[handle] = _repeats.GetValueOrDefault(handle) + 1;
                 return;
@@ -120,14 +120,14 @@ internal sealed class AudioProofLog : IRedirectionProbe
 
             if (sequence.Length < MaximumSequence)
             {
-                sequence.Append(RunLength(handle)).Append(sequence.Length > 0 ? " " : string.Empty).Append(call);
+                sequence.Append(RunLength(handle)).Append(sequence.Length > 0 ? " " : string.Empty).Append(name);
                 if (detail is not null)
                 {
                     sequence.Append('(').Append(detail).Append(')');
                 }
             }
 
-            _lastCall[handle] = detail is null ? call : string.Empty;
+            _lastCall[handle] = detail is null ? name : string.Empty;
             _repeats[handle] = 1;
         }
     }

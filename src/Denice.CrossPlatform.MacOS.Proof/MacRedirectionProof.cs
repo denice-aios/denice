@@ -56,7 +56,7 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     public void Count(string name, long amount) => Note(string.Create(CultureInfo.InvariantCulture, $"{name} +{amount}"));
 
     /// <inheritdoc />
-    public void Call(nint handle, string call, string? detail) => Note(string.Create(CultureInfo.InvariantCulture, $"0x{handle:x} {call}({detail})"));
+    public void RecordCall(nint handle, string name, string? detail) => Note(string.Create(CultureInfo.InvariantCulture, $"0x{handle:x} {name}({detail})"));
 
     /// <inheritdoc />
     public void OwnHandle(nint handle) => Note(string.Create(CultureInfo.InvariantCulture, $"own handle 0x{handle:x}"));

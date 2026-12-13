@@ -27,7 +27,7 @@ internal sealed class NoPageSpeech : IPageSpeech
     }
 
     /// <inheritdoc />
-    public void Stop()
+    public void Shutdown()
     {
         // No speech service to stop.
     }

@@ -184,7 +184,7 @@ public sealed class WindowsRecorderAudioTests
             WindowsVideoEncoder.WriteAudioSamples(writer, stream, _pcm, count / AudioTrack.Channels, samplePosition);
         }
 
-        public void End() => ServiceLookup.Get<ISinkWriter>().EndSegment(writer, stream);
+        public void Complete() => ServiceLookup.Get<ISinkWriter>().EndSegment(writer, stream);
 
         public void Start(string path, SKSizeI size) => throw new NotSupportedException("The audio-only encoder has no video.");
 

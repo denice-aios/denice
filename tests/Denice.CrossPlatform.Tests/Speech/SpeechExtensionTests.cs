@@ -86,7 +86,7 @@ public sealed class SpeechExtensionTests
                 _ = Assert.Throws<InvalidOperationException>(() => speech.Start(session, clock));
                 Assert.Null(core.Failure);
 
-                speech.Stop();
+                speech.Shutdown();
                 Assert.Null(speech.ExtensionDirectory);
                 Assert.False(engine.Disposed, "page speech stops the engine's speech; the lookup that registered the engine owns it");
                 using HttpResponseMessage detached = await http.GetAsync(new Uri(page, "/platform/speech/token"));
@@ -118,7 +118,7 @@ public sealed class SpeechExtensionTests
             speech.Start(session, new FakeTimeProvider());
             Assert.Null(speech.ExtensionDirectory);
             Assert.StartsWith("Linux page speech unavailable: the bundled speech extension has no manifest.json", core.Failure, StringComparison.Ordinal);
-            speech.Stop();
+            speech.Shutdown();
         }
 
         using (TestLayer layer = TestLookup.Begin(Unfaked.Production))

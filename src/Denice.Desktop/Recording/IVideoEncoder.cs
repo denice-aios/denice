@@ -13,7 +13,7 @@ namespace Denice.Desktop.Recording;
 /// again. Once started, every member throws only <see cref="RecordingException"/>. Disposing it (the lookup does at
 /// shutdown) closes it if it is started.
 /// </summary>
-internal interface IVideoEncoder : IDisposable
+public interface IVideoEncoder : IDisposable
 {
     /// <summary>Gets the encoder the OS selected, for the run's report.</summary>
     string Name { get; }

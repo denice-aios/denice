@@ -49,7 +49,7 @@ internal static class AudioTrace
     /// <param name="handle">The handle.</param>
     /// <param name="call">The call.</param>
     /// <param name="detail">Its arguments, or null for a call that repeats run-length encoded.</param>
-    internal static void Call(nint handle, string call, string? detail = null) => ServiceLookup.Get<IRedirectionProbe>().Call(handle, call, detail);
+    internal static void Call(nint handle, string call, string? detail = null) => ServiceLookup.Get<IRedirectionProbe>().RecordCall(handle, call, detail);
 
     /// <summary>Reports one call on a native stream handle, its arguments formatted only when the probe is on.</summary>
     /// <param name="handle">The handle.</param>

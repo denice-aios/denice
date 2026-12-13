@@ -45,7 +45,7 @@ internal sealed class GstAudioInput : IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public void End()
+    public void Complete()
     {
         int flow = ServiceLookup.Get<IGstMedia>().EndStream(_source);
         if (flow != 0)
