@@ -28,6 +28,8 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .test{--c:rgb(var(--dn-warn-rgb))}
 .analyzer{--c:var(--dn-secure)}
 .rect.rust{--c:var(--dn-secure)}
+.group.rust{border-color:var(--dn-secure);margin-top:var(--dn-space-2)}
+.group.rust>.gname{color:var(--dn-secure)}
 .key .rust{color:var(--dn-secure)}
 #stage.focus .rect{opacity:.25}
 #stage.focus .rect.on,#stage.focus .rect.ref,#stage.focus .rect.user{opacity:1}
@@ -46,7 +48,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
   <div id="tests"><div id="map"></div></div>
-  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
+  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds the Rust binaries; the rest are .NET.</div>
   <svg id="lines"></svg>
 </div>
 <script>
@@ -125,7 +127,15 @@ function draw(list) {
     const panel = document.getElementById(id), these = all.filter(b => b.type === type);
     const h = document.createElement("div"); h.className = "band";
     h.innerHTML = `${title} <span>${these.length}</span>`;
-    panel.append(h, ...rows(tree(these), level, "cell"));
+    panel.append(h, ...rows(tree(these.filter(b => !rust(b.name))), level, "cell"));
+    // The Rust binaries sit in their own group at the bottom of Production, stacked by dependency.
+    const native = these.filter(b => rust(b.name));
+    if (native.length) {
+      const g = document.createElement("div"); g.className = "group rust";
+      const name = document.createElement("div"); name.className = "gname"; name.textContent = "Kernel / Loader"; g.append(name);
+      g.append(...rows(native.map(b => ({ b, children: [] })), level, "grow"));
+      panel.append(g);
+    }
   }
   const count = type => all.filter(b => b.type === type).length;
   document.getElementById("src").textContent = `${count("production")} production and ${count("test")} test binaries · from the build's eng/obj/binary-categories.yaml`;
