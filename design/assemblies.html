@@ -12,7 +12,7 @@ body{overflow-x:hidden;overflow-y:auto}
 header{display:flex;align-items:baseline;gap:var(--dn-space-4)}
 header h1{margin:0;font-size:var(--dn-text-xl);font-weight:600}
 header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
-#map{display:grid;grid-template-columns:280px 140px 140px 150px 180px 1fr 130px;column-gap:var(--dn-space-3);background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+#map{display:grid;grid-template-columns:1fr 200px 200px 200px 220px;column-gap:var(--dn-space-3);background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 .band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
 .band span{color:var(--dn-muted);font-weight:400}
 .colname{color:var(--dn-secondary);font-size:var(--dn-text-s);padding:var(--dn-space-2) 0}
@@ -79,16 +79,15 @@ const COLUMNS = [
   { band: "production", name: "MacOS", has: b => b.type === "production" && os(b.name) === "MacOS", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
   { band: "production", name: "Windows", has: b => b.type === "production" && os(b.name) === "Windows", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
   { band: "production", name: "Rust", has: b => b.type === "production" && rust(b.name), label: n => n },
-  { band: "test", name: "", has: b => b.type === "test", label: n => n.replace(/^Denice\.CrossPlatform\.(?=Linux|MacOS|Windows)/, "").replace(/^Denice\./, "") },
-  { band: "analyzer", name: "", has: b => b.type === "analyzer", label: n => n.replace(/^Denice\./, "") },
 ];
-const BANDS = [{ band: "production", title: "Production", span: 5 }, { band: "test", title: "Test", span: 1 }, { band: "analyzer", title: "Analyzer", span: 1 }];
+// Production only for now; test and analyzer binaries come back later.
+const BANDS = [{ band: "production", title: "Production", span: 5 }];
 
 const boxes = new Map();
 let all = [];
 
 function draw(list) {
-  all = list;
+  all = list.filter(b => b.type === "production");
   const level = levels(all), top = Math.max(...level.values());
   const map = document.getElementById("map");
   for (const b of BANDS) {
@@ -107,7 +106,7 @@ function draw(list) {
       map.append(cell);
     }
   }
-  document.getElementById("src").textContent = `${all.length} binaries · from the build's eng/obj/binary-categories.yaml`;
+  document.getElementById("src").textContent = `${all.length} production binaries · from the build's eng/obj/binary-categories.yaml`;
 }
 
 // Lines from the binary under the pointer: down to each binary it references, and up from each binary that references it.
