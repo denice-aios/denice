@@ -129,6 +129,39 @@ internal static class AnalyzerRunner
         params string[] expectedCompilerErrors)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
+        return await RunWithReferenceAsync<TAnalyzer>(
+            source,
+            assemblyName,
+            referenceSource,
+            referenceAssemblyName,
+            ImmutableArray<AdditionalText>.Empty,
+            expectedCompilerErrors).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs <typeparamref name="TAnalyzer"/> exactly as
+    /// <see cref="RunWithReferenceAsync{TAnalyzer}(string, string, string, string, string[])"/> does, with the given
+    /// additional files handed to the analyzer as a build hands a project's AdditionalFiles items. This is how a rule
+    /// that reads the binary categories file is exercised.
+    /// </summary>
+    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="assemblyName">The assembly name to compile the source under analysis into.</param>
+    /// <param name="referenceSource">The C# source of the referenced assembly.</param>
+    /// <param name="referenceAssemblyName">The assembly name of the referenced assembly.</param>
+    /// <param name="additionalFiles">The additional files the analyzer receives.</param>
+    /// <param name="expectedCompilerErrors">The compiler error identifiers the source under analysis is expected to
+    /// produce, one entry per expected occurrence. Empty means it must compile cleanly.</param>
+    /// <returns>The diagnostics the analyzer reported for the source under analysis.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunWithReferenceAsync<TAnalyzer>(
+        string source,
+        string assemblyName,
+        string referenceSource,
+        string referenceAssemblyName,
+        ImmutableArray<AdditionalText> additionalFiles,
+        params string[] expectedCompilerErrors)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
         ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
 
         CSharpCompilation referenceCompilation = CSharpCompilation.Create(
@@ -145,7 +178,7 @@ internal static class AnalyzerRunner
             references: references.Add(referenceCompilation.ToMetadataReference()),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        return await RunAnalyzerAsync(new TAnalyzer(), compilation, expectedCompilerErrors).ConfigureAwait(false);
+        return await RunAnalyzerAsync(new TAnalyzer(), compilation, expectedCompilerErrors, additionalFiles).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -205,15 +238,20 @@ internal static class AnalyzerRunner
     /// <param name="compilation">The compilation to analyze.</param>
     /// <param name="expectedCompilerErrors">The compiler error identifiers the compilation is expected to produce,
     /// one entry per expected occurrence.</param>
+    /// <param name="additionalFiles">The additional files the analyzer receives; none when omitted.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
     private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
-        DiagnosticAnalyzer analyzer, CSharpCompilation compilation, string[] expectedCompilerErrors)
+        DiagnosticAnalyzer analyzer,
+        CSharpCompilation compilation,
+        string[] expectedCompilerErrors,
+        ImmutableArray<AdditionalText> additionalFiles = default)
     {
         ThrowOnUnexpectedCompilerErrors(
             compilation, compilation.AssemblyName ?? "<unnamed>", expectedCompilerErrors);
 
         CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
-            ImmutableArray.Create(analyzer));
+            ImmutableArray.Create(analyzer),
+            new AnalyzerOptions(additionalFiles.IsDefault ? ImmutableArray<AdditionalText>.Empty : additionalFiles));
 
         return await withAnalyzers.GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
     }

@@ -63,4 +63,5 @@ DN0102  | Denice.Architecture | Warning | PInvokeSignatureMustBeBlittableAnalyze
 DN0103  | Denice.Architecture | Warning | MacOsNativeBoolMustBeI1Analyzer (macOS native bool marshalled as UnmanagedType.I1)
 DN0104  | Denice.Architecture | Warning | GpuMediaInteropOnlyInHardwareAnalyzer (GPU/graphics/video-encode native libraries and Skia GPU types only in the OS's Denice.CrossPlatform.<OS>.Hardware assembly; macOS and Windows enforced)
 DN0105  | Denice.Architecture | Warning | UnsafeOnlyInNativeOwnerAnalyzer (unsafe, pointer and function-pointer types, fixed and address-of only inside a native owner class in a *.Native assembly)
+DN0106  | Denice.Architecture | Warning | NoInternalsAcrossProductionAssembliesAnalyzer (a production assembly must not use another production assembly's internals — any type or member reachable only through an InternalsVisibleTo grant; categories from eng/obj/binary-categories.yaml)
 AGS5443 | Denice.Architecture | Warning | TempRootBackDoorAnalyzer (IEnvironment.GetTempDirectory call sites outside RealHost in Denice.TestHelpers; owned equivalent of Sonar S5443)

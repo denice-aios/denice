@@ -8,7 +8,6 @@ using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace Denice.Analyzers.Tests;
@@ -150,15 +149,5 @@ public class BinaryCategoriesTests
     private static AnalyzerOptions Options(params AdditionalText[] files)
     {
         return new AnalyzerOptions(ImmutableArray.Create(files));
-    }
-
-    private sealed class InMemoryText(string path, string content) : AdditionalText
-    {
-        public override string Path { get; } = path;
-
-        public override SourceText GetText(CancellationToken cancellationToken = default)
-        {
-            return SourceText.From(content);
-        }
     }
 }

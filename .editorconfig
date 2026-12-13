@@ -102,3 +102,6 @@ dotnet_diagnostic.DN0004.severity = warning
 dotnet_diagnostic.DN0005.severity = warning
 dotnet_diagnostic.DN0006.severity = warning
 dotnet_diagnostic.DN0007.severity = warning
+
+# DN0106: a production assembly must not use another production assembly's internals, a warning (promoted to error by TreatWarningsAsErrors).
+dotnet_diagnostic.DN0106.severity = warning
