@@ -22,6 +22,7 @@ public class BinaryCategoriesTests
             type: production
             language: dotnet
             references: [Denice.Abstractions]
+            internalsVisibleTo: [Denice.Tests]
           - name: denice-core
             type: production
             language: rust
@@ -129,6 +130,21 @@ public class BinaryCategoriesTests
 
         Assert.True(at >= 0, name + " is in the file");
         Assert.Equal("    language: " + expected, lines[at + 2]);
+    }
+
+    [Theory]
+    [InlineData("Denice.Updates", "[Denice.ReleaseCheck, Denice.Runtime, Denice.Tests]")]
+    [InlineData("Denice.Yaml", "[]")]
+    [InlineData("denice-core", "[]")]
+    public void TheBuildsOwnFile_ListsEachBinarysInternalsVisibleToGrants(string name, string expected)
+    {
+        // Each entry is name, type, language, references, internalsVisibleTo, in that order (eng/binary-categories.targets).
+        string file = Path.Combine(RepositoryFiles.FindRepositoryRoot(), "eng", "obj", BinaryCategories.FileName);
+        string[] lines = File.ReadAllLines(file);
+        int at = Array.IndexOf(lines, "  - name: " + name);
+
+        Assert.True(at >= 0, name + " is in the file");
+        Assert.Equal("    internalsVisibleTo: " + expected, lines[at + 4]);
     }
 
     private static AnalyzerOptions Options(params AdditionalText[] files)

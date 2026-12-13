@@ -11,6 +11,7 @@
           type: production | test | analyzer
           language: dotnet | rust
           references: [<names of the binaries this one references directly>]
+          internalsVisibleTo: [<names this binary's InternalsVisibleTo grants open its internals to>]
 
     The rule:
       analyzer    a .NET project referenced as an analyzer (OutputItemType="Analyzer", ReferenceOutputAssembly="false"),
@@ -25,6 +26,8 @@
     The references: a .NET project's direct ProjectReferences that it compiles against (analyzer references, whose
     ReferenceOutputAssembly is false, are not included) and its file references to a built assembly, taken as the union over every OS because the per-OS references
     are chosen by RID; a Rust package's local (path) normal and build dependencies.
+    The internalsVisibleTo: a .NET project's InternalsVisibleTo items, as written (a name that is not a built binary is kept,
+    so a stale grant shows), taken as the union over every OS; empty for a Rust package.
 
     DeniceWriteBinaryCategories runs after restore and before compile: once before the projects of a solution build
     (Directory.Solution.targets), and before CoreCompile of each project for a build of a single project
@@ -78,6 +81,13 @@
     <ItemGroup>
       <_DeniceBinaryReference Include="@(_DeniceDirectReferencePath->'%(Filename)')" From="$(AssemblyName)" />
       <_DeniceBinaryReference Include="@(Reference->HasMetadata('HintPath')->'%(Identity)')" From="$(AssemblyName)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Query: the names this project's InternalsVisibleTo items open its internals to, with this project's assembly name as From. -->
+  <Target Name="DeniceInternalsVisibleTo" Returns="@(_DeniceInternalsVisibleTo)">
+    <ItemGroup>
+      <_DeniceInternalsVisibleTo Include="@(InternalsVisibleTo->'%(Identity)')" From="$(AssemblyName)" />
     </ItemGroup>
   </Target>
 
@@ -149,6 +159,10 @@
              Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryReference" />
     </MSBuild>
+    <MSBuild Projects="@(_DeniceDotnetProject)" Targets="DeniceInternalsVisibleTo"
+             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryInternalsVisibleTo" />
+    </MSBuild>
 
     <!-- Rust: each workspace's packages as cargo reports them (no dependency resolution, so no network). Run from rust/
          so cargo is the pinned toolchain the desktop build already uses for the browser helper. -->
@@ -172,7 +186,7 @@
     <!-- Written beside, then moved over the file, so a compilation running in parallel never reads a torn file. -->
     <DeniceWriteBinaryCategoriesFile OutputFile="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp"
                                      Binaries="@(_DeniceBinary)" RustBinaries="@(_DeniceRustBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
-                                     References="@(_DeniceBinaryReference)" />
+                                     References="@(_DeniceBinaryReference)" InternalsVisibleTo="@(_DeniceBinaryInternalsVisibleTo)" />
     <Move SourceFiles="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp" DestinationFiles="$(DeniceBinaryCategoriesFile)" OverwriteReadOnlyFiles="true" />
     <Message Importance="high" Text="Denice binary categories written: $(DeniceBinaryCategoriesFile)" />
   </Target>
@@ -265,6 +279,7 @@
       <Shipped ParameterType="System.String[]" Required="true" />
       <Analyzers ParameterType="System.String[]" Required="true" />
       <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <InternalsVisibleTo ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="false" />
     </ParameterGroup>
     <Task>
       <Using Namespace="System.Collections.Generic" />
@@ -298,6 +313,10 @@
             .GroupBy(r => r.GetMetadata("From"), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(r => r.ItemSpec).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
 
+        var grantsOf = (InternalsVisibleTo ?? new ITaskItem[0])
+            .GroupBy(g => g.GetMetadata("From"), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(i => i.ItemSpec).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+
         var shipped = new HashSet<string>(Shipped, StringComparer.Ordinal);
         var analyzers = new HashSet<string>(Analyzers, StringComparer.Ordinal);
         Func<string, string> typeOf = name => analyzers.Contains(name) ? "analyzer" : shipped.Contains(name) ? "production" : "test";
@@ -313,6 +332,10 @@
             List<string> references;
             yaml.Append("    references: [")
                 .Append(referencesOf.TryGetValue(name, out references) ? string.Join(", ", references) : string.Empty)
+                .Append("]\n");
+            List<string> grants;
+            yaml.Append("    internalsVisibleTo: [")
+                .Append(grantsOf.TryGetValue(name, out grants) ? string.Join(", ", grants) : string.Empty)
                 .Append("]\n");
         }
 
