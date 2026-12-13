@@ -12,7 +12,7 @@ body{overflow-x:hidden;overflow-y:auto}
 header{display:flex;align-items:baseline;gap:var(--dn-space-4)}
 header h1{margin:0;font-size:var(--dn-text-xl);font-weight:600}
 header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
-#map{display:grid;grid-template-columns:1fr 200px 200px 200px 220px;column-gap:var(--dn-space-3);background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+#map{display:grid;grid-template-columns:1fr 210px 210px 210px;column-gap:var(--dn-space-3);background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 .band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
 .band span{color:var(--dn-muted);font-weight:400}
 .colname{color:var(--dn-secondary);font-size:var(--dn-text-s);padding:var(--dn-space-2) 0}
@@ -21,6 +21,8 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .production{--c:var(--dn-accent)}
 .test{--c:rgb(var(--dn-warn-rgb))}
 .analyzer{--c:var(--dn-secure)}
+.rect.rust{--c:var(--dn-secure)}
+.key .rust{color:var(--dn-secure)}
 #map.focus .rect{opacity:.25}
 #map.focus .rect.on,#map.focus .rect.ref,#map.focus .rect.user{opacity:1}
 .rect.on{box-shadow:0 0 0 2px var(--c)}
@@ -38,7 +40,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
   <div id="map"></div>
-  <div class="key">Each row is one dependency level, the same in every column: a binary sits above everything it references. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed).</div>
+  <div class="key">Each row is one dependency level, the same in every column: a binary sits above everything it references. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
   <svg id="lines"></svg>
 </div>
 <script>
@@ -74,14 +76,13 @@ const os = n => (n.match(/^Denice\.CrossPlatform\.(Linux|MacOS|Windows)(\.|$)/) 
 const rust = n => !n.startsWith("Denice.") && n !== "ReleaseProbe";
 // The columns, left to right: production's .NET core, its three OSes and Rust, then test and analyzer.
 const COLUMNS = [
-  { band: "production", name: ".NET core", has: b => b.type === "production" && !os(b.name) && !rust(b.name), label: n => n.replace(/^Denice\./, "") },
+  { band: "production", name: "Core: .NET and Rust", has: b => b.type === "production" && !os(b.name), label: n => n.replace(/^Denice\./, "") },
   { band: "production", name: "Linux", has: b => b.type === "production" && os(b.name) === "Linux", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
   { band: "production", name: "MacOS", has: b => b.type === "production" && os(b.name) === "MacOS", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
   { band: "production", name: "Windows", has: b => b.type === "production" && os(b.name) === "Windows", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
-  { band: "production", name: "Rust", has: b => b.type === "production" && rust(b.name), label: n => n },
 ];
 // Production only for now; test and analyzer binaries come back later.
-const BANDS = [{ band: "production", title: "Production", span: 5 }];
+const BANDS = [{ band: "production", title: "Production", span: 4 }];
 
 const boxes = new Map();
 let all = [];
@@ -99,7 +100,7 @@ function draw(list) {
     for (const c of COLUMNS) {
       const cell = document.createElement("div"); cell.className = `cell ${c.band}`;
       all.filter(b => c.has(b) && level.get(b.name) === l).sort((a, b) => a.name.localeCompare(b.name)).forEach(b => {
-        const d = document.createElement("div"); d.className = "rect"; d.title = b.name; d.textContent = c.label(b.name);
+        const d = document.createElement("div"); d.className = rust(b.name) ? "rect rust" : "rect"; d.title = b.name; d.textContent = c.label(b.name);
         d.addEventListener("mouseenter", () => focus(b)); d.addEventListener("mouseleave", unfocus);
         boxes.set(b.name, d); cell.append(d);
       });
