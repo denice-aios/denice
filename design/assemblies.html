@@ -43,7 +43,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
   <div id="map"></div>
-  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups binaries whose names share their first three parts; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
+  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
   <svg id="lines"></svg>
 </div>
 <script>
@@ -78,9 +78,14 @@ function levels(all) {
 const rust = n => !n.startsWith("Denice.") && n !== "ReleaseProbe";
 const label = n => n.replace(/^Denice\./, "");
 
-// Groups by name: binaries whose names share their first three dot-separated parts (Denice.CrossPlatform.Linux,
-// .Linux.Hardware and .Linux.Native) form one group when there are two or more of them. Every other binary stands alone.
-const groupKey = n => n.split(".").slice(0, 3).join(".");
+// Groups by the namespace tree: a binary whose name is a dotted prefix of other binaries' names (Denice.CrossPlatform of
+// Denice.CrossPlatform.Posix) forms a group with them, and groups nest the same way. Each binary belongs to the group of
+// the longest other binary name that prefixes it.
+function tree(list) {
+  const parentOf = b => list.filter(x => x !== b && b.name.startsWith(x.name + ".")).sort((x, y) => y.name.length - x.name.length)[0];
+  const node = b => ({ b, children: list.filter(x => parentOf(x) === b).map(node) });
+  return list.filter(b => !parentOf(b)).map(node);
+}
 
 const boxes = new Map();
 let all = [];
@@ -91,38 +96,31 @@ function box(b) {
   boxes.set(b.name, d); return d;
 }
 
-// The page's rows are dependency levels, highest on top. A binary sits in its level's row. A group sits, as one dashed
-// box, in the row of its highest member; inside it the members are stacked by their own levels, highest on top.
+// Rows are dependency levels, highest on top. A binary sits in its level's row; a group sits, as one dashed box, in the
+// row of its highest member, and inside it the group's own binary and its children are laid out the same way.
+function rows(nodes, level, rowClass) {
+  const height = n => Math.max(level.get(n.b.name), ...n.children.map(height));
+  const levelsHere = [...new Set(nodes.map(height))].sort((a, b) => b - a);
+  return levelsHere.map(l => {
+    const row = document.createElement("div"); row.className = rowClass;
+    nodes.filter(n => height(n) === l).sort((a, b) => a.b.name.localeCompare(b.b.name)).forEach(n => {
+      if (!n.children.length) { row.append(box(n.b)); return; }
+      const g = document.createElement("div"); g.className = "group";
+      const name = document.createElement("div"); name.className = "gname"; name.textContent = label(n.b.name); g.append(name);
+      g.append(...rows([{ b: n.b, children: [] }, ...n.children], level, "grow"));
+      row.append(g);
+    });
+    return row;
+  });
+}
+
 function draw(list) {
   all = list.filter(b => b.type === "production");
-  const level = levels(all), top = Math.max(...level.values());
-  const keys = new Map();
-  all.forEach(b => keys.set(groupKey(b.name), [...(keys.get(groupKey(b.name)) ?? []), b]));
-  const items = [];
-  for (const [key, members] of keys) {
-    if (members.length > 1) items.push({ key, members, level: Math.max(...members.map(b => level.get(b.name))) });
-    else items.push({ members, level: level.get(members[0].name) });
-  }
-  const byName = (a, b) => (a.key ?? a.members[0].name).localeCompare(b.key ?? b.members[0].name);
+  const level = levels(all);
   const map = document.getElementById("map");
   const h = document.createElement("div"); h.className = "band production";
   h.innerHTML = `Production <span>${all.length}</span>`; map.append(h);
-  for (let l = top; l >= 0; l--) {
-    const row = document.createElement("div"); row.className = "cell";
-    for (const item of items.filter(x => x.level === l).sort(byName)) {
-      if (!item.key) { row.append(box(item.members[0])); continue; }
-      const g = document.createElement("div"); g.className = "group";
-      const name = document.createElement("div"); name.className = "gname"; name.textContent = label(item.key); g.append(name);
-      const inner = [...new Set(item.members.map(b => level.get(b.name)))].sort((a, b) => b - a);
-      for (const il of inner) {
-        const r = document.createElement("div"); r.className = "grow";
-        item.members.filter(b => level.get(b.name) === il).sort((a, b) => a.name.localeCompare(b.name)).forEach(b => r.append(box(b)));
-        g.append(r);
-      }
-      row.append(g);
-    }
-    map.append(row);
-  }
+  map.append(...rows(tree(all), level, "cell"));
   document.getElementById("src").textContent = `${all.length} production binaries · from the build's eng/obj/binary-categories.yaml`;
 }
 
