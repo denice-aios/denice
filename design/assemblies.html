@@ -8,40 +8,42 @@
 <style>
 html,body{margin:0;height:100%;background:var(--dn-ground)}
 body{overflow-x:hidden;overflow-y:auto}
-#stage{width:1344px;box-sizing:border-box;transform-origin:top left;display:grid;grid-template-columns:1fr 340px;grid-template-rows:auto auto auto;align-content:start;gap:var(--dn-layout-gap);padding:var(--dn-layout-margin)}
-header{grid-column:1/3;display:flex;align-items:baseline;gap:var(--dn-space-4)}
+#stage{position:relative;width:1344px;box-sizing:border-box;transform-origin:top left;display:flex;flex-direction:column;gap:var(--dn-layout-gap);padding:var(--dn-layout-margin)}
+header{display:flex;align-items:baseline;gap:var(--dn-space-4)}
 header h1{margin:0;font-size:var(--dn-text-xl);font-weight:600}
 header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
-.band{background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4);display:flex;flex-direction:column;gap:var(--dn-space-2);min-height:0}
-.band.production{grid-column:1/3}
-.band h2{margin:0;font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c)}
-.band h2 span{color:var(--dn-muted);font-weight:400}
-.group{display:flex;gap:var(--dn-space-3);align-items:flex-start}
-.group>.label{width:96px;flex:none;color:var(--dn-secondary);font-size:var(--dn-text-s);padding-top:9px}
-.rects{display:flex;flex-wrap:wrap;gap:var(--dn-space-2);flex:1;align-items:flex-start}
-.levels{display:flex;flex-direction:column;gap:var(--dn-space-2);flex:1}
-.os{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--dn-space-3);flex:1}
-.os .col{display:flex;flex-direction:column;gap:var(--dn-space-2)}
-.os .col .name{color:var(--dn-muted);font-size:var(--dn-text-xs);text-transform:uppercase;letter-spacing:.06em}
-.rect{background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap}
-.rect small{display:block;color:var(--dn-muted);font-size:var(--dn-text-xs)}
+#map{display:grid;grid-template-columns:280px 140px 140px 150px 180px 1fr 130px;column-gap:var(--dn-space-3);background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+.band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
+.band span{color:var(--dn-muted);font-weight:400}
+.colname{color:var(--dn-secondary);font-size:var(--dn-text-s);padding:var(--dn-space-2) 0}
+.cell{display:flex;flex-wrap:wrap;gap:var(--dn-space-2);align-content:flex-start;padding:var(--dn-space-2) 0;border-top:1px solid color-mix(in srgb,var(--dn-divider) 45%,transparent)}
+.rect{position:relative;z-index:1;background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap;cursor:default;transition:opacity .12s}
 .production{--c:var(--dn-accent)}
 .test{--c:rgb(var(--dn-warn-rgb))}
 .analyzer{--c:var(--dn-secure)}
+#map.focus .rect{opacity:.25}
+#map.focus .rect.on,#map.focus .rect.ref,#map.focus .rect.user{opacity:1}
+.rect.on{box-shadow:0 0 0 2px var(--c)}
+#lines{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:visible}
+#lines path{fill:none;stroke-width:1.5}
+#lines .ref{stroke:var(--dn-accent)}
+#lines .user{stroke:rgb(var(--dn-warn-rgb));stroke-dasharray:4 3}
+.key{color:var(--dn-muted);font-size:var(--dn-text-s)}
+.key b{font-weight:400;color:var(--dn-accent)}
+.key i{font-style:normal;color:rgb(var(--dn-warn-rgb))}
 #err{color:var(--dn-error);font-size:var(--dn-text-l)}
 </style>
 </head>
 <body class="dn-theme" data-dn-theme="dark">
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
-  <section class="band production" id="production"></section>
-  <section class="band test" id="test"></section>
-  <section class="band analyzer" id="analyzer"></section>
+  <div id="map"></div>
+  <div class="key">Each row is one dependency level, the same in every column: a binary sits above everything it references. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed).</div>
+  <svg id="lines"></svg>
 </div>
 <script>
 // Data: the build's own categorization (eng/obj/binary-categories.yaml, served here through design/build).
 const SOURCE = "build/binary-categories.yaml";
-const OSES = ["Linux", "MacOS", "Windows"];
 
 function parse(yaml) {
   const out = []; let cur = null;
@@ -54,71 +56,84 @@ function parse(yaml) {
   }
   return out;
 }
-const short = n => n.replace(/^Denice\.CrossPlatform\.(Linux|MacOS|Windows)\.?/, "").replace(/^Denice\./, "") || "(platform)";
+
+// A binary's level is the longest chain of references below it, so everything it references is on a lower level.
+function levels(all) {
+  const byName = new Map(all.map(b => [b.name, b])), level = new Map();
+  const of = name => {
+    if (level.has(name)) return level.get(name);
+    level.set(name, 0);
+    const refs = byName.get(name)?.references ?? [];
+    const l = refs.length ? 1 + Math.max(...refs.map(of)) : 0;
+    level.set(name, l); return l;
+  };
+  all.forEach(b => of(b.name)); return level;
+}
+
 const os = n => (n.match(/^Denice\.CrossPlatform\.(Linux|MacOS|Windows)(\.|$)/) || [])[1];
 const rust = n => !n.startsWith("Denice.") && n !== "ReleaseProbe";
-function rect(b, label) {
-  const d = document.createElement("div"); d.className = "rect"; d.title = b.name;
-  d.textContent = label ?? short(b.name); return d;
-}
-function rects(list, labeller) { const r = document.createElement("div"); r.className = "rects"; list.forEach(b => r.append(rect(b, labeller?.(b)))); return r; }
-// One row per dependency level, the most dependent row on top and the ones with fewer dependencies below it.
-let depthOf = () => 0;
-function levels(list, labeller) {
-  const l = document.createElement("div"); l.className = "levels";
-  [...new Set(list.map(b => depthOf(b)))].sort((a, b) => b - a)
-    .forEach(d => l.append(rects(list.filter(b => depthOf(b) === d), labeller)));
-  return l;
-}
-function group(label, body) {
-  const g = document.createElement("div"); g.className = "group";
-  const l = document.createElement("div"); l.className = "label"; l.textContent = label;
-  g.append(l, body); return g;
-}
-function heading(el, title, n) { const h = document.createElement("h2"); h.innerHTML = `${title} <span>${n}</span>`; el.append(h); }
+// The columns, left to right: production's .NET core, its three OSes and Rust, then test and analyzer.
+const COLUMNS = [
+  { band: "production", name: ".NET core", has: b => b.type === "production" && !os(b.name) && !rust(b.name), label: n => n.replace(/^Denice\./, "") },
+  { band: "production", name: "Linux", has: b => b.type === "production" && os(b.name) === "Linux", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
+  { band: "production", name: "MacOS", has: b => b.type === "production" && os(b.name) === "MacOS", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
+  { band: "production", name: "Windows", has: b => b.type === "production" && os(b.name) === "Windows", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
+  { band: "production", name: "Rust", has: b => b.type === "production" && rust(b.name), label: n => n },
+  { band: "test", name: "", has: b => b.type === "test", label: n => n.replace(/^Denice\.CrossPlatform\.(?=Linux|MacOS|Windows)/, "").replace(/^Denice\./, "") },
+  { band: "analyzer", name: "", has: b => b.type === "analyzer", label: n => n.replace(/^Denice\./, "") },
+];
+const BANDS = [{ band: "production", title: "Production", span: 5 }, { band: "test", title: "Test", span: 1 }, { band: "analyzer", title: "Analyzer", span: 1 }];
 
-// Dependency order: a binary's depth is the longest chain of references below it, so everything a binary references
-// comes before it; equal depths are ordered by name.
-function depths(all) {
-  const byName = new Map(all.map(b => [b.name, b])), depth = new Map();
-  const of = name => {
-    if (depth.has(name)) return depth.get(name);
-    depth.set(name, 0);
-    const refs = byName.get(name)?.references ?? [];
-    const d = refs.length ? 1 + Math.max(...refs.map(of)) : 0;
-    depth.set(name, d); return d;
-  };
-  all.forEach(b => of(b.name)); return depth;
-}
-let order = (a, b) => a.name.localeCompare(b.name);
+const boxes = new Map();
+let all = [];
 
-function draw(all) {
-  const depth = depths(all);
-  depthOf = b => depth.get(b.name);
-  order = (a, b) => depth.get(a.name) - depth.get(b.name) || a.name.localeCompare(b.name);
-  const by = t => all.filter(b => b.type === t).sort(order);
-  const prod = by("production"), test = by("test"), an = by("analyzer");
-
-  const P = document.getElementById("production"); heading(P, "Production", prod.length);
-  const core = prod.filter(b => !rust(b.name) && !os(b.name)), per = prod.filter(b => os(b.name)), rs = prod.filter(b => rust(b.name));
-  P.append(group(".NET core", levels(core)));
-  const grid = document.createElement("div"); grid.className = "os";
-  for (const o of OSES) {
-    const col = document.createElement("div"); col.className = "col";
-    const nm = document.createElement("div"); nm.className = "name"; nm.textContent = o; col.append(nm);
-    per.filter(b => os(b.name) === o).sort((a, b) => depthOf(b) - depthOf(a) || a.name.localeCompare(b.name))
-       .forEach(b => col.append(rect(b, b.name.replace(/^Denice\.CrossPlatform\./, ""))));
-    grid.append(col);
+function draw(list) {
+  all = list;
+  const level = levels(all), top = Math.max(...level.values());
+  const map = document.getElementById("map");
+  for (const b of BANDS) {
+    const h = document.createElement("div"); h.className = `band ${b.band}`; h.style.gridColumn = `span ${b.span}`;
+    h.innerHTML = `${b.title} <span>${all.filter(x => x.type === b.band).length}</span>`; map.append(h);
   }
-  P.append(group(".NET per OS", grid));
-  P.append(group("Rust", levels(rs)));
-
-  const T = document.getElementById("test"); heading(T, "Test", test.length);
-  T.append(levels(test, b => b.name.replace(/^Denice\./, "")));
-  const A = document.getElementById("analyzer"); heading(A, "Analyzer", an.length);
-  A.append(levels(an));
+  for (const c of COLUMNS) { const n = document.createElement("div"); n.className = "colname"; n.textContent = c.name; map.append(n); }
+  for (let l = top; l >= 0; l--) {
+    for (const c of COLUMNS) {
+      const cell = document.createElement("div"); cell.className = `cell ${c.band}`;
+      all.filter(b => c.has(b) && level.get(b.name) === l).sort((a, b) => a.name.localeCompare(b.name)).forEach(b => {
+        const d = document.createElement("div"); d.className = "rect"; d.title = b.name; d.textContent = c.label(b.name);
+        d.addEventListener("mouseenter", () => focus(b)); d.addEventListener("mouseleave", unfocus);
+        boxes.set(b.name, d); cell.append(d);
+      });
+      map.append(cell);
+    }
+  }
   document.getElementById("src").textContent = `${all.length} binaries · from the build's eng/obj/binary-categories.yaml`;
 }
+
+// Lines from the binary under the pointer: down to each binary it references, and up from each binary that references it.
+function focus(b) {
+  const map = document.getElementById("map"), svg = document.getElementById("lines"), stage = document.getElementById("stage");
+  const users = all.filter(x => x.references.includes(b.name)).map(x => x.name);
+  map.classList.add("focus");
+  boxes.get(b.name).classList.add("on");
+  b.references.forEach(n => boxes.get(n)?.classList.add("ref"));
+  users.forEach(n => boxes.get(n)?.classList.add("user"));
+  const s = stage.getBoundingClientRect(), k = s.width / stage.offsetWidth;
+  const at = (n, edge) => { const r = boxes.get(n).getBoundingClientRect(); return [(r.left + r.width / 2 - s.left) / k, ((edge === "top" ? r.top : r.bottom) - s.top) / k]; };
+  const path = (from, to, cls) => {
+    const [x1, y1] = from, [x2, y2] = to, m = (y1 + y2) / 2;
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M${x1},${y1} C${x1},${m} ${x2},${m} ${x2},${y2}`); p.setAttribute("class", cls); svg.append(p);
+  };
+  b.references.filter(n => boxes.has(n)).forEach(n => path(at(b.name, "bottom"), at(n, "top"), "ref"));
+  users.forEach(n => path(at(n, "bottom"), at(b.name, "top"), "user"));
+}
+function unfocus() {
+  document.getElementById("map").classList.remove("focus");
+  document.querySelectorAll(".rect.on,.rect.ref,.rect.user").forEach(r => r.classList.remove("on", "ref", "user"));
+  document.getElementById("lines").replaceChildren();
+}
+
 function fit() {
   // Fits the window's width; the page scrolls vertically when the stage is taller than the window.
   const stage = document.getElementById("stage"), s = innerWidth / 1344;
@@ -128,7 +143,7 @@ function fit() {
 addEventListener("resize", fit); fit();
 fetch(SOURCE, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(`${SOURCE}: HTTP ${r.status}`); return r.text(); })
   .then(t => { draw(parse(t)); fit(); })
-  .catch(e => { const d = document.createElement("div"); d.id = "err"; d.textContent = `Could not read ${SOURCE} (${e.message}). Run dotnet build in ~/code/macos/denice/denice.`; document.getElementById("production").append(d); });
+  .catch(e => { const d = document.createElement("div"); d.id = "err"; d.textContent = `Could not read ${SOURCE} (${e.message}). Run dotnet build in ~/code/macos/denice/denice.`; document.getElementById("map").append(d); });
 </script>
 </body>
 </html>
