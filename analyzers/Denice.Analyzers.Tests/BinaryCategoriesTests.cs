@@ -20,16 +20,28 @@ public class BinaryCategoriesTests
         binaries:
           - name: Denice.Engine
             type: production
+            language: dotnet
+            references: [Denice.Abstractions]
           - name: denice-core
             type: production
+            language: rust
+            references: []
           - name: Denice.Tests
             type: test
+            language: dotnet
+            references: [Denice.Engine]
           - name: Denice.Analyzers
             type: analyzer
+            language: dotnet
+            references: []
           - name: denice_rules
             type: analyzer
+            language: rust
+            references: []
           - name: Unknown.Kind
             type: tool
+            language: dotnet
+            references: []
         """;
 
     [Theory]
@@ -101,6 +113,22 @@ public class BinaryCategoriesTests
         string file = Path.Combine(RepositoryFiles.FindRepositoryRoot(), "eng", "obj", BinaryCategories.FileName);
 
         Assert.Equal(Enum.Parse<BinaryCategory>(expected), BinaryCategories.Parse(File.ReadAllText(file)).CategoryOf(name));
+    }
+
+    [Theory]
+    [InlineData("Denice.Runtime", "dotnet")]
+    [InlineData("Denice.Analyzers", "dotnet")]
+    [InlineData("denice-entry", "rust")]
+    [InlineData("denice_rules", "rust")]
+    public void TheBuildsOwnFile_GivesEachBinaryItsLanguage(string name, string expected)
+    {
+        // Each entry is name, type, language, references, in that order (eng/binary-categories.targets).
+        string file = Path.Combine(RepositoryFiles.FindRepositoryRoot(), "eng", "obj", BinaryCategories.FileName);
+        string[] lines = File.ReadAllLines(file);
+        int at = Array.IndexOf(lines, "  - name: " + name);
+
+        Assert.True(at >= 0, name + " is in the file");
+        Assert.Equal("    language: " + expected, lines[at + 2]);
     }
 
     private static AnalyzerOptions Options(params AdditionalText[] files)

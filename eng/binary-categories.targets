@@ -9,6 +9,7 @@
       binaries:
         - name: <.NET assembly name, or Rust package name>
           type: production | test | analyzer
+          language: dotnet | rust
           references: [<names of the binaries this one references directly>]
 
     The rule:
@@ -20,6 +21,7 @@
                   (eng/build-install-layout.sh, eng/build-browser-helper.sh) with their local (path) dependencies;
       test        every other built binary.
 
+    The language: rust for a package cargo metadata reports, dotnet for an assembly a .NET project builds.
     The references: a .NET project's direct ProjectReferences that it compiles against (analyzer references, whose
     ReferenceOutputAssembly is false, are not included) and its file references to a built assembly, taken as the union over every OS because the per-OS references
     are chosen by RID; a Rust package's local (path) normal and build dependencies.
@@ -160,6 +162,7 @@
           WorkingDirectory="$(DeniceRepoRoot)rust" StandardOutputImportance="low" />
     <DeniceReadCargoBinaries MetadataFiles="@(_DeniceCargoMetadata)" ShippedPackages="@(_DeniceShippedCrate)">
       <Output TaskParameter="Binaries" ItemName="_DeniceBinary" />
+      <Output TaskParameter="Binaries" ItemName="_DeniceRustBinary" />
       <Output TaskParameter="Shipped" ItemName="_DeniceBinaryShipped" />
       <Output TaskParameter="Analyzers" ItemName="_DeniceBinaryAnalyzer" />
       <Output TaskParameter="References" ItemName="_DeniceBinaryReference" />
@@ -168,7 +171,7 @@
 
     <!-- Written beside, then moved over the file, so a compilation running in parallel never reads a torn file. -->
     <DeniceWriteBinaryCategoriesFile OutputFile="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp"
-                                     Binaries="@(_DeniceBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
+                                     Binaries="@(_DeniceBinary)" RustBinaries="@(_DeniceRustBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
                                      References="@(_DeniceBinaryReference)" />
     <Move SourceFiles="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp" DestinationFiles="$(DeniceBinaryCategoriesFile)" OverwriteReadOnlyFiles="true" />
     <Message Importance="high" Text="Denice binary categories written: $(DeniceBinaryCategoriesFile)" />
@@ -258,6 +261,7 @@
     <ParameterGroup>
       <OutputFile ParameterType="System.String" Required="true" />
       <Binaries ParameterType="System.String[]" Required="true" />
+      <RustBinaries ParameterType="System.String[]" Required="true" />
       <Shipped ParameterType="System.String[]" Required="true" />
       <Analyzers ParameterType="System.String[]" Required="true" />
       <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
@@ -298,12 +302,14 @@
         var analyzers = new HashSet<string>(Analyzers, StringComparer.Ordinal);
         Func<string, string> typeOf = name => analyzers.Contains(name) ? "analyzer" : shipped.Contains(name) ? "production" : "test";
         string[] order = { "production", "test", "analyzer" };
+        var rust = new HashSet<string>(RustBinaries, StringComparer.Ordinal);
 
         var yaml = new StringBuilder("binaries:\n");
         foreach (string name in Binaries.OrderBy(name => Array.IndexOf(order, typeOf(name))).ThenBy(name => name, StringComparer.Ordinal))
         {
             yaml.Append("  - name: ").Append(name).Append('\n');
             yaml.Append("    type: ").Append(typeOf(name)).Append('\n');
+            yaml.Append("    language: ").Append(rust.Contains(name) ? "rust" : "dotnet").Append('\n');
             List<string> references;
             yaml.Append("    references: [")
                 .Append(referencesOf.TryGetValue(name, out references) ? string.Join(", ", references) : string.Empty)
