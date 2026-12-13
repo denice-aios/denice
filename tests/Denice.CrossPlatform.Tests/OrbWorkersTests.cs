@@ -104,6 +104,17 @@ public sealed class OrbWorkersTests
         Action<int> work = part => sums[part] += part;
         workers.Run(work);
 
+        // A thread's first blocking wait allocates once (.NET keeps per-thread wait state). In this warm-up run the
+        // workers finish only once the calling thread is blocked waiting for them, so that first block is not measured.
+        Thread caller = Thread.CurrentThread;
+        workers.Run(part =>
+        {
+            while (part != 0 && !caller.ThreadState.HasFlag(ThreadState.WaitSleepJoin))
+            {
+                _ = Thread.Yield();
+            }
+        });
+
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int time = 0; time < 200; time++)
         {

@@ -87,6 +87,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     // The fixture child starts without the inherited DYLD_LIBRARY_PATH.
     private static readonly string[] RemovedEnvironment = ["DYLD_LIBRARY_PATH"];
 
+    /// <summary>The colours the compositor page's button shows: red at first, blue once it sees the pointer, green once clicked.</summary>
+    private enum ButtonColor
+    {
+        Red,
+        Blue,
+        Green,
+    }
+
     // GPU: CEF's GPU process needs a Metal device that passes ANGLE's checks. Only the osx-arm64 leg runs it until Intel Mac
     // GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and linux-x64 until we have hardware").
     [Theory]
@@ -514,7 +522,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     private static void AssertBrowserContent(TestLayer layer, MacGpuWindow window, DesktopFrames frames)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        const string html = "<html><body style='margin:0;background:transparent'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
+        const string html = "<html><body style='margin:0;background:transparent'><button onmousemove=\"if(this.style.background==='red')this.style.background='blue'\" onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
         FixtureChildProcess.Stage("browser create");
         var frameStats = new FrameLog();
         IPlatformBrowserFrameSink sink = RecordingFrameSink.Create(
@@ -539,13 +547,17 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height);
             FixtureChildProcess.Stage("browser started");
-            WaitForColor(browser, window, frames, frameStats, red: true);
+            WaitForColor(browser, window, frames, frameStats, ButtonColor.Red);
             FixtureChildProcess.Stage("browser content rendered");
             Assert.True(browser.IsReady);
-            browser.MouseMove(40, 40, false);
+
+            // Chromium drops input without notice until the page is ready for it, which can be after the first frame is
+            // painted. The button turns blue when it sees the pointer, so moves are sent until it does; then the click
+            // cannot be lost.
+            WaitForColor(browser, window, frames, frameStats, ButtonColor.Blue, () => browser.MouseMove(40, 40, false));
             browser.MouseClick(40, 40, 0, false, 1);
             browser.MouseClick(40, 40, 0, true, 1);
-            WaitForColor(browser, window, frames, frameStats, red: false);
+            WaitForColor(browser, window, frames, frameStats, ButtonColor.Green);
         }
         finally
         {
@@ -566,8 +578,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Assert.False(silent.IsStarted, "stopping the mixer releases its output");
     }
 
-    private static void WaitForColor(IPlatformBrowser browser, MacGpuWindow window, DesktopFrames frames, FrameLog frameStats, bool red)
+    private static void WaitForColor(IPlatformBrowser browser, MacGpuWindow window, DesktopFrames frames, FrameLog frameStats, ButtonColor color, Action? eachRead = null)
     {
+        string name = color switch
+        {
+            ButtonColor.Blue => "blue",
+            ButtonColor.Green => "green",
+            _ => "red",
+        };
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long start = clock.GetTimestamp();
         int bestMatches = 0;
@@ -579,25 +597,17 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
             if (!sawFrame && frameStats.Frames > 0)
             {
                 sawFrame = true;
-                FixtureChildProcess.Stage($"{(red ? "red" : "green")} wait: accelerated frame seen, {frameStats.Frames} so far, last {frameStats.LastWidth}x{frameStats.LastHeight}");
+                FixtureChildProcess.Stage($"{name} wait: accelerated frame seen, {frameStats.Frames} so far, last {frameStats.LastWidth}x{frameStats.LastHeight}");
             }
 
             if (!sawReady && browser.IsReady)
             {
                 sawReady = true;
-                FixtureChildProcess.Stage($"{(red ? "red" : "green")} wait: page ready");
+                FixtureChildProcess.Stage($"{name} wait: page ready");
             }
 
-            byte[] pixels = ReadRenderedFrame(window, frames, 1);
-            int matches = 0;
-            for (int index = 0; index < pixels.Length; index += 4)
-            {
-                if (pixels[index] < 35 && pixels[index + (red ? 2 : 1)] > 220 && pixels[index + (red ? 1 : 2)] < 35)
-                {
-                    matches++;
-                }
-            }
-
+            eachRead?.Invoke();
+            int matches = CountMatching(ReadRenderedFrame(window, frames, 1), color);
             bestMatches = Math.Max(bestMatches, matches);
             if (matches > 500)
             {
@@ -607,8 +617,36 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
             Task.Delay(TimeSpan.FromMilliseconds(5), clock).GetAwaiter().GetResult();
         }
 
-        Assert.Fail((red ? "The composed browser button never became red." : "Clicking the browser button did not render green pixels.")
+        string failure = color switch
+        {
+            ButtonColor.Red => "The composed browser button never became red.",
+            ButtonColor.Blue => "Moving the pointer over the browser button never turned it blue.",
+            _ => "Clicking the browser button did not render green pixels.",
+        };
+
+        Assert.Fail(failure
             + $" Accelerated frames received: {frameStats.Frames} (last {frameStats.LastWidth}x{frameStats.LastHeight}, format {frameStats.LastFormat}, popup {frameStats.LastPopup}); page ready: {browser.IsReady}; most matching pixels in one read: {bestMatches}.");
+    }
+
+    // Counts the pixels of a colour in a frame whose bytes are blue, green, red, alpha: one channel full, the other two empty.
+    private static int CountMatching(byte[] pixels, ButtonColor color)
+    {
+        (int full, int emptyA, int emptyB) = color switch
+        {
+            ButtonColor.Blue => (0, 1, 2),
+            ButtonColor.Green => (1, 0, 2),
+            _ => (2, 0, 1),
+        };
+        int matches = 0;
+        for (int index = 0; index < pixels.Length; index += 4)
+        {
+            if (pixels[index + full] > 220 && pixels[index + emptyA] < 35 && pixels[index + emptyB] < 35)
+            {
+                matches++;
+            }
+        }
+
+        return matches;
     }
 
     private static byte[] ReadRenderedFrame(MacGpuWindow window, DesktopFrames frames, double seconds)
