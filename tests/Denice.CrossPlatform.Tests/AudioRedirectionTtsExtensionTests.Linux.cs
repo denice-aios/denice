@@ -202,7 +202,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
 
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        return AudioProofDriver.Drive(browser, ServiceLookup.Get<MixerCore>(), first, text => Stage(directory, text), null, driving => Steps(driving, application, observer));
+        return AudioProofDriver.Drive(browser, ServiceLookup.Get<MixerCore>(), first, text => Stage(directory, text), null, null, driving => Steps(driving, application, observer));
     }
 
     private void Steps(AudioProofDriver.Driving driving, RestartingApplication application, RecordingSpeechObserver observer)

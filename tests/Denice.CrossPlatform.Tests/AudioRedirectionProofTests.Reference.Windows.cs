@@ -8,6 +8,7 @@ using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xilium.CefGlue;
 using Xunit;
+using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -35,10 +36,15 @@ public sealed partial class AudioRedirectionProofTests
         // alone in its test process, so its layer is the whole process's: CEF's capture threads see it. Its home is in the
         // pass's output folder (BeginPass).
         string directory = ProofOutput("reference");
+
+        // CEF calls its audio handler on its own threads, which see only this process-wide layer, so the evidence log is the
+        // audio sink here rather than on the driver's run layer.
+        var evidence = new AudioProofDriver.Evidence();
         using var output = new FakeMixerOutput();
         using TestLayer t = BeginPass(directory)
             .Use<IBrowserAudioRedirection>(new NoRedirection())
             .Use<IMixerOutput>(output)
+            .Use(LoggingSink.Create(evidence.Log))
             .Wrap<IChromiumHost>(host => new ReferenceCaptureHost(host));
         AudioProofLog.Install(t);
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
@@ -46,12 +52,11 @@ public sealed partial class AudioRedirectionProofTests
         // The browser starts only on a started mixer, so the mixer runs on the timer-driven fake output. No source registers
         // with it: the reference pass redirects nothing; the driver reads only its speech count.
         MixerCore core = ServiceLookup.Get<MixerCore>();
-        AudioProofDriver.Evidence evidence;
         using (BrowserMixer audio = ServiceLookup.Get<BrowserMixer>())
         {
             audio.Start(ServiceLookup.Get<TimeProvider>());
             IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-            evidence = AudioProofDriver.Run(browser, core, string.Empty, text => Stage(directory, text), only: ReferenceCases);
+            _ = AudioProofDriver.Run(browser, core, string.Empty, text => Stage(directory, text), only: ReferenceCases, evidence: evidence);
         }
 
         string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);

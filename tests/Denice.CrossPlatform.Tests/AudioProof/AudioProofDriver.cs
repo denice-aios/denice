@@ -34,11 +34,13 @@ internal static class AudioProofDriver
     /// once the browser drains the mixer).</param>
     /// <param name="only">The page cases to run instead of the whole table (the Windows media-element reference pass runs
     /// only "concurrent"), or null for the whole table.</param>
+    /// <param name="evidence">The evidence to fill, when the caller logs to it from CEF's own threads (see <see cref="Drive"/>),
+    /// or null for new evidence.</param>
     /// <returns>The evidence.</returns>
-    internal static Evidence Run(IPlatformBrowser browser, MixerCore core, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
+    internal static Evidence Run(IPlatformBrowser browser, MixerCore core, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null, Evidence? evidence = null)
     {
         using LoopbackPageServer server = LoopbackPageServer.Start(AudioProofPage.Html);
-        return Drive(browser, core, server.First, stage, started, driving =>
+        return Drive(browser, core, server.First, stage, started, evidence, driving =>
         {
             if (only is null)
             {
@@ -63,16 +65,19 @@ internal static class AudioProofDriver
     /// <param name="start">The page the browser starts on.</param>
     /// <param name="stage">Writes a progress marker.</param>
     /// <param name="started">Runs once the page has loaded, before the DevTools session attaches, or null.</param>
+    /// <param name="evidence">The evidence to fill, or null for new evidence. This run's layer is seen only on this thread,
+    /// so a caller whose audio sink CEF calls on its own threads registers its evidence log on its process-wide layer and
+    /// passes that evidence here.</param>
     /// <param name="steps">The run's steps, on the thread that owns CEF.</param>
     /// <returns>The evidence.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
-    internal static Evidence Drive(IPlatformBrowser browser, MixerCore core, Uri start, Action<string> stage, Action? started, Action<Driving> steps)
+    internal static Evidence Drive(IPlatformBrowser browser, MixerCore core, Uri start, Action<string> stage, Action? started, Evidence? evidence, Action<Driving> steps)
     {
         ArgumentNullException.ThrowIfNull(steps);
 
         // A real-time fixture: the real clock paces the run.
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        var evidence = new Evidence();
+        evidence ??= new Evidence();
         evidence.Log.SpeechProgress = () => core.SpeechFramesMixed;
         long origin = clock.GetTimestamp();
         evidence.Log.Now = () => clock.GetElapsedTime(origin).TotalMilliseconds;
