@@ -38,10 +38,14 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .rect.on{box-shadow:0 0 0 2px var(--c)}
 #lines{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:visible}
 #lines path{fill:none;stroke-width:1.5}
+#grants{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:visible}
+#grants g path{fill:none;stroke:#e5484d;stroke-width:1.5;opacity:.85}
+#grant-head path{fill:#e5484d}
 #lines .ref{stroke:var(--dn-accent)}
 #lines .user{stroke:rgb(var(--dn-warn-rgb));stroke-dasharray:4 3}
 .key{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .key b{font-weight:400;color:var(--dn-accent)}
+.key .grant{color:#e5484d}
 .key i{font-style:normal;color:rgb(var(--dn-warn-rgb))}
 #err{color:var(--dn-error);font-size:var(--dn-text-l)}
 </style>
@@ -50,7 +54,8 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
   <div id="tests"><div id="map"></div><div id="analyzers"></div></div>
-  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds production's Rust binaries (each binary's language comes from the file). A box takes its group's colour.</div>
+  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds production's Rust binaries (each binary's language comes from the file). A box takes its group's colour. <span class="grant">Red arrows</span> are InternalsVisibleTo grants between production binaries, pointing from the binary whose internals are opened to the binary they are opened to.</div>
+  <svg id="grants"><defs><marker id="grant-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs><g></g></svg>
   <svg id="lines"></svg>
 </div>
 <script>
@@ -61,11 +66,12 @@ function parse(yaml) {
   const out = []; let cur = null;
   for (const line of yaml.split("\n")) {
     const n = line.match(/^\s*-\s*name:\s*(.+?)\s*$/), t = line.match(/^\s*type:\s*(.+?)\s*$/);
-    const r = line.match(/^\s*references:\s*\[(.*)\]\s*$/), l = line.match(/^\s*language:\s*(.+?)\s*$/);
-    if (n) out.push(cur = { name: n[1], references: [] });
+    const r = line.match(/^\s*references:\s*\[(.*)\]\s*$/), g = line.match(/^\s*internalsVisibleTo:\s*\[(.*)\]\s*$/), l = line.match(/^\s*language:\s*(.+?)\s*$/);
+    if (n) out.push(cur = { name: n[1], references: [], grants: [] });
     else if (t && cur) cur.type = t[1];
     else if (l && cur) cur.language = l[1];
     else if (r && cur) cur.references = r[1].split(",").map(x => x.trim()).filter(Boolean);
+    else if (g && cur) cur.grants = g[1].split(",").map(x => x.trim()).filter(Boolean);
   }
   return out;
 }
@@ -143,6 +149,27 @@ function draw(list) {
   document.getElementById("src").textContent = `${count("production")} production, ${count("test")} test and ${count("analyzer")} analyzer binaries · from the build's eng/obj/binary-categories.yaml`;
 }
 
+// Red arrows, always shown: each InternalsVisibleTo grant from one production binary to another, pointing from the
+// binary whose internals are opened to the binary they are opened to.
+function drawGrants() {
+  const layer = document.querySelector("#grants g"), stage = document.getElementById("stage");
+  layer.replaceChildren();
+  const s = stage.getBoundingClientRect(), k = s.width / stage.offsetWidth;
+  const box = n => { const r = boxes.get(n).getBoundingClientRect(); return { l: (r.left - s.left) / k, r: (r.right - s.left) / k, t: (r.top - s.top) / k, b: (r.bottom - s.top) / k }; };
+  const production = new Set(all.filter(b => b.type === "production").map(b => b.name));
+  for (const from of all.filter(b => production.has(b.name))) {
+    for (const to of from.grants.filter(n => production.has(n) && boxes.has(n))) {
+      const a = box(from.name), b = box(to), ax = (a.l + a.r) / 2, bx = (b.l + b.r) / 2;
+      let d;
+      if (b.t >= a.b) d = `M${ax},${a.b} C${ax},${(a.b + b.t) / 2} ${bx},${(a.b + b.t) / 2} ${bx},${b.t}`;
+      else if (b.b <= a.t) d = `M${ax},${a.t} C${ax},${(a.t + b.b) / 2} ${bx},${(a.t + b.b) / 2} ${bx},${b.b}`;
+      else { const y = (a.t + a.b) / 2, y2 = (b.t + b.b) / 2, x1 = bx > ax ? a.r : a.l, x2 = bx > ax ? b.l : b.r; d = `M${x1},${y} C${(x1 + x2) / 2},${y} ${(x1 + x2) / 2},${y2} ${x2},${y2}`; }
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d); p.setAttribute("marker-end", "url(#grant-head)"); layer.append(p);
+    }
+  }
+}
+
 // Lines from the binary under the pointer: down to each binary it references, and up from each binary that references it.
 function focus(b) {
   const map = document.getElementById("stage"), svg = document.getElementById("lines"), stage = document.getElementById("stage");
@@ -175,7 +202,7 @@ function fit() {
 }
 addEventListener("resize", fit); fit();
 fetch(SOURCE, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(`${SOURCE}: HTTP ${r.status}`); return r.text(); })
-  .then(t => { draw(parse(t)); fit(); })
+  .then(t => { draw(parse(t)); fit(); drawGrants(); })
   .catch(e => { const d = document.createElement("div"); d.id = "err"; d.textContent = `Could not read ${SOURCE} (${e.message}). Run dotnet build in ~/code/macos/denice/denice.`; document.getElementById("map").append(d); });
 </script>
 </body>
