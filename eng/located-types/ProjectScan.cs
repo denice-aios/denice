@@ -15,10 +15,12 @@ namespace Denice.LocatedTypes;
 
 /// <summary>
 /// Loads the given projects for one target OS (the <c>DenicePlatformRid</c> the build uses to choose each OS's projects
-/// and files) and reads every registration in them with <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. The
+/// and files) and reads every registration in their registration files (<see cref="LocatedRegistrations.IsRegistrationFile"/>:
+/// <c>Registration.cs</c> and <c>PlatformServices.cs</c>; a registration anywhere else is not read) with
+/// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
-/// their intermediate files apart from every real build's. A project with no registration call in its source is never
-/// compiled.
+/// their intermediate files apart from every real build's. A project with no registration call in its registration files
+/// is never compiled.
 /// </summary>
 internal static partial class ProjectScan
 {
@@ -82,7 +84,7 @@ internal static partial class ProjectScan
     private static async Task<IReadOnlyList<Fact>> ProjectFactsAsync(Project project, CancellationToken cancellationToken)
     {
         var trees = new List<SyntaxTree>();
-        foreach (Document document in project.Documents)
+        foreach (Document document in project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)))
         {
             if (await document.GetSyntaxTreeAsync(cancellationToken).ConfigureAwait(false) is { } tree
                 && (await tree.GetRootAsync(cancellationToken).ConfigureAwait(false)).DescendantNodes().Any(LocatedRegistrations.IsCandidate))

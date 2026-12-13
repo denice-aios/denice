@@ -13,6 +13,13 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// </summary>
 internal sealed class CoreAudioCycle
 {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CoreAudioCycle"/> class, before the first cycle.
+    /// </summary>
+    internal CoreAudioCycle()
+    {
+    }
+
     /// <summary>Gets the time of the cycle in progress, or <see langword="null"/> before the first cycle.</summary>
     internal AudioRenderTime? Time { get; private set; }
 

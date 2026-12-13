@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -10,12 +11,15 @@ namespace Denice.Analyzers;
 
 /// <summary>
 /// What is located (Tim: a service is anything we locate), read from a registration: each
-/// <c>Registrar.Shared&lt;T&gt;(...)</c> and <c>Registrar.Each&lt;T&gt;(...)</c> call locates its <c>T</c>; when the call's
-/// factory makes its result directly with <c>new X(...)</c>, that object is the service, so <c>X</c> is a located
-/// implementation. A factory of any other shape (it gets another service, returns a maker lambda, calls a method, chooses
-/// between results) locates only <c>T</c>. This is the one place that decides it: the build's located-types pass
-/// (eng/located-types) applies it to every project of the solution and writes the names into the binary categories file
-/// (<see cref="NameOf"/> spells them), and the service rules read them back from there (<see cref="ServiceType"/>).
+/// <c>Registrar.Shared&lt;T&gt;(...)</c>, <c>Registrar.Each&lt;T&gt;(...)</c> and <c>Registrar.Add&lt;T&gt;(...)</c> call
+/// locates its <c>T</c>. When a <c>Shared</c> or <c>Each</c> factory makes its result directly with <c>new X(...)</c>, or
+/// the item given to <c>Add</c> is made with <c>new X(...)</c>, that object is the service, so <c>X</c> is a located
+/// implementation. A factory or item of any other shape (it gets another service, returns a maker lambda, calls a method,
+/// chooses between results, names an existing object) locates only <c>T</c>. Registrations are written only in files named
+/// <c>Registration.cs</c> or <c>PlatformServices.cs</c> (<see cref="IsRegistrationFile"/>), and only those files are read.
+/// This is the one place that decides it: the build's located-types pass (eng/located-types) applies it to every project of
+/// the solution and writes the names into the binary categories file (<see cref="NameOf"/> spells them), the service rules
+/// read them back from there (<see cref="ServiceType"/>), and DN0107 keeps production's registrations in those files.
 /// </summary>
 internal static class LocatedRegistrations
 {
@@ -23,16 +27,42 @@ internal static class LocatedRegistrations
 
     private const string EachMethodName = "Each";
 
+    private const string AddMethodName = "Add";
+
+    private static readonly string[] RegistrationFileNames = { "Registration.cs", "PlatformServices.cs" };
+
+    private static readonly char[] PathSeparators = { '/', '\\' };
+
     /// <summary>
-    /// Gets a value indicating whether <paramref name="node"/> may be a <c>Shared</c> or <c>Each</c> registration call,
-    /// by syntax alone: the cheap filter before the semantic check in <see cref="Read"/>.
+    /// Gets a value indicating whether <paramref name="path"/> names a file registrations are written in: one named
+    /// <c>Registration.cs</c> or <c>PlatformServices.cs</c>, in any folder.
+    /// </summary>
+    /// <param name="path">The source file's path, as the compilation or project gives it.</param>
+    /// <returns><see langword="true"/> for a registration file.</returns>
+    internal static bool IsRegistrationFile(string? path)
+    {
+        return path is not null
+            && Array.Exists(RegistrationFileNames, file => string.Equals(FileNameOf(path), file, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Gets the file name at the end of <paramref name="path"/>, with either separator.
+    /// </summary>
+    /// <param name="path">The source file's path.</param>
+    /// <returns>The file name.</returns>
+    internal static string FileNameOf(string path) => path.Substring(path.LastIndexOfAny(PathSeparators) + 1);
+
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="node"/> may be a <c>Shared</c>, <c>Each</c> or <c>Add</c>
+    /// registration call, by syntax alone: the cheap filter before the semantic check in <see cref="Read"/>.
     /// </summary>
     /// <param name="node">The syntax node to test.</param>
-    /// <returns><see langword="true"/> when the node is a one-argument call to a method named <c>Shared</c> or <c>Each</c>.</returns>
+    /// <returns><see langword="true"/> when the node is a one-argument call to a method named <c>Shared</c>, <c>Each</c>
+    /// or <c>Add</c>.</returns>
     internal static bool IsCandidate(SyntaxNode node)
     {
         return node is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 1 } invocation
-            && CalledName(invocation.Expression) is SharedMethodName or EachMethodName;
+            && CalledName(invocation.Expression) is SharedMethodName or EachMethodName or AddMethodName;
     }
 
     /// <summary>
@@ -54,8 +84,9 @@ internal static class LocatedRegistrations
     }
 
     /// <summary>
-    /// Reads one candidate call: what it locates, and the class its factory makes with <c>new</c>, if it does. A call that
-    /// is not <c>Denice.Composition.Registrar</c>'s <c>Shared</c> or <c>Each</c> gives <see langword="null"/>.
+    /// Reads one candidate call: what it locates, and the class its factory (or, for <c>Add</c>, its item) makes with
+    /// <c>new</c>, if it does. A call that is not <c>Denice.Composition.Registrar</c>'s <c>Shared</c>, <c>Each</c> or
+    /// <c>Add</c> gives <see langword="null"/>.
     /// </summary>
     /// <param name="invocation">The candidate call.</param>
     /// <param name="model">The semantic model of the call's syntax tree.</param>
@@ -64,18 +95,19 @@ internal static class LocatedRegistrations
     internal static LocatedRegistration? Read(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
     {
         if (model.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol { TypeArguments.Length: 1 } method
-            || method.Name is not (SharedMethodName or EachMethodName)
+            || method.Name is not (SharedMethodName or EachMethodName or AddMethodName)
             || !WellKnownType.Is(method.ContainingType, KnownNamespaces.DeniceComposition, RegisterMethod.RegistrarTypeName))
         {
             return null;
         }
 
         ExpressionSyntax factory = invocation.ArgumentList.Arguments[0].Expression;
-        ExpressionSyntax? result = Result(factory);
+        bool isItem = string.Equals(method.Name, AddMethodName, StringComparison.Ordinal);
+        ExpressionSyntax? result = isItem ? Unparenthesized(factory) : Result(factory);
         return result is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
             && model.GetTypeInfo(result, cancellationToken).Type is { } made
             ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation())
-            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result), invocation.GetLocation());
+            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation());
     }
 
     /// <summary>
@@ -112,9 +144,11 @@ internal static class LocatedRegistrations
             : type.MetadataName;
     }
 
-    // What the factory gives instead of a new expression: its result's syntax kind, or what the factory itself is.
-    private static string Describe(ExpressionSyntax factory, ExpressionSyntax? result) => (result, factory) switch
+    // What the factory gives instead of a new expression: its result's syntax kind, or what the factory itself is; for
+    // Add, what the item is.
+    private static string Describe(ExpressionSyntax factory, ExpressionSyntax? result, bool isItem) => (result, factory) switch
     {
+        _ when isItem => $"the item is {factory.Kind()}",
         ({ } expression, _) => $"the factory's result is {expression.Kind()}",
         (null, LambdaExpressionSyntax) => "the factory has a block body",
         _ => $"the factory is {factory.Kind()}",

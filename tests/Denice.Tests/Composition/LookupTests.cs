@@ -13,6 +13,17 @@ namespace Denice.Tests.Composition;
 /// </summary>
 public sealed class LookupTests
 {
+    /// <summary>A service the startup check cannot build: its factory needs <see cref="IReportSource"/>.</summary>
+    private interface IReport
+    {
+    }
+
+    /// <summary>The service <see cref="IReport"/>'s factory needs, never registered.</summary>
+    private interface IReportSource
+    {
+        IReport Make();
+    }
+
     [Fact]
     public void Shared_IsBuiltOnceAtStartup_AndTheSameInstanceIsReturnedEveryTime()
     {
@@ -50,12 +61,12 @@ public sealed class LookupTests
         lookup.Start(r =>
         {
             r.Each<IDep>(_ => each);
-            r.Shared<IDisposable>(_ => shared);
+            r.Shared<DisposableDep>(_ => shared);
         });
 
         Assert.Equal(1, each.Disposals);
         Assert.Equal(0, shared.Disposals);
-        Assert.Same(shared, lookup.Get<IDisposable>());
+        Assert.Same(shared, lookup.Get<DisposableDep>());
     }
 
     [Fact]
@@ -86,14 +97,14 @@ public sealed class LookupTests
         {
             r.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
             r.Shared<IConsumer>(l => new Consumer(l.Get<IDep>()));
-            r.Each<IComparable>(l => l.Get<IFormattable>().ToString(null, null));
+            r.Each<IReport>(l => l.Get<IReportSource>().Make());
         }));
 
         Assert.Equal(
             [
                 "IDep: not registered (needed by IConsumer <- ITop)",
                 "IDep: not registered (needed by IConsumer)",
-                "IFormattable: not registered (needed by IComparable)",
+                "IReportSource: not registered (needed by IReport)",
             ],
             failure.Problems);
         Assert.Contains("IDep: not registered (needed by IConsumer <- ITop)", failure.Message, StringComparison.Ordinal);

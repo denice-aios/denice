@@ -105,3 +105,6 @@ dotnet_diagnostic.DN0007.severity = warning
 
 # DN0106: a production assembly must not use another production assembly's internals, a warning (promoted to error by TreatWarningsAsErrors).
 dotnet_diagnostic.DN0106.severity = warning
+
+# DN0107: a production assembly registers only in Registration.cs or PlatformServices.cs, a warning (promoted to error by TreatWarningsAsErrors).
+dotnet_diagnostic.DN0107.severity = warning

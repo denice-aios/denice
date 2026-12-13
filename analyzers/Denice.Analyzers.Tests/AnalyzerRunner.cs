@@ -90,17 +90,19 @@ internal static class AnalyzerRunner
     /// <param name="source">The C# source to analyze.</param>
     /// <param name="assemblyName">The assembly name to compile the source into.</param>
     /// <param name="additionalFiles">The additional files the analyzer receives.</param>
+    /// <param name="path">The path the source file has, for a rule that turns on the file's name; none when omitted.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
     internal static async Task<ImmutableArray<Diagnostic>> RunAsync<TAnalyzer>(
         string source,
         string assemblyName,
-        ImmutableArray<AdditionalText> additionalFiles)
+        ImmutableArray<AdditionalText> additionalFiles,
+        string path = "")
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
         ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
         CSharpCompilation compilation = CSharpCompilation.Create(
             assemblyName: assemblyName,
-            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source) },
+            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source, path: path) },
             references: references,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 

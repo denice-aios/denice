@@ -31,17 +31,19 @@
     The internalsVisibleTo: a .NET project's InternalsVisibleTo items, as written (a name that is not a built binary is kept,
     so a stale grant shows), taken as the union over every OS; empty for a Rust package.
     The located and locatedImplementations: what each .NET project's Registrar.Shared<T> and Registrar.Each<T> calls locate
-    (Denice.Analyzers' LocatedRegistrations decides: T is located; the class the factory makes with new as its result is a
-    located implementation; a factory of another shape locates only T), read by the located-types pass (eng/located-types),
+    and Registrar.Add<T> calls locate, read only from files named Registration.cs or PlatformServices.cs (Denice.Analyzers'
+    LocatedRegistrations decides: T is located; the class the factory makes with new as its result, or Add's item made with
+    new, is a located implementation; any other shape locates only T), read by the located-types pass (eng/located-types),
     which loads every project with resolved symbols once per OS and takes the union over every OS; empty for a Rust package.
     A registration the pass cannot resolve on any OS is named in the build log, never guessed.
 
     DeniceWriteBinaryCategories runs after restore and before compile: once before the projects of a solution build
     (Directory.Solution.targets), and before CoreCompile of each project for a build of a single project
     (Directory.Build.targets), where its inputs and outputs make it run only when a project, Cargo or roots file, or what
-    the located-types pass found, changed. The located-types pass runs first, only when a project, build or C# source file
-    changed, and rewrites its own file only when what it found changed. Each build computes the whole file itself, for every
-    OS, so a CI job that restores only its own OS still writes the same file as every other job.
+    the located-types pass found, changed. The located-types pass runs first, only when a project or build file, a
+    Registration.cs or PlatformServices.cs file, or the pass's own source (eng/located-types, Denice.Analyzers) changed,
+    and rewrites its own file only when what it found changed. Each build computes the whole file itself, for every OS, so
+    a CI job that restores only its own OS still writes the same file as every other job.
   -->
 
   <PropertyGroup>
@@ -131,18 +133,20 @@
       <_DeniceBuildFile Include="$(DeniceRepoRoot)**/*.props;$(DeniceRepoRoot)**/*.targets"
                         Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
       <_DeniceCargoManifest Include="$(_DeniceCargoManifests)" />
-      <_DeniceCSharpSource Include="$(DeniceRepoRoot)**/*.cs"
-                           Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
+      <!-- What the located-types pass reads (the registration files) and the pass's own source. -->
+      <_DeniceLocatedTypesInput Include="$(DeniceRepoRoot)**/Registration.cs;$(DeniceRepoRoot)**/PlatformServices.cs;$(DeniceRepoRoot)eng/located-types/**/*.cs;$(DeniceRepoRoot)analyzers/Denice.Analyzers/**/*.cs"
+                                Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
     </ItemGroup>
   </Target>
 
   <!-- The located-types pass: builds eng/located-types (in a process of its own, so it restores and builds apart from this
-       build) and runs it over every .NET project for every OS. It runs when a project, build or C# source file is newer
-       than its last run, and rewrites its file only when what it found changed, so the categories file below is rewritten
-       only then. -->
+       build) and runs it over every .NET project for every OS. It runs when a project or build file, a registration file
+       (Registration.cs, PlatformServices.cs) or its own source is newer than its last run, and rewrites its file only when
+       what it found changed, so the categories file below is rewritten only then. Its result depends only on those files,
+       so every machine, local or CI, writes the same list. -->
   <Target Name="DeniceWriteLocatedTypes"
           DependsOnTargets="_DeniceFindBinaryCategoryInputs"
-          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCSharpSource)"
+          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceLocatedTypesInput)"
           Outputs="$(_DeniceLocatedTypesStamp)">
     <Exec Command="&quot;$(_DeniceDotnet)&quot; build &quot;$(_DeniceLocatedTypesProject)&quot; -c Release -o &quot;$(_DeniceLocatedTypesToolDir)&quot; -nologo -v q"
           StandardOutputImportance="low" />

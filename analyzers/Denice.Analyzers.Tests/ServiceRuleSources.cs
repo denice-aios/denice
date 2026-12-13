@@ -31,6 +31,8 @@ internal static class ServiceRuleSources
                 public void Shared<T>(System.Func<Resolver, T> make) where T : class { }
 
                 public void Each<T>(System.Func<Resolver, T> make) where T : class { }
+
+                public void Add<T>(T item) where T : class { }
             }
 
             public static class ServiceLookup
