@@ -62,6 +62,10 @@
     <AnalysisMode>All</AnalysisMode>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+    <!-- Rules that report without failing the build until their count reaches zero (Tim: "(b) a list of rule ids
+         exempted from warnings-as-errors"). Empty when every rule fails the build; never delete this element.
+         Rule ids are given only on the command line (dotnet build -p:WarningsNotAsErrors=DN0000), never written here. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors)</WarningsNotAsErrors>
   </PropertyGroup>
 
   <PropertyGroup Label="Package metadata">
