@@ -21,13 +21,13 @@ namespace Denice.Desktop;
 /// (IMixerOutput), redirected-source mixing (IRedirectedSource), CEF host (IChromiumHost), audio redirection
 /// (IBrowserAudioRedirection) and page speech (IPageSpeech).
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<DesktopRun>(_ => new DesktopRun());

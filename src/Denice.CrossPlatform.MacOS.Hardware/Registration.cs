@@ -12,11 +12,11 @@ namespace Denice.CrossPlatform.MacOS.Hardware;
 /// that is the plain state its callers keep (<see cref="MetalWindowState"/>, <see cref="VideoWriterState"/>,
 /// <see cref="PixelBufferState"/>, <see cref="AudioInputState"/>). The macOS <c>PlatformServices.Register</c> calls it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>Registers this assembly's services.</summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IMetalWindow>(_ => new MetalWindow());

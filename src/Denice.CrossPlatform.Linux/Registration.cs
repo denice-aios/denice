@@ -20,13 +20,13 @@ namespace Denice.CrossPlatform.Linux;
 /// audio redirection with its PulseAudio and ALSA sides, the exit signal of a watched process, the Reduce Motion setting,
 /// page speech, and the helper processes. The Linux platform services call it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IDesktopWindow>(_ => new LinuxDesktopWindow());

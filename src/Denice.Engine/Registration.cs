@@ -17,13 +17,13 @@ namespace Denice.Engine;
 /// the per-run objects: the startup timeline, the application session, a server attempt, a WebSocket connection, and the
 /// screen channel's endpoint.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services and those of the assemblies under it.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         Boundaries.Registration.Register(r);

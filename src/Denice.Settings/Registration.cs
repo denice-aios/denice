@@ -11,13 +11,13 @@ namespace Denice.Settings;
 /// are listed: their order is the order of their lines, the first lowest, and a provider registered later wins. A new
 /// provider is one more line, placed where it belongs. Runtime.Registration.Register calls it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services and providers.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Add<ISettingsProvider>(new ShippedSettingsProvider());

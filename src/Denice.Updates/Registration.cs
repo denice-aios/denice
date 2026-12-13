@@ -10,11 +10,11 @@ namespace Denice.Updates;
 /// Registers Updates' settings (<see cref="UpdateSettings"/>) and the listener that restarts the update loop's wait when
 /// they change. Runtime.Registration.Register calls it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>Registers this assembly's settings and services.</summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Add<Setting>(UpdateSettings.Enabled);

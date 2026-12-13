@@ -10,11 +10,11 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// workspace's accessibility display options. The
 /// macOS <c>PlatformServices.Register</c> calls it; code gets each owner with <c>ServiceLookup.Get</c> where it uses it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>Registers this assembly's services.</summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IObjectiveCRuntime>(_ => new ObjectiveCRuntime());

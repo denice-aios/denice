@@ -12,11 +12,11 @@ namespace Denice.CrossPlatform.MacOS.Diagnostics;
 /// references the macOS platform, so the platform's own Register cannot call it: a run that wants the diagnostics
 /// registers it in a layer above the platform's, replacing the normal run's probes.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>Registers this assembly's services.</summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<ICoreAudioProbe>(_ => new CoreAudioDiagnostics());
