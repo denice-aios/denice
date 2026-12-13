@@ -260,7 +260,7 @@ public sealed class AudioRedirectionProofTests
     {
         MixerCore core = ServiceLookup.Get<MixerCore>();
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, "denice_explicit", text => Stage(directory, text), () => Register(core, speech));
+        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, ProofChromiumHost.ExplicitDevice, text => Stage(directory, text), () => Register(core, speech));
         if (speech is not null)
         {
             facts["speechCapturedFrames"] = speech.FramesCaptured;
