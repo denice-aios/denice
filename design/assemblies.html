@@ -16,7 +16,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 #tests>.band,#tests>.cell{margin-left:var(--dn-space-4)}
 #tests>.band{margin-top:var(--dn-space-3)}
 #tests{position:relative}
-#analyzers{--c:var(--dn-edge);position:absolute;right:var(--dn-space-3);bottom:var(--dn-space-3);width:320px;box-sizing:border-box;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-edge);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+#analyzers{--c:#a33a55;position:absolute;right:var(--dn-space-3);bottom:var(--dn-space-3);width:320px;box-sizing:border-box;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--c);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 #map{--c:var(--dn-accent);float:left;width:960px;box-sizing:border-box;margin:-1px var(--dn-space-2) var(--dn-space-2) -1px;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 .band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
 .band span{color:var(--dn-muted);font-weight:400}
@@ -29,7 +29,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .production{--c:var(--dn-accent)}
 .test{--c:rgb(var(--dn-warn-rgb))}
 .analyzer{--c:var(--dn-secure)}
-.rect.rust{--c:var(--dn-secure)}
+.group.rust .rect{--c:var(--dn-secure)}
 .group.rust{border-color:var(--dn-secure);margin-top:var(--dn-space-2)}
 .group.rust>.gname{color:var(--dn-secure)}
 .key .rust{color:var(--dn-secure)}
@@ -50,7 +50,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
   <div id="tests"><div id="map"></div><div id="analyzers"></div></div>
-  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds the Rust binaries; the rest are .NET.</div>
+  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds production's Rust binaries (each binary's language comes from the file). A box takes its group's colour.</div>
   <svg id="lines"></svg>
 </div>
 <script>
@@ -61,9 +61,10 @@ function parse(yaml) {
   const out = []; let cur = null;
   for (const line of yaml.split("\n")) {
     const n = line.match(/^\s*-\s*name:\s*(.+?)\s*$/), t = line.match(/^\s*type:\s*(.+?)\s*$/);
-    const r = line.match(/^\s*references:\s*\[(.*)\]\s*$/);
+    const r = line.match(/^\s*references:\s*\[(.*)\]\s*$/), l = line.match(/^\s*language:\s*(.+?)\s*$/);
     if (n) out.push(cur = { name: n[1], references: [] });
     else if (t && cur) cur.type = t[1];
+    else if (l && cur) cur.language = l[1];
     else if (r && cur) cur.references = r[1].split(",").map(x => x.trim()).filter(Boolean);
   }
   return out;
@@ -82,7 +83,6 @@ function levels(all) {
   all.forEach(b => of(b.name)); return level;
 }
 
-const rust = n => !n.startsWith("Denice.") && n !== "ReleaseProbe";
 const label = n => n.replace(/^Denice\./, "");
 
 // Groups by the namespace tree: a binary whose name is a dotted prefix of other binaries' names (Denice.CrossPlatform of
@@ -98,7 +98,7 @@ const boxes = new Map();
 let all = [];
 
 function box(b) {
-  const d = document.createElement("div"); d.className = rust(b.name) ? "rect rust" : "rect"; d.title = b.name; d.textContent = label(b.name);
+  const d = document.createElement("div"); d.className = "rect"; d.title = b.name; d.textContent = label(b.name);
   d.addEventListener("mouseenter", () => focus(b)); d.addEventListener("mouseleave", unfocus);
   boxes.set(b.name, d); return d;
 }
@@ -130,7 +130,7 @@ function draw(list) {
     const h = document.createElement("div"); h.className = "band";
     h.innerHTML = `${title} <span>${these.length}</span>`;
     // Production's Rust binaries sit in their own group at the bottom of Production, stacked by dependency.
-    const native = type === "production" ? these.filter(b => rust(b.name)) : [];
+    const native = type === "production" ? these.filter(b => b.language === "rust") : [];
     panel.append(h, ...rows(tree(these.filter(b => !native.includes(b))), level, "cell"));
     if (native.length) {
       const g = document.createElement("div"); g.className = "group rust";
