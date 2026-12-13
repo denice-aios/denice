@@ -18,13 +18,13 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     [Fact]
     public async Task AServiceMadeOnlyInRegister_IsNotReported()
     {
-        Assert.Empty(await RunAsync(Registration("r.Shared<IFoo>(_ => new Foo());")));
+        Assert.Empty(await RunAsync(ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Foo());")));
     }
 
     [Fact]
     public async Task AServiceMadeInALocalFunctionInsideRegister_IsNotReported()
     {
-        Assert.Empty(await RunAsync(Registration("""
+        Assert.Empty(await RunAsync(ServiceRuleSources.Registration("""
             r.Shared<IFoo>(_ => Make());
 
             static IFoo Make() => new Foo();
@@ -39,7 +39,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     [InlineData("internal static IFoo Typed() { Foo made = new(); return made; }")]
     public async Task AServiceMadeAnywhereElse_IsReported(string member)
     {
-        string source = Registration("r.Shared<IFoo>(_ => new Foo());") + $$"""
+        string source = ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Foo());") + $$"""
             namespace App
             {
                 internal sealed class Elsewhere
@@ -60,7 +60,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
     [Fact]
     public async Task AnInternalConstructor_CalledAgainOutsideRegister_IsReported()
     {
-        string source = Registration("r.Shared<IFoo>(_ => new Widget());") + """
+        string source = ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Widget());") + """
             namespace App
             {
                 internal sealed class Widget : IFoo
@@ -154,23 +154,6 @@ public class ConstructionOnlyInRegisterAnalyzerTests
 
         Assert.Empty(await RunAsync(source, "Denice.CrossPlatform.Tests"));
     }
-
-    /// <summary>The fixture types and an assembly's Register method with the given body.</summary>
-    /// <param name="body">The Register method's statements.</param>
-    /// <returns>The fixture source.</returns>
-    internal static string Registration(string body) => ServiceRuleSources.Lookup + ServiceRuleSources.Types + $$"""
-        namespace App
-        {
-            internal static class Registration
-            {
-                internal static void Register(Denice.Composition.Registrar r)
-                {
-                    {{body}}
-                }
-            }
-        }
-
-        """;
 
     private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assembly = ServiceRuleSources.DeniceAssembly) =>
         AnalyzerRunner.RunAsync<ConstructionOnlyInRegisterAnalyzer>(source, assembly);
