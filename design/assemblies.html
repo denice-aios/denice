@@ -12,12 +12,15 @@ body{overflow-x:hidden;overflow-y:auto}
 header{display:flex;align-items:baseline;gap:var(--dn-space-4)}
 header h1{margin:0;font-size:var(--dn-text-xl);font-weight:600}
 header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
-#map{display:grid;grid-template-columns:1fr 210px 210px 210px;column-gap:var(--dn-space-3);background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+#map{display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
 .band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
 .band span{color:var(--dn-muted);font-weight:400}
+.group{display:flex;flex-direction:column;gap:var(--dn-space-2);padding:var(--dn-space-2) var(--dn-space-3) var(--dn-space-3);border:1px dashed var(--dn-secondary);border-radius:var(--dn-radius-m)}
+.gname{color:var(--dn-secondary);font-size:var(--dn-text-xs)}
+.grow{display:flex;flex-wrap:wrap;gap:var(--dn-space-2)}
 .colname{color:var(--dn-secondary);font-size:var(--dn-text-s);padding:var(--dn-space-2) 0}
-.cell{display:flex;flex-wrap:wrap;gap:var(--dn-space-2);align-content:flex-start;padding:var(--dn-space-2) 0;border-top:1px solid color-mix(in srgb,var(--dn-divider) 45%,transparent)}
-.rect{position:relative;z-index:1;background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap;cursor:default;transition:opacity .12s}
+.cell{display:flex;flex-wrap:wrap;gap:var(--dn-space-2) var(--dn-space-3);align-items:flex-start;align-content:flex-start;padding:var(--dn-space-2) 0;border-top:1px solid color-mix(in srgb,var(--dn-divider) 45%,transparent)}
+.rect{--c:var(--dn-accent);position:relative;z-index:1;background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap;cursor:default;transition:opacity .12s}
 .production{--c:var(--dn-accent)}
 .test{--c:rgb(var(--dn-warn-rgb))}
 .analyzer{--c:var(--dn-secure)}
@@ -40,7 +43,7 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 <div id="stage">
   <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
   <div id="map"></div>
-  <div class="key">Each row is one dependency level, the same in every column: a binary sits above everything it references. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
+  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups binaries whose names share their first three parts; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). <span class="rust">Green</span> boxes are Rust binaries; the rest are .NET.</div>
   <svg id="lines"></svg>
 </div>
 <script>
@@ -72,40 +75,53 @@ function levels(all) {
   all.forEach(b => of(b.name)); return level;
 }
 
-const os = n => (n.match(/^Denice\.CrossPlatform\.(Linux|MacOS|Windows)(\.|$)/) || [])[1];
 const rust = n => !n.startsWith("Denice.") && n !== "ReleaseProbe";
-// The columns, left to right: production's .NET core, its three OSes and Rust, then test and analyzer.
-const COLUMNS = [
-  { band: "production", name: "Core: .NET and Rust", has: b => b.type === "production" && !os(b.name), label: n => n.replace(/^Denice\./, "") },
-  { band: "production", name: "Linux", has: b => b.type === "production" && os(b.name) === "Linux", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
-  { band: "production", name: "MacOS", has: b => b.type === "production" && os(b.name) === "MacOS", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
-  { band: "production", name: "Windows", has: b => b.type === "production" && os(b.name) === "Windows", label: n => n.replace(/^Denice\.CrossPlatform\./, "") },
-];
-// Production only for now; test and analyzer binaries come back later.
-const BANDS = [{ band: "production", title: "Production", span: 4 }];
+const label = n => n.replace(/^Denice\./, "");
+
+// Groups by name: binaries whose names share their first three dot-separated parts (Denice.CrossPlatform.Linux,
+// .Linux.Hardware and .Linux.Native) form one group when there are two or more of them. Every other binary stands alone.
+const groupKey = n => n.split(".").slice(0, 3).join(".");
 
 const boxes = new Map();
 let all = [];
 
+function box(b) {
+  const d = document.createElement("div"); d.className = rust(b.name) ? "rect rust" : "rect"; d.title = b.name; d.textContent = label(b.name);
+  d.addEventListener("mouseenter", () => focus(b)); d.addEventListener("mouseleave", unfocus);
+  boxes.set(b.name, d); return d;
+}
+
+// The page's rows are dependency levels, highest on top. A binary sits in its level's row. A group sits, as one dashed
+// box, in the row of its highest member; inside it the members are stacked by their own levels, highest on top.
 function draw(list) {
   all = list.filter(b => b.type === "production");
   const level = levels(all), top = Math.max(...level.values());
-  const map = document.getElementById("map");
-  for (const b of BANDS) {
-    const h = document.createElement("div"); h.className = `band ${b.band}`; h.style.gridColumn = `span ${b.span}`;
-    h.innerHTML = `${b.title} <span>${all.filter(x => x.type === b.band).length}</span>`; map.append(h);
+  const keys = new Map();
+  all.forEach(b => keys.set(groupKey(b.name), [...(keys.get(groupKey(b.name)) ?? []), b]));
+  const items = [];
+  for (const [key, members] of keys) {
+    if (members.length > 1) items.push({ key, members, level: Math.max(...members.map(b => level.get(b.name))) });
+    else items.push({ members, level: level.get(members[0].name) });
   }
-  for (const c of COLUMNS) { const n = document.createElement("div"); n.className = "colname"; n.textContent = c.name; map.append(n); }
+  const byName = (a, b) => (a.key ?? a.members[0].name).localeCompare(b.key ?? b.members[0].name);
+  const map = document.getElementById("map");
+  const h = document.createElement("div"); h.className = "band production";
+  h.innerHTML = `Production <span>${all.length}</span>`; map.append(h);
   for (let l = top; l >= 0; l--) {
-    for (const c of COLUMNS) {
-      const cell = document.createElement("div"); cell.className = `cell ${c.band}`;
-      all.filter(b => c.has(b) && level.get(b.name) === l).sort((a, b) => a.name.localeCompare(b.name)).forEach(b => {
-        const d = document.createElement("div"); d.className = rust(b.name) ? "rect rust" : "rect"; d.title = b.name; d.textContent = c.label(b.name);
-        d.addEventListener("mouseenter", () => focus(b)); d.addEventListener("mouseleave", unfocus);
-        boxes.set(b.name, d); cell.append(d);
-      });
-      map.append(cell);
+    const row = document.createElement("div"); row.className = "cell";
+    for (const item of items.filter(x => x.level === l).sort(byName)) {
+      if (!item.key) { row.append(box(item.members[0])); continue; }
+      const g = document.createElement("div"); g.className = "group";
+      const name = document.createElement("div"); name.className = "gname"; name.textContent = label(item.key); g.append(name);
+      const inner = [...new Set(item.members.map(b => level.get(b.name)))].sort((a, b) => b - a);
+      for (const il of inner) {
+        const r = document.createElement("div"); r.className = "grow";
+        item.members.filter(b => level.get(b.name) === il).sort((a, b) => a.name.localeCompare(b.name)).forEach(b => r.append(box(b)));
+        g.append(r);
+      }
+      row.append(g);
     }
+    map.append(row);
   }
   document.getElementById("src").textContent = `${all.length} production binaries · from the build's eng/obj/binary-categories.yaml`;
 }
