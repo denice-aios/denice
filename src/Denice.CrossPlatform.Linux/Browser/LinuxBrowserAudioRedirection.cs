@@ -27,7 +27,7 @@ internal sealed class LinuxBrowserAudioRedirection : IBrowserAudioRedirection
     public int OpenStreams => ServiceLookup.Get<IPulseRedirection>().OpenStreams + ServiceLookup.Get<IAlsaRedirection>().OpenStreams;
 
     /// <inheritdoc />
-    public void Install(MixerCore core, TimeProvider clock)
+    public void Install(IMixer core, TimeProvider clock)
     {
         // The redirections feed the registered mixer core, which is the core given here.
         ArgumentNullException.ThrowIfNull(core);

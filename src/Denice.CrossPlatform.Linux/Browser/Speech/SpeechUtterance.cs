@@ -48,7 +48,7 @@ internal sealed class SpeechUtterance
         Id = id;
         Text = text;
         _gate = gate;
-        Base = ServiceLookup.Get<MixerCore>().SpeechFramesQueued;
+        Base = ServiceLookup.Get<IMixer>().SpeechFramesQueued;
     }
 
     /// <summary>Gets the extension's utterance number.</summary>
@@ -119,7 +119,7 @@ internal sealed class SpeechUtterance
             if (_rate == 0)
             {
                 _rate = sampleRate;
-                _resampler = sampleRate == MixerCore.SampleRate ? null : new LinearResampler(sampleRate, MixerCore.SampleRate);
+                _resampler = sampleRate == IMixer.SampleRate ? null : new LinearResampler(sampleRate, IMixer.SampleRate);
             }
 
             float[] samples = new float[mono.Length];
@@ -188,7 +188,7 @@ internal sealed class SpeechUtterance
             return;
         }
 
-        long done = ServiceLookup.Get<MixerCore>().SpeechFramesDone - Base;
+        long done = ServiceLookup.Get<IMixer>().SpeechFramesDone - Base;
         bool silent = _ended && _queued == 0;
         if (!_started && (done > 0 || silent))
         {
@@ -233,7 +233,7 @@ internal sealed class SpeechUtterance
         _pauseSent = false;
         _settleDone = -1;
         _holdRequested = now;
-        ServiceLookup.Get<MixerCore>().HoldSpeech(true);
+        ServiceLookup.Get<IMixer>().HoldSpeech(true);
     }
 
     /// <summary>
@@ -256,7 +256,7 @@ internal sealed class SpeechUtterance
         }
 
         _held = false;
-        ServiceLookup.Get<MixerCore>().HoldSpeech(false);
+        ServiceLookup.Get<IMixer>().HoldSpeech(false);
         _outbox.Enqueue(new SpeechEvent("resume", _charIndex, null, null, now));
     }
 
@@ -265,15 +265,15 @@ internal sealed class SpeechUtterance
     {
         Stopped = true;
         _outbox.Clear();
-        ServiceLookup.Get<MixerCore>().ClearSpeech();
+        ServiceLookup.Get<IMixer>().ClearSpeech();
         _held = false;
-        ServiceLookup.Get<MixerCore>().HoldSpeech(false);
+        ServiceLookup.Get<IMixer>().HoldSpeech(false);
     }
 
     private long Target(long offset)
     {
         // The word's first sample at the mixer rate; once the engine has ended, a word past the last sample is due with it.
-        long frame = offset * MixerCore.SampleRate / (_rate == 0 ? MixerCore.SampleRate : _rate);
+        long frame = offset * IMixer.SampleRate / (_rate == 0 ? IMixer.SampleRate : _rate);
         return _ended ? Math.Min(frame, Math.Max(0, _queued - 1)) : frame;
     }
 
@@ -281,7 +281,7 @@ internal sealed class SpeechUtterance
     {
         for (int start = 0; start < samples.Length; start += BlockFrames)
         {
-            ServiceLookup.Get<MixerCore>().QueueSpeech(samples.AsSpan(start, Math.Min(BlockFrames, samples.Length - start)).ToArray());
+            ServiceLookup.Get<IMixer>().QueueSpeech(samples.AsSpan(start, Math.Min(BlockFrames, samples.Length - start)).ToArray());
         }
 
         _queued += samples.Length;
@@ -292,7 +292,7 @@ internal sealed class SpeechUtterance
         // The hold has taken effect once the done count stays put while the mixer renders two more cycles: the cycle in
         // progress when the count was first seen may still have been mixing, the one after it mixed no speech. The pause
         // carries the time the count was first seen, from when on every mixed cycle is silent.
-        long cycles = ServiceLookup.Get<MixerCore>().Cycles;
+        long cycles = ServiceLookup.Get<IMixer>().Cycles;
         if (done != _settleDone)
         {
             _settleDone = done;
@@ -311,9 +311,9 @@ internal sealed class SpeechUtterance
     private void Fail(string message)
     {
         Error = message;
-        ServiceLookup.Get<MixerCore>().ClearSpeech();
-        ServiceLookup.Get<MixerCore>().HoldSpeech(false);
-        _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech failed: " + message));
+        ServiceLookup.Get<IMixer>().ClearSpeech();
+        ServiceLookup.Get<IMixer>().HoldSpeech(false);
+        _ = ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech failed: " + message));
     }
 
     /// <summary>One word's position from the engine.</summary>

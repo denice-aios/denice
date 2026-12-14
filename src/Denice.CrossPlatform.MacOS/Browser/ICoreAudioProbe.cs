@@ -30,9 +30,9 @@ internal interface ICoreAudioProbe : IRedirectionProbe
     /// <param name="unit">The HAL output unit.</param>
     /// <param name="stream">The unit's stream, or null.</param>
     /// <param name="mixer">The mixer core pulling the streams, or null before the redirection is installed.</param>
-    void OnControl(string what, nint unit, RedirectedStream? stream, MixerCore? mixer);
+    void OnControl(string what, nint unit, RedirectedStream? stream, IMixer? mixer);
 
     /// <summary>Reports the browser audio after CEF shutdown.</summary>
     /// <param name="core">The browser mixer's core.</param>
-    void Report(MixerCore core);
+    void Report(IMixer core);
 }

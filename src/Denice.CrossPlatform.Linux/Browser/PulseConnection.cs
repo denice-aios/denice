@@ -127,7 +127,7 @@ internal sealed class PulseConnection : IDisposable
     /// <returns>The stream.</returns>
     internal nint NewStream(string name, byte channels)
     {
-        var spec = new PulseSampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
+        var spec = new PulseSampleSpec { Format = PulsePlaybackStream.Float32, Rate = IMixer.SampleRate, Channels = channels };
         nint stream = ServiceLookup.Get<IPulseAudio>().StreamNew(Context, name, in spec);
         ServiceLookup.Get<IPulseAudio>().StreamSignalOnStateChange(stream, Mainloop);
         return stream;

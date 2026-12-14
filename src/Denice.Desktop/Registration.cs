@@ -36,6 +36,7 @@ public static class Registration
         r.Shared<IPlatformBrowserAudioSink>(l => l.Get<DesktopRun>());
         r.Shared<IFrameRunner>(_ => new FrameThread());
         r.Shared<MixerCore>(_ => new MixerCore());
+        r.Shared<IMixer>(l => l.Get<MixerCore>());
         r.Shared<BrowserMixer>(_ => new BrowserMixer());
         r.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
         r.Shared<IChromiumRuntime>(_ => new CefChromiumRuntime());

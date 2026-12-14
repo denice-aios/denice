@@ -189,7 +189,7 @@ public sealed class LinuxBrowserAudioMixerTests
         TestLayer t = TestLookup.Begin(Unfaked.Fail);
         t.Use<TimeProvider>(clock ?? _clock);
         t.Use<IPulseAudio>(_server).Use<IAlsaPcm>(_device).Use<IRedirectionProbe>(_notes);
-        t.Shared(_ => new MixerCore());
+        t.Shared(_ => new MixerCore()).Shared<IMixer>(l => l.Get<MixerCore>());
         _ = output is null ? t.Shared<IMixerOutput>(_ => new LinuxMixerOutput()) : t.Use(output);
         return t;
     }

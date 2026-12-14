@@ -34,8 +34,8 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     private const long BufferDuration = 200_000;
     private const int RetryMilliseconds = 200;
     private readonly Signals _signals = new();
-    private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
-    private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
+    private readonly float[] _left = new float[IMixer.MaximumCycleFrames];
+    private readonly float[] _right = new float[IMixer.MaximumCycleFrames];
     private Thread? _thread;
     private Exception? _startFailure;
     private volatile bool _stopping;
@@ -151,7 +151,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     /// <param name="queuedFrames">The frames the device will play before this cycle.</param>
     /// <returns>The output time in host nanoseconds.</returns>
     internal static long OutputNanoseconds(long timestamp, long frequency, uint queuedFrames) =>
-        FrameClock.Nanoseconds(timestamp, frequency) + (queuedFrames * 1_000_000_000L / MixerCore.SampleRate);
+        FrameClock.Nanoseconds(timestamp, frequency) + (queuedFrames * 1_000_000_000L / IMixer.SampleRate);
 
     private static void ReleaseWrapper(object? wrapper)
     {
@@ -297,9 +297,9 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         Span<float> stereo = ServiceLookup.Get<IComRuntime>().Borrow<float>(data, frames * 2);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         uint queued = padding;
-        for (int offset = 0; offset < frames; offset += MixerCore.MaximumCycleFrames)
+        for (int offset = 0; offset < frames; offset += IMixer.MaximumCycleFrames)
         {
-            int count = Math.Min(MixerCore.MaximumCycleFrames, frames - offset);
+            int count = Math.Min(IMixer.MaximumCycleFrames, frames - offset);
             Span<float> left = _left.AsSpan(0, count);
             Span<float> right = _right.AsSpan(0, count);
             render.RenderCycle(left, right, OutputNanoseconds(clock.GetTimestamp(), clock.TimestampFrequency, queued));
@@ -376,7 +376,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         // Shared mode, event driven, 48 kHz float stereo converted by the engine; the format is CoTaskMem for the call.
         private static void Initialize(IAudioClient client)
         {
-            nint format = ComNative.TaskFormat(MixerCore.SampleRate, 2, 32, floating: true);
+            nint format = ComNative.TaskFormat(IMixer.SampleRate, 2, 32, floating: true);
             try
             {
                 Check(client.Initialize(SharedMode, EventCallback | AutoConvertPcm | SourceDefaultQuality, BufferDuration, 0, format, 0), "IAudioClient::Initialize");

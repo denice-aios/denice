@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
@@ -17,29 +18,29 @@ internal sealed class WindowsRedirectedMixing : IRedirectedSource
     }
 
     /// <inheritdoc />
-    public void MixInto(MixerSource source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public void MixInto(Handle source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
-        switch (source)
+        if (source is WasapiMixerStream { Value: var client })
         {
-            case RedirectedClientSource client:
-                if (!client.Started)
-                {
-                    return;
-                }
+            if (!client.Started)
+            {
+                return;
+            }
 
-                _ = client.Ring.MixInto(left, right);
-                client.Stamp((long)ComNative.Counter100ns());
-                client.Event?.Set();
-                break;
-            case WaveOutSource wave:
-                if (!wave.Paused)
-                {
-                    _ = wave.Ring.MixInto(left, right);
-                }
-
-                break;
-            default:
-                throw new ArgumentException("Windows mixes only its own redirected streams.", nameof(source));
+            _ = client.Ring.MixInto(left, right);
+            client.Stamp((long)ComNative.Counter100ns());
+            client.Event?.Set();
+        }
+        else if (source is WaveOutMixerStream { Value: var wave })
+        {
+            if (!wave.Paused)
+            {
+                _ = wave.Ring.MixInto(left, right);
+            }
+        }
+        else
+        {
+            throw new ArgumentException("Windows mixes only its own redirected streams.", nameof(source));
         }
     }
 }

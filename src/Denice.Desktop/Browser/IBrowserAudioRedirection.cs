@@ -18,5 +18,5 @@ internal interface IBrowserAudioRedirection
     /// <summary>Redirects Chromium's output into the started mixer core, once per process.</summary>
     /// <param name="core">The started mixer core every redirected stream joins.</param>
     /// <param name="clock">The clock the mixer started on.</param>
-    void Install(MixerCore core, TimeProvider clock);
+    void Install(IMixer core, TimeProvider clock);
 }

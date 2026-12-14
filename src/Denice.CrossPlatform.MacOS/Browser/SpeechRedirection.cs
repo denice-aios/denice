@@ -67,7 +67,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     internal string Report => Describe();
 
     // The registered mixer core once the hook is installed, got from the lookup at each use.
-    private MixerCore? Mixer => _installed ? ServiceLookup.Get<MixerCore>() : null;
+    private IMixer? Mixer => _installed ? ServiceLookup.Get<IMixer>() : null;
 
     /// <inheritdoc />
     public void Speak(nint synthesizer, nint utterance)
@@ -206,7 +206,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
                     nint offset = runtime.Call(marker, "byteSampleOffset");
                     double rate = _sourceRate > 0 ? _sourceRate : 22050;
                     int bytes = _sourceBytesPerFrame > 0 ? _sourceBytesPerFrame : 4;
-                    AddWord(_utteranceBase + (long)(offset / bytes * MixerCore.SampleRate / rate), range);
+                    AddWord(_utteranceBase + (long)(offset / bytes * IMixer.SampleRate / rate), range);
                 }
             }
         }
@@ -233,7 +233,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     /// through the registered browser mixer, whose main-thread tick delivers Chromium's delegate events.
     /// </summary>
     /// <param name="target">The started mixer core, the registered one.</param>
-    internal void Install(MixerCore target)
+    internal void Install(IMixer target)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (_installed)
@@ -374,7 +374,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
     private float[] Resample(float[] source)
     {
-        _resampler ??= new LinearResampler(_sourceRate, MixerCore.SampleRate);
+        _resampler ??= new LinearResampler(_sourceRate, IMixer.SampleRate);
         return _resampler.Process(source);
     }
 

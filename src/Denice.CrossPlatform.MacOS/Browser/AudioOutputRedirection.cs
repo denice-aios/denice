@@ -48,7 +48,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     internal string Report => Describe();
 
     // The registered mixer core once the hooks are installed, got from the lookup at each use.
-    private MixerCore? Mixer => _installed ? ServiceLookup.Get<MixerCore>() : null;
+    private IMixer? Mixer => _installed ? ServiceLookup.Get<IMixer>() : null;
 
     /// <inheritdoc />
     public bool Tracks(nint unit) => Tracked(unit) is not null;

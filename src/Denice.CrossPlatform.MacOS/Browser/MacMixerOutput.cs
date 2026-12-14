@@ -41,9 +41,9 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         _ = ServiceLookup.Get<CoreAudioCycle>();
         _ = ServiceLookup.Get<ICoreMedia>();
         _ = ServiceLookup.Get<ICoreAudioProbe>();
-        _ = ServiceLookup.Get<MixerCore>();
+        _ = ServiceLookup.Get<IMixer>();
         _ = Interlocked.Exchange(ref _cycles, 0);
-        _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, MixerCore.SampleRate);
+        _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, IMixer.SampleRate);
         MixerOutputStart.WaitForFirstCycle(() => Interlocked.Read(ref _cycles), clock);
     }
 
@@ -59,7 +59,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         _unit = null;
 
         // After CEF shutdown and the unit's last cycle: the diagnostics report covers the whole run.
-        ServiceLookup.Get<ICoreAudioProbe>().Report(ServiceLookup.Get<MixerCore>());
+        ServiceLookup.Get<ICoreAudioProbe>().Report(ServiceLookup.Get<IMixer>());
     }
 
     /// <inheritdoc />
@@ -69,7 +69,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)
     {
         // Core Audio's real-time thread: the render is the registered mixer core, the one that started this output.
-        MixerCore render = ServiceLookup.Get<MixerCore>();
+        IMixer render = ServiceLookup.Get<IMixer>();
         try
         {
             ServiceLookup.Get<CoreAudioCycle>().Render(render, time, left, right);

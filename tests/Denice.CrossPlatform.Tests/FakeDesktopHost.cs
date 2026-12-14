@@ -65,6 +65,7 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(ThreadsOnlyMachine.Create(new MachineFact<int>(4)))
             .Shared(_ => new MotionPreference())
             .Shared(_ => new MixerCore())
+            .Shared<IMixer>(l => l.Get<MixerCore>())
             .Shared(_ => new BrowserMixer())
             .Shared<IRunControl>(_ => new RunControl())
             .Use(Desktop)

@@ -85,6 +85,6 @@ internal sealed class PageSpeech : IPageSpeech
     private static void Unavailable(string reason, Exception? cause = null)
     {
         string message = "Linux page speech unavailable: " + reason;
-        _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.SpeechHook, cause is null ? new RedirectionException(message) : new RedirectionException(message, cause));
+        _ = ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.SpeechHook, cause is null ? new RedirectionException(message) : new RedirectionException(message, cause));
     }
 }

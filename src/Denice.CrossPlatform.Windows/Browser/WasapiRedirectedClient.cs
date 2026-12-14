@@ -30,7 +30,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     private const int AlreadyInitialized = unchecked((int)0x88890002);
     private const int BufferTooLarge = unchecked((int)0x88890006);
     private const int InvalidSize = unchecked((int)0x88890011);
-    private const int MinimumBufferFrames = MixerCore.SampleRate / 25;
+    private const int MinimumBufferFrames = IMixer.SampleRate / 25;
     private readonly RedirectedClientSource _source = new();
     private readonly string _device;
     private nint _buffer;
@@ -72,11 +72,11 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
         // At least 40 ms: Chromium refills in whole 10 ms packets only when one fits, and a mixer clock that wakes coarsely
         // (about 15.6 ms on a default Windows timer) renders two or three 5 ms cycles at once. A 20 ms buffer could not hold
         // that burst plus the unfillable part of a packet and underran (run 46103627848); 40 ms absorbs it.
-        _bufferFrames = (uint)Math.Clamp(bufferDuration * MixerCore.SampleRate / 10_000_000, MinimumBufferFrames, MixerCore.SampleRate);
+        _bufferFrames = (uint)Math.Clamp(bufferDuration * IMixer.SampleRate / 10_000_000, MinimumBufferFrames, IMixer.SampleRate);
         Ring.PrebufferFrames = MinimumBufferFrames / 2;
         _buffer = ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[BufferBytes]);
         AudioTrace.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
-        _ = ServiceLookup.Get<MixerCore>().Register(_source);
+        _ = ServiceLookup.Get<IMixer>().Register(_source.MixerHandle);
         return ComNative.Ok;
     }
 
@@ -114,7 +114,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public int GetMixFormat(out nint format)
     {
-        format = ComNative.TaskFormat(MixerCore.SampleRate, 2, 32, true);
+        format = ComNative.TaskFormat(IMixer.SampleRate, 2, 32, true);
         return ComNative.Ok;
     }
 
@@ -220,7 +220,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public int GetFrequency(out ulong frequency)
     {
-        frequency = MixerCore.SampleRate;
+        frequency = IMixer.SampleRate;
         return ComNative.Ok;
     }
 
@@ -245,7 +245,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public void Dispose()
     {
-        ServiceLookup.Get<MixerCore>().Unregister(_source);
+        ServiceLookup.Get<IMixer>().Unregister(_source.MixerHandle);
         _source.Event?.Dispose();
         _source.Event = null;
         if (_buffer != 0)
@@ -255,7 +255,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
         }
     }
 
-    private static bool IsMixable(nint format) => format != 0 && ComNative.ReadFormat(format).IsMixable(MixerCore.SampleRate);
+    private static bool IsMixable(nint format) => format != 0 && ComNative.ReadFormat(format).IsMixable(IMixer.SampleRate);
 
     private static string DescribeFormat(nint format) => format == 0 ? "no format" : ComNative.ReadFormat(format).Describe();
 

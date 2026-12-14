@@ -94,7 +94,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
             return Invalid;
         }
 
-        _ = ServiceLookup.Get<MixerCore>().Register(stream);
+        _ = ServiceLookup.Get<IMixer>().Register(stream.MixerHandle);
         AudioTrace.Note($"redirected ALSA stream 0x{pcm:x}: buffer {stream.BufferFrames} frames");
         return 0;
     }
@@ -146,7 +146,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
                 return null;
             }
 
-            ServiceLookup.Get<MixerCore>().Unregister(stream);
+            ServiceLookup.Get<IMixer>().Unregister(stream.MixerHandle);
             AudioTrace.Note($"closed redirected ALSA stream 0x{pcm:x}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
@@ -251,9 +251,9 @@ internal sealed class AlsaRedirection : IAlsaRedirection
         }
     }
 
-    private static bool Record(Exception error) => ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error);
+    private static bool Record(Exception error) => ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, error);
 
-    private static void Report(string message) => _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+    private static void Report(string message) => _ = ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 
     private AlsaPlaybackStream? Find(nint pcm)
     {

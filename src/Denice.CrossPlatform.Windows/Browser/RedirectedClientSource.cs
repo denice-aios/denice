@@ -10,13 +10,19 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// writes its queue, start flag and event on Chromium's threads; the render thread reads them and stamps the QPC time of
 /// each mixed cycle.
 /// </summary>
-internal sealed class RedirectedClientSource : MixerSource
+internal sealed class RedirectedClientSource
 {
     private volatile bool _started;
     private long _counter;
 
+    /// <summary>Initializes a new instance of the <see cref="RedirectedClientSource"/> class, with its one mixer handle.</summary>
+    internal RedirectedClientSource() => MixerHandle = new WasapiMixerStream(this);
+
+    /// <summary>Gets the client's one handle in the mixer, which joins and leaves it.</summary>
+    internal WasapiMixerStream MixerHandle { get; }
+
     /// <summary>Gets the client's queue.</summary>
-    internal RedirectedRing Ring { get; } = new(MixerCore.SampleRate * 2);
+    internal RedirectedRing Ring { get; } = new(IMixer.SampleRate * 2);
 
     /// <summary>Gets or sets a value indicating whether Chromium started the client.</summary>
     internal bool Started

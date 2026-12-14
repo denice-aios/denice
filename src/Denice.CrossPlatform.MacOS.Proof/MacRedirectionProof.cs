@@ -114,7 +114,7 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void OnControl(string what, nint unit, RedirectedStream? stream, MixerCore? mixer)
+    public void OnControl(string what, nint unit, RedirectedStream? stream, IMixer? mixer)
     {
         // Host time, completed cycles and the cycle in progress, if any.
         long completed = mixer?.Cycles ?? -1;
@@ -131,11 +131,12 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void Report(MixerCore core)
+    public void Report(IMixer core)
     {
         ArgumentNullException.ThrowIfNull(core);
+        var mixerCore = (MixerCore)core;
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        string mixer = string.Create(CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
+        string mixer = string.Create(CultureInfo.InvariantCulture, $"cycles={mixerCore.Cycles}, last cycle frames={mixerCore.LastCycleFrames}, registered={mixerCore.RegisteredSources}, speech queued/mixed={mixerCore.SpeechFramesQueued}/{mixerCore.SpeechFramesMixed}, failure={mixerCore.Failure ?? "none"}");
         string events;
         lock (_gate)
         {

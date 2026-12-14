@@ -44,7 +44,7 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
         handle = 0;
         WaveFormat wave = ComNative.ReadFormat(format);
         AudioTrace.Note($"waveOutOpen device {device} flags 0x{flags:x}: {wave.Describe()}");
-        if (!wave.IsMixable(MixerCore.SampleRate))
+        if (!wave.IsMixable(IMixer.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
             WindowsAudioRedirection.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
@@ -66,7 +66,7 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
             _handles[handle] = source;
         }
 
-        _ = ServiceLookup.Get<MixerCore>().Register(source);
+        _ = ServiceLookup.Get<IMixer>().Register(source.MixerHandle);
         return Ok;
     }
 
@@ -111,7 +111,7 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
 
             if (source is not null)
             {
-                ServiceLookup.Get<MixerCore>().Unregister(source);
+                ServiceLookup.Get<IMixer>().Unregister(source.MixerHandle);
                 AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
             }
         }

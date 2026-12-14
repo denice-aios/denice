@@ -33,9 +33,9 @@ internal sealed class StreamRateConverter : IDisposable
         _leftGains = leftGains;
         _rightGains = rightGains;
         double rate = stream.Format.SampleRate;
-        if (Math.Abs(rate - MixerCore.SampleRate) > 0.5)
+        if (Math.Abs(rate - IMixer.SampleRate) > 0.5)
         {
-            int status = ServiceLookup.Get<IAudioToolbox>().CreateConverter(rate, MixerCore.SampleRate, ServiceLookup.Get<ConverterInputMaker>()(this), out _converter);
+            int status = ServiceLookup.Get<IAudioToolbox>().CreateConverter(rate, IMixer.SampleRate, ServiceLookup.Get<ConverterInputMaker>()(this), out _converter);
             if (status != 0)
             {
                 throw new RedirectionException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
@@ -77,7 +77,7 @@ internal sealed class StreamRateConverter : IDisposable
     /// <param name="stream">The stream.</param>
     /// <returns>Whether to build one.</returns>
     internal static bool IsNeeded(RedirectedStream stream) =>
-        Math.Abs(stream.Format.SampleRate - MixerCore.SampleRate) > 0.5 || stream.Format.ChannelsPerFrame != 2;
+        Math.Abs(stream.Format.SampleRate - IMixer.SampleRate) > 0.5 || stream.Format.ChannelsPerFrame != 2;
 
     /// <summary>Control thread: builds the converter for a stream's current format and channel layout.</summary>
     /// <param name="stream">The stream.</param>

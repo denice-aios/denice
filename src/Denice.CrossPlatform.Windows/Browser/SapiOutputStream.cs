@@ -35,7 +35,7 @@ internal sealed partial class SapiOutputStream : ISpStreamFormat
     public int GetFormat(out Guid formatId, out nint format)
     {
         formatId = WaveFormatEx;
-        format = ComNative.TaskFormat(MixerCore.SampleRate, 1, 16, false);
+        format = ComNative.TaskFormat(IMixer.SampleRate, 1, 16, false);
         AudioTrace.Count("ISpStreamFormat.GetFormat");
         return ComNative.Ok;
     }
@@ -52,7 +52,7 @@ internal sealed partial class SapiOutputStream : ISpStreamFormat
             samples[frame] = PcmMath.S16ToFloat(pcm[frame]);
         }
 
-        MixerCore mixer = ServiceLookup.Get<MixerCore>();
+        IMixer mixer = ServiceLookup.Get<IMixer>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long end = mixer.SpeechFramesQueued + frames;
         mixer.QueueSpeech(samples);

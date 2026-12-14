@@ -105,8 +105,8 @@ internal sealed class PulseRedirection : IPulseRedirection
     /// <inheritdoc />
     public uint ServerInfoArrived(uint serverRate, byte channels, string? defaultSink)
     {
-        AudioTrace.Note($"pa_context_get_server_info: server rate {serverRate} reported to Chromium as {MixerCore.SampleRate}, channels {channels}, default sink {defaultSink}");
-        return MixerCore.SampleRate;
+        AudioTrace.Note($"pa_context_get_server_info: server rate {serverRate} reported to Chromium as {IMixer.SampleRate}, channels {channels}, default sink {defaultSink}");
+        return IMixer.SampleRate;
     }
 
     /// <inheritdoc />
@@ -257,7 +257,7 @@ internal sealed class PulseRedirection : IPulseRedirection
         {
             PulsePlaybackStream playback = Held(stream);
             StopTimer(playback);
-            ServiceLookup.Get<MixerCore>().Unregister(playback);
+            ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
             playback.State = StreamTerminated;
             AudioTrace.Note($"pa_stream_disconnect 0x{stream:x}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
             AudioTrace.Count("redirected playback disconnects");
@@ -283,7 +283,7 @@ internal sealed class PulseRedirection : IPulseRedirection
             if (playback is not null)
             {
                 StopTimer(playback);
-                ServiceLookup.Get<MixerCore>().Unregister(playback);
+                ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
             }
         }
         catch (Exception error) when (Record(error))
@@ -325,9 +325,9 @@ internal sealed class PulseRedirection : IPulseRedirection
         }
     }
 
-    private static bool Record(Exception error) => ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error);
+    private static bool Record(Exception error) => ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, error);
 
-    private static void Report(string message) => _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+    private static void Report(string message) => _ = ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 
     private static void StartTimer(PulsePlaybackStream playback)
     {
@@ -390,7 +390,7 @@ internal sealed class PulseRedirection : IPulseRedirection
             playback.Api = _contextApis.GetValueOrDefault(pending.Context);
         }
 
-        _ = ServiceLookup.Get<MixerCore>().Register(playback);
+        _ = ServiceLookup.Get<IMixer>().Register(playback.MixerHandle);
         StartTimer(playback);
         host.Notify(playback.StateCallback, stream);
         AudioTrace.Count("redirected playback connects");

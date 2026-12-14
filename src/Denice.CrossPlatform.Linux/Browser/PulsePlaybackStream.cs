@@ -23,7 +23,7 @@ internal sealed class PulsePlaybackStream : RedirectedStream, IDisposable
     /// <summary>PA_SAMPLE_S16LE.</summary>
     internal const int Signed16 = 3;
 
-    private const int RingFrames = MixerCore.SampleRate * 2;
+    private const int RingFrames = IMixer.SampleRate * 2;
     private readonly RedirectedRing _ring = new(RingFrames);
     private readonly LinearResampler? _leftResampler;
     private readonly LinearResampler? _rightResampler;
@@ -43,14 +43,14 @@ internal sealed class PulsePlaybackStream : RedirectedStream, IDisposable
         Rate = rate;
         Channels = Math.Max(1, channels);
         RequestBytes = requestBytes;
-        if (rate != MixerCore.SampleRate)
+        if (rate != IMixer.SampleRate)
         {
-            _leftResampler = new LinearResampler(rate, MixerCore.SampleRate);
-            _rightResampler = new LinearResampler(rate, MixerCore.SampleRate);
+            _leftResampler = new LinearResampler(rate, IMixer.SampleRate);
+            _rightResampler = new LinearResampler(rate, IMixer.SampleRate);
         }
 
         int requestFrames = requestBytes / BytesPerFrame;
-        _ring.PrebufferFrames = Math.Max(256, (int)((long)requestFrames * 2 * MixerCore.SampleRate / Math.Max(1, rate)));
+        _ring.PrebufferFrames = Math.Max(256, (int)((long)requestFrames * 2 * IMixer.SampleRate / Math.Max(1, rate)));
         _self = GCHandle.Alloc(this);
     }
 
@@ -113,7 +113,7 @@ internal sealed class PulsePlaybackStream : RedirectedStream, IDisposable
     internal long BytesWritten { get; private set; }
 
     /// <summary>Gets the latency to report to Chromium: queued frames plus one mixer period, in microseconds.</summary>
-    internal ulong LatencyMicroseconds => (ulong)((_ring.Pending + 240) * 1_000_000 / MixerCore.SampleRate);
+    internal ulong LatencyMicroseconds => (ulong)((_ring.Pending + 240) * 1_000_000 / IMixer.SampleRate);
 
     /// <inheritdoc />
     public void Dispose()

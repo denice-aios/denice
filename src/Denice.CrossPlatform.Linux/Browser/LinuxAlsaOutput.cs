@@ -53,7 +53,7 @@ internal sealed class LinuxAlsaOutput
         }
 
         _pcm = pcm;
-        if (ServiceLookup.Get<IAlsaPcm>().SetParams(_pcm, FloatLittleEndian, Interleaved, 2, MixerCore.SampleRate, true, 20_000) < 0)
+        if (ServiceLookup.Get<IAlsaPcm>().SetParams(_pcm, FloatLittleEndian, Interleaved, 2, IMixer.SampleRate, true, 20_000) < 0)
         {
             Stop();
             throw new InvalidOperationException("The ALSA default device refused 48 kHz float stereo.");
@@ -111,11 +111,11 @@ internal sealed class LinuxAlsaOutput
     /// <summary>Waits while the frames written so far are more than two cycles ahead of the clock.</summary>
     private void PaceAgainstClock(TimeProvider clock, long started)
     {
-        long ahead = AlsaPacing.FramesAhead(Interlocked.Read(ref _cycles) * Frames, clock.GetElapsedTime(started), MixerCore.SampleRate);
+        long ahead = AlsaPacing.FramesAhead(Interlocked.Read(ref _cycles) * Frames, clock.GetElapsedTime(started), IMixer.SampleRate);
         if (ahead > AheadLimitFrames)
         {
             _ = Interlocked.Increment(ref _paced);
-            Task.Delay(TimeSpan.FromSeconds((double)(ahead - Frames) / MixerCore.SampleRate), clock).GetAwaiter().GetResult();
+            Task.Delay(TimeSpan.FromSeconds((double)(ahead - Frames) / IMixer.SampleRate), clock).GetAwaiter().GetResult();
         }
     }
 }

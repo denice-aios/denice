@@ -13,9 +13,9 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples, as plain
 /// state. Chromium's render callback is kept as its <see cref="AudioRenderCallback"/> and pulled through
 /// <see cref="IAudioToolbox.Render"/> into the stream's pinned channel buffers, so the stream holds no pointers. The mixer
-/// holds it as its <see cref="MixerSource"/> and pulls it through the registered <see cref="RedirectedStreamSource"/>.
+/// holds it through its <see cref="MixerHandle"/> and pulls it through the registered <see cref="RedirectedStreamSource"/>.
 /// </summary>
-internal sealed class RedirectedStream : MixerSource, IDisposable
+internal sealed class RedirectedStream : IDisposable
 {
     private const int MaximumFrames = 4096;
     private const int MaximumChannels = 8;
@@ -27,6 +27,7 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
     internal RedirectedStream(nint unit)
     {
         Unit = unit;
+        MixerHandle = new MacMixerStream(this);
     }
 
     /// <summary>Gets the largest frame count one pull may request.</summary>
@@ -34,6 +35,9 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
 
     /// <summary>Gets the real, never-started HAL output unit Chromium created.</summary>
     internal nint Unit { get; }
+
+    /// <summary>Gets the stream's one handle in the mixer, which joins and leaves it.</summary>
+    internal MacMixerStream MixerHandle { get; }
 
     /// <summary>
     /// Gets or sets Chromium's render callback, which it passed with kAudioUnitProperty_SetRenderCallback; null until
@@ -61,7 +65,7 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
     internal StreamState State { get; set; }
 
     /// <summary>Gets or sets the stream's latest registration in the mixer.</summary>
-    internal MixerClaim? Claim { get; set; }
+    internal IMixerClaim? Claim { get; set; }
 
     /// <summary>Gets a value indicating whether the render thread is inside this stream's Chromium callback.</summary>
     internal bool InCallback => Claim?.InCallback ?? false;
@@ -117,24 +121,24 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
     /// cycle. Joining while joined changes nothing.
     /// </summary>
     /// <param name="core">The mixer core.</param>
-    internal void Join(MixerCore core)
+    internal void Join(IMixer core)
     {
         ArgumentNullException.ThrowIfNull(core);
 
-        Claim = core.Register(this);
+        Claim = core.Register(MixerHandle);
         State = StreamState.Registered;
     }
 
     /// <summary>
     /// Leaves the mixer and returns only when the render thread is not inside this stream's Chromium callback and can never
     /// enter it again, keeping Core Audio's promise that no callback runs after a stop returns. Chromium frees the
-    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="MixerCore.Unregister"/>).
+    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="IMixer.Unregister"/>).
     /// </summary>
     /// <param name="core">The mixer core.</param>
-    internal void Leave(MixerCore core)
+    internal void Leave(IMixer core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        core.Unregister(this);
+        core.Unregister(MixerHandle);
         State = StreamState.Unregistered;
     }
 

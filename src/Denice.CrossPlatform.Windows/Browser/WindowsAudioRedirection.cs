@@ -95,7 +95,7 @@ internal static class WindowsAudioRedirection
     /// <summary>Records a failure at a redirection callback in the started mixer core's audio recorder.</summary>
     /// <param name="error">The failure.</param>
     /// <returns>Whether it was recorded; a fatal failure is not.</returns>
-    internal static bool Record(Exception error) => ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error);
+    internal static bool Record(Exception error) => ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, error);
 
     /// <summary>Records a checked condition the redirection does not carry, without throwing.</summary>
     /// <param name="message">What is not carried and why.</param>

@@ -27,10 +27,10 @@ internal sealed class WindowsBrowserAudioRedirection : IBrowserAudioRedirection
 
     /// <inheritdoc />
     /// <remarks>
-    /// The redirected objects reach the started core (<see cref="MixerCore"/>) and the clock through the lookup, so the
+    /// The redirected objects reach the started core (<see cref="IMixer"/>) and the clock through the lookup, so the
     /// arguments are only checked.
     /// </remarks>
-    public void Install(MixerCore core, TimeProvider clock)
+    public void Install(IMixer core, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(clock);

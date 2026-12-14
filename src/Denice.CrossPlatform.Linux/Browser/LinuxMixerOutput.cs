@@ -11,15 +11,15 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// <summary>
 /// The Linux mixer output. With a PulseAudio-compatible server it is one 48 kHz float stereo playback stream on the
 /// default sink, through DENICE's own libpulse imports and threaded mainloop; each server write request is one or more
-/// mixer cycles of at most <see cref="MixerCore.MaximumCycleFrames"/> frames. When no server answers at start it plays
+/// mixer cycles of at most <see cref="IMixer.MaximumCycleFrames"/> frames. When no server answers at start it plays
 /// through the ALSA default device instead (<see cref="LinuxAlsaOutput"/>). Each start chooses again; a stopped output
 /// starts again.
 /// </summary>
 internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
 {
     private const int FrameBytes = 2 * sizeof(float);
-    private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
-    private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
+    private readonly float[] _left = new float[IMixer.MaximumCycleFrames];
+    private readonly float[] _right = new float[IMixer.MaximumCycleFrames];
     private PulseConnection? _connection;
     private LinuxAlsaOutput? _device;
     private volatile bool _started;
@@ -134,14 +134,14 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
             return;
         }
 
-        MixerCore render = ServiceLookup.Get<MixerCore>();
+        IMixer render = ServiceLookup.Get<IMixer>();
 
         try
         {
             // Each chunk is one mixer cycle of at most MaximumCycleFrames frames, rendered into the server's own buffer.
             for (int frames = bytes / FrameBytes; frames > 0;)
             {
-                int written = ServiceLookup.Get<IPulseAudio>().StreamWriteInterleaved(stream, Math.Min(frames, MixerCore.MaximumCycleFrames) * FrameBytes, this);
+                int written = ServiceLookup.Get<IPulseAudio>().StreamWriteInterleaved(stream, Math.Min(frames, IMixer.MaximumCycleFrames) * FrameBytes, this);
                 if (written <= 0)
                 {
                     return;
@@ -167,10 +167,10 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
         }
 
         // Called inside WriteRequested on the libpulse mainloop thread; the clock is the run's clock from the lookup.
-        MixerCore render = ServiceLookup.Get<MixerCore>();
+        IMixer render = ServiceLookup.Get<IMixer>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
 
-        int chunk = Math.Min(interleaved.Length / 2, MixerCore.MaximumCycleFrames);
+        int chunk = Math.Min(interleaved.Length / 2, IMixer.MaximumCycleFrames);
         long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
         if (_pulseFrames == 0)
         {
@@ -182,7 +182,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
         // sample sequence before submission to the sink. Keep the callback clock for scheduling the mix itself.
         long capture = _pulseCaptureThrough;
         _pulseFrames += chunk;
-        _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, MixerCore.SampleRate);
+        _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, IMixer.SampleRate);
         Span<float> left = _left.AsSpan(0, chunk);
         Span<float> right = _right.AsSpan(0, chunk);
         render.RenderCycle(left, right, host, capture, _pulseCaptureThrough);

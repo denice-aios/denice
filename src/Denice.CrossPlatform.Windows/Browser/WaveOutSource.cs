@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// One redirected wave-out handle as the mixer holds it: plain state whose queue the registered
 /// <see cref="WindowsRedirectedMixing"/> mixes; made by the registered <see cref="WaveOutSourceMaker"/>.
 /// </summary>
-internal sealed class WaveOutSource : MixerSource, IDisposable
+internal sealed class WaveOutSource : IDisposable
 {
     private readonly int _channels;
     private readonly int _bits;
@@ -24,10 +24,14 @@ internal sealed class WaveOutSource : MixerSource, IDisposable
         _channels = channels;
         _bits = bits;
         _completion = BorrowedEvent.Create(completion);
+        MixerHandle = new WaveOutMixerStream(this);
     }
 
+    /// <summary>Gets the wave-out state's one handle in the mixer, which joins and leaves it.</summary>
+    internal WaveOutMixerStream MixerHandle { get; }
+
     /// <summary>Gets the handle's queue.</summary>
-    internal RedirectedRing Ring { get; } = new(MixerCore.SampleRate * 2) { PrebufferFrames = 960 };
+    internal RedirectedRing Ring { get; } = new(IMixer.SampleRate * 2) { PrebufferFrames = 960 };
 
     /// <summary>Gets or sets a value indicating whether Chromium paused the handle.</summary>
     internal bool Paused { get; set; }

@@ -150,7 +150,7 @@ public sealed class AudioRedirectionProofTests
         if (speech is not null)
         {
             speech.Arm();
-            _ = core.Register(speech);
+            _ = core.Register(speech.MixerHandle);
         }
     }
 
@@ -269,7 +269,7 @@ public sealed class AudioRedirectionProofTests
             facts["speechFramesMixed"] = speech.FramesMixed;
             facts["speechSink"] = speech.Sink;
             facts["speechBursts"] = SpeechBursts(_bursts, evidence.PageOffsetMilliseconds);
-            core.Unregister(speech);
+            core.Unregister(speech.MixerHandle);
         }
 
         return evidence;

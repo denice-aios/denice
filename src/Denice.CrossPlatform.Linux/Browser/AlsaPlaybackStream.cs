@@ -32,7 +32,7 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
     /// <summary>The mixer period the delay adds.</summary>
     internal const int PeriodFrames = 240;
 
-    private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2);
+    private readonly RedirectedRing _ring = new(IMixer.SampleRate * 2);
     private LinearResampler? _leftResampler;
     private LinearResampler? _rightResampler;
     private volatile int _state = Setup;
@@ -115,9 +115,9 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
         Channels = (int)channels;
         Rate = (int)rate;
         BufferFrames = PcmMath.BufferFrames(latencyMicroseconds, rate, PeriodFrames);
-        _ring.PrebufferFrames = (int)Math.Min(BufferFrames / 2, MixerCore.SampleRate / 10);
-        _leftResampler = rate == MixerCore.SampleRate ? null : new LinearResampler(rate, MixerCore.SampleRate);
-        _rightResampler = rate == MixerCore.SampleRate ? null : new LinearResampler(rate, MixerCore.SampleRate);
+        _ring.PrebufferFrames = (int)Math.Min(BufferFrames / 2, IMixer.SampleRate / 10);
+        _leftResampler = rate == IMixer.SampleRate ? null : new LinearResampler(rate, IMixer.SampleRate);
+        _rightResampler = rate == IMixer.SampleRate ? null : new LinearResampler(rate, IMixer.SampleRate);
         State = Prepared;
         return true;
     }
