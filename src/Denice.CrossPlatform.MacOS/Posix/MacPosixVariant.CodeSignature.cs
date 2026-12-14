@@ -18,7 +18,7 @@ namespace Denice.CrossPlatform.MacOS.Posix;
 /// intact — the same check <c>codesign --verify --strict</c> makes, which does not need the signer to chain to a
 /// trusted root, so Denice's self-signed certificate passes it. The leaf signing certificate is then read with
 /// <c>SecCodeCopySigningInformation</c> and judged against the pinned fingerprints by the shared
-/// <see cref="CodeSignatureVerdict"/>. Compiled only into the macOS project; the Linux variant reports that Linux has no
+/// <see cref="CodeSignatureCheck"/>. Compiled only into the macOS project; the Linux variant reports that Linux has no
 /// OS code signature. Every Security object a <c>Create</c>/<c>Copy</c> function returns is owned as a
 /// <see cref="RetainedObject"/> and released with <c>CFRelease</c>.
 /// </summary>
@@ -60,14 +60,14 @@ internal sealed partial class MacPosixVariant
         using RetainedObject url = coreFoundation.CreateFileUrl(path);
         if (url.IsInvalid)
         {
-            return CodeSignatureVerdict.Invalid(path, "the path could not be turned into a file URL");
+            return CodeSignatureCheck.Invalid(path, "the path could not be turned into a file URL");
         }
 
         int status = SecStaticCodeCreateWithPath(url, DefaultFlags, out IntPtr created);
         using RetainedObject staticCode = coreFoundation.Own(created);
         if (status != Success)
         {
-            return CodeSignatureVerdict.Invalid(path, $"it could not be opened as code (OSStatus {status})");
+            return CodeSignatureCheck.Invalid(path, $"it could not be opened as code (OSStatus {status})");
         }
 
         return CheckStaticCode(path, staticCode, pinnedSignerSha256);
@@ -79,25 +79,25 @@ internal sealed partial class MacPosixVariant
         int validity = SecStaticCodeCheckValidity(staticCode, StrictValidityFlags, IntPtr.Zero);
         if (validity == CodeNotSigned)
         {
-            return CodeSignatureVerdict.NotSigned(path);
+            return CodeSignatureCheck.NotSigned(path);
         }
 
         if (validity != Success)
         {
-            return CodeSignatureVerdict.Invalid(path, $"its code signature is not intact (OSStatus {validity})");
+            return CodeSignatureCheck.Invalid(path, $"its code signature is not intact (OSStatus {validity})");
         }
 
         int copied = SecCodeCopySigningInformation(staticCode, SigningInformationFlags, out IntPtr copiedInformation);
         using RetainedObject information = coreFoundation.Own(copiedInformation);
         if (copied != Success)
         {
-            return CodeSignatureVerdict.Invalid(path, $"its signing information could not be read (OSStatus {copied})");
+            return CodeSignatureCheck.Invalid(path, $"its signing information could not be read (OSStatus {copied})");
         }
 
         byte[]? leaf = LeafCertificate(information);
         return leaf is null
-            ? CodeSignatureVerdict.NoSigningCertificate(path)
-            : CodeSignatureVerdict.Signed(leaf, pinned);
+            ? CodeSignatureCheck.NoSigningCertificate(path)
+            : CodeSignatureCheck.SignatureCheck(leaf, pinned);
     }
 
     // The DER bytes of the first (leaf) certificate in the signing information, or null when it lists none (an ad-hoc

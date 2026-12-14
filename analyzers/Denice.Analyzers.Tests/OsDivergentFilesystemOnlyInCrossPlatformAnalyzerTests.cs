@@ -93,7 +93,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
         }
         """;
 
-    // The shared helper class Denice.CrossPlatform.PlatformFileSystemShared — NOT an owner under
+    // The shared helper class Denice.CrossPlatform.PortableFileSystem — NOT an owner under
     // ag0101-one-owner-per-os. Its static OS-divergent call (File.SetUnixFileMode) is RED everywhere, including inside a
     // CrossPlatform.* platform library: the shared-helper carve-out is gone, so its divergent logic must move into the
     // one per-OS class. Uses a static member DN0101 still owns after the shrink (the *Info instance members and
@@ -103,7 +103,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
 
         namespace Denice.CrossPlatform
         {
-            public static class PlatformFileSystemShared
+            public static class PortableFileSystem
             {
                 public static void Chmod(string path) => File.SetUnixFileMode(path, UnixFileMode.UserRead);
             }
@@ -284,7 +284,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     {
         // ag0101-one-owner-per-os: the owner exemption is the THREE per-OS implementation libraries
         // (.MacOS/.Linux/.Windows), NOT the core Denice.CrossPlatform contract assembly — home of
-        // PlatformFileSystemShared. A class implementing IPlatformFileSystem compiled into the CORE assembly (name
+        // PortableFileSystem. A class implementing IPlatformFileSystem compiled into the CORE assembly (name
         // exactly "Denice.CrossPlatform") does NOT self-grant: its raw File.SetUnixFileMode is RED. This closes the
         // latent hole where the earlier four-library assembly gate (IsCrossPlatformLibrary) exempted a core-assembly
         // implementer, reopening the shared-helper escape this work closed.
@@ -297,12 +297,12 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task PlatformFileSystemShared_InCrossPlatformLibrary_IsReported_NoSharedHelperCarveOut()
+    public async Task PortableFileSystem_InCrossPlatformLibrary_IsReported_NoSharedHelperCarveOut()
     {
-        // ag0101-one-owner-per-os: the shared helper PlatformFileSystemShared is no longer an owner. Even compiled into
+        // ag0101-one-owner-per-os: the shared helper PortableFileSystem is no longer an owner. Even compiled into
         // a real CrossPlatform.* platform library, its File.SetUnixFileMode call is RED — the shared-helper carve-out is
         // gone, so its divergent logic must move into the one per-OS class implementing IPlatformFileSystem. This is the
-        // RED that forces PlatformFileSystemShared's divergent calls out.
+        // RED that forces PortableFileSystem's divergent calls out.
         Diagnostic diagnostic = Assert.Single(
             await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(
                 SharedHelperOnlySource, "Denice.CrossPlatform.MacOS"));
@@ -312,7 +312,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task PlatformFileSystemShared_InNonCrossPlatformAssembly_IsReported()
+    public async Task PortableFileSystem_InNonCrossPlatformAssembly_IsReported()
     {
         // The same helper is RED in any non-platform assembly too — it is never exempt.
         Diagnostic diagnostic = Assert.Single(

@@ -72,12 +72,13 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
     internal static SafeFileHandle CreateRecordingFile(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
+        const int readWrite = 2;
         const int create = 0x40;
         const int exclusive = 0x80;
 
         // O_CREAT | O_EXCL creates a regular file and rejects existing entries,
         // including final-component symbolic links. No check-then-open race.
-        SafeFileHandle handle = OpenCreate(path, PosixFileSystem.OpenReadWrite | create | exclusive | CloseOnExec, 0x1B6);
+        SafeFileHandle handle = OpenCreate(path, readWrite | create | exclusive | CloseOnExec, 0x1B6);
         if (handle.IsInvalid)
         {
             int error = Marshal.GetLastPInvokeError();

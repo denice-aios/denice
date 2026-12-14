@@ -43,6 +43,9 @@ internal sealed class SettingsCatalog : ISettingsCatalog
         return byName.GetValueOrDefault(name);
     }
 
+    /// <inheritdoc />
+    public string UnknownNameProblem(string name) => UnknownNameProblemAmong(name, All);
+
     /// <summary>
     /// Checks that a setting is the registered one of its name, the one check every door into the settings makes: a
     /// setting nobody registered (or another of the same name) fails when used.
@@ -53,4 +56,12 @@ internal sealed class SettingsCatalog : ISettingsCatalog
         Equals(ServiceLookup.Get<ISettingsCatalog>().Find(setting.Name), setting)
             ? null
             : $"{setting.Name} is not a registered setting; declare it in its library's ISettingDeclarations";
+
+    /// <summary>Describes a name that is not one of the given settings, listing the names that are: every registered
+    /// setting for the command line, the settings the file may hold for <c>settings.yaml</c>.</summary>
+    /// <param name="name">The unknown name.</param>
+    /// <param name="among">The settings the name was looked for among.</param>
+    /// <returns>The problem, for a message.</returns>
+    internal static string UnknownNameProblemAmong(string name, IReadOnlyList<Setting> among) =>
+        $"'{name}' is not a setting; the settings are {string.Join(", ", among.Select(setting => setting.Name))}";
 }

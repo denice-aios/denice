@@ -91,12 +91,14 @@ internal static class AnalyzerRunner
     /// <param name="assemblyName">The assembly name to compile the source into.</param>
     /// <param name="additionalFiles">The additional files the analyzer receives.</param>
     /// <param name="path">The path the source file has, for a rule that turns on the file's name; none when omitted.</param>
+    /// <param name="allowUnsafe">Whether unsafe code is allowed in the compilation, as <c>AllowUnsafeBlocks</c> does.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
     internal static async Task<ImmutableArray<Diagnostic>> RunAsync<TAnalyzer>(
         string source,
         string assemblyName,
         ImmutableArray<AdditionalText> additionalFiles,
-        string path = "")
+        string path = "",
+        bool allowUnsafe = false)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
         ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
@@ -104,7 +106,7 @@ internal static class AnalyzerRunner
             assemblyName: assemblyName,
             syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source, path: path) },
             references: references,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
 
         return await RunAnalyzerAsync(new TAnalyzer(), compilation, Array.Empty<string>(), additionalFiles).ConfigureAwait(false);
     }

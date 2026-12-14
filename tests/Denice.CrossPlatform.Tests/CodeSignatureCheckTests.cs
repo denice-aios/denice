@@ -8,11 +8,11 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The OS-uniform half of the code-signature check (<see cref="CodeSignatureVerdict"/>): fingerprint formatting, pin
+/// The OS-uniform half of the code-signature check (<see cref="CodeSignatureCheck"/>): fingerprint formatting, pin
 /// validation and normalisation, and the pinned/unpinned decision. These run identically on every OS, so the pin logic
 /// the macOS and Windows checks share is proven on all three CI legs, including Linux, where no OS signature exists.
 /// </summary>
-public sealed class CodeSignatureVerdictTests
+public sealed class CodeSignatureCheckTests
 {
     // SHA-256("abc") from FIPS 180-2, appendix B.1 — a published vector, so the formatting is checked against an
     // independent value rather than against the code under test.
@@ -24,32 +24,32 @@ public sealed class CodeSignatureVerdictTests
     [Fact]
     public void Fingerprint_IsUpperCaseColonSeparatedSha256()
     {
-        CodeSignatureVerdict.Fingerprint(Abc).Should().Be(AbcSha256);
+        CodeSignatureCheck.SignatureCheck(Abc, []).SignerSha256.Should().Be(AbcSha256);
     }
 
     [Fact]
-    public void Signed_WhenTheLeafIsPinned_IsValidAndReportsTheSigner()
+    public void SignatureCheck_WhenTheLeafIsPinned_IsValidAndReportsTheSigner()
     {
-        CodeSignatureCheck check = CodeSignatureVerdict.Signed(Abc, [AbcSha256]);
+        CodeSignatureCheck check = CodeSignatureCheck.SignatureCheck(Abc, [AbcSha256]);
 
         check.Status.Should().Be(CodeSignatureStatus.Valid);
         check.SignerSha256.Should().Be(AbcSha256);
     }
 
     [Fact]
-    public void Signed_MatchesAPinWrittenInLowerCaseWithoutSeparators()
+    public void SignatureCheck_MatchesAPinWrittenInLowerCaseWithoutSeparators()
     {
         const string bareLowerCase = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
-        CodeSignatureVerdict.Signed(Abc, [bareLowerCase]).Status.Should().Be(CodeSignatureStatus.Valid);
+        CodeSignatureCheck.SignatureCheck(Abc, [bareLowerCase]).Status.Should().Be(CodeSignatureStatus.Valid);
     }
 
     [Fact]
-    public void Signed_WhenTheLeafIsNotPinned_IsUnpinnedAndStillReportsTheSigner()
+    public void SignatureCheck_WhenTheLeafIsNotPinned_IsUnpinnedAndStillReportsTheSigner()
     {
         string other = string.Join(':', Enumerable.Repeat("00", 32));
 
-        CodeSignatureCheck check = CodeSignatureVerdict.Signed(Abc, [other]);
+        CodeSignatureCheck check = CodeSignatureCheck.SignatureCheck(Abc, [other]);
 
         check.Status.Should().Be(CodeSignatureStatus.UnpinnedSigner);
         check.SignerSha256.Should().Be(AbcSha256);
@@ -57,9 +57,9 @@ public sealed class CodeSignatureVerdictTests
     }
 
     [Fact]
-    public void Signed_WithNoPins_IsUnpinned()
+    public void SignatureCheck_WithNoPins_IsUnpinned()
     {
-        CodeSignatureVerdict.Signed(Abc, []).Status.Should().Be(CodeSignatureStatus.UnpinnedSigner);
+        CodeSignatureCheck.SignatureCheck(Abc, []).Status.Should().Be(CodeSignatureStatus.UnpinnedSigner);
     }
 
     [Theory]
@@ -68,7 +68,7 @@ public sealed class CodeSignatureVerdictTests
     [InlineData("")]
     public void RequireWellFormed_RejectsAPinThatIsNotASha256Fingerprint(string pin)
     {
-        Action act = () => CodeSignatureVerdict.RequireWellFormed([AbcSha256, pin]);
+        Action act = () => CodeSignatureCheck.RequireWellFormed([AbcSha256, pin]);
 
         act.Should().Throw<ArgumentException>().WithMessage($"*'{pin}' is not a SHA-256 certificate fingerprint*");
     }
@@ -76,7 +76,7 @@ public sealed class CodeSignatureVerdictTests
     [Fact]
     public void RequireWellFormed_RejectsANullList()
     {
-        Action act = () => CodeSignatureVerdict.RequireWellFormed(null!);
+        Action act = () => CodeSignatureCheck.RequireWellFormed(null!);
 
         act.Should().Throw<ArgumentNullException>();
     }
@@ -84,11 +84,11 @@ public sealed class CodeSignatureVerdictTests
     [Fact]
     public void TheOtherResults_CarryTheirStatusAndThePath()
     {
-        CodeSignatureVerdict.NotSigned("/a").Should().Be(
+        CodeSignatureCheck.NotSigned("/a").Should().Be(
             new CodeSignatureCheck(CodeSignatureStatus.NotSigned, null, "'/a' has no code signature."));
-        CodeSignatureVerdict.Invalid("/a", "why").Should().Be(
+        CodeSignatureCheck.Invalid("/a", "why").Should().Be(
             new CodeSignatureCheck(CodeSignatureStatus.Invalid, null, "'/a' failed its code-signature check: why."));
-        CodeSignatureCheck adHoc = CodeSignatureVerdict.NoSigningCertificate("/a");
+        CodeSignatureCheck adHoc = CodeSignatureCheck.NoSigningCertificate("/a");
         adHoc.Status.Should().Be(CodeSignatureStatus.UnpinnedSigner);
         adHoc.SignerSha256.Should().BeNull();
         adHoc.Detail.Should().Contain("'/a'");

@@ -29,7 +29,7 @@ internal sealed class CommandLineSettingsProvider : ISettingsProvider
     public bool Holds(Setting setting)
     {
         ArgumentNullException.ThrowIfNull(setting);
-        return Takes(setting);
+        return setting.CommandLine;
     }
 
     /// <inheritdoc />
@@ -38,14 +38,4 @@ internal sealed class CommandLineSettingsProvider : ISettingsProvider
         ArgumentNullException.ThrowIfNull(setting);
         return ServiceLookup.Get<ICommandLineSettings>().Answer(setting);
     }
-
-    /// <summary>Whether the command line may give a setting: only one whose <see cref="Setting.CommandLine"/> is true.</summary>
-    /// <param name="setting">The setting.</param>
-    /// <returns><see langword="true"/> when the command line may give it.</returns>
-    internal static bool Takes(Setting setting) => setting.CommandLine;
-
-    /// <summary>The command-line option that gives a setting: <c>--&lt;setting name&gt;</c>.</summary>
-    /// <param name="setting">The setting.</param>
-    /// <returns>The option's name.</returns>
-    internal static string OptionName(Setting setting) => "--" + setting.Name;
 }

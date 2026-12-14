@@ -61,7 +61,7 @@ public sealed class SettingsFileHistoryTests
         newest.Number.Should().Be(1);
         newest.Saved.Should().Be(SettingsTestBed.Start.AddMinutes(5));
         newest.Values.Should().Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["sample.enabled"] = "false" });
-        SettingsFileProvider.Describe(newest).Should().Be("version 1 (saved 2026-11-16 09:35:00 UTC; sample.enabled: false)");
+        newest.Description.Should().Be("version 1 (saved 2026-11-16 09:35:00 UTC; sample.enabled: false)");
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public sealed class SettingsFileHistoryTests
 
         SettingsVersion restored = ServiceLookup.Get<ISettings>().Restore(File, 3).Should().BeOfType<Ok<SettingsVersion>>().Which.Value;
 
-        SettingsFileProvider.Describe(restored).Should().Be("version 3 (saved 2026-11-16 09:30:00 UTC; sample.channel: stable)");
+        restored.Description.Should().Be("version 3 (saved 2026-11-16 09:30:00 UTC; sample.channel: stable)");
         SettingsTestBed.Read().Should().Be("sample.channel: stable\n");
         ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("stable");
         ServiceLookup.Get<ISettings>().Versions(File).Select(version => version.Values.GetValueOrDefault("sample.channel")).Should().Equal(

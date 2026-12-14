@@ -22,7 +22,7 @@ namespace Denice.CrossPlatform.Posix;
 /// owner table's libc file-call row). Only the Windows impl, which needs an in-place reparse re-point, is written
 /// separately. Its
 /// OS-UNIFORM operations (create a directory, delete a file, existence checks, the case-sensitivity fallback probe) are
-/// NOT authored here — they go through the injected <see cref="PlatformFileSystemShared"/>, which routes each through an
+/// NOT authored here — they go through the injected <see cref="IPortableFileSystem"/>, which routes each through an
 /// owned adapter, so this class makes no raw OS-uniform filesystem call. It obtains <c>*Info</c> views through the
 /// registered entry views. The executable-flag methods read and write the Unix file mode; the OS
 /// guard on each states the impl runs only on POSIX, which lets the managed Unix-mode calls be reached and satisfies the
@@ -66,19 +66,19 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     public bool IsLinkTarget(string linkPath) => ReadLinkTarget(linkPath) is not null;
 
     /// <inheritdoc />
-    public string? ReadLinkTarget(string linkPath) => PlatformFileSystemShared.ReadLinkTarget(linkPath);
+    public string? ReadLinkTarget(string linkPath) => ServiceLookup.Get<IPortableFileSystem>().ReadLinkTarget(linkPath);
 
     /// <inheritdoc/>
     public void MakeLinkTarget(string linkPath, string relativeTarget)
     {
-        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
-        PlatformFileSystemShared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
+        ServiceLookup.Get<IPortableFileSystem>().RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(linkPath)!);
 
         // Write the new link to a unique temporary sibling in the same directory (so the rename stays on one
         // filesystem), then rename it over the destination. rename(2) replaces an existing symlink atomically, so
         // the link at linkPath is never momentarily absent — and creating over an absent destination just creates
         // it. The temporary is consumed by the rename, so no stray sibling is ever left behind.
-        string temporaryPath = PlatformFileSystemShared.TemporarySiblingPath(linkPath);
+        string temporaryPath = ServiceLookup.Get<IRandomGenerator>().TemporarySiblingPath(linkPath);
         TryRemoveLink(temporaryPath);
         Directory.CreateSymbolicLink(temporaryPath, relativeTarget);
 
@@ -94,12 +94,12 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     /// <inheritdoc/>
     public void RemoveLinkTarget(string linkPath)
     {
-        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
+        ServiceLookup.Get<IPortableFileSystem>().RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
 
         // On POSIX, deleting a symlink unlinks the link itself and never follows it, so the target and its contents
         // are untouched. The owned file-delete maps to unlink(2) and removes a link to a directory as well as a link to
         // a file. A no-op when the link is already absent.
-        PlatformFileSystemShared.DeleteFile(linkPath);
+        ServiceLookup.Get<IFileWriter>().DeleteFile(linkPath);
     }
 
     /// <inheritdoc/>
@@ -152,7 +152,7 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
             return caseSensitive;
         }
 
-        return PlatformFileSystemShared.ProbeCaseSensitive(path);
+        return ServiceLookup.Get<IPortableFileSystem>().ProbeCaseSensitive(path);
     }
 
     /// <inheritdoc />
@@ -161,14 +161,14 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
         // Validated here once for both OSes, so a malformed pin fails on every OS alike; the variant then checks the
         // OS's own signature (Linux has none).
         ArgumentException.ThrowIfNullOrEmpty(path);
-        CodeSignatureVerdict.RequireWellFormed(pinnedSignerSha256);
+        CodeSignatureCheck.RequireWellFormed(pinnedSignerSha256);
         return ServiceLookup.Get<IPosixVariant>().CheckCodeSignature(path, pinnedSignerSha256);
     }
 
     /// <inheritdoc/>
     public IDisposable? TryLockExclusive(string lockPath)
     {
-        PlatformFileSystemShared.CreateFileIfMissing(lockPath);
+        CreateFileIfMissing(lockPath);
 
         // open(2) without O_CREAT takes no mode argument, so the variadic call is made with its fixed arguments only.
         SafeFileHandle handle = Open(lockPath, OpenReadWrite | ServiceLookup.Get<IPosixVariant>().OpenCloseOnExec);
@@ -218,7 +218,7 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     {
         try
         {
-            PlatformFileSystemShared.DeleteFile(linkPath);
+            ServiceLookup.Get<IFileWriter>().DeleteFile(linkPath);
         }
         catch (IOException)
         {
@@ -227,6 +227,28 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
         catch (UnauthorizedAccessException)
         {
             // Best-effort cleanup of a stray temporary symlink.
+        }
+    }
+
+    /// <summary>
+    /// Creates an empty file at <paramref name="path"/> when none exists, through the owned reader and writer. Another
+    /// process may create it at the same moment; that file is kept.
+    /// </summary>
+    /// <param name="path">The file path.</param>
+    private static void CreateFileIfMissing(string path)
+    {
+        if (ServiceLookup.Get<IFileReader>().Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            ServiceLookup.Get<IFileWriter>().WriteAllText(path, string.Empty);
+        }
+        catch (IOException) when (ServiceLookup.Get<IFileReader>().Exists(path))
+        {
+            // Created by another process meanwhile.
         }
     }
 }

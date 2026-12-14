@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Tests;
 /// symlink removal — directly on a real temporary directory, so they are proven on every OS and not only where a
 /// per-OS implementation happens to call them. Each test begins a layer over production.
 /// </summary>
-public sealed class PlatformFileSystemSharedTests : IDisposable
+public sealed class PortableFileSystemTests : IDisposable
 {
     private string root = string.Empty;
 
@@ -25,7 +25,7 @@ public sealed class PlatformFileSystemSharedTests : IDisposable
         using TestLayer layer = Begin();
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(root, "Probe.txt"), "probe");
 
-        bool probed = PlatformFileSystemShared.ProbeCaseSensitive(root);
+        bool probed = ServiceLookup.Get<IPortableFileSystem>().ProbeCaseSensitive(root);
 
         probed.Should().Be(ServiceLookup.Get<IPlatformFileSystem>().IsCaseSensitive(root));
     }
@@ -36,7 +36,7 @@ public sealed class PlatformFileSystemSharedTests : IDisposable
         using TestLayer layer = Begin();
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(root, "1234"), "no letters");
 
-        PlatformFileSystemShared.ProbeCaseSensitive(root).Should().BeTrue();
+        ServiceLookup.Get<IPortableFileSystem>().ProbeCaseSensitive(root).Should().BeTrue();
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class PlatformFileSystemSharedTests : IDisposable
         string link = Path.Combine(root, "current");
         ServiceLookup.Get<IPlatformFileSystem>().MakeLinkTarget(link, "target");
 
-        PlatformFileSystemShared.DeleteLinkEntry(link, isLink: true);
+        ServiceLookup.Get<IPortableFileSystem>().DeleteLinkEntry(link, isLink: true);
 
         Entries().Should().BeEquivalentTo("target");
     }
@@ -60,7 +60,7 @@ public sealed class PlatformFileSystemSharedTests : IDisposable
         string file = Path.Combine(root, "real.txt");
         ServiceLookup.Get<IFileWriter>().WriteAllText(file, "real");
 
-        PlatformFileSystemShared.DeleteLinkEntry(file, isLink: false);
+        ServiceLookup.Get<IPortableFileSystem>().DeleteLinkEntry(file, isLink: false);
 
         Entries().Should().BeEquivalentTo("real.txt");
     }

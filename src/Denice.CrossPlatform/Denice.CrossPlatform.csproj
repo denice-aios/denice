@@ -16,21 +16,17 @@
   </ItemGroup>
 
   <!-- The owned adapters stay internal, each made only in a Register method (DN0045); Registration.Register is public,
-       so Denice.Engine calls it without a grant (DN0023 limits the call to Denice.Engine.Registration.Register). The three
-       per-OS implementation assemblies reach the internals, so each PlatformServices.Register and the shared POSIX assembly build their file systems on the shared base. Keyless in source; the signing target injects the public key on a signed build
-       (decision 35). -->
+       so Denice.Engine calls it without a grant (DN0023 limits the call to Denice.Engine.Registration.Register). The per-OS
+       assemblies reach this assembly only through public contracts in Denice.Abstractions. Keyless in source; the signing
+       target injects the public key on a signed build (decision 35). -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
     <!-- The desktop core reports its native callback failures through the shared recorder (Failures, core-layering §4). -->
     <InternalsVisibleTo Include="Denice.Desktop" />
     <!-- The test-only Linux redirection proof's speech sink records its libpulse callback failures there too. -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <!-- The test-only Windows redirection proof reads a redirected stream's sounding and written counts (RedirectedRing). -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Posix" />
-    <!-- The platform spec tests reach internal shared helpers (PlatformFileSystemComposition, PlatformFileSystemShared)
+    <!-- The platform spec tests reach internal shared helpers (PlatformFileSystemComposition, PortableFileSystem)
          through this grant. Keyless in source; the signing target injects the public key on a signed build. -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>

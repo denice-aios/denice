@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Windows;
 /// result, or <c>CERT_E_UNTRUSTEDROOT</c>/<c>CERT_E_CHAINING</c> — which <c>WinVerifyTrust</c> reports only after the
 /// file digest and the signature itself have verified — means the signature is intact; the signer's leaf certificate
 /// is then read from the verification state and judged against the pinned fingerprints by the shared
-/// <see cref="CodeSignatureVerdict"/>. So Denice's self-signed certificate, which never chains to a trusted root,
+/// <see cref="CodeSignatureCheck"/>. So Denice's self-signed certificate, which never chains to a trusted root,
 /// passes when pinned, and a bad digest, a missing signature or a different signer fails.
 /// </summary>
 internal sealed partial class WindowsFileSystem
@@ -30,7 +30,7 @@ internal sealed partial class WindowsFileSystem
     public CodeSignatureCheck CheckCodeSignature(string path, IReadOnlyCollection<string> pinnedSignerSha256)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        CodeSignatureVerdict.RequireWellFormed(pinnedSignerSha256);
+        CodeSignatureCheck.RequireWellFormed(pinnedSignerSha256);
 
         int fileInfoSize = Marshal.SizeOf<WintrustFileInfo>();
         IntPtr filePath = Marshal.StringToHGlobalUni(path);
@@ -80,21 +80,21 @@ internal sealed partial class WindowsFileSystem
                 or SubjectFormUnknown
                 or ProviderUnknown)
         {
-            return CodeSignatureVerdict.NotSigned(path);
+            return CodeSignatureCheck.NotSigned(path);
         }
 
         if (result is not (0 or UntrustedRoot or Chaining))
         {
             string code = result.ToString("X8", CultureInfo.InvariantCulture);
             string error = lastError.ToString("X8", CultureInfo.InvariantCulture);
-            return CodeSignatureVerdict.Invalid(
+            return CodeSignatureCheck.Invalid(
                 path, $"its Authenticode signature is not intact (WinVerifyTrust 0x{code}, last error 0x{error})");
         }
 
         byte[]? leaf = LeafCertificate(state);
         return leaf is null
-            ? CodeSignatureVerdict.Invalid(path, "its signing certificate could not be read")
-            : CodeSignatureVerdict.Signed(leaf, pinned);
+            ? CodeSignatureCheck.Invalid(path, "its signing certificate could not be read")
+            : CodeSignatureCheck.SignatureCheck(leaf, pinned);
     }
 
     // The DER bytes of the primary signer's leaf certificate in the verification state, or null when the state holds
