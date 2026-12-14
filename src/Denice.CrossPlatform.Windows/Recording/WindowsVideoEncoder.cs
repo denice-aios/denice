@@ -207,7 +207,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         int count = Pcm16.Convert(interleaved, frames, ref _pcm);
 
         // The native write copies the samples before it returns, so the conversion buffer is reused.
-        WriteAudioSamples(_writer!, _audioStream, _pcm, count / AudioTrack.Channels, samplePosition);
+        WriteAudioSamples(_writer!, _audioStream, _pcm, count / IAudioTrackInput.Channels, samplePosition);
     }
 
     /// <inheritdoc />
@@ -226,7 +226,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         ArgumentNullException.ThrowIfNull(writer);
         try
         {
-            return ServiceLookup.Get<ISinkWriter>().AddAudioStream(writer, RecordingAudioTimeline.SampleRate, AudioTrack.Channels);
+            return ServiceLookup.Get<ISinkWriter>().AddAudioStream(writer, IAudioTrackInput.SampleRate, IAudioTrackInput.Channels);
         }
         catch (SharpGenException exception)
         {
@@ -245,9 +245,9 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(samples);
-        int count = checked(frames * AudioTrack.Channels);
-        long time = SampleTime(position, RecordingAudioTimeline.SampleRate);
-        long duration = SampleTime(position + frames, RecordingAudioTimeline.SampleRate) - time;
+        int count = checked(frames * IAudioTrackInput.Channels);
+        long time = SampleTime(position, IAudioTrackInput.SampleRate);
+        long duration = SampleTime(position + frames, IAudioTrackInput.SampleRate) - time;
         try
         {
             ServiceLookup.Get<ISinkWriter>().WriteAudio(writer, stream, samples, count, time, duration);

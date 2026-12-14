@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Desktop.Audio;
+using Denice.CrossPlatform.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 

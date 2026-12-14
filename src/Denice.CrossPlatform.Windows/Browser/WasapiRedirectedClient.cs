@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices.Marshalling;
 using Denice.Composition;
+using Denice.CrossPlatform.Audio;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 

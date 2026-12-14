@@ -45,7 +45,7 @@ internal static class RecordingAudioBranch
     internal static ulong Nanoseconds(long samplePosition)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(samplePosition);
-        return checked((ulong)(Math.BigMul(samplePosition, NanosecondsPerSecond) / RecordingAudioTimeline.SampleRate));
+        return checked((ulong)(Math.BigMul(samplePosition, NanosecondsPerSecond) / IAudioTrackInput.SampleRate));
     }
 
     /// <summary>Gets the duration of a block, as the difference of its end and start times so consecutive blocks never drift.</summary>

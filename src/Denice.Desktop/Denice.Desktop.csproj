@@ -36,11 +36,9 @@
     <EmbeddedResource Include="../Denice.Engine/Screen/layout-data.json" Link="Boot/layout-data.json" LogicalName="Denice.Desktop.Boot.layout-data.json" />
   </ItemGroup>
 
-  <!-- Every type is internal: the three per-OS libraries (the consumers) and the platform tests see them, nothing else.
-       Keyless in source; the signing target injects the public key on a signed build. -->
+  <!-- The per-OS libraries use only the public surface; the internals are seen by the platform tests and the test-only
+       proof libraries, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />

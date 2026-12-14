@@ -389,7 +389,7 @@ public sealed class RecordingPipelineTests : IDisposable
 
         _pipeline.StopIntake();
         _pipeline.RecordFrame(1);
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket(Packet480, 480, 7_000);
 
         _pipeline.IsRecording.Should().BeFalse();
@@ -405,7 +405,7 @@ public sealed class RecordingPipelineTests : IDisposable
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         float[] planar = [.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)];
 
         _pipeline.AudioPacket(planar, 480, 5_000);
@@ -432,7 +432,7 @@ public sealed class RecordingPipelineTests : IDisposable
         }
 
         _encoder.AacInput.Writes.Should().BeEmpty("video does not pre-fill silence while the mixer's audio stream is active");
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 500);
         _pipeline.Finish();
 
@@ -447,7 +447,7 @@ public sealed class RecordingPipelineTests : IDisposable
         FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
         _pipeline.MixerStarted();
         _pipeline.RecordFrame(0);
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
 
         // The mixer was silent from the packet's end (110 ms) to 1 s: the track is silence to 48 000 samples.
@@ -469,7 +469,7 @@ public sealed class RecordingPipelineTests : IDisposable
         using TestLayer layer = Begin();
         FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
         _pipeline.MixerStarted();
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
 
         _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 50);
@@ -492,7 +492,7 @@ public sealed class RecordingPipelineTests : IDisposable
             _pipeline.RecordFrame(frame);
         }
 
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 1199);
         _pipeline.Finish();
 
@@ -514,10 +514,10 @@ public sealed class RecordingPipelineTests : IDisposable
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
-        _pipeline.AudioStarted(1, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(1, IAudioTrackInput.SampleRate);
 
         _pipeline.AudioPacket(new float[480], 480, 10);
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket(Packet480, 480, 20);
 
         _pipeline.RecordingError.Should().StartWith("Recording audio requires the configured 48 kHz stereo browser output. " + Packet);
@@ -529,7 +529,7 @@ public sealed class RecordingPipelineTests : IDisposable
     public void WithoutARecordingBrowserAudioIsNotRecordedAndAFailureIsKeptOnlyAsTheAudioError()
     {
         using TestLayer layer = Begin();
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate);
         _pipeline.AudioPacket(Packet480, 480, 7_000);
         _pipeline.AudioStopped();
         _pipeline.AudioFailed("The output failed.");
@@ -584,7 +584,7 @@ public sealed class RecordingPipelineTests : IDisposable
             Record.Exception(() => _pipeline.RecordFrame(1)),
             Record.Exception(_pipeline.StopIntake),
             Record.Exception(_pipeline.Finish),
-            Record.Exception(() => _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate)),
+            Record.Exception(() => _pipeline.AudioStarted(2, IAudioTrackInput.SampleRate)),
             Record.Exception(() => _pipeline.AudioPacket(Packet480, 480, 7_000)),
             Record.Exception(_pipeline.AudioStopped),
             Record.Exception(() => _pipeline.AudioFailed("The output failed.")),

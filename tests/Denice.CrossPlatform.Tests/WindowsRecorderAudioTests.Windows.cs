@@ -24,7 +24,7 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class WindowsRecorderAudioTests
 {
-    private const int Rate = RecordingAudioTimeline.SampleRate;
+    private const int Rate = IAudioTrackInput.SampleRate;
 
     [Fact]
     public void TheAacTrackHoldsSilenceThenTheBrowsersPacketsAtTheirTimes()
@@ -181,7 +181,7 @@ public sealed class WindowsRecorderAudioTests
         public void Write(float[] interleaved, int frames, long samplePosition)
         {
             int count = Pcm16.Convert(interleaved, frames, ref _pcm);
-            WindowsVideoEncoder.WriteAudioSamples(writer, stream, _pcm, count / AudioTrack.Channels, samplePosition);
+            WindowsVideoEncoder.WriteAudioSamples(writer, stream, _pcm, count / IAudioTrackInput.Channels, samplePosition);
         }
 
         public void Complete() => ServiceLookup.Get<ISinkWriter>().EndSegment(writer, stream);

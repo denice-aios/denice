@@ -12,11 +12,8 @@ namespace Denice.Desktop.Recording;
 /// </summary>
 internal sealed class AudioTrack
 {
-    /// <summary>The channels every track carries: the mixer's stereo.</summary>
-    internal const int Channels = 2;
-
     private const int MaximumSilenceBlocksPerDrain = 8;
-    private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * Channels];
+    private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * IAudioTrackInput.Channels];
     private readonly AudioPacketQueue _pending = AudioPacketQueue.Create(96000);
     private readonly AudioWritePlanner _plan = AudioWritePlanner.Create(MaximumSilenceBlocksPerDrain);
     private bool _ended;
@@ -45,7 +42,7 @@ internal sealed class AudioTrack
     /// </summary>
     /// <returns>One line of figures.</returns>
     internal string DescribeState() =>
-        string.Create(CultureInfo.InvariantCulture, $"audio queued={_pending.Count} packets/{_pending.Frames} frames, accepted to {_plan.WrittenPosition} samples ({(double)_plan.WrittenPosition / RecordingAudioTimeline.SampleRate:F3} s), silence target={_plan.SilenceTarget} complete={_plan.IsSilenceComplete}, ready={ServiceLookup.Get<IVideoEncoder>().Audio.IsReady}, ended={_ended}");
+        string.Create(CultureInfo.InvariantCulture, $"audio queued={_pending.Count} packets/{_pending.Frames} frames, accepted to {_plan.WrittenPosition} samples ({(double)_plan.WrittenPosition / IAudioTrackInput.SampleRate:F3} s), silence target={_plan.SilenceTarget} complete={_plan.IsSilenceComplete}, ready={ServiceLookup.Get<IVideoEncoder>().Audio.IsReady}, ended={_ended}");
 
     /// <summary>
     /// Copies and queues one packet of the mixer's planar audio without its trimmed leading frames, then submits what the
@@ -60,7 +57,7 @@ internal sealed class AudioTrack
     /// <exception cref="IOException">The packet is not the mixer's 48 kHz stereo, or the queue is full.</exception>
     internal void Append(ReadOnlySpan<float> planarSamples, int channels, int frames, int sampleRate, RecordingAudioTimeline.Placement placement)
     {
-        if (channels != Channels || sampleRate != RecordingAudioTimeline.SampleRate)
+        if (channels != IAudioTrackInput.Channels || sampleRate != IAudioTrackInput.SampleRate)
         {
             throw new IOException("Recording audio requires the configured 48 kHz stereo browser output.");
         }

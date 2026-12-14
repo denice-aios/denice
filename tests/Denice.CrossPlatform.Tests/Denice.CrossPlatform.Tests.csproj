@@ -249,10 +249,12 @@
     <Compile Remove="LinuxReduceMotionTests.Linux.cs" />
   </ItemGroup>
 
-  <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
-       description, the XSETTINGS reader behind the Reduce Motion setting, the desktop's callback sites) have no native calls, so the tests compile the same source themselves on every other leg. -->
+  <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the ALSA output's pacing, the
+       recorder's audio branch description, the XSETTINGS reader behind the Reduce Motion setting, the desktop's callback
+       sites) have no native calls, so the tests compile the same source themselves on every other leg. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/AlsaPacing.cs" Link="LinuxPure/AlsaPacing.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/RecordingAudioBranch.cs" Link="LinuxPure/RecordingAudioBranch.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Desktop/XSettings.cs" Link="LinuxPure/XSettings.cs" />

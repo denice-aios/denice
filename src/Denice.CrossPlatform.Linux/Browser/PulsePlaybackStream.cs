@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Audio;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 

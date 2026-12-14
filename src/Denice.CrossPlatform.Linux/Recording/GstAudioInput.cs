@@ -36,7 +36,7 @@ internal sealed class GstAudioInput : IAudioTrackInput
     public void Write(float[] interleaved, int frames, long samplePosition)
     {
         ArgumentNullException.ThrowIfNull(interleaved);
-        nuint bytes = checked((nuint)frames * AudioTrack.Channels * sizeof(float));
+        nuint bytes = checked((nuint)frames * IAudioTrackInput.Channels * sizeof(float));
         int flow = ServiceLookup.Get<IGstMedia>().PushSamples(_source, interleaved, bytes, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
         if (flow != 0)
         {

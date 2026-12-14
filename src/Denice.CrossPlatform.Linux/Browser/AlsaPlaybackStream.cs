@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Composition;
+using Denice.CrossPlatform.Audio;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 

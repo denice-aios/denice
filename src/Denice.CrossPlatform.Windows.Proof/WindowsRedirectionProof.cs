@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.CompilerServices;
+using Denice.CrossPlatform.Audio;
 using Denice.CrossPlatform.Windows.Browser;
-using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Proof;
 

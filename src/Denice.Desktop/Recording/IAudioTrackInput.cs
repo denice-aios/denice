@@ -5,6 +5,12 @@ namespace Denice.Desktop.Recording;
 /// <summary>The encoder input of a recording's audio track, one per recorder: the planned writes of <see cref="AudioTrack"/> land here.</summary>
 public interface IAudioTrackInput
 {
+    /// <summary>The channels every track carries: the mixer's stereo.</summary>
+    const int Channels = 2;
+
+    /// <summary>The recording's audio sample rate.</summary>
+    const int SampleRate = 48000;
+
     /// <summary>Gets a value indicating whether the input accepts another block now.</summary>
     bool IsReady { get; }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Desktop.Audio;
+using Denice.CrossPlatform.Audio;
+using Denice.CrossPlatform.Linux.Browser;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
