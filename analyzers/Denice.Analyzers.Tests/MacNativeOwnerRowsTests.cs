@@ -166,17 +166,12 @@ public class MacNativeOwnerRowsTests
     }
 
     [Fact]
-    public async Task UnsafeCode_IsAllowedInAHardwareOwnerAndANativeOwner_AndReportedInANonOwner()
+    public async Task UnsafeCode_IsAllowedInANativeOwner_AndReportedInAHardwareOwnerAndANonOwner()
     {
-        // The hardware owners are native owner classes compiled into the *.Native assembly, so DN0105 allows their unsafe
-        // code as it does the other native owners'.
-        Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, "IMetalWindow"), Native, allowUnsafe: true));
+        // A native owner may hold unsafe code; the hardware owners, though compiled into the *.Native assembly, stay free of
+        // pointer code (the Native.Hardware namespaces), as does a class of the hardware area that owns no library.
         Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Native, "INativeMemory"), Native, allowUnsafe: true));
-
-        // In a class of the hardware area that owns no library, the unsafe modifier and the pointer type are each reported.
-        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, string.Empty), Native, allowUnsafe: true);
-        Assert.Equal(2, reported.Length);
-        Assert.All(reported, diagnostic => Assert.Equal(UnsafeOnlyInNativeOwnerAnalyzer.DiagnosticId, diagnostic.Id));
+        await NativeOwnerFixture.AssertUnsafeReportedInEach(Native, Unsafe(Desktop, "IMetalWindow"), Unsafe(Desktop, string.Empty));
     }
 
     private static string Import(string area, string owner, string library, string entryPoint)

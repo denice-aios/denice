@@ -33,9 +33,15 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An unsafe modifier or block, a pointer or function-pointer type, a fixed statement, or an address-of expression is allowed only inside a class the native owner table names as a native library's owner, compiled into a *.Native assembly. The owner hands out a safe surface (spans, SafeHandles, typed methods), so every other class stays free of pointers. Generated LibraryImport code is not analyzed.");
+        description: "An unsafe modifier or block, a pointer or function-pointer type, a fixed statement, or an address-of expression is allowed only inside a class the native owner table names as a native library's owner, compiled into a *.Native assembly, outside its GPU and media code (the <OS>.Native.Hardware namespaces, which stay free of pointer code as they were before the hardware assemblies merged into the native ones). The owner hands out a safe surface (spans, SafeHandles, typed methods), so every other class stays free of pointers. Generated LibraryImport code is not analyzed.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
+
+    // The per-OS GPU and media namespaces inside the native assemblies.
+    private static readonly ImmutableArray<string> HardwareNamespaces = ImmutableArray.Create(
+        CrossPlatformBoundary.MacOsHardwareNamespace,
+        CrossPlatformBoundary.LinuxHardwareNamespace,
+        CrossPlatformBoundary.WindowsHardwareNamespace);
 
     // The constructs that are unsafe wherever they are written.
     private static readonly ImmutableArray<SyntaxKind> UnsafeConstructs = ImmutableArray.Create(
@@ -109,6 +115,15 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
         context.ReportDiagnostic(Diagnostic.Create(Rule, location, construct.ToString()));
     }
 
+    // The GPU and media owners that came from the per-OS hardware assemblies stay free of pointer code, as they were
+    // before those assemblies merged into the native ones.
+    private static bool IsInHardwareNamespace(INamedTypeSymbol owner)
+    {
+        string ns = owner.ContainingNamespace.ToDisplayString();
+        return HardwareNamespaces.Any(hardware =>
+            string.Equals(ns, hardware, StringComparison.Ordinal) || ns.StartsWith(hardware + ".", StringComparison.Ordinal));
+    }
+
     private void OnCompilationStart(CompilationStartAnalysisContext context)
     {
         bool nativeAssembly = CrossPlatformBoundary.IsNativeAssembly(context.Compilation.AssemblyName);
@@ -143,5 +158,7 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
     private bool IsNativeOwner(SyntaxNodeAnalysisContext context, bool nativeAssembly) =>
         nativeAssembly
             && context.ContainingSymbol is { } containingSymbol
-            && table.IsAnyOwner(context.Compilation, OwnerClass.EnclosingType(containingSymbol));
+            && OwnerClass.EnclosingType(containingSymbol) is { } owner
+            && !IsInHardwareNamespace(owner)
+            && table.IsAnyOwner(context.Compilation, owner);
 }

@@ -19,7 +19,7 @@
 #   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
 #                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW; and, since the Windows
 #                                      hardware assembly merged into it, the D3D11, ANGLE, Skia GPU and Media Foundation
-#                                      adapters) at 75% on win-x64 and win-arm64, merged with the same-target, same-tree
+#                                      adapters) at 75% on win-x64 (NOT COUNTED on win-arm64, which has no GPU run), merged with the same-target, same-tree
 #                                      Azure T4 GPU run's hardware coverage on win-x64 when it is supplied (--hardware).
 #   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Native (the Objective-C runtime, Core Foundation and
 #                                      native-memory owners, and the GPU, GPU-window and video-encode adapters, Option A,
@@ -129,8 +129,8 @@ LOOKUP=Denice.Composition
 # no, or with-hardware-report (counted only when a GPU run's hardware coverage is merged).
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Native)
 LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Native)
-# The Windows native-owner assembly: not device-backed, so counted at 75% on every Windows target (OWNER_NATIVE), merged
-# with the GPU run's hardware coverage when it is supplied.
+# The Windows native-owner assembly: counted at 75% on win-x64 (OWNER_NATIVE), merged with the GPU run's hardware
+# coverage when it is supplied; on win-arm64 (no GPU run) it is gated as device-backed and reported NOT COUNTED.
 WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 # HARDWARE_FLOORS: space-separated name=floor pairs for device-backed assemblies held below HARDWARE_MIN (issue #19).
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_FLOORS="" HARDWARE_COUNTED=no OWNER_NATIVE=""
@@ -138,7 +138,10 @@ case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
-  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  # win-arm64 has no GPU runner: since the Windows hardware assembly merged into Windows.Native, its GPU code is never
+  # exercised there, so Windows.Native is NOT COUNTED on win-arm64, the same rule as Linux.Native on linux-arm64. It is
+  # still counted at 75% on win-x64 (approved by Tim, 2026-12-14).
+  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; HARDWARE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
   linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_FLOORS="Denice.CrossPlatform.Linux.Native=50"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;

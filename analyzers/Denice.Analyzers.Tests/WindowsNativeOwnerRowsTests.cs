@@ -217,17 +217,11 @@ public class WindowsNativeOwnerRowsTests
         Assert.True(CrossPlatformBoundary.IsOsLibrary(PerOs));
     }
 
+    // The hardware area stays free of pointer code (the Native.Hardware namespaces): in an owner and in a class that owns no
+    // library alike, the unsafe modifier and the pointer type are each reported.
     [Fact]
-    public async Task UnsafeCode_InTheHardwareArea_IsAllowedOnlyInAnOwner()
-    {
-        // The hardware owners are native owner classes compiled into the *.Native assembly, so DN0105 allows their unsafe
-        // code; in a class that owns no library, the unsafe modifier and the pointer type are each reported.
-        Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Recording, "ISinkWriter"), WindowsNative, allowUnsafe: true));
-        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Recording, string.Empty), WindowsNative, allowUnsafe: true);
-
-        Assert.Equal(2, reported.Length);
-        Assert.All(reported, diagnostic => Assert.Equal(UnsafeOnlyInNativeOwnerAnalyzer.DiagnosticId, diagnostic.Id));
-    }
+    public Task UnsafeCode_InTheHardwareArea_IsReported_EvenInAnOwner() =>
+        NativeOwnerFixture.AssertUnsafeReportedInEach(WindowsNative, Unsafe(Recording, "ISinkWriter"), Unsafe(Recording, string.Empty));
 
     private static string Implements(string owner) =>
         string.IsNullOrEmpty(owner) ? string.Empty : " : " + OwnerNamespaceOf(owner) + "." + owner;
