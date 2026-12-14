@@ -40,17 +40,14 @@ internal sealed partial class OwnershipAnalysis
         PointsTo value = InvokeMethod(method, operation.Instance, operation.Arguments, operation);
         _values[operation] = value;
         value = AfterInvocation(operation, value);
+        value = TakenFromTask(operation, value);
         AssignForInterlocked(operation);
         AnalyzePredicate(operation);
         return value;
     }
 
     /// <inheritdoc />
-    public override PointsTo VisitAwait(IAwaitOperation operation, object? argument)
-    {
-        PointsTo value = DefaultVisit(operation, argument);
-        return _taskResults.TryGetValue(CachedValue(operation.Operation), out PointsTo? awaited) ? awaited : value;
-    }
+    public override PointsTo VisitAwait(IAwaitOperation operation, object? argument) => ResultOfTask(operation.Operation, DefaultVisit(operation, argument));
 
     /// <inheritdoc />
     public override PointsTo VisitReturn(IReturnOperation operation, object? argument)
@@ -185,6 +182,37 @@ internal sealed partial class OwnershipAnalysis
 
         return value;
     }
+
+    /// <summary>
+    /// Returns the object a task's result is, where it is known, for an operation that takes the result out of the task;
+    /// otherwise the operation's own value.
+    /// </summary>
+    private PointsTo ResultOfTask(IOperation task, PointsTo value) =>
+        _taskResults.TryGetValue(CachedValue(task), out PointsTo? result) ? result : value;
+
+    /// <summary>
+    /// DN0109's departure from CA2000 (DisposeOwnedObjectsAnalyzer.md): <c>task.GetAwaiter().GetResult()</c> and a call to
+    /// a method that takes a <c>Task&lt;T&gt;</c> and returns <c>T</c> (an <c>Await</c> helper) take the task's result out
+    /// as <c>await</c> does, so whoever takes it owns the object, as if the task's method had returned it directly.
+    /// CA2000 gives both a value of their own, so disposing it there does not dispose the object.
+    /// </summary>
+    private PointsTo TakenFromTask(IInvocationOperation operation, PointsTo value)
+    {
+        IMethodSymbol method = operation.TargetMethod;
+        if (string.Equals(method.Name, "GetResult", StringComparison.Ordinal) && method.Parameters.IsEmpty
+            && operation.Instance is IInvocationOperation { Instance: { } task } awaiter
+            && string.Equals(awaiter.TargetMethod.Name, "GetAwaiter", StringComparison.Ordinal) && IsGenericTask(awaiter.TargetMethod.ContainingType))
+        {
+            return ResultOfTask(task, value);
+        }
+
+        IArgumentOperation? taken = operation.Arguments.FirstOrDefault(argument =>
+            argument.Parameter?.Type is INamedTypeSymbol { TypeArguments.Length: 1 } parameterType && IsGenericTask(parameterType)
+            && SymbolEqualityComparer.Default.Equals(parameterType.TypeArguments[0], method.ReturnType));
+        return taken is null ? value : ResultOfTask(taken.Value, value);
+    }
+
+    private bool IsGenericTask(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, _types.GenericTask);
 
     private bool IsTaskConfigureAwait(IMethodSymbol method) =>
         string.Equals(method.Name, "ConfigureAwait", StringComparison.Ordinal) && method.Parameters.Length == 1

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -41,6 +42,14 @@ internal sealed partial class OwnershipAnalysis
     public override PointsTo VisitPropertyReference(IPropertyReferenceOperation operation, object? argument)
     {
         PointsTo value = ReferenceValue(operation, DefaultVisit(operation, argument));
+
+        // DN0109's departure from CA2000: task.Result takes the task's result out as await does.
+        if (operation.Instance is { } task && string.Equals(operation.Property.Name, "Result", StringComparison.Ordinal)
+            && IsGenericTask(operation.Property.ContainingType))
+        {
+            return ResultOfTask(task, value);
+        }
+
         if (IsSpecialEmpty(operation.Property) && value.NullState != NullState.Null)
         {
             return value.MakeNonNull();

@@ -111,6 +111,23 @@ equivalence test (`DisposeOwnedObjectsAnalyzerEquivalenceTests`).
   disposed), and the "may be disposed" message recommending the dispose pattern, each also in its exception-path form.
   A location is reported once; "not disposed" wins over "may be disposed".
 
+## Departures from CA2000: a disposable returned as a task's result
+
+A disposable an async method (or a task) returns as the task's result is owned by whoever takes the result out of the
+task, exactly as if the method had returned it directly; the async method is never reported for returning it. Where the
+result is taken out, and how CA2000 treats it (`DisposeOwnedObjectsAnalyzerTaskResultTests`):
+
+| Taking the result out | CA2000 | DN0109 |
+|---|---|---|
+| `await task` | Same as DN0109: the awaited value is the task's result. | Same as CA2000 (no departure). |
+| `task.Result` | The value is the property's own; disposing it does not dispose the result, so the creator call is reported ("not disposed") even when the receiver disposes it. | The value is the task's result: disposing it counts. |
+| `task.GetAwaiter().GetResult()` | As `task.Result`: reported even when disposed. | The value is the task's result. |
+| A call to a method taking `Task<T>` and returning `T` (an `Await<T>(Task<T>)` helper), followed or not | The call's value is the helper's own (CA2000 does not carry a caller's task results into the helper): reported even when disposed. | The call's value is the task's result. |
+
+When the receiver does not dispose the object, DN0109 reports it at the receiver's call to the creator, where CA2000
+reports it. Nothing else departs from CA2000: the task's result is used only where it is known (an async method or
+`Task.FromResult` that was followed), as `await` already uses it.
+
 ## Marks (`Denice.Abstractions.Ownership`)
 
 With no marks present DN0109 equals CA2000. Marks change only the spot they are on

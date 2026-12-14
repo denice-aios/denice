@@ -70,7 +70,6 @@ internal static class AudioProofDriver
     /// passes that evidence here.</param>
     /// <param name="steps">The run's steps, on the thread that owns CEF.</param>
     /// <returns>The evidence.</returns>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
     internal static Evidence Drive(IPlatformBrowser browser, MixerCore core, Uri start, Action<string> stage, Action? started, Evidence? evidence, Action<Driving> steps)
     {
         ArgumentNullException.ThrowIfNull(steps);
