@@ -73,7 +73,7 @@ public sealed class FrameThreadTests : IDisposable
             SpinWait.SpinUntil(() => Drawn(host.Window) >= before + 30, Patience).Should().BeTrue("the frames thread keeps drawing while the import copies");
             drawnWhileImporting = Drawn(host.Window) - before;
         };
-        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), (int)CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
 
         drawnWhileImporting.Should().BeGreaterThanOrEqualTo(30);
         SpinWait.SpinUntil(() => host.Window.Presented.Any(frame => frame.PageSource is not null), Patience).Should().BeTrue("the finished picture is drawn");
@@ -102,7 +102,7 @@ public sealed class FrameThreadTests : IDisposable
             }
         };
         SpinWait.SpinUntil(() => blocked.IsSet, Patience).Should().BeTrue();
-        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), (int)CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
         imported.Set();
 
         frames.HasPage.Should().BeTrue("the import finished while the present was blocked");

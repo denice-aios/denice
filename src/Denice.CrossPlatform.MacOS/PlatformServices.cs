@@ -39,7 +39,9 @@ public static class PlatformServices
         global::Denice.Desktop.Registration.Register(r);
 
         // The desktop's window and its H.264/AAC encoder.
-        r.Shared<IDesktopWindow>(_ => new MacGpuWindow());
+        r.Shared<MacGpuWindow>(_ => new MacGpuWindow());
+        r.Shared<IDesktopWindow>(l => l.Get<MacGpuWindow>());
+        r.Shared<IWindowFrames>(l => l.Get<MacGpuWindow>());
         r.Shared<IVideoEncoder>(_ => new MacVideoEncoder());
         r.Shared<RecordedAudioMaker>(_ => state => new RecordedAudio(state));
 

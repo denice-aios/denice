@@ -20,6 +20,7 @@ using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -879,7 +880,7 @@ public sealed partial class DesktopGpuTests
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A native Chromium callback cannot propagate a managed exception; the fixture rethrows it from its pump loop.")]
-        public void OnAcceleratedFrame(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+        public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
         {
             if (popup)
             {
@@ -898,7 +899,7 @@ public sealed partial class DesktopGpuTests
             if (first)
             {
                 _firstSeen = true;
-                FixtureChildProcess.Stage(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
+                FixtureChildProcess.Stage(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {(int)format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
             }
 
             try
@@ -923,7 +924,7 @@ public sealed partial class DesktopGpuTests
                 _stats.Imports++;
                 _stats.LastWidth = width;
                 _stats.LastHeight = height;
-                _stats.LastFormat = format;
+                _stats.LastFormat = (int)format;
                 _stats.LastPlanes = buffer.Planes.Length;
                 _stats.LastModifier = buffer.Modifier;
             }

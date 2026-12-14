@@ -98,9 +98,9 @@ public sealed class MacGpuWindowTests : IDisposable
         using var gpu = new FakeMetalWindow();
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
-        Action noSurface = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, null!, (int)CefColorType.Bgra8888, 10, 10);
-        Action pixmap = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new FakeFrame(3), (int)CefColorType.Bgra8888, 10, 10);
-        Action unknown = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new MacBrowserFrame(new IOSurfaceReference(FakeSurfaces.Page)), 99, 100, 100);
+        Action noSurface = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, null!, CefColorType.Bgra8888, 10, 10);
+        Action pixmap = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new FakeFrame(3), CefColorType.Bgra8888, 10, 10);
+        Action unknown = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new MacBrowserFrame(new IOSurfaceReference(FakeSurfaces.Page)), (CefColorType)99, 100, 100);
 
         noSurface.Should().Throw<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
         pixmap.Should().Throw<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
@@ -515,7 +515,7 @@ public sealed class MacGpuWindowTests : IDisposable
 
     /// <summary>Imports the layer's fake IOSurface into one of its pictures.</summary>
     private static void Import(MacGpuWindow window, BrowserLayer layer, int picture, CefColorType format, int width, int height) =>
-        window.ImportBrowserFrame(layer, picture, new MacBrowserFrame(new IOSurfaceReference(layer == BrowserLayer.Popup ? FakeSurfaces.Popup : FakeSurfaces.Page)), (int)format, width, height);
+        window.ImportBrowserFrame(layer, picture, new MacBrowserFrame(new IOSurfaceReference(layer == BrowserLayer.Popup ? FakeSurfaces.Popup : FakeSurfaces.Page)), format, width, height);
 
     /// <summary>Opens a window and presents a red page over a fixed 1920x1080 composition.</summary>
     private MacGpuWindow PresentFixedPage(FakeMetalWindow gpu, TestLayer layer)

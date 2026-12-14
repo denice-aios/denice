@@ -7,6 +7,7 @@ using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Settings;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -132,7 +133,7 @@ internal sealed class LinuxSharedFrame : IDisposable
     /// <param name="format">The CEF color format.</param>
     /// <param name="picture">The picture, at the frame's size.</param>
     /// <exception cref="BrowserFrameException">EGL rejected the image, GLES could not sample it, or the copy did not complete.</exception>
-    internal void Copy(DmaBuffer buffer, int format, GpuTexture picture)
+    internal void Copy(DmaBuffer buffer, CefColorType format, GpuTexture picture)
     {
         ArgumentNullException.ThrowIfNull(picture);
         TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);

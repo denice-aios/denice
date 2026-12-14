@@ -25,7 +25,7 @@ namespace Denice.Desktop.Frames;
 /// fog and the core the same way; the jitter's knocks, flicker, shakes and tumble are the clip's stored draws. Lines and
 /// ribbons are drawn in batches and points as sprites. It also holds the one mapping from a window's own input units to
 /// the scene. Its sprites live on the window's GPU context: the window creates the sprites' surface
-/// (<see cref="IDesktopWindow.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time;
+/// (<see cref="IWindowFrames.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time;
 /// the fog's per-strand work of a frame is split across its workers (<see cref="OrbWorkers"/>), each its own particles,
 /// and their ribbons are gathered in the particles' order, so the frame is the same as drawn on one thread.
 /// </summary>

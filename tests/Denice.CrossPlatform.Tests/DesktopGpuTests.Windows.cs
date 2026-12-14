@@ -85,11 +85,11 @@ public sealed partial class DesktopGpuTests
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string path = HardwareArtifact(_output, "hardware.mp4");
-        using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
+        using (WindowsDesktopWindow window = ServiceLookup.Get<WindowsDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures());
             window.BeginDrawing();
-            WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
+            WindowsGpuContext context = window.Gpu;
 
             // The recording runs through the shared pipeline on this test's thread, the frames thread: each capture is
             // submitted without waiting and signalled on the window after it, as the core does, and handed to the encoder
@@ -141,11 +141,11 @@ public sealed partial class DesktopGpuTests
         using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string path = HardwareArtifact(_output, "windows-uneven-frame-times.mp4");
-        using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
+        using (WindowsDesktopWindow window = ServiceLookup.Get<WindowsDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures());
             window.BeginDrawing();
-            WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
+            WindowsGpuContext context = window.Gpu;
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             encoder.Start(path, new SKSizeI(256, 256));
 

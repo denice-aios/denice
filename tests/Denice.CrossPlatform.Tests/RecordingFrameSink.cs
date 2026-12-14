@@ -4,6 +4,7 @@ using System;
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -45,9 +46,9 @@ internal sealed class RecordingFrameSink : IPlatformBrowserFrameSink
         new RecordingFrameSink(log ?? throw new ArgumentNullException(nameof(log)), frame ?? throw new ArgumentNullException(nameof(frame)), popup ?? throw new ArgumentNullException(nameof(popup)));
 
     /// <inheritdoc />
-    public void OnAcceleratedFrame(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+    public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
-        log.Record(format, width, height, popup);
+        log.Record((int)format, width, height, popup);
         this.frame?.Invoke(frame, format, width, height, visibleX, visibleY, visibleWidth, visibleHeight, popup);
     }
 

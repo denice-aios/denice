@@ -68,7 +68,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public void Capture(long frameIndex)
     {
-        LinuxOwnedTexture texture = ((LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>()).RecordedTexture();
+        LinuxOwnedTexture texture = ServiceLookup.Get<LinuxDesktopWindow>().RecordedTexture();
         if (texture.Width != _size.Width || texture.Height != _size.Height)
         {
             throw new RecordingException("The recording frame must match the encoder's dimensions.");
@@ -168,7 +168,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
             throw new InvalidOperationException("The Linux encoder is already recording.");
         }
 
-        LinuxDesktopWindow window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
+        LinuxDesktopWindow window = ServiceLookup.Get<LinuxDesktopWindow>();
         window.StartRecording(size);
         _size = size;
         ServiceLookup.Get<IGstMedia>().Initialize(ServiceLookup.Get<IEnvironment>().GetBaseDirectory());

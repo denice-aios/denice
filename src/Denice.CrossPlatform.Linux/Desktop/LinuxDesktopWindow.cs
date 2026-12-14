@@ -9,6 +9,7 @@ using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
@@ -23,7 +24,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// thread. While recording, the presented frame is drawn (aspect-fitted when its size differs) into one recording texture
 /// at the encoder's size, which CUDA copies on its stream.
 /// </summary>
-internal sealed class LinuxDesktopWindow : IDesktopWindow, ILayerPainter
+internal sealed class LinuxDesktopWindow : IDesktopWindow, IWindowFrames, ILayerPainter
 {
     private readonly GpuTexture?[] _page = new GpuTexture?[LayerPictures.Count];
     private readonly GpuTexture?[] _popup = new GpuTexture?[LayerPictures.Count];
@@ -171,7 +172,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow, ILayerPainter
         Graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate an offscreen GPU surface.");
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
         if (frame is null || !frame.TryValue<DmaBuffer>(out DmaBuffer? buffer))
         {

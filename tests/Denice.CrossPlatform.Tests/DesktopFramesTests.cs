@@ -124,7 +124,7 @@ public sealed class DesktopFramesTests : IDisposable
     }
 
     private static void Import(DesktopFrames frames, SKRect visible) =>
-        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), (int)CefColorType.Bgra8888, (int)visible.Width, (int)visible.Height, visible);
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Bgra8888, (int)visible.Width, (int)visible.Height, visible);
 
     private void NextSlot(DesktopFrames frames)
     {

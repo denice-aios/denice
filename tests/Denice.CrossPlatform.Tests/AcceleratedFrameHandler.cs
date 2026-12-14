@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -15,4 +16,4 @@ namespace Denice.CrossPlatform.Tests;
 /// <param name="visibleWidth">The visible rectangle's width.</param>
 /// <param name="visibleHeight">The visible rectangle's height.</param>
 /// <param name="popup">Whether the frame belongs to the popup layer.</param>
-internal delegate void AcceleratedFrameHandler(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup);
+internal delegate void AcceleratedFrameHandler(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup);

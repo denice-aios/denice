@@ -9,6 +9,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.Desktop;
 
@@ -138,7 +139,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <inheritdoc />
-    public void OnAcceleratedFrame(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+    public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
         // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.
         if (!DesktopFrames.TryVisible(width, height, visibleX, visibleY, visibleWidth, visibleHeight, out SKRect visible))

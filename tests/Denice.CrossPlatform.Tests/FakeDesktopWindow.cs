@@ -7,6 +7,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -18,7 +19,7 @@ namespace Denice.CrossPlatform.Tests;
 /// lock is held (<see cref="Frames"/>) is refused and recorded, so the rule that the lock never wraps GPU work cannot
 /// creep back.
 /// </summary>
-internal sealed class FakeDesktopWindow : IDesktopWindow
+internal sealed class FakeDesktopWindow : IDesktopWindow, IWindowFrames
 {
     private readonly List<string> _events;
     private readonly List<string> _lockedCalls = [];
@@ -194,7 +195,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
         Guard(nameof(ImportBrowserFrame));
         if (ImportFailure is { } failure)
@@ -278,7 +279,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <param name="Width">Its width.</param>
     /// <param name="Height">Its height.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Import(BrowserLayer Layer, int Picture, nint Texture, int Format, int Width, int Height);
+    internal readonly record struct Import(BrowserLayer Layer, int Picture, nint Texture, CefColorType Format, int Width, int Height);
 
     /// <summary>One presented frame and the layout it was drawn from.</summary>
     /// <param name="Seconds">The frame's time.</param>

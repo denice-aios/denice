@@ -207,6 +207,6 @@ public sealed class LinuxSharedFrameTests
     {
         _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(2)));
         var buffer = new DmaBuffer([new DmaBufferPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
-        frame.Copy(buffer, (int)CefColorType.Rgba8888, picture);
+        frame.Copy(buffer, CefColorType.Rgba8888, picture);
     }
 }

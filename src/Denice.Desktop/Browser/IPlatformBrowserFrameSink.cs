@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
 
@@ -17,7 +18,7 @@ public interface IPlatformBrowserFrameSink
     /// <param name="visibleWidth">The visible rectangle width.</param>
     /// <param name="visibleHeight">The visible rectangle height.</param>
     /// <param name="popup">Whether this belongs to the popup layer.</param>
-    void OnAcceleratedFrame(Handle frame, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup);
+    void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup);
 
     /// <summary>Shows or hides the browser popup layer.</summary>
     /// <param name="visible">Whether the popup is visible.</param>

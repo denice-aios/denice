@@ -330,7 +330,7 @@ public sealed class MacVideoEncoderTests : IDisposable
     private MacGpuWindow Window(TestLayer layer, bool present = true)
     {
         MacGpuWindow window = _gpu.OpenWindow(layer, _cocoa);
-        _ = layer.Use<IDesktopWindow>(window);
+        _ = layer.Use(window).Use<IDesktopWindow>(window).Use<IWindowFrames>(window);
         if (present)
         {
             using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));

@@ -145,7 +145,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         _reserved = null;
         try
         {
-            MacGpuWindow window = ServiceLookup.Get<IDesktopWindow>() as MacGpuWindow ?? throw new RecordingException("The encoder captures the macOS window.");
+            MacGpuWindow window = ServiceLookup.Get<MacGpuWindow>();
             window.CopyRecordingFrame(buffer, _size);
         }
         catch (IOException exception)
@@ -170,7 +170,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     /// </remarks>
     public bool IsCaptured(long frameIndex)
     {
-        if (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frameIndex)
+        if (ServiceLookup.Get<IWindowFrames>().CompletedFrames <= frameIndex)
         {
             return false;
         }

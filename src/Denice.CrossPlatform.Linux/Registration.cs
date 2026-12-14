@@ -29,7 +29,9 @@ public static class Registration
     public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
-        r.Shared<IDesktopWindow>(_ => new LinuxDesktopWindow());
+        r.Shared<LinuxDesktopWindow>(_ => new LinuxDesktopWindow());
+        r.Shared<IDesktopWindow>(l => l.Get<LinuxDesktopWindow>());
+        r.Shared<IWindowFrames>(l => l.Get<LinuxDesktopWindow>());
         r.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
         r.Shared<IVideoEncoder>(_ => new LinuxVideoEncoder());
         r.Shared<AudioInputMaker>(_ => source => new GstAudioInput(source));

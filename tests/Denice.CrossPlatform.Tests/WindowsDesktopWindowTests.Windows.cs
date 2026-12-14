@@ -88,7 +88,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
         using TestLayer t = Fake();
         Open();
 
-        Action import = () => _window.ImportBrowserFrame(BrowserLayer.Page, 0, new WindowsBrowserFrame(new D3D11SharedTexture(BrowserTexture)), 99, 64, 48);
+        Action import = () => _window.ImportBrowserFrame(BrowserLayer.Page, 0, new WindowsBrowserFrame(new D3D11SharedTexture(BrowserTexture)), (CefColorType)99, 64, 48);
 
         import.Should().Throw<BrowserFrameException>().WithMessage("CEF supplied an unsupported Windows GPU color format.");
         Import.OpenedHandles.Should().BeEmpty();
@@ -127,7 +127,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
         nint first = _angle.Images.Single();
 
         Import.SharedLayout = new GpuTextureLayout(80, 60, GpuFormat.Bgra8, 1, 1, 1);
-        _window.ImportBrowserFrame(BrowserLayer.Page, 0, new WindowsBrowserFrame(new D3D11SharedTexture(BrowserTexture)), (int)CefColorType.Bgra8888, 80, 60);
+        _window.ImportBrowserFrame(BrowserLayer.Page, 0, new WindowsBrowserFrame(new D3D11SharedTexture(BrowserTexture)), CefColorType.Bgra8888, 80, 60);
         Present(toScreen: false);
 
         _angle.DestroyedImages.Should().Equal(first);
@@ -189,7 +189,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
     private void Open() => _window.Open(64, 48, new CallbackFailures());
 
     private void ImportPage(int picture) =>
-        _window.ImportBrowserFrame(BrowserLayer.Page, picture, new WindowsBrowserFrame(new D3D11SharedTexture(BrowserTexture)), (int)CefColorType.Bgra8888, 64, 48);
+        _window.ImportBrowserFrame(BrowserLayer.Page, picture, new WindowsBrowserFrame(new D3D11SharedTexture(BrowserTexture)), CefColorType.Bgra8888, 64, 48);
 
     private void Present(bool toScreen)
     {

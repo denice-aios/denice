@@ -15,7 +15,7 @@ public sealed class DmaBufAttributesTests
     public void PlaneSizeDoesNotTreatSharedBufferOffsetAsPlaneLength()
     {
         var buffer = new DmaBuffer([new DmaBufferPlane(0, 16, 4096, 128)], 0);
-        int[] attributes = LinuxDmaBufAttributes.Create(buffer, (int)CefColorType.Rgba8888, 4, 8);
+        int[] attributes = LinuxDmaBufAttributes.Create(buffer, CefColorType.Rgba8888, 4, 8);
         Assert.Equal(4096, Value(attributes, 0x3273));
         Assert.Equal(0, Value(attributes, 0x3272));
         Assert.Equal(0x34324241, Value(attributes, 0x3271));
@@ -26,7 +26,7 @@ public sealed class DmaBufAttributesTests
     {
         DmaBufferPlane[] planes = [new(11, 256, 0, 1024), new(12, 64, 2048, 256), new(13, 64, 4096, 256), new(14, 64, 8192, 256)];
         var buffer = new DmaBuffer(planes, 0x0100000000000002);
-        int[] attributes = LinuxDmaBufAttributes.Create(buffer, (int)CefColorType.Bgra8888, 1920, 1080);
+        int[] attributes = LinuxDmaBufAttributes.Create(buffer, CefColorType.Bgra8888, 1920, 1080);
         Assert.Equal(14, Value(attributes, 0x3440));
         Assert.Equal(8192, Value(attributes, 0x3441));
         Assert.Equal(2, Value(attributes, 0x3449));
@@ -38,7 +38,7 @@ public sealed class DmaBufAttributesTests
     public void UnspecifiedModifierDoesNotBecomeLinear()
     {
         var buffer = new DmaBuffer([new DmaBufferPlane(4, 64, 0, 256)], 0x00FFFFFFFFFFFFFF);
-        int[] attributes = LinuxDmaBufAttributes.Create(buffer, (int)CefColorType.Rgba8888, 1920, 1080);
+        int[] attributes = LinuxDmaBufAttributes.Create(buffer, CefColorType.Rgba8888, 1920, 1080);
         Assert.Equal(-1, Value(attributes, 0x3443));
         Assert.Equal(0x00FFFFFF, Value(attributes, 0x3444));
     }
@@ -55,7 +55,7 @@ public sealed class DmaBufAttributesTests
         Assert.Throws<ArgumentException>(() =>
         {
             var buffer = new DmaBuffer([new DmaBufferPlane(descriptor, stride, offset, size)], 0);
-            _ = LinuxDmaBufAttributes.Create(buffer, (int)CefColorType.Rgba8888, 4, 8);
+            _ = LinuxDmaBufAttributes.Create(buffer, CefColorType.Rgba8888, 4, 8);
         });
     }
 

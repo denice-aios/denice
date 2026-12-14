@@ -479,7 +479,9 @@ public sealed class WindowsVideoEncoderTests : IDisposable
             .Use<TimeProvider>(_clock)
             .Use<MediaSessionMaker>(() => _session)
             .Use<ISinkWriter>(_writer)
+            .Use(_window)
             .Use<IDesktopWindow>(_window)
+            .Use<IWindowFrames>(_window)
             .Use<IVideoEncoder>(_encoder);
         var run = new Run(layer, _window, _encoder);
         try

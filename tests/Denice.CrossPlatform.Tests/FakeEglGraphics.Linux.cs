@@ -473,7 +473,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
         _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(1)));
         var window = new LinuxDesktopWindow();
         window.Open(64, 48, new CallbackFailures());
-        t.Use<IDesktopWindow>(window);
+        t.Use(window).Use<IDesktopWindow>(window).Use<IWindowFrames>(window);
         return window;
     }
 

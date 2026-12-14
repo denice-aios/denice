@@ -31,7 +31,7 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// window's geometry or title. The one registered window opens on screen in <see cref="Open"/> and releases everything
 /// native in <see cref="Close"/>, after which it may open again.
 /// </summary>
-internal sealed class MacGpuWindow : IDesktopWindow, ILayerPainter
+internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainter
 {
     /// <summary>The window's initial content width in points.</summary>
     internal const int Width = SceneDrawing.Width;
@@ -196,18 +196,18 @@ internal sealed class MacGpuWindow : IDesktopWindow, ILayerPainter
     public SKSurface CreateSurface(int width, int height) => ServiceLookup.Get<IMetalWindow>().CreateSurface(Gpu, width, height);
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
         if (frame is null || !frame.TryValue(out IOSurfaceReference surface) || surface.Surface == 0)
         {
             throw new BrowserFrameException("The macOS compositor requires a borrowed IOSurface.");
         }
 
-        SKColorType colorType = (CefColorType)format switch
+        SKColorType colorType = format switch
         {
             CefColorType.Bgra8888 => SKColorType.Bgra8888,
             CefColorType.Rgba8888 => SKColorType.Rgba8888,
-            _ => throw new BrowserFrameException($"Unsupported Chromium GPU color format {format}."),
+            _ => throw new BrowserFrameException($"Unsupported Chromium GPU color format {(int)format}."),
         };
 
         // The borrowed IOSurface may be reused as soon as this callback returns: the import queue waits for its copy only.

@@ -219,6 +219,6 @@ public sealed class DesktopBehaviorTests
     private static void Import(LinuxDesktopWindow window, BrowserLayer layer, int picture, int width, int height)
     {
         var frame = new LinuxBrowserFrame(new DmaBuffer([new DmaBufferPlane(5, (uint)(width * 4), 0, (ulong)(width * 4 * height))], 0));
-        window.ImportBrowserFrame(layer, picture, frame, (int)Xilium.CefGlue.CefColorType.Rgba8888, width, height);
+        window.ImportBrowserFrame(layer, picture, frame, Xilium.CefGlue.CefColorType.Rgba8888, width, height);
     }
 }

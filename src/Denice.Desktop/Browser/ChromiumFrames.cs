@@ -18,6 +18,6 @@ public static class ChromiumFrames
         ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(info);
         var visible = info.Extra.VisibleRectangle;
-        sink.OnAcceleratedFrame(frame, (int)info.Format, info.Extra.CodedSize.Width, info.Extra.CodedSize.Height, visible.X, visible.Y, visible.Width, visible.Height, type == CefPaintElementType.Popup);
+        sink.OnAcceleratedFrame(frame, info.Format, info.Extra.CodedSize.Width, info.Extra.CodedSize.Height, visible.X, visible.Y, visible.Width, visible.Height, type == CefPaintElementType.Popup);
     }
 }

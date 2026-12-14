@@ -15,7 +15,7 @@ internal static class LinuxDmaBufAttributes
     /// <param name="width">The coded width.</param>
     /// <param name="height">The coded height.</param>
     /// <returns>The EGL image import attribute list.</returns>
-    internal static int[] Create(DmaBuffer buffer, int format, int width, int height)
+    internal static int[] Create(DmaBuffer buffer, CefColorType format, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(buffer);
 
@@ -24,7 +24,7 @@ internal static class LinuxDmaBufAttributes
 
         // The DRM fourcc describes word significance rather than byte order.
         // Both supported architectures use little-endian component ordering.
-        int fourcc = (CefColorType)format switch
+        int fourcc = format switch
         {
             CefColorType.Rgba8888 => 0x34324241,
             CefColorType.Bgra8888 => 0x34325241,

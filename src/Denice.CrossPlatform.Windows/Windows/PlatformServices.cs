@@ -59,7 +59,9 @@ public static class PlatformServices
 
         // The desktop: the window class's procedure, the window, and the encoder with its Media Foundation session.
         r.Shared<WindowProcedure>(_ => new WindowProcedure());
-        r.Shared<IDesktopWindow>(_ => new WindowsDesktopWindow());
+        r.Shared<WindowsDesktopWindow>(_ => new WindowsDesktopWindow());
+        r.Shared<IDesktopWindow>(l => l.Get<WindowsDesktopWindow>());
+        r.Shared<IWindowFrames>(l => l.Get<WindowsDesktopWindow>());
         r.Shared<MediaSessionMaker>(_ => MfNative.OpenSession);
         r.Shared<IVideoEncoder>(_ => new WindowsVideoEncoder());
     }

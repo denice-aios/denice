@@ -25,7 +25,7 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// Nothing on the frames thread waits for the GPU per frame. It is registered once per process; the run opens it
 /// (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again.
 /// </summary>
-internal sealed class WindowsDesktopWindow : IDesktopWindow, ILayerPainter
+internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILayerPainter
 {
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
@@ -157,14 +157,14 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, ILayerPainter
     public SKSurface CreateSurface(int width, int height) => Gpu.CreateSurface(width, height);
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
         if (frame is null || !frame.TryValue(out D3D11SharedTexture texture))
         {
             throw new BrowserFrameException("CEF supplied an invalid shared texture.");
         }
 
-        if ((CefColorType)format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
+        if (format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
         {
             throw new BrowserFrameException("CEF supplied an unsupported Windows GPU color format.");
         }

@@ -56,6 +56,7 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(Console.Console)
             .Use(TestRunClock.Create(clock))
             .Use<IDesktopWindow>(Window)
+            .Use<IWindowFrames>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
             .Use(Script.Browser())

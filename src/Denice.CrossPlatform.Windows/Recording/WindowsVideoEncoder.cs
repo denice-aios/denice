@@ -72,7 +72,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
 
     /// <summary>Gets the registered window's open compositor, whose device the encoder shares and whose presentation it records.</summary>
     private static WindowsGpuContext Compositor =>
-        (ServiceLookup.Get<IDesktopWindow>() as WindowsDesktopWindow ?? throw new InvalidOperationException("The encoder records the Windows desktop window.")).Gpu;
+        ServiceLookup.Get<WindowsDesktopWindow>().Gpu;
 
     /// <summary>Gets the samples Media Foundation holds on each slot, which the writer owns.</summary>
     private VideoSampleSlots Slots => ServiceLookup.Get<ISinkWriter>().SampleSlots(_writer!);
@@ -113,7 +113,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IDesktopWindow>().CompletedFrames > frameIndex;
+    public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IWindowFrames>().CompletedFrames > frameIndex;
 
     /// <inheritdoc />
     /// <remarks>The capture's slot is free again once Media Foundation releases its sample.</remarks>
