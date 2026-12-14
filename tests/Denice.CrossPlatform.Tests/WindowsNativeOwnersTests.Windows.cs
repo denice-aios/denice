@@ -24,7 +24,7 @@ public sealed class WindowsNativeOwnersTests
         Assert.True(apartment >= 0, $"CoInitializeEx returned 0x{apartment:x8}.");
         try
         {
-            int status = ServiceLookup.Get<IComRuntime>().CreateInstance(WindowsAudioRedirection.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint enumerator);
+            int status = ServiceLookup.Get<IComRuntime>().CreateInstance(ComNative.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint enumerator);
 
             Assert.Equal(ComNative.Ok, status);
             Assert.NotEqual(0, enumerator);
@@ -43,7 +43,7 @@ public sealed class WindowsNativeOwnersTests
         Assert.True(ServiceLookup.Get<IComApartment>().TryJoinMultithreaded(out IDisposable? membership, out ComFailure failure), failure.Describe());
         try
         {
-            int status = ServiceLookup.Get<IComRuntime>().CreateInstance(WindowsAudioRedirection.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint enumerator);
+            int status = ServiceLookup.Get<IComRuntime>().CreateInstance(ComNative.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint enumerator);
             Assert.Equal(ComNative.Ok, status);
             _ = ServiceLookup.Get<IComRuntime>().Release(enumerator);
 

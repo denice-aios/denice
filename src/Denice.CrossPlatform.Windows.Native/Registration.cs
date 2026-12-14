@@ -8,8 +8,9 @@ namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// Registers the Windows native owners this assembly holds: the COM runtime, the wave-out replacements, the Win32 window
-/// and the loaded-module patcher; the calling thread's COM apartment (a task over the COM runtime); and its hardware
-/// adapters: DXGI adapter enumeration, the Direct3D 11 device with its
+/// and the loaded-module patcher; the tasks over them: the thread's COM apartment, the mixer's output on the default render
+/// endpoint (with DENICE's own enumerator of the system's endpoints), and libcef.dll's audio import redirection (with its
+/// probe, which does nothing in production); and its hardware adapters: DXGI adapter enumeration, the Direct3D 11 device with its
 /// textures, completion queries and shared fences, ANGLE, the Skia GPU context, the video processor, and the Media
 /// Foundation sink writer and source reader. Each hardware adapter is the stateless behaviour half of its resource; the
 /// resources themselves are plain state its callers hold. Windows's <c>PlatformServices.Register</c> calls it.
@@ -28,6 +29,9 @@ public static class Registration
         r.Shared<IWin32Window>(_ => new Win32Window());
         r.Shared<IImagePatcher>(_ => new WindowsImagePatcher());
         r.Shared<IComApartment>(_ => new ComApartment());
+        r.Shared<IRenderEndpoint>(_ => new RenderEndpoint());
+        r.Shared<ICefAudioImports>(_ => new CefAudioImports());
+        r.Shared<ICefImportsProbe>(_ => new NoCefImportsProbe());
         r.Shared<IGraphicsAdapters>(_ => new GraphicsAdapters());
         r.Shared<IGpuDevice>(_ => new GpuDevice());
         r.Shared<IGpuTexture>(_ => new GpuTexture());
@@ -38,5 +42,6 @@ public static class Registration
         r.Shared<IVideoProcessor>(_ => new VideoProcessor());
         r.Shared<ISinkWriter>(_ => new SinkWriter());
         r.Shared<IMediaReader>(_ => new MediaReader());
+        r.Shared<DeviceEnumeratorMaker>(_ => RenderEndpoint.CreateSystemEnumerator);
     }
 }

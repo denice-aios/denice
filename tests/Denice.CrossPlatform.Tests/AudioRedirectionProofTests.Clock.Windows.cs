@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 using Denice.TestHelpers;
 using Xunit;
@@ -26,7 +27,8 @@ public sealed partial class AudioRedirectionProofTests
         // The client reports to a mixer of the test's own, which mixes it as the render thread does.
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         _ = t.Shared(_ => new MixerCore());
-        using var client = new WasapiRedirectedClient("test-endpoint");
+        using var mixer = new WasapiRedirectedClient("test-endpoint");
+        RedirectedAudioClient client = WindowsBrowserAudioTests.Com(mixer);
         WindowsBrowserAudioTests.Initialize(client, 2, 400_000);
 
         // First run: Chromium writes 1920 frames, the mixer takes 1440, 480 stay queued.

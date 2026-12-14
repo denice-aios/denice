@@ -4,7 +4,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 
-namespace Denice.CrossPlatform.Windows.Browser;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The ordinary and delay-load import slots of a loaded PE32+ image (x64 and arm64), read from its import and

@@ -32,8 +32,11 @@ internal sealed class RedirectedClientSource
         set => _started = value;
     }
 
-    /// <summary>Gets or sets Chromium's event, signalled once per mixed cycle, or null before Chromium sets one.</summary>
-    internal BorrowedEvent? Event { get; set; }
+    /// <summary>
+    /// Gets or sets Chromium's event, signalled once per mixed cycle, or null before Chromium sets one; the client owns it
+    /// and its handle is Chromium's.
+    /// </summary>
+    internal EventWaitHandle? Event { get; set; }
 
     /// <summary>Gets the QPC time, in 100 ns units, of the latest mixed cycle.</summary>
     internal long Counter => Interlocked.Read(ref _counter);

@@ -7,11 +7,10 @@ using Denice.CrossPlatform.Windows.Browser;
 namespace Denice.CrossPlatform.Windows.Proof;
 
 /// <summary>
-/// The Windows audio redirection proof's probe: it patches the activation probe (<see cref="ActivationProof"/>),
-/// supplies the virtual render endpoint on hosts with none (<see cref="VirtualEndpointEnumerator"/>) and keeps each
-/// redirected client's position history (<see cref="ClientHistory"/>) against the client's queue. It is registered in
-/// this assembly's <see cref="Registration.Register"/>; a proof test registers that on its layer before it creates the
-/// browser.
+/// The Windows audio redirection proof's client probe: it keeps each redirected client's position history
+/// (<see cref="ClientHistory"/>) against the client's queue. It is registered in this assembly's
+/// <see cref="Registration.Register"/>, with the import probe (<see cref="CefImportsProof"/>); a proof test registers that
+/// on its layer before it creates the browser.
 /// </summary>
 internal sealed class WindowsRedirectionProof : IWindowsRedirectionProbe
 {
@@ -21,12 +20,6 @@ internal sealed class WindowsRedirectionProof : IWindowsRedirectionProbe
     internal WindowsRedirectionProof()
     {
     }
-
-    /// <inheritdoc />
-    public void OnInstalled(PeImports cef) => ActivationProof.Install(cef);
-
-    /// <inheritdoc />
-    public IMMDeviceEnumerator Endpoints(IMMDeviceEnumerator system) => new VirtualEndpointEnumerator(system);
 
     /// <inheritdoc />
     public void OnClientCreated(string device, RedirectedRing client) => _clients.AddOrUpdate(client, new ClientHistory(device, client));

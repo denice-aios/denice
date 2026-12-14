@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
@@ -28,7 +29,7 @@ internal sealed class WindowsRedirectedMixing : IRedirectedSource
             }
 
             _ = client.Ring.MixInto(left, right);
-            client.Stamp((long)ComNative.Counter100ns());
+            client.Stamp(Counter100ns());
             client.Event?.Set();
         }
         else if (source is WaveOutMixerStream { Value: var wave })
@@ -42,5 +43,12 @@ internal sealed class WindowsRedirectedMixing : IRedirectedSource
         {
             throw new ArgumentException("Windows mixes only its own redirected streams.", nameof(source));
         }
+    }
+
+    // The QPC time in 100 ns units from the lookup's clock (on Windows its timestamps are QPC ticks).
+    private static long Counter100ns()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        return (long)(ulong)(clock.GetTimestamp() * (10_000_000.0 / clock.TimestampFrequency));
     }
 }

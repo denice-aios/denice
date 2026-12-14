@@ -37,15 +37,12 @@ public static class PlatformServices
         r.Shared<IPlatformFileSystem>(_ => new WindowsFileSystem());
         r.Shared<IPlatformSystem>(_ => new WindowsSystem());
 
-        // The browser audio redirection: libcef.dll's activation and wave-out targets, the clients and sources they make,
-        // how their streams are mixed, the probe (none in production), and the mixer's output on the default render endpoint.
-        r.Shared<IComActivationTarget>(_ => new RedirectionActivation());
-        r.Shared<IWaveOutTarget>(_ => new WaveOutRedirection());
+        // The browser audio redirection: the clients and sources the redirected imports make, how their streams are mixed,
+        // the client probe (none in production), and the mixer's output on the default render endpoint.
         r.Shared<IWindowsRedirectionProbe>(_ => new WindowsRedirectionProbe());
         r.Shared<RedirectedClientMaker>(_ => device => new WasapiRedirectedClient(device));
-        r.Shared<WaveOutSourceMaker>(_ => (channels, bits, completion) => new WaveOutSource(channels, bits, completion));
+        r.Shared<WaveOutSourceMaker>(_ => (channels, bits) => new WaveOutSource(channels, bits));
         r.Shared<IRedirectedSource>(_ => new WindowsRedirectedMixing());
-        r.Shared<DeviceEnumeratorMaker>(_ => WasapiMixerOutput.CreateSystemEnumerator);
         r.Shared<IMixerOutput>(_ => new WasapiMixerOutput());
         r.Shared<IBrowserAudioRedirection>(_ => new WindowsBrowserAudioRedirection());
 

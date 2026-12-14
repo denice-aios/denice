@@ -1,14 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.InteropServices.Marshalling;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Native;
 
-namespace Denice.CrossPlatform.Windows.Browser;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
-/// The HRESULTs and COM shapes of the Windows browser-audio redirection and output, over the COM runtime owner: every COM
-/// call, wrapper and borrowed pointer is <see cref="IComRuntime"/>'s (Denice.CrossPlatform.Windows.Native), fetched from the
-/// lookup at each call, so this class holds no pointer and no service.
+/// The HRESULTs, classes and COM shapes of the browser-audio redirection and the mixer's output, over the COM runtime owner:
+/// every COM call, wrapper and borrowed pointer is <see cref="IComRuntime"/>'s, fetched from the lookup at each call, so
+/// this class holds no pointer and no service.
 /// </summary>
 internal static class ComNative
 {
@@ -32,6 +32,12 @@ internal static class ComNative
 
     /// <summary>CLSCTX_ALL.</summary>
     internal const uint AllContexts = 0x17;
+
+    /// <summary>CLSID_MMDeviceEnumerator.</summary>
+    internal static readonly Guid DeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
+
+    /// <summary>CLSID_SpVoice.</summary>
+    internal static readonly Guid SpVoice = new("96749377-3391-11D2-9EE3-00C04F797396");
 
     /// <summary>Copies a string into CoTaskMem, zero-terminated, as GetId returns it.</summary>
     /// <param name="text">The string.</param>
@@ -60,6 +66,16 @@ internal static class ComNative
         return WaveFormat.Read(com.Borrow<byte>(format, WaveFormat.SizeOf(com.Borrow<ushort>(format, 1)[0])));
     }
 
+    /// <summary>Releases a COM wrapper's own reference now rather than at its finalization; anything else is ignored.</summary>
+    /// <param name="wrapper">The wrapper, or <see langword="null"/>.</param>
+    internal static void FinalRelease(object? wrapper)
+    {
+        if (wrapper is ComObject com)
+        {
+            com.FinalRelease();
+        }
+    }
+
     /// <summary>Wraps a real COM object and releases the caller's reference to it, leaving the wrapper's own.</summary>
     /// <typeparam name="T">The generated COM interface.</typeparam>
     /// <param name="pointer">The object.</param>
@@ -71,13 +87,5 @@ internal static class ComNative
         T wrapped = com.Wrap<T>(pointer);
         _ = com.Release(pointer);
         return wrapped;
-    }
-
-    /// <summary>Gets the QPC time in 100 ns units from the lookup's clock (on Windows its timestamps are QPC ticks).</summary>
-    /// <returns>The time.</returns>
-    internal static ulong Counter100ns()
-    {
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        return (ulong)(clock.GetTimestamp() * (10_000_000.0 / clock.TimestampFrequency));
     }
 }

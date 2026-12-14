@@ -184,8 +184,8 @@
        implementation is not the Windows library, the tests compile the same source, so WindowsAudioPureTests runs on
        every leg, this Mac included. -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows.Native/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows.Native/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/Pcm16.cs" Link="WindowsAudio/Pure/Pcm16.cs" />
   </ItemGroup>
 

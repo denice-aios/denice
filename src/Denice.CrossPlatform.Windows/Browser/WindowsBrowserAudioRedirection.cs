@@ -1,13 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// The Windows browser-audio redirection (<see cref="WindowsAudioRedirection"/>): libcef.dll's WASAPI enumerator, SAPI
-/// voice and wave-out imports lead into the shared <see cref="BrowserMixer"/>, played on the default render endpoint by a
+/// The Windows browser-audio redirection: libcef.dll's WASAPI enumerator, SAPI voice and wave-out imports, patched by the
+/// native library's <see cref="ICefAudioImports"/>, lead through a <see cref="CefAudioSink"/> and a
+/// <see cref="WaveOutRedirection"/> into the shared <see cref="BrowserMixer"/>, played on the default render endpoint by a
 /// <see cref="WasapiMixerOutput"/>. It is registered once per process and patches libcef.dll at most once.
 /// </summary>
 internal sealed class WindowsBrowserAudioRedirection : IBrowserAudioRedirection
@@ -40,6 +43,6 @@ internal sealed class WindowsBrowserAudioRedirection : IBrowserAudioRedirection
         }
 
         _installed = true;
-        WindowsAudioRedirection.Install();
+        ServiceLookup.Get<ICefAudioImports>().Redirect(new CefAudioSink(), new WaveOutRedirection());
     }
 }

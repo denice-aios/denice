@@ -22,7 +22,7 @@ public sealed partial class AudioRedirectionProofTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         _ = t.Use<TimeProvider>(InstantWaitClock.Create());
-        var redirecting = new RedirectingEnumerator(new VirtualEndpointEnumerator(new FakeEnumerator()));
+        var redirecting = new RedirectingEnumerator(new VirtualEndpointEnumerator(new FakeEnumerator(), new CefAudioSink()), new CefAudioSink());
 
         Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(0, 0, out nint device));
         IComRuntime com = ServiceLookup.Get<IComRuntime>();

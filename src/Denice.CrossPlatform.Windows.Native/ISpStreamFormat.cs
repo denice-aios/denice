@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
-namespace Denice.CrossPlatform.Windows.Browser;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>ISpStreamFormat (sapi.h), in vtable order.</summary>
 [GeneratedComInterface]

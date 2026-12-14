@@ -3,41 +3,31 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.Composition;
-using Denice.CrossPlatform.Audio;
-using Denice.CrossPlatform.Windows.Native;
-using Denice.Desktop.Audio;
 
-namespace Denice.CrossPlatform.Windows.Browser;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The ISpStreamFormat page speech is rendered into: Chromium's real SAPI voice receives it through
-/// ISpVoice::SetOutput(stream, FALSE). Its format is 48 kHz 16-bit mono, so the samples enter the mixer's speech queue
-/// without conversion. Write returns only once the mixer has played all but one period of what is queued, so SAPI's
-/// word and end events trail playout by at most one mixer period. It reaches the started mixer core and the clock through
-/// the lookup.
+/// ISpVoice::SetOutput(stream, FALSE). Its format is 16-bit mono at the mixer's rate, so the samples enter the mixer's
+/// speech queue without rate conversion. Each Write goes to the sink, which returns only once the mixer has played all but
+/// one period of what is queued, so SAPI's word and end events trail playout by at most one mixer period.
 /// </summary>
+/// <param name="sink">The redirection's sink, which queues the speech.</param>
 [GeneratedComClass]
-internal sealed partial class SapiOutputStream : ISpStreamFormat
+internal sealed partial class SapiOutputStream(ICefAudioSink sink) : ISpStreamFormat
 {
-    private const int PeriodFrames = 480;
-
     // STATSTG on 64-bit: 80 bytes, the size field (cbSize) at offset 8.
     private const int StatisticsBytes = 80;
     private const int StatisticsSizeOffset = 8;
     private static readonly Guid WaveFormatEx = new("C31ADBAE-527F-4ff5-A230-F62BB61FF70C");
     private ulong _position;
 
-    /// <summary>Initializes a new instance of the <see cref="SapiOutputStream"/> class.</summary>
-    internal SapiOutputStream()
-    {
-    }
-
     /// <inheritdoc />
     public int GetFormat(out Guid formatId, out nint format)
     {
         formatId = WaveFormatEx;
-        format = ComNative.TaskFormat(IMixer.SampleRate, 1, 16, false);
-        AudioTrace.Count("ISpStreamFormat.GetFormat");
+        format = ComNative.TaskFormat(sink.SampleRate, 1, 16, false);
+        sink.Count("ISpStreamFormat.GetFormat", 1);
         return ComNative.Ok;
     }
 
@@ -45,25 +35,8 @@ internal sealed partial class SapiOutputStream : ISpStreamFormat
     public int Write(nint data, uint bytes, nint written)
     {
         int frames = (int)bytes / 2;
-        float[] samples = new float[frames];
         IComRuntime com = ServiceLookup.Get<IComRuntime>();
-        ReadOnlySpan<short> pcm = MemoryMarshal.Cast<byte, short>(com.Borrow<byte>(data, frames * 2));
-        for (int frame = 0; frame < frames; frame++)
-        {
-            samples[frame] = PcmMath.S16ToFloat(pcm[frame]);
-        }
-
-        IMixer mixer = ServiceLookup.Get<IMixer>();
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        long end = mixer.SpeechFramesQueued + frames;
-        mixer.QueueSpeech(samples);
-        AudioTrace.Count("SAPI speech frames written", frames);
-        long started = clock.GetTimestamp();
-        while (mixer.SpeechFramesDone < end - PeriodFrames && clock.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
-        {
-            Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();
-        }
-
+        sink.WriteSpeech(MemoryMarshal.Cast<byte, short>(com.Borrow<byte>(data, frames * 2)));
         _position += bytes;
         _ = com.Store(written, bytes);
 

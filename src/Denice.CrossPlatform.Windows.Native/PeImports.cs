@@ -1,25 +1,26 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Native;
-using Denice.Desktop.Audio;
 
-namespace Denice.CrossPlatform.Windows.Browser;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The import slots of one loaded module (libcef.dll), from its <see cref="PeImportTable"/>, and the patching of one
 /// slot. A delay-load slot still holding an address inside the image is the unresolved delay-load thunk; replacing it
 /// means the delay-load helper never runs for that import. The mapped image and the slot write are
-/// <see cref="IImagePatcher"/>'s (Denice.CrossPlatform.Windows.Native).
+/// <see cref="IImagePatcher"/>'s; each patch is noted in the redirection's trace.
 /// </summary>
 internal sealed class PeImports
 {
     private readonly PeImportTable _table;
+    private readonly ICefAudioSink _trace;
 
-    private PeImports(nint module, PeImportTable table)
+    private PeImports(nint module, PeImportTable table, ICefAudioSink trace)
     {
         Module = module;
         _table = table;
+        _trace = trace;
     }
 
     /// <summary>Gets the module base.</summary>
@@ -33,9 +34,11 @@ internal sealed class PeImports
 
     /// <summary>Reads a loaded module's import slots.</summary>
     /// <param name="moduleName">The module, such as "libcef.dll".</param>
+    /// <param name="trace">The redirection's sink, whose trace notes each patch.</param>
     /// <returns>The slots.</returns>
-    internal static PeImports Find(string moduleName)
+    internal static PeImports Find(string moduleName, ICefAudioSink trace)
     {
+        ArgumentNullException.ThrowIfNull(trace);
         IImagePatcher patcher = ServiceLookup.Get<IImagePatcher>();
         nint module = patcher.FindModule(moduleName);
         if (module == 0)
@@ -43,7 +46,7 @@ internal sealed class PeImports
             throw new InvalidOperationException(moduleName + " is not loaded.");
         }
 
-        return new PeImports(module, PeImportTable.Read(patcher.MappedImage(module)));
+        return new PeImports(module, PeImportTable.Read(patcher.MappedImage(module)), trace);
     }
 
     /// <summary>Gets a slot.</summary>
@@ -72,7 +75,11 @@ internal sealed class PeImports
             throw new InvalidOperationException("VirtualProtect failed for " + key + ".");
         }
 
-        AudioTrace.Note($"patched {key} slot 0x{slot:x} (was 0x{original:x}, unresolved delay-load thunk={_table.IsInside(Module, original)})");
+        if (_trace.IsTracing)
+        {
+            _trace.Note(string.Create(CultureInfo.InvariantCulture, $"patched {key} slot 0x{slot:x} (was 0x{original:x}, unresolved delay-load thunk={_table.IsInside(Module, original)})"));
+        }
+
         return original;
     }
 
@@ -83,7 +90,11 @@ internal sealed class PeImports
     {
         if (Slot(key) == 0)
         {
-            AudioTrace.Note($"absent import {key}");
+            if (_trace.IsTracing)
+            {
+                _trace.Note("absent import " + key);
+            }
+
             return;
         }
 
