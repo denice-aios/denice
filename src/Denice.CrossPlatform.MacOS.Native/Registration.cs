@@ -1,14 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// Registers the macOS native owners this assembly holds: the Objective-C runtime, Core Foundation, Core Media, native
 /// memory copies, AudioToolbox, the loaded-image patcher, the AVSpeechSynthesizer hook, the Cocoa application and the
-/// workspace's accessibility display options. The
-/// macOS <c>PlatformServices.Register</c> calls it; code gets each owner with <c>ServiceLookup.Get</c> where it uses it.
+/// workspace's accessibility display options; and its hardware adapters: the Metal GPU window and its renderer probe, and
+/// the AVFoundation video writer with its pixel buffers and AAC input. Each hardware adapter keeps no per-window or
+/// per-recording state: that is the plain state its callers keep (<see cref="MetalWindowState"/>,
+/// <see cref="VideoWriterState"/>, <see cref="PixelBufferState"/>, <see cref="AudioInputState"/>). The macOS
+/// <c>PlatformServices.Register</c> calls it; code gets each owner with <c>ServiceLookup.Get</c> where it uses it.
 /// </summary>
 public static class Registration
 {
@@ -26,5 +31,10 @@ public static class Registration
         r.Shared<ISpeechSynthesizerHook>(_ => new SpeechSynthesizerHook());
         r.Shared<IAppKitApplication>(_ => new AppKitApplication());
         r.Shared<IAccessibilityDisplay>(_ => new AccessibilityDisplay());
+        r.Shared<IMetalWindow>(_ => new MetalWindow());
+        r.Shared<IMetalRendererProbe>(_ => new MetalRendererProbe());
+        r.Shared<IVideoWriter>(_ => new VideoWriter());
+        r.Shared<IPixelBuffer>(_ => new PixelBuffer());
+        r.Shared<IAudioInput>(_ => new AudioInput());
     }
 }

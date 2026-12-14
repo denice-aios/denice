@@ -19,11 +19,9 @@
     <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
          contracts. -->
     <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
-    <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
-         through their interfaces. -->
-    <ProjectReference Include="../Denice.CrossPlatform.Windows.Hardware/Denice.CrossPlatform.Windows.Hardware.csproj" />
-    <!-- The non-GPU native owners (the Win32 window and its procedure, the COM runtime, the loaded-module patcher and the
-         wave-out replacements): this assembly reaches every native library and holds no unsafe code. -->
+    <!-- The native owners (the Win32 window and its procedure, the COM runtime, the loaded-module patcher and the
+         wave-out replacements) and the GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic,
+         reaches every native library only through their interfaces and holds no unsafe code. -->
     <ProjectReference Include="../Denice.CrossPlatform.Windows.Native/Denice.CrossPlatform.Windows.Native.csproj" />
   </ItemGroup>
 

@@ -54,7 +54,8 @@ internal static partial class NativeOwners
     private const string LinuxRecordingNamespace = CrossPlatformBoundary.LinuxHardwareNamespace + ".Recording";
     private const string LinuxNativeNamespace = CrossPlatformBoundary.LinuxNativeName;
 
-    // Each Linux GPU/media library has one owner in Denice.CrossPlatform.Linux.Hardware (DN0104's Linux libraries); X11
+    // Each Linux GPU/media library has one owner in Denice.CrossPlatform.Linux.Native's hardware namespace (DN0104's Linux
+    // libraries); X11
     // (with its error-handler callback), DENICE's own PulseAudio client with the wall clock it schedules on and the native
     // environment the audio clients Chromium loads read (setenv), ALSA, and libc's image family (the loaded-image walk, the
     // import-slot rewrite and the redirected dlsym) have theirs in Denice.CrossPlatform.Linux.Native, where the browser
@@ -67,13 +68,12 @@ internal static partial class NativeOwners
     // MacOsEntries).
     private static ImmutableArray<NativeOwnerEntry> LinuxEntries()
     {
-        Func<Compilation, bool> inLinuxHardware = OwnerClass.InAssembly(CrossPlatformBoundary.LinuxHardwareName);
-        OwnerRow eglGraphics = OwnerRow.Of(LinuxDesktopNamespace, "IEglGraphics", inLinuxHardware);
-        OwnerRow cudaDriver = OwnerRow.Of(LinuxRecordingNamespace, "ICudaDriver", inLinuxHardware);
-        OwnerRow gstMedia = OwnerRow.LoadingPackagedLibrary(LinuxRecordingNamespace, "IGstMedia", inLinuxHardware);
-
-        // Denice.CrossPlatform.Linux.Native: the non-GPU owners the per-OS assembly reaches the operating system through.
+        // Denice.CrossPlatform.Linux.Native: the GPU/media owners and the non-GPU owners the per-OS assembly reaches the
+        // operating system through.
         Func<Compilation, bool> inLinuxNative = OwnerClass.InAssembly(CrossPlatformBoundary.LinuxNativeName);
+        OwnerRow eglGraphics = OwnerRow.Of(LinuxDesktopNamespace, "IEglGraphics", inLinuxNative);
+        OwnerRow cudaDriver = OwnerRow.Of(LinuxRecordingNamespace, "ICudaDriver", inLinuxNative);
+        OwnerRow gstMedia = OwnerRow.LoadingPackagedLibrary(LinuxRecordingNamespace, "IGstMedia", inLinuxNative);
         OwnerRow pulseAudio = OwnerRow.Of(LinuxNativeNamespace, "IPulseAudio", inLinuxNative);
 
         return ImmutableArray.Create(

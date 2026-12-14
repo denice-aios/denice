@@ -3,7 +3,7 @@
   <!-- macOS per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
        link-shared); this assembly supplies its macOS half, MacPosixVariant under Posix/ (the user data folder, the
        pathconf case query, the Apple code-signature check), and PlatformServices.Register, which registers every macOS
-       service with the native, hardware and POSIX assemblies' own Registration.Register.
+       service with the native and POSIX assemblies' own Registration.Register.
        The [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries
        the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
@@ -18,9 +18,9 @@
     <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
          contracts. -->
     <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
-    <!-- The GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
-         through their interfaces. -->
-    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Hardware/Denice.CrossPlatform.MacOS.Hardware.csproj" />
+    <!-- The native owners and the GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and
+         reaches them only through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Native/Denice.CrossPlatform.MacOS.Native.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
   </ItemGroup>
 

@@ -17,8 +17,8 @@ namespace Denice.CrossPlatform;
 
 /// <summary>
 /// Registers Windows's platform services: its file system and system information (Tim's "keep-platformservices":
-/// PlatformServices.Register replaces PlatformServices.Create()), the Windows native owners and hardware adapters (each
-/// assembly's own <c>Registration.Register</c>), the shared desktop core's services, and what Windows supplies to them: the
+/// PlatformServices.Register replaces PlatformServices.Create()), the Windows native owners and hardware adapters (the
+/// native assembly's own <c>Registration.Register</c>), the shared desktop core's services, and what Windows supplies to them: the
 /// window, the encoder, the mixer output, the redirected streams' mixing, the CEF host, the browser audio redirection and
 /// its parts, and the page speech of a desktop whose speech travels with the redirected audio. <c>Denice.Engine</c>'s
 /// Register method is the one caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
@@ -33,7 +33,6 @@ public static class PlatformServices
     {
         ArgumentNullException.ThrowIfNull(r);
         Windows.Native.Registration.Register(r);
-        Windows.Native.Hardware.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
         r.Shared<IPlatformFileSystem>(_ => new WindowsFileSystem());
         r.Shared<IPlatformSystem>(_ => new WindowsSystem());

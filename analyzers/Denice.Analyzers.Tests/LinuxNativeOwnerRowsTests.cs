@@ -13,7 +13,8 @@ using static Denice.Analyzers.Tests.ProductionOwnerRows;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The Linux rows of the production native owner table (step 4, Linux): in <c>Denice.CrossPlatform.Linux.Hardware</c>
+/// The Linux rows of the production native owner table (step 4, Linux): in <c>Denice.CrossPlatform.Linux.Native</c>'s
+/// hardware area
 /// IEglGraphics owns libEGL and libGLESv2, ICudaDriver owns libcuda and libgstcuda, and IGstMedia owns the GStreamer,
 /// GObject and GLib libraries and loads the packaged media libraries; in <c>Denice.CrossPlatform.Linux.Native</c> the X11,
 /// PulseAudio, ALSA and loaded-image owners own theirs (step 10); in <c>Denice.CrossPlatform.Linux</c> the POSIX file
@@ -22,7 +23,6 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 public class LinuxNativeOwnerRowsTests
 {
-    private const string Hardware = "Denice.CrossPlatform.Linux.Hardware";
     private const string HardwareNamespace = "Denice.CrossPlatform.Linux.Native.Hardware";
     private const string PerOs = "Denice.CrossPlatform.Linux";
     private const string LinuxNative = "Denice.CrossPlatform.Linux.Native";
@@ -49,13 +49,13 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibGstGl, "gst_gl_context_new", Recording, "IGstMedia")]
     [InlineData(NativeOwners.LibGObject, "g_value_init", Recording, "IGstMedia")]
     [InlineData(NativeOwners.LibGlib, "g_free", Recording, "IGstMedia")]
-    public void EachLinuxRow_ResolvesToItsOwnerInTheHardwareAssembly(string library, string symbol, string ownerNamespace, string owner)
+    public void EachLinuxRow_ResolvesToItsOwnerInTheHardwareArea(string library, string symbol, string ownerNamespace, string owner)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
 
         Assert.Equal(ownerNamespace, row.Namespace);
         Assert.Equal(owner, row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(Hardware)));
+        Assert.True(row.Gate(CSharpCompilation.Create(LinuxNative)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
     }
 
@@ -86,7 +86,6 @@ public class LinuxNativeOwnerRowsTests
         Assert.Equal(owner, row.Name);
         Assert.True(row.Gate(CSharpCompilation.Create(LinuxNative)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(Hardware)));
     }
 
     [Theory]
@@ -130,8 +129,8 @@ public class LinuxNativeOwnerRowsTests
     }
 
     [Fact]
-    public void EveryDn0104LinuxLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
-        AssertEveryDn0104LibraryIsOwnedOnlyBy(Hardware);
+    public void EveryDn0104LinuxLibrary_IsOwnedOnlyByTheNativeAssembly() =>
+        AssertEveryDn0104LibraryIsOwnedOnlyBy(LinuxNative);
 
     [Theory]
     [InlineData(NativeOwners.LibEgl, "eglGetDisplay", Desktop, "IEglGraphics")]
@@ -139,8 +138,8 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibGstCuda, "gst_cuda_context_new", Recording, "ICudaDriver")]
     [InlineData(NativeOwners.LibGstreamer, "gst_pipeline_new", Recording, "IGstMedia")]
     [InlineData(NativeOwners.LibGObject, "g_value_init", Recording, "IGstMedia")]
-    public async Task TheOwnerClassInTheHardwareAssembly_MayCallItsLibrary(string library, string entryPoint, string area, string owner) =>
-        Assert.Empty(await RunDn0101Async(Import(area, owner, library, entryPoint), Hardware));
+    public async Task TheOwnerClassInTheHardwareArea_MayCallItsLibrary(string library, string entryPoint, string area, string owner) =>
+        Assert.Empty(await RunDn0101Async(Import(area, owner, library, entryPoint), LinuxNative));
 
     [Theory]
     [InlineData(NativeOwners.LibEgl, "eglGetDisplay", Desktop, "")]
@@ -149,8 +148,8 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibGstCuda, "gst_cuda_context_new", Recording, "IGstMedia")]
     [InlineData(NativeOwners.LibGstreamer, "gst_pipeline_new", Recording, "ICudaDriver")]
     [InlineData(NativeOwners.LibGlib, "g_free", Recording, "")]
-    public async Task ANonOwnerClassInTheHardwareAssembly_CallingAnotherOwnersLibrary_IsReported(string library, string entryPoint, string area, string owner) =>
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, library, entryPoint), Hardware));
+    public async Task ANonOwnerClassInTheHardwareArea_CallingAnotherOwnersLibrary_IsReported(string library, string entryPoint, string area, string owner) =>
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, library, entryPoint), LinuxNative));
 
     [Fact]
     public async Task TheOwnerClassCompiledIntoThePerOsLibrary_IsNotTheOwner() =>
@@ -162,8 +161,8 @@ public class LinuxNativeOwnerRowsTests
         string media = Load(Recording, "IGstMedia");
         string egl = Load(Desktop, "IEglGraphics");
 
-        Assert.Empty(await RunDn0101Async(media, Hardware));
-        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(egl, Hardware)).Id);
+        Assert.Empty(await RunDn0101Async(media, LinuxNative));
+        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(egl, LinuxNative)).Id);
     }
 
     [Fact]
@@ -172,8 +171,8 @@ public class LinuxNativeOwnerRowsTests
         string owner = Resolver(Desktop, "IEglGraphics");
         string texture = Resolver(Desktop, "IGpuTexture");
 
-        Assert.Empty(await RunDn0101Async(owner, Hardware));
-        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(texture, Hardware)).Id);
+        Assert.Empty(await RunDn0101Async(owner, LinuxNative));
+        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(texture, LinuxNative)).Id);
     }
 
     [Theory]
@@ -181,18 +180,20 @@ public class LinuxNativeOwnerRowsTests
     [InlineData("libc.so.6", "dl_iterate_phdr")]
     public async Task TheImagePatchingCalls_AreReportedOutsideTheirNativeOwner(string library, string entryPoint)
     {
-        // The image walk and slot rewrite are IImagePatcher's alone: neither the hardware assembly's owners nor the per-OS
+        // The image walk and slot rewrite are IImagePatcher's alone: neither the hardware owners nor the per-OS
         // library may make them.
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, "IEglGraphics", library, entryPoint), Hardware));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, "IEglGraphics", library, entryPoint), LinuxNative));
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", "IImagePatcher", library, entryPoint), PerOs));
-        Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
+        Assert.False(CrossPlatformBoundary.IsOsLibrary(LinuxNative));
     }
 
     [Fact]
-    public async Task UnsafeCode_IsReportedInTheHardwareAssemblyEvenInAnOwner()
+    public async Task UnsafeCode_InTheHardwareArea_IsAllowedOnlyInAnOwner()
     {
-        // The hardware assembly is not a *.Native assembly: the unsafe modifier and the pointer type are each reported.
-        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, "IEglGraphics"), Hardware, allowUnsafe: true);
+        // The hardware owners are native owner classes compiled into the *.Native assembly, so DN0105 allows their unsafe
+        // code; in a class that owns no library, the unsafe modifier and the pointer type are each reported.
+        Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, "IEglGraphics"), LinuxNative, allowUnsafe: true));
+        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, string.Empty), LinuxNative, allowUnsafe: true);
 
         Assert.Equal(2, reported.Length);
         Assert.All(reported, diagnostic => Assert.Equal(UnsafeOnlyInNativeOwnerAnalyzer.DiagnosticId, diagnostic.Id));

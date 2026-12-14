@@ -14,7 +14,7 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The macOS rows of the production native owner table (steps 4 and 10): the hardware adapters own their GPU, window and
-/// encode libraries in <c>Denice.CrossPlatform.MacOS.Hardware</c>; the Objective-C runtime, Core Foundation, Core Media,
+/// encode libraries in <c>Denice.CrossPlatform.MacOS.Native</c>'s hardware area; the Objective-C runtime, Core Foundation, Core Media,
 /// native-memory, AudioToolbox, image-patcher, speech-hook and AppKit-application owners live in
 /// <c>Denice.CrossPlatform.MacOS.Native</c>; the POSIX variant owns Security and libc <c>pathconf</c> in
 /// <c>Denice.CrossPlatform.MacOS</c>. Every macOS assembly is enforced, so only an owner class may call its library. Run
@@ -22,7 +22,6 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 public class MacNativeOwnerRowsTests
 {
-    private const string Hardware = "Denice.CrossPlatform.MacOS.Hardware";
     private const string HardwareNamespace = "Denice.CrossPlatform.MacOS.Native.Hardware";
     private const string Native = "Denice.CrossPlatform.MacOS.Native";
     private const string PerOs = "Denice.CrossPlatform.MacOS";
@@ -75,7 +74,7 @@ public class MacNativeOwnerRowsTests
 
         Assert.Equal(ownerNamespace, row.Namespace);
         Assert.Equal(owner, row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(string.Equals(ownerNamespace, Native, StringComparison.Ordinal) ? Native : Hardware)));
+        Assert.True(row.Gate(CSharpCompilation.Create(Native)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
     }
 
@@ -113,15 +112,15 @@ public class MacNativeOwnerRowsTests
     }
 
     [Fact]
-    public void EveryDn0104MacLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
-        AssertEveryDn0104LibraryIsOwnedOnlyBy(Hardware);
+    public void EveryDn0104MacLibrary_IsOwnedOnlyByTheNativeAssembly() =>
+        AssertEveryDn0104LibraryIsOwnedOnlyBy(Native);
 
     [Theory]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.CoreVideo, "CVPixelBufferGetIOSurface", Recording, "IPixelBuffer")]
     [InlineData(NativeOwners.CoreVideo, "CVPixelBufferPoolCreatePixelBufferWithAuxAttributes", Recording, "IVideoWriter")]
-    public async Task TheOwnerClassInTheHardwareAssembly_MayCallItsLibrary(string library, string entryPoint, string area, string owner) =>
-        Assert.Empty(await RunDn0101Async(Import(area, owner, library, entryPoint), Hardware));
+    public async Task TheOwnerClassInTheHardwareArea_MayCallItsLibrary(string library, string entryPoint, string area, string owner) =>
+        Assert.Empty(await RunDn0101Async(Import(area, owner, library, entryPoint), Native));
 
     [Theory]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "")]
@@ -129,8 +128,8 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.CoreVideo, "CVPixelBufferGetIOSurface", Recording, "IVideoWriter")]
     [InlineData(NativeOwners.CoreVideo, "CVPixelBufferPoolCreatePixelBufferWithAuxAttributes", Recording, "IPixelBuffer")]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Recording, "IVideoWriter")]
-    public async Task ANonOwnerClassInTheHardwareAssembly_CallingMetalOrCoreVideo_IsReported(string library, string entryPoint, string area, string owner) =>
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, library, entryPoint), Hardware));
+    public async Task ANonOwnerClassInTheHardwareArea_CallingMetalOrCoreVideo_IsReported(string library, string entryPoint, string area, string owner) =>
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, library, entryPoint), Native));
 
     [Fact]
     public async Task TheObjectiveCRuntimeOwner_IsTheOnlyLibobjcCaller()
@@ -139,21 +138,18 @@ public class MacNativeOwnerRowsTests
 
         Assert.Empty(await RunDn0101Async(native, Native));
 
-        // The GPU window owns Metal, not the runtime; and the runtime owner's class compiled into the hardware assembly is not
-        // the owner either.
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, "IMetalWindow", NativeOwners.LibObjC, "objc_msgSend"), Hardware));
-        AssertDeclarationAndCallReported(await RunDn0101Async(native, Hardware));
+        // The GPU window owns Metal, not the runtime.
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, "IMetalWindow", NativeOwners.LibObjC, "objc_msgSend"), Native));
     }
 
     [Fact]
     public async Task AudioToolbox_IsCalledOnlyByItsNativeOwner()
     {
-        // The per-OS library and the hardware assembly no longer have a list that allows AudioToolbox: only the
-        // IAudioToolbox owner in the native assembly may call it.
+        // The per-OS library and the hardware owners have no list that allows AudioToolbox: only the IAudioToolbox owner in
+        // the native assembly may call it.
         Assert.Empty(await RunDn0101Async(Import(Native, "IAudioToolbox", NativeOwners.AudioToolbox, "AudioOutputUnitStart"), Native));
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", string.Empty, NativeOwners.AudioToolbox, "AudioOutputUnitStart"), PerOs));
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, string.Empty, NativeOwners.AudioToolbox, "AudioOutputUnitStart"), Hardware));
-        Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, string.Empty, NativeOwners.AudioToolbox, "AudioOutputUnitStart"), Native));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Native));
         Assert.True(CrossPlatformBoundary.IsOsLibrary(PerOs));
     }
@@ -170,21 +166,22 @@ public class MacNativeOwnerRowsTests
     }
 
     [Fact]
-    public async Task UnsafeCode_IsReportedInTheHardwareAssemblyEvenInAnOwner_AndAllowedInANativeOwner()
+    public async Task UnsafeCode_IsAllowedInAHardwareOwnerAndANativeOwner_AndReportedInANonOwner()
     {
-        string hardware = Unsafe(Desktop, "IMetalWindow");
-        string native = Unsafe(Native, "INativeMemory");
+        // The hardware owners are native owner classes compiled into the *.Native assembly, so DN0105 allows their unsafe
+        // code as it does the other native owners'.
+        Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, "IMetalWindow"), Native, allowUnsafe: true));
+        Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Native, "INativeMemory"), Native, allowUnsafe: true));
 
-        // The unsafe modifier and the pointer type, each reported: the hardware assembly is not a *.Native assembly.
-        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), hardware, Hardware, allowUnsafe: true);
+        // In a class of the hardware area that owns no library, the unsafe modifier and the pointer type are each reported.
+        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Desktop, string.Empty), Native, allowUnsafe: true);
         Assert.Equal(2, reported.Length);
         Assert.All(reported, diagnostic => Assert.Equal(UnsafeOnlyInNativeOwnerAnalyzer.DiagnosticId, diagnostic.Id));
-        Assert.Empty(await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), native, Native, allowUnsafe: true));
     }
 
     private static string Import(string area, string owner, string library, string entryPoint)
     {
-        string implements = string.IsNullOrEmpty(owner) ? string.Empty : " : " + OwnerNamespaceOf(owner) + "." + owner;
+        string implements = Implements(owner);
         return OwnerInterfaces + $$"""
 
             namespace {{area}}
@@ -205,12 +202,15 @@ public class MacNativeOwnerRowsTests
 
         namespace {{area}}
         {
-            public sealed class Subject : {{OwnerNamespaceOf(owner)}}.{{owner}}
+            public sealed class Subject{{Implements(owner)}}
             {
                 public unsafe int Read(int* value) => *value;
             }
         }
         """;
+
+    private static string Implements(string owner) =>
+        string.IsNullOrEmpty(owner) ? string.Empty : " : " + OwnerNamespaceOf(owner) + "." + owner;
 
     private static string OwnerNamespaceOf(string owner) => owner switch
     {

@@ -18,7 +18,7 @@ namespace Denice.CrossPlatform;
 /// <summary>
 /// Registers macOS's platform services: its file system and system information, the shared desktop core's services, and
 /// the macOS window, encoder, mixer output, browser host and audio redirection the desktop gets from the lookup, with the
-/// native, hardware and POSIX assemblies' own registrations (Tim's "keep-platformservices": PlatformServices.Register
+/// native (with its hardware adapters) and POSIX assemblies' own registrations (Tim's "keep-platformservices": PlatformServices.Register
 /// replaces PlatformServices.Create()). <c>Denice.Engine</c>'s Register method is the one caller (DN0029), so the type
 /// is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
@@ -35,7 +35,6 @@ public static class PlatformServices
         Posix.Registration.Register(r);
         r.Shared<IPlatformSystem>(_ => new PosixSystem());
         MacOS.Native.Registration.Register(r);
-        MacOS.Native.Hardware.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
 
         // The desktop's window and its H.264/AAC encoder.

@@ -8,8 +8,9 @@ namespace Denice.Analyzers;
 
 /// <summary>
 /// One operating system's GPU/media native surface for DN0104: the native libraries whose P/Invoke declarations and calls,
-/// the managed GPU types, and the export resolvers that belong only in that OS's <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c>
-/// assembly. Each OS is one profile, so a new OS's hardware assembly is switched on by setting its profile's
+/// the managed GPU types, and the export resolvers that belong only in that OS's <c>Denice.CrossPlatform.&lt;OS&gt;.Native</c>
+/// assembly (its hardware owners, under <c>Denice.CrossPlatform.&lt;OS&gt;.Native.Hardware</c>, which the native owner table
+/// names). Each OS is one profile, so a new OS's native assembly is switched on by setting its profile's
 /// <see cref="IsEnforced"/>, never by editing the rule.
 /// </summary>
 internal sealed class HardwareInteropProfile
@@ -42,7 +43,7 @@ internal sealed class HardwareInteropProfile
     internal static ImmutableArray<HardwareInteropProfile> All { get; } = ImmutableArray.Create(
         new HardwareInteropProfile(
             CrossPlatformBoundary.MacOsName,
-            CrossPlatformBoundary.MacOsHardwareName,
+            CrossPlatformBoundary.MacOsNativeName,
             isEnforced: true,
             ImmutableHashSet.Create(
                 StringComparer.Ordinal,
@@ -55,7 +56,7 @@ internal sealed class HardwareInteropProfile
             ImmutableArray<(string, string, string)>.Empty),
         new HardwareInteropProfile(
             CrossPlatformBoundary.WindowsName,
-            CrossPlatformBoundary.WindowsHardwareName,
+            CrossPlatformBoundary.WindowsNativeName,
             isEnforced: true,
             ImmutableHashSet.Create(StringComparer.Ordinal, "av_libglesv2"),
             ImmutableArray.Create(
@@ -66,7 +67,7 @@ internal sealed class HardwareInteropProfile
             ImmutableArray<(string, string, string)>.Empty),
         new HardwareInteropProfile(
             CrossPlatformBoundary.LinuxName,
-            CrossPlatformBoundary.LinuxHardwareName,
+            CrossPlatformBoundary.LinuxNativeName,
             isEnforced: true,
             ImmutableHashSet.Create(
                 StringComparer.Ordinal,
@@ -88,7 +89,7 @@ internal sealed class HardwareInteropProfile
     /// <summary>Gets the per-OS implementation library this profile's OS is built around.</summary>
     internal string OperatingSystemAssembly { get; }
 
-    /// <summary>Gets the one assembly where this OS's GPU/media native code may live.</summary>
+    /// <summary>Gets the one assembly where this OS's GPU/media native code may live: the OS's native assembly.</summary>
     internal string HardwareAssembly { get; }
 
     /// <summary>Gets a value indicating whether DN0104 enforces this profile now.</summary>
@@ -105,7 +106,7 @@ internal sealed class HardwareInteropProfile
 
     /// <summary>Gets a value indicating whether <paramref name="compilation"/> may hold this OS's GPU/media native code.</summary>
     /// <param name="compilation">The compilation under analysis.</param>
-    /// <returns>Whether the compilation is this profile's hardware assembly.</returns>
+    /// <returns>Whether the compilation is the assembly this profile's GPU/media native code lives in.</returns>
     internal bool IsHardwareAssembly(Compilation compilation) =>
         string.Equals(compilation.AssemblyName, HardwareAssembly, StringComparison.Ordinal);
 
@@ -124,7 +125,7 @@ internal sealed class HardwareInteropProfile
 
     /// <summary>Gets a value indicating whether <paramref name="type"/> is one of this OS's managed GPU types.</summary>
     /// <param name="type">The type to test.</param>
-    /// <returns>Whether the type is confined to the hardware assembly.</returns>
+    /// <returns>Whether the type is confined to the OS's native assembly.</returns>
     internal bool IsGpuType(INamedTypeSymbol? type)
     {
         if (type is null)

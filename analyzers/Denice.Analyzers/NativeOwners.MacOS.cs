@@ -62,14 +62,17 @@ internal static partial class NativeOwners
     // file system's owner, step 13); the machine model's libc sysctlbyname is the macOS IPlatformSystem's (design §6). A family's symbols are the entry points, exported constants or Objective-C classes
     // of that family. The rows are built inside the method, not in static fields: the production Table is a static
     // initializer in another partial file, and static initializers of different partial files run in no defined order.
-    private static ImmutableArray<NativeOwnerEntry> MacOsEntries() => MacOsNativeEntries().AddRange(MacOsHardwareEntries());
-
-    // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS and hardware assemblies reach the operating system
-    // through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is IAccessibilityDisplay's); and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner, the system information,
-    // and the exit signal of a watched process (kqueue).
-    private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries()
+    private static ImmutableArray<NativeOwnerEntry> MacOsEntries()
     {
         Func<Compilation, bool> inMacOsNative = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsNativeName);
+        return MacOsNativeEntries(inMacOsNative).AddRange(MacOsHardwareEntries(inMacOsNative));
+    }
+
+    // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS assembly and the hardware owners reach the operating
+    // system through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is IAccessibilityDisplay's); and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner, the system information,
+    // and the exit signal of a watched process (kqueue).
+    private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries(Func<Compilation, bool> inMacOsNative)
+    {
         OwnerRow objectiveCRuntime = OwnerRow.Of(NativeNamespace, "IObjectiveCRuntime", inMacOsNative);
         OwnerRow posixVariant = OwnerRow.Of(
             CrossPlatformBoundary.PosixName, CrossPlatformBoundary.PosixVariantName, OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName));
@@ -109,13 +112,12 @@ internal static partial class NativeOwners
                 "close"));
     }
 
-    // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).
-    private static ImmutableArray<NativeOwnerEntry> MacOsHardwareEntries()
+    // Denice.CrossPlatform.MacOS.Native's hardware owners: the GPU window and the video writer (DN0104's macOS libraries).
+    private static ImmutableArray<NativeOwnerEntry> MacOsHardwareEntries(Func<Compilation, bool> inMacOsNative)
     {
-        Func<Compilation, bool> inMacOsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsHardwareName);
-        OwnerRow metalWindow = OwnerRow.Of(DesktopNamespace, "IMetalWindow", inMacOsHardware);
-        OwnerRow videoWriter = OwnerRow.Of(RecordingNamespace, "IVideoWriter", inMacOsHardware);
-        OwnerRow pixelBuffer = OwnerRow.Of(RecordingNamespace, "IPixelBuffer", inMacOsHardware);
+        OwnerRow metalWindow = OwnerRow.Of(DesktopNamespace, "IMetalWindow", inMacOsNative);
+        OwnerRow videoWriter = OwnerRow.Of(RecordingNamespace, "IVideoWriter", inMacOsNative);
+        OwnerRow pixelBuffer = OwnerRow.Of(RecordingNamespace, "IPixelBuffer", inMacOsNative);
 
         return ImmutableArray.Create(
             NativeOwnerEntry.WholeLibrary(Metal, metalWindow),
