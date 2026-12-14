@@ -46,7 +46,7 @@ public sealed class LinuxVideoEncoderTests
             "Create fdsink from libgstcoreelements.so as recording-output",
             "Create appsrc from libgstapp.so as browser-audio-input",
             "Create aacparse from libgstaudioparsers.so as audio-parser",
-            "Configure compositor-input 3: " + GstHardwareEncoder.InputCaps(64, 48),
+            "Configure compositor-input 3: " + GstHardwareEncoder.InputCaps(64, 48, 60),
             "Configure browser-audio-input 0: " + RecordingAudioBranch.Caps,
             "Set hardware-video-encoder bframes=0",
             "Set hardware-video-encoder rc-lookahead=0",

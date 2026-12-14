@@ -26,11 +26,11 @@ public sealed class GstHardwareEncoderTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         encoder.FactoryName.Should().Be("nvcudah264enc");
         _media.Calls.Should().Equal(
-            "Factories " + GstHardwareEncoder.InputCaps(64, 48),
+            "Factories " + GstHardwareEncoder.InputCaps(64, 48, 60),
             "Create nvh264enc from libgstnvcodec.so as hardware-video-encoder",
             "Create nvcudah264enc from libgstnvcodec.so as hardware-video-encoder",
             "Share 7000 with hardware-video-encoder",
@@ -47,7 +47,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.FixedDevices["nvh264enc"] = 1;
 
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         encoder.FactoryName.Should().Be("nvcudah264enc");
     }
@@ -61,7 +61,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.FixedDevices.Clear();
 
-        Action create = () => GstHardwareEncoder.Create(cuda, 64, 48);
+        Action create = () => GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         create.Should().Throw<NotSupportedException>().WithMessage("No packaged hardware H.264 encoder accepts RGBA CUDA memory on the compositor device.");
         _media.Released.Should().HaveCount(2);
@@ -77,7 +77,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.ContextDevice = null;
 
-        Action create = () => GstHardwareEncoder.Create(cuda, 64, 48);
+        Action create = () => GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         create.Should().Throw<NotSupportedException>().WithMessage("The input CUDA context did not identify its device.");
         _media.Calls.Should().NotContain(call => call.StartsWith("Create", StringComparison.Ordinal));
@@ -90,7 +90,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         Action require = () => encoder.RequireContext(cuda);
 
@@ -106,7 +106,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
         _media.AnsweredContext = (nint)context;
 
         Action require = () => encoder.RequireContext(cuda);
@@ -121,7 +121,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
         _media.AnswersContextQuery = false;
 
         Action require = () => encoder.RequireContext(cuda);
@@ -131,7 +131,7 @@ public sealed class GstHardwareEncoderTests
 
     [Fact]
     public void TheInputCapsAreRgbaCudaMemoryAtSixtyFramesProgressive() =>
-        GstHardwareEncoder.InputCaps(1024, 768).Should().Be("video/x-raw(memory:CUDAMemory),format=RGBA,width=1024,height=768,framerate=60/1,interlace-mode=progressive");
+        GstHardwareEncoder.InputCaps(1024, 768, 60).Should().Be("video/x-raw(memory:CUDAMemory),format=RGBA,width=1024,height=768,framerate=60/1,interlace-mode=progressive");
 
     [Fact]
     public void DisposingReleasesTheElementOnce()
@@ -140,7 +140,7 @@ public sealed class GstHardwareEncoderTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
+        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
         _media.Released.Clear();
 
         encoder.Dispose();

@@ -154,7 +154,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// </summary>
     /// <param name="path">The new destination path.</param>
     /// <param name="size">The fixed recording size.</param>
-    /// <param name="framesPerSecond">The desktop's frame rate; unused here, since each frame is timestamped when it is submitted.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at, which the encoder's input caps declare.</param>
     /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
     public void Start(string path, SKSizeI size, int framesPerSecond)
     {
@@ -177,7 +177,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
         {
             _cuda = LinuxCudaContext.Create(window.Graphics);
             RecordingFileMaker createFile = ServiceLookup.Get<RecordingFileMaker>();
-            _graph = GstRecordingGraph.Create(_cuda, path, size.Width, size.Height, file => createFile(file));
+            _graph = GstRecordingGraph.Create(_cuda, path, size.Width, size.Height, framesPerSecond, file => createFile(file));
         }
         catch (Exception startup) when (startup is not AggregateException)
         {

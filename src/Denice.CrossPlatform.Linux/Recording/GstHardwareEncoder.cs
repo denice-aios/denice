@@ -45,14 +45,16 @@ internal sealed class GstHardwareEncoder : IDisposable
     /// <param name="cuda">The exact context that owns every input frame.</param>
     /// <param name="width">The recording width.</param>
     /// <param name="height">The recording height.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at.</param>
     /// <returns>The retained encoder, with its shared CUDA context supplied.</returns>
-    internal static GstHardwareEncoder Create(LinuxCudaContext cuda, int width, int height)
+    internal static GstHardwareEncoder Create(LinuxCudaContext cuda, int width, int height, int framesPerSecond)
     {
         ArgumentNullException.ThrowIfNull(cuda);
         IGstMedia media = ServiceLookup.Get<IGstMedia>();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        IReadOnlyList<string> factories = media.H264Factories(InputCaps(width, height));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(framesPerSecond);
+        IReadOnlyList<string> factories = media.H264Factories(InputCaps(width, height, framesPerSecond));
         uint device = media.ReadUInt(cuda.Context, DeviceProperty, requireReadOnly: false)
             ?? throw new NotSupportedException("The input CUDA context did not identify its device.");
         foreach (string name in factories)
@@ -88,10 +90,11 @@ internal sealed class GstHardwareEncoder : IDisposable
     /// <summary>Describes the exact shared source and hardware-selection input caps.</summary>
     /// <param name="width">The recording width.</param>
     /// <param name="height">The recording height.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at.</param>
     /// <returns>The caps description.</returns>
-    internal static string InputCaps(int width, int height) => string.Create(
+    internal static string InputCaps(int width, int height, int framesPerSecond) => string.Create(
         CultureInfo.InvariantCulture,
-        $"video/x-raw(memory:CUDAMemory),format=RGBA,width={width},height={height},framerate=60/1,interlace-mode=progressive");
+        $"video/x-raw(memory:CUDAMemory),format=RGBA,width={width},height={height},framerate={framesPerSecond}/1,interlace-mode=progressive");
 
     /// <summary>Requires the encoder's context query to return the exact input-memory context.</summary>
     /// <param name="cuda">The context used for every device frame.</param>

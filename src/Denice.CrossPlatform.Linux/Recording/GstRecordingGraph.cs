@@ -43,6 +43,7 @@ internal sealed class GstRecordingGraph : IDisposable
     internal const uint ErrorMessage = 2;
     private readonly int _width;
     private readonly int _height;
+    private readonly int _framesPerSecond;
     private LinuxCudaContext? _cuda;
     private GstHardwareEncoder? _encoder;
     private SafeFileHandle? _file;
@@ -55,10 +56,11 @@ internal sealed class GstRecordingGraph : IDisposable
     private bool _disposed;
     private Exception? _failure;
 
-    private GstRecordingGraph(int width, int height)
+    private GstRecordingGraph(int width, int height, int framesPerSecond)
     {
         _width = width;
         _height = height;
+        _framesPerSecond = framesPerSecond;
     }
 
     /// <summary>Gets the actual selected hardware factory.</summary>
@@ -91,15 +93,16 @@ internal sealed class GstRecordingGraph : IDisposable
     /// <param name="path">The new destination path.</param>
     /// <param name="width">The fixed recording width.</param>
     /// <param name="height">The fixed recording height.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at.</param>
     /// <param name="createFile">Creates the destination exclusively and returns its descriptor.</param>
     /// <returns>The playing graph, rooted until it is disposed.</returns>
     /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
     /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
-    internal static GstRecordingGraph Create(LinuxCudaContext cuda, string path, int width, int height, Func<string, SafeFileHandle> createFile)
+    internal static GstRecordingGraph Create(LinuxCudaContext cuda, string path, int width, int height, int framesPerSecond, Func<string, SafeFileHandle> createFile)
     {
         ArgumentNullException.ThrowIfNull(cuda);
         ArgumentNullException.ThrowIfNull(createFile);
-        var graph = new GstRecordingGraph(width, height);
+        var graph = new GstRecordingGraph(width, height, framesPerSecond);
         graph._lifetime = GCHandle.Alloc(graph);
         try
         {
@@ -245,7 +248,7 @@ internal sealed class GstRecordingGraph : IDisposable
     private void Initialize(LinuxCudaContext cuda, string path, Func<string, SafeFileHandle> createFile)
     {
         _cuda = cuda;
-        _encoder = GstHardwareEncoder.Create(_cuda, _width, _height);
+        _encoder = GstHardwareEncoder.Create(_cuda, _width, _height, _framesPerSecond);
         HardwareEncoder = _encoder.FactoryName;
         _pipeline = ServiceLookup.Get<IGstMedia>().NewPipeline("denice-video-recording");
         if (_pipeline == 0)
@@ -337,7 +340,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
     private void ConfigureInput()
     {
-        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_width, _height), MaximumQueuedFrames))
+        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_width, _height, _framesPerSecond), MaximumQueuedFrames))
         {
             throw new InvalidOperationException("GStreamer could not describe the recording input caps.");
         }
