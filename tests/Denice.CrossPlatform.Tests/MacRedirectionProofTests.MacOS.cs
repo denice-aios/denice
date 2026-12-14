@@ -24,15 +24,15 @@ public sealed class MacRedirectionProofTests
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         var probe = new MacRedirectionProof();
         var core = new MixerCore();
-        using var stream = new RedirectedStream(0x51);
+        using var stream = new RedirectedStream(new AudioUnitReference(0x51));
         float[] silent = new float[4];
         float[] sounding = [0, 0.5f, 0.25f, 0];
 
         probe.OnCycle(1_000, 4, core);
         probe.OnPull(stream, 0, silent, silent);
         probe.OnPull(stream, 1, sounding, silent);
-        probe.OnControl("start-after-register", 0x51, stream, core);
-        probe.OnControl("dispose", 0x52, null, null);
+        probe.OnControl("start-after-register", new AudioUnitReference(0x51), stream, core);
+        probe.OnControl("dispose", new AudioUnitReference(0x52), null, null);
         probe.Note("an event");
         probe.Count("a counter", 2);
         probe.RecordCall(new FakeStream(0x51), "start", null);

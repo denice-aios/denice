@@ -88,18 +88,19 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
     public void ReleasePool(Handle pool) => ServiceLookup.Get<IObjectiveCRuntime>().Release(OwnHandles.Pointer<AutoreleasePool>(pool));
 
     /// <inheritdoc />
-    public nint NextEvent()
+    public Handle? NextEvent()
     {
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint distantPast = runtime.Call(runtime.Class("NSDate"), "distantPast");
         nint mode = runtime.NewString("kCFRunLoopDefaultMode");
 
         // The date and the mode are object references, passed in the same integer registers as the mask.
-        return runtime.Send(_application, runtime.Selector("nextEventMatchingMask:untilDate:inMode:dequeue:"), nuint.MaxValue, unchecked((nuint)distantPast), unchecked((nuint)mode), 1);
+        nint evt = runtime.Send(_application, runtime.Selector("nextEventMatchingMask:untilDate:inMode:dequeue:"), nuint.MaxValue, unchecked((nuint)distantPast), unchecked((nuint)mode), 1);
+        return evt == 0 ? null : new AppKitEvent(evt);
     }
 
     /// <inheritdoc />
-    public void SendEvent(nint evt) => ServiceLookup.Get<IObjectiveCRuntime>().Call(_application, "sendEvent:", evt);
+    public void SendEvent(Handle evt) => ServiceLookup.Get<IObjectiveCRuntime>().Call(_application, "sendEvent:", OwnHandles.Pointer<AppKitEvent>(evt));
 
     /// <inheritdoc />
     public void UpdateWindows() => ServiceLookup.Get<IObjectiveCRuntime>().Call(_application, "updateWindows");

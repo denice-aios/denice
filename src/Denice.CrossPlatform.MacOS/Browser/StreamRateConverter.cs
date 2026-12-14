@@ -23,7 +23,7 @@ internal sealed class StreamRateConverter : IDisposable
     private readonly float[] _rightGains;
     private readonly RenderBufferList _folded = new(2, MaximumFrames);
     private readonly RenderBufferList _output = new(2, MaximumFrames);
-    private readonly AudioConverterHandle? _converter;
+    private readonly OpenedConverter? _converter;
     private ulong _hostTime;
     private double _sampleTime;
 
@@ -71,7 +71,13 @@ internal sealed class StreamRateConverter : IDisposable
     internal string? UnknownLayout { get; private init; }
 
     /// <inheritdoc />
-    public void Dispose() => _converter?.Dispose();
+    public void Dispose()
+    {
+        if (_converter is not null)
+        {
+            ServiceLookup.Get<IAudioToolbox>().DisposeConverter(_converter.Converter);
+        }
+    }
 
     /// <summary>Whether a stream needs a converter: anything but 48 kHz stereo.</summary>
     /// <param name="stream">The stream.</param>
@@ -121,7 +127,7 @@ internal sealed class StreamRateConverter : IDisposable
             return Fold(frames, _output);
         }
 
-        int status = ServiceLookup.Get<IAudioToolbox>().Convert(_converter, _output, frames, out int produced);
+        int status = ServiceLookup.Get<IAudioToolbox>().Convert(_converter.Converter, _output, frames, out int produced);
         if (status != 0 || produced < frames)
         {
             Left[produced..frames].Clear();
@@ -136,7 +142,7 @@ internal sealed class StreamRateConverter : IDisposable
     {
         if (_converter is not null)
         {
-            ServiceLookup.Get<IAudioToolbox>().ResetConverter(_converter);
+            ServiceLookup.Get<IAudioToolbox>().ResetConverter(_converter.Converter);
         }
     }
 
@@ -188,7 +194,7 @@ internal sealed class StreamRateConverter : IDisposable
         RenderBufferList source = _stream.Buffers;
         int channels = _leftGains.Length;
         int status = _stream.Callback is { } chromium
-            ? ServiceLookup.Get<IAudioToolbox>().Render(chromium, new AudioRenderTime(0, _sampleTime, _hostTime), source, channels, frames)
+            ? ServiceLookup.Get<IAudioToolbox>().Render(chromium, new AudioCycleTime(_sampleTime, _hostTime), source, channels, frames)
             : -1;
         _sampleTime += frames;
         Span<float> left = into.Channel(0)[..frames];

@@ -50,7 +50,7 @@ internal sealed class NoCoreAudioProbe : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void OnControl(string what, nint unit, RedirectedStream? stream, IMixer? mixer)
+    public void OnControl(string what, Handle unit, RedirectedStream? stream, IMixer? mixer)
     {
     }
 

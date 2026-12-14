@@ -186,7 +186,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     public void PumpEvents(SceneFit fit)
     {
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
-        while (cocoa.NextEvent() is var evt && evt != 0)
+        while (cocoa.NextEvent() is { } evt)
         {
             HandleEvent(evt, ServiceLookup.Get<IPlatformBrowser>(), fit);
             cocoa.SendEvent(evt);
@@ -303,7 +303,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     /// <param name="evt">The Cocoa input event.</param>
     /// <param name="browser">The browser receiving page input.</param>
     /// <param name="fit">How the scene sits in the window.</param>
-    internal void HandleEvent(nint evt, IPlatformBrowser browser, SceneFit fit)
+    internal void HandleEvent(Handle evt, IPlatformBrowser browser, SceneFit fit)
     {
         ArgumentNullException.ThrowIfNull(browser);
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
@@ -334,7 +334,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
 
     private static InvalidOperationException NotOpen() => new("The macOS window is not open.");
 
-    private bool TryPageLocation(nint evt, SceneFit fit, out SKPointI location)
+    private bool TryPageLocation(Handle evt, SceneFit fit, out SKPointI location)
     {
         // Cocoa's origin is the bottom left; its event locations are in points.
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();

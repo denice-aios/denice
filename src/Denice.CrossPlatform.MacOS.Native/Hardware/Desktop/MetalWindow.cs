@@ -316,26 +316,26 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public bool OwnsEvent(Handle window, nint evt)
+    public bool OwnsEvent(Handle window, Handle evt)
     {
         MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        return runtime.Call(evt, "windowNumber") == runtime.Call(windowState.Window, "windowNumber");
+        return runtime.Call(OwnHandles.Pointer<AppKitEvent>(evt), "windowNumber") == runtime.Call(windowState.Window, "windowNumber");
     }
 
     /// <inheritdoc />
-    public int EventType(nint evt) => (int)ServiceLookup.Get<IObjectiveCRuntime>().Call(evt, "type");
+    public int EventType(Handle evt) => (int)ServiceLookup.Get<IObjectiveCRuntime>().Call(OwnHandles.Pointer<AppKitEvent>(evt), "type");
 
     /// <inheritdoc />
-    public WindowPoint EventLocation(nint evt)
+    public WindowPoint EventLocation(Handle evt)
     {
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        CocoaPoint point = runtime.SendPoint(evt, runtime.Selector("locationInWindow"));
+        CocoaPoint point = runtime.SendPoint(OwnHandles.Pointer<AppKitEvent>(evt), runtime.Selector("locationInWindow"));
         return new WindowPoint(point.X, point.Y);
     }
 
     /// <inheritdoc />
-    public int ClickCount(nint evt) => (int)ServiceLookup.Get<IObjectiveCRuntime>().Call(evt, "clickCount");
+    public int ClickCount(Handle evt) => (int)ServiceLookup.Get<IObjectiveCRuntime>().Call(OwnHandles.Pointer<AppKitEvent>(evt), "clickCount");
 
     /// <summary>
     /// Reads the Metal device facts Chromium's Metal renderer (ANGLE) checks, without opening a window: whether the system

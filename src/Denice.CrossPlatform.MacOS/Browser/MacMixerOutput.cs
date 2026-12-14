@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// </summary>
 internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
 {
-    private AudioOutputUnit? _unit;
+    private IDisposable? _unit;
     private long _cycles;
 
     /// <summary>
@@ -66,7 +66,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     public void Dispose() => Close();
 
     /// <inheritdoc />
-    void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)
+    void IAudioRenderTarget.Render(AudioCycleTime time, Span<float> left, Span<float> right)
     {
         // Core Audio's real-time thread: the render is the registered mixer core, the one that started this output.
         IMixer render = ServiceLookup.Get<IMixer>();

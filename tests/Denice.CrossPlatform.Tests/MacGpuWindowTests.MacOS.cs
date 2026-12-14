@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -374,7 +375,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
 
         browser.Input.Should().Equal(expected);
     }
@@ -390,7 +391,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
 
         browser.Input.Should().BeEmpty();
     }
@@ -415,7 +416,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), SceneFit.FollowsWindow);
 
         browser.Input.Should().Equal(expected);
     }
@@ -430,7 +431,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), SceneFit.FollowsWindow);
 
         browser.Input.Should().Equal("move 612,100");
     }
@@ -446,10 +447,10 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), SceneFit.FollowsWindow);
-        window.HandleEvent(2, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(2), browser.Browser(), SceneFit.FollowsWindow);
         gpu.CurrentGeometry = new WindowGeometry(0, 0, 1);
-        window.HandleEvent(3, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(3), browser.Browser(), SceneFit.FollowsWindow);
 
         browser.Input.Should().BeEmpty();
     }

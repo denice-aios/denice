@@ -83,8 +83,7 @@ internal static class BrowserAudioFixture
         Handle pool = app.CreatePool();
         try
         {
-            nint evt = app.NextEvent();
-            if (evt != 0)
+            if (app.NextEvent() is { } evt)
             {
                 app.SendEvent(evt);
             }

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -11,11 +12,11 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// <summary>
 /// Routes every Chromium audio output stream into the browser audio mixer (from the approved interception design,
 /// document-0b78de3410fd424d849566aebdb47c67). Before CefRuntime.Initialize it replaces the Chromium Embedded Framework
-/// image's GOT entries for its AudioToolbox output calls (<see cref="IAudioToolbox.RedirectionHooks"/>, rebound by
-/// <see cref="IImagePatcher"/>), so Chromium's HAL output units are configured but never started and their render callbacks
+/// image's GOT entries for its AudioToolbox output calls (<see cref="IAudioToolbox.RedirectOutputUnits"/>), so Chromium's
+/// HAL output units are configured but never started and their render callbacks
 /// go to the mixer, for default and explicitly selected devices alike. The replacements stay installed until the process
-/// exits. The one registered instance is the hooks' target: every call arrives already translated from its native
-/// arguments, and a managed exception must not cross into Chromium, so each handler records what it cannot handle for the
+/// exits. The one registered instance is the hooks' target: every call arrives already read into managed values, units and
+/// render callbacks as handles only the toolbox reads, and a managed exception must not cross into Chromium, so each handler records what it cannot handle for the
 /// main thread and lets the real function run. The mixer it feeds is the registered browser mixer's, got from the lookup
 /// at each use once the hooks are installed.
 /// </summary>
@@ -25,7 +26,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     private const uint HalOutputSubType = 0x6168616C;
     private const int ParameterError = -50;
     private readonly Lock _gate = new();
-    private readonly Dictionary<nint, RedirectedStream> _streams = [];
+    private readonly Dictionary<Handle, RedirectedStream> _streams = [];
     private bool _installed;
     private int _replacedSlots;
     private int _unitsTracked;
@@ -51,10 +52,10 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     private IMixer? Mixer => _installed ? ServiceLookup.Get<IMixer>() : null;
 
     /// <inheritdoc />
-    public bool Tracks(nint unit) => Tracked(unit) is not null;
+    public bool Tracks(Handle unit) => Tracked(unit) is not null;
 
     /// <inheritdoc />
-    public void OnCreated(nint unit, uint subType)
+    public void OnCreated(Handle unit, uint subType)
     {
         if (subType != HalOutputSubType)
         {
@@ -69,7 +70,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 _unitsTracked++;
             }
 
-            AudioTrace.Note($"tracked CEF HAL output unit 0x{unit:x}");
+            AudioTrace.Note($"tracked CEF HAL output unit {unit}");
         }
         catch (Exception error) when (Record(error))
         {
@@ -78,7 +79,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public bool OnRenderCallback(nint unit, AudioRenderCallback callback)
+    public bool OnRenderCallback(Handle unit, Handle? callback)
     {
         try
         {
@@ -87,12 +88,12 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 return false;
             }
 
-            if (callback.Procedure == 0 && stream.State == StreamState.Registered)
+            if (callback is null && stream.State == StreamState.Registered)
             {
                 Leave(stream);
             }
 
-            stream.Callback = callback.Procedure == 0 ? null : callback;
+            stream.Callback = callback;
             if (stream.State == StreamState.Created)
             {
                 stream.State = StreamState.Configured;
@@ -108,14 +109,14 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public void OnChannelLabels(nint unit, uint[] labels)
+    public void OnChannelLabels(Handle unit, uint[] labels)
     {
         try
         {
             if (Tracked(unit) is { } stream)
             {
                 stream.ChannelLabels = labels;
-                AudioTrace.Note($"unit 0x{unit:x} channel labels [{string.Join(", ", labels)}]");
+                AudioTrace.Note($"unit {unit} channel labels [{string.Join(", ", labels)}]");
             }
         }
         catch (Exception error) when (Record(error))
@@ -125,7 +126,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public void OnStreamFormat(nint unit, AudioStreamFormat format)
+    public void OnStreamFormat(Handle unit, OutputUnitFormat format)
     {
         try
         {
@@ -141,14 +142,14 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 Leave(stream);
             }
 
-            stream.Format = new RedirectedStream.StreamFormat(format.SampleRate, format.Flags, format.Channels, format.Bits);
+            stream.Format = format;
             if (restart)
             {
                 PrepareConverter(stream);
                 Join(stream);
             }
 
-            AudioTrace.Note($"unit 0x{unit:x} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.Channels} channels, {format.Bits} bits");
+            AudioTrace.Note($"unit {unit} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
         }
         catch (Exception error) when (Record(error))
         {
@@ -157,14 +158,14 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public void OnDevice(nint unit, uint device)
+    public void OnDevice(Handle unit, uint device)
     {
         try
         {
             if (Tracked(unit) is { } stream)
             {
                 stream.Device = device;
-                AudioTrace.Note($"unit 0x{unit:x} device {device}");
+                AudioTrace.Note($"unit {unit} device {device}");
             }
         }
         catch (Exception error) when (Record(error))
@@ -174,7 +175,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public bool TryStart(nint unit, out int status)
+    public bool TryStart(Handle unit, out int status)
     {
         status = 0;
         try
@@ -182,7 +183,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             RedirectedStream? stream = Tracked(unit);
             if (stream is not null && _installed)
             {
-                if (stream.Format.Flags != AudioStreamFormat.FloatNonInterleavedFlags)
+                if (!stream.Format.MatchesMixerLayout)
                 {
                     Refuse($"A browser audio stream was not played or recorded: its format flags 0x{stream.Format.Flags:x} are not non-interleaved float.");
                     return true;
@@ -197,7 +198,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                     _startsRedirected++;
                 }
 
-                AudioTrace.Note($"redirected start of unit 0x{unit:x} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
+                AudioTrace.Note($"redirected start of unit {unit} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
                 return true;
             }
         }
@@ -220,7 +221,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public bool TryStop(nint unit, out int status)
+    public bool TryStop(Handle unit, out int status)
     {
         status = 0;
         try
@@ -233,7 +234,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             Timed("stop-before-unregister", unit, stream);
             Leave(stream);
             Timed("stop-after-unregister", unit, stream);
-            AudioTrace.Note($"redirected stop of unit 0x{unit:x}");
+            AudioTrace.Note($"redirected stop of unit {unit}");
             return true;
         }
         catch (Exception error) when (Record(error))
@@ -245,7 +246,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
-    public void OnDisposing(nint unit)
+    public void OnDisposing(Handle unit)
     {
         try
         {
@@ -285,18 +286,10 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         }
 
         _installed = true;
-        IReadOnlyDictionary<string, nint> replacements = ServiceLookup.Get<IAudioToolbox>().RedirectionHooks(this);
-        IReadOnlyList<ReboundSlot> slots = ServiceLookup.Get<IImagePatcher>().RebindImage(CefImageSuffix, replacements)
-            ?? throw new InvalidOperationException("The Chromium Embedded Framework image is not loaded.");
-        foreach (ReboundSlot slot in slots)
+        foreach (ReboundImport import in ServiceLookup.Get<IAudioToolbox>().RedirectOutputUnits(CefImageSuffix, this))
         {
             _replacedSlots++;
-            AudioTrace.Note($"replaced {slot.Name} at 0x{slot.Slot:x} (was 0x{slot.Original:x})");
-        }
-
-        if (_replacedSlots != replacements.Count)
-        {
-            throw new InvalidOperationException($"The CEF image had {_replacedSlots} of {replacements.Count} redirected GOT entries.");
+            AudioTrace.Note($"replaced {import.Symbol} {import.Detail}");
         }
     }
 
@@ -320,7 +313,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     /// <param name="what">The event.</param>
     /// <param name="unit">The HAL output unit.</param>
     /// <param name="stream">The unit's stream, or null.</param>
-    private void Timed(string what, nint unit, RedirectedStream? stream) => ServiceLookup.Get<ICoreAudioProbe>().OnControl(what, unit, stream, Mixer);
+    private void Timed(string what, Handle unit, RedirectedStream? stream) => ServiceLookup.Get<ICoreAudioProbe>().OnControl(what, unit, stream, Mixer);
 
     private void PrepareConverter(RedirectedStream stream)
     {
@@ -348,7 +341,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         AudioTrace.Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
     }
 
-    private RedirectedStream? Tracked(nint unit)
+    private RedirectedStream? Tracked(Handle unit)
     {
         lock (_gate)
         {

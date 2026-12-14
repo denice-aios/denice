@@ -115,7 +115,7 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void OnControl(string what, nint unit, RedirectedStream? stream, IMixer? mixer)
+    public void OnControl(string what, Handle unit, RedirectedStream? stream, IMixer? mixer)
     {
         // Host time, completed cycles and the cycle in progress, if any.
         long completed = mixer?.Cycles ?? -1;
@@ -128,7 +128,7 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
             pulls = string.Create(CultureInfo.InvariantCulture, $" firstPull={value.FirstPullCycle} lastPull={value.LastPullCycle} firstSound={value.FirstSoundCycle}@{value.FirstSoundFrame} lastSound={value.LastSoundCycle}@{value.LastSoundFrameEnd}");
         }
 
-        Note(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}"));
+        Note(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-EVENT {what} unit={unit} device={stream?.Device ?? 0} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}"));
     }
 
     /// <inheritdoc />

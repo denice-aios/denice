@@ -216,18 +216,18 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     public void SetTitle(Handle window, string title) => Titles.Add(title);
 
     /// <inheritdoc />
-    public bool OwnsEvent(Handle window, nint evt) => _events[evt].Own;
+    public bool OwnsEvent(Handle window, Handle evt) => _events[Id(evt)].Own;
 
     /// <inheritdoc />
-    public int EventType(nint evt) => _events[evt].Type;
+    public int EventType(Handle evt) => _events[Id(evt)].Type;
 
     /// <inheritdoc />
-    public WindowPoint EventLocation(nint evt) => new(_events[evt].X, _events[evt].Y);
+    public WindowPoint EventLocation(Handle evt) => new(_events[Id(evt)].X, _events[Id(evt)].Y);
 
     /// <inheritdoc />
-    public int ClickCount(nint evt)
+    public int ClickCount(Handle evt)
     {
-        FakeCocoaEvent value = _events[evt];
+        FakeCocoaEvent value = _events[Id(evt)];
         return value.Type is 1 or 2 or 3 or 4 or 25 or 26 ? value.Clicks : throw new InvalidOperationException("clickCount is only valid for mouse-button events.");
     }
 
@@ -276,6 +276,9 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     internal void AddEvent(nint evt, FakeCocoaEvent value) => _events[evt] = value;
+
+    // The fake event's identity, from the event handle the fake Cocoa loop or a test made.
+    private static nint Id(Handle evt) => ((AppKitEvent)evt).Value;
 
     private static RetainedObject Empty() => RetainedObject.Own(0, RetainedObject.Release.ObjectiveC);
 

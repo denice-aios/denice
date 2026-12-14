@@ -126,6 +126,27 @@ public interface IMetalWindow
     /// <param name="title">The title.</param>
     void SetTitle(Handle window, string title);
 
+    /// <summary>Gets a value indicating whether a Cocoa event belongs to the window.</summary>
+    /// <param name="window">The window.</param>
+    /// <param name="evt">The Cocoa event, from <see cref="IAppKitApplication.NextEvent"/>.</param>
+    /// <returns>Whether the event's window is this window.</returns>
+    bool OwnsEvent(Handle window, Handle evt);
+
+    /// <summary>Reads a Cocoa event's <c>NSEventType</c>.</summary>
+    /// <param name="evt">The Cocoa event, from <see cref="IAppKitApplication.NextEvent"/>.</param>
+    /// <returns>The event type.</returns>
+    int EventType(Handle evt);
+
+    /// <summary>Reads a Cocoa mouse event's location in window points, origin at the bottom left.</summary>
+    /// <param name="evt">The Cocoa event, from <see cref="IAppKitApplication.NextEvent"/>.</param>
+    /// <returns>The location.</returns>
+    WindowPoint EventLocation(Handle evt);
+
+    /// <summary>Reads a Cocoa mouse-button event's click count; only valid for button events.</summary>
+    /// <param name="evt">The Cocoa event, from <see cref="IAppKitApplication.NextEvent"/>.</param>
+    /// <returns>The click count.</returns>
+    int ClickCount(Handle evt);
+
     /// <summary>
     /// Copies a borrowed IOSurface into a picture on the import side's own queue and Skia context, then waits for that copy
     /// only, because its owner may reuse the surface as soon as this call returns; the draw queue's work is not waited for.
@@ -148,25 +169,4 @@ public interface IMetalWindow
     /// <param name="height">The pixel height.</param>
     /// <param name="draw">Draws into the target canvas.</param>
     internal void DrawToSharedSurface(Handle window, nint surface, int width, int height, Action<SKCanvas> draw);
-
-    /// <summary>Gets a value indicating whether a Cocoa event belongs to the window.</summary>
-    /// <param name="window">The window.</param>
-    /// <param name="evt">The Cocoa event.</param>
-    /// <returns>Whether the event's window is this window.</returns>
-    internal bool OwnsEvent(Handle window, nint evt);
-
-    /// <summary>Reads a Cocoa event's <c>NSEventType</c>.</summary>
-    /// <param name="evt">The Cocoa event.</param>
-    /// <returns>The event type.</returns>
-    internal int EventType(nint evt);
-
-    /// <summary>Reads a Cocoa mouse event's location in window points, origin at the bottom left.</summary>
-    /// <param name="evt">The Cocoa event.</param>
-    /// <returns>The location.</returns>
-    internal WindowPoint EventLocation(nint evt);
-
-    /// <summary>Reads a Cocoa mouse-button event's click count; only valid for button events.</summary>
-    /// <param name="evt">The Cocoa event.</param>
-    /// <returns>The click count.</returns>
-    internal int ClickCount(nint evt);
 }

@@ -36,10 +36,10 @@ public sealed class RenderBufferList
     }
 
     /// <summary>Gets the channel count.</summary>
-    internal int Channels => _storage.Length;
+    public int Channels => _storage.Length;
 
     /// <summary>Gets the largest frame count one render may fill.</summary>
-    internal int Capacity { get; }
+    public int Capacity { get; }
 
     /// <summary>Gets the pinned AudioBufferList the owner points at the channels.</summary>
     internal long[] Header { get; }

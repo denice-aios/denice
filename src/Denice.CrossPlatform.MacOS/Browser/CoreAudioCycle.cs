@@ -21,14 +21,14 @@ internal sealed class CoreAudioCycle
     }
 
     /// <summary>Gets the time of the cycle in progress, or <see langword="null"/> before the first cycle.</summary>
-    internal AudioRenderTime? Time { get; private set; }
+    internal AudioCycleTime? Time { get; private set; }
 
     /// <summary>Runs one Core Audio render cycle into the output's two non-interleaved channels.</summary>
     /// <param name="render">The mixer render.</param>
-    /// <param name="time">The cycle's AudioTimeStamp and host time.</param>
+    /// <param name="time">The cycle's time, which stands for its AudioTimeStamp during the cycle.</param>
     /// <param name="left">The left channel; its length is the cycle's frames.</param>
     /// <param name="right">The right channel.</param>
-    internal void Render(IMixerRender render, AudioRenderTime time, Span<float> left, Span<float> right)
+    internal void Render(IMixerRender render, AudioCycleTime time, Span<float> left, Span<float> right)
     {
         Time = time;
         long host = ServiceLookup.Get<ICoreMedia>().HostTimeToNanoseconds(time.HostTime);

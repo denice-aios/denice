@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
@@ -27,10 +28,10 @@ internal interface ICoreAudioProbe : IRedirectionProbe
 
     /// <summary>Chromium's control thread: a timed event on a HAL output unit.</summary>
     /// <param name="what">The event.</param>
-    /// <param name="unit">The HAL output unit.</param>
+    /// <param name="unit">The HAL output unit, written as its address.</param>
     /// <param name="stream">The unit's stream, or null.</param>
     /// <param name="mixer">The mixer core pulling the streams, or null before the redirection is installed.</param>
-    void OnControl(string what, nint unit, RedirectedStream? stream, IMixer? mixer);
+    void OnControl(string what, Handle unit, RedirectedStream? stream, IMixer? mixer);
 
     /// <summary>Reports the browser audio after CEF shutdown.</summary>
     /// <param name="core">The browser mixer's core.</param>

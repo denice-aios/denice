@@ -46,10 +46,10 @@ public interface IAppKitApplication
     IDisposable BeginTimelyActivity(string reason);
 
     /// <summary>Takes the next pending event without waiting; running the main run loop also drains the main dispatch queue.</summary>
-    /// <returns>The event, or zero when none is pending.</returns>
-    internal nint NextEvent();
+    /// <returns>The event, which only this assembly reads, or <see langword="null"/> when none is pending.</returns>
+    Handle? NextEvent();
 
     /// <summary>Dispatches an event through the application.</summary>
-    /// <param name="evt">The event.</param>
-    internal void SendEvent(nint evt);
+    /// <param name="evt">The event from <see cref="NextEvent"/>.</param>
+    void SendEvent(Handle evt);
 }

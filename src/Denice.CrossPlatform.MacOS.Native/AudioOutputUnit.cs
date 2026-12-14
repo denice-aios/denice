@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// the unit through <see cref="AudioToolbox"/> and only then releases the target, so no callback runs after disposal
 /// returns. Only <see cref="AudioToolbox"/> constructs it.
 /// </summary>
-public sealed class AudioOutputUnit : SafeHandle
+internal sealed class AudioOutputUnit : SafeHandle
 {
     private GCHandle _target;
 
