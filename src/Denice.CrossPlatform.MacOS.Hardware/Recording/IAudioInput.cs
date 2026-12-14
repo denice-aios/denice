@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 /// <see cref="AudioInputState"/>). The recording's audio track builds the Core Media sample buffers; this is the only way
 /// it reaches AVFoundation.
 /// </summary>
-internal interface IAudioInput
+public interface IAudioInput
 {
     /// <summary>Gets a value indicating whether the input accepts another sample buffer now.</summary>
     /// <param name="input">The input.</param>

@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 /// The MP4 writer's real-time AAC input, as plain state: one retained AVFoundation <c>AVAssetWriterInput</c>, which
 /// <see cref="IAudioInput"/> drives. Disposing releases it.
 /// </summary>
-internal sealed class AudioInputState : IDisposable
+public sealed class AudioInputState : IDisposable
 {
     /// <summary>Initializes a new instance of the <see cref="AudioInputState"/> class.</summary>
     /// <param name="input">The retained input the writer accepted.</param>

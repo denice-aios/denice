@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 /// the pool's allocation settings and the fixed video size. <see cref="IVideoWriter"/> opens it and does every native step
 /// on it; the recorder keeps it. Disposing releases every retained object.
 /// </summary>
-internal sealed class VideoWriterState : IDisposable
+public sealed class VideoWriterState : IDisposable
 {
     /// <summary>Initializes a new instance of the <see cref="VideoWriterState"/> class, before its native objects exist.</summary>
     /// <param name="width">The fixed video width.</param>

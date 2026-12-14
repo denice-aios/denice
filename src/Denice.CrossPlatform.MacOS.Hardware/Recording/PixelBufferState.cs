@@ -10,7 +10,7 @@ namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 /// native step on it. Disposing releases this reference only; the buffer lives on while another reference (from
 /// <see cref="IPixelBuffer.Retain"/>) or the encoder still holds it.
 /// </summary>
-internal sealed class PixelBufferState : IDisposable
+public sealed class PixelBufferState : IDisposable
 {
     /// <summary>Initializes a new instance of the <see cref="PixelBufferState"/> class.</summary>
     /// <param name="handle">The owned Core Video reference.</param>

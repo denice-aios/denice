@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 /// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure,
 /// timeouts, error wording), so that logic runs against a fake on any machine.
 /// </summary>
-internal interface IVideoWriter
+public interface IVideoWriter
 {
     /// <summary>Creates an H.264 MP4 writer for a destination that must not exist yet.</summary>
     /// <param name="destination">The destination file.</param>
