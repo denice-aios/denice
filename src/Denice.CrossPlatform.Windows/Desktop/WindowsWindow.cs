@@ -1,12 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Native;
-using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
@@ -14,31 +11,27 @@ using SkiaSharp;
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
-/// Owns a Win32 desktop window and dispatches its messages on the calling thread. It reaches user32 and shcore only
-/// through their owner, <see cref="IWin32Window"/>, fetched from the lookup where it is used; the registered
-/// <see cref="WindowProcedure"/> routes each message of the desktop window class to the window it belongs to.
+/// Owns a Win32 desktop window (<see cref="IWin32Window"/>, the owner of user32 and shcore) and takes its decoded events
+/// on the calling thread: the close request, the Reduce Motion signal, and pointer input mapped to the scene for the
+/// registered browser, which the desktop lifetime owns.
 /// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "Win32 windows must be destroyed on their owning UI thread.")]
 internal sealed class WindowsWindow : IDisposable
 {
     private const int StandardDpi = 96;
-    private readonly nint _handle;
-    private readonly CallbackFailures _failures;
     private bool _browserAttached;
-    private SceneFit _fit;
     private bool _closed;
     private bool _closeRequested;
     private bool _disposed;
     private bool _trackingLeave;
 
-    private WindowsWindow(nint handle, CallbackFailures failures)
+    private WindowsWindow(Handle handle)
     {
-        _handle = handle;
-        _failures = failures;
+        Handle = handle;
     }
 
-    /// <summary>Gets the native window handle used by GPU presentation.</summary>
-    internal nint Handle => _handle;
+    /// <summary>Gets the native window, which GPU presentation creates its surface on.</summary>
+    internal Handle Handle { get; }
 
     /// <summary>Gets a value indicating whether the native window remains open.</summary>
     internal bool IsOpen => !_closed && !_closeRequested && !_disposed;
@@ -54,41 +47,20 @@ internal sealed class WindowsWindow : IDisposable
             return;
         }
 
-        if (!_closed && !ServiceLookup.Get<IWin32Window>().DestroyWindow(_handle))
+        if (!ServiceLookup.Get<IWin32Window>().Close(Handle))
         {
             CleanupFailed = true;
         }
 
-        ServiceLookup.Get<WindowProcedure>().Remove(_handle);
         _disposed = true;
     }
 
     /// <summary>Creates and shows a native desktop window.</summary>
     /// <param name="width">Initial window width.</param>
     /// <param name="height">Initial window height.</param>
-    /// <param name="failures">The run's graphics recorder, which the window procedure reports its failures through.</param>
     /// <returns>The owner of the created window.</returns>
-    internal static WindowsWindow Create(int width, int height, CallbackFailures failures)
-    {
-        ArgumentNullException.ThrowIfNull(failures);
-        IWin32Window win32 = ServiceLookup.Get<IWin32Window>();
-        WindowProcedure procedure = ServiceLookup.Get<WindowProcedure>();
-        EnsurePhysicalCoordinates(win32);
-        nint instance = ServiceLookup.Get<IImagePatcher>().FindModule(null);
-        WindowProcedure.EnsureClassRegistered(instance);
-        nint handle = win32.CreateWindow(WindowProcedure.ClassName, "DENICE — Native GPU Prototype", 0x00CF0000, 0x100, 0x100, width, height, instance, procedure);
-        if (handle == 0)
-        {
-            throw new InvalidOperationException("Win32 could not create the native desktop window.");
-        }
-
-        var window = new WindowsWindow(handle, failures);
-        procedure.Add(handle, window);
-
-        // Tim: start "max screen as much as the OS will easily allow": SW_MAXIMIZE.
-        win32.ShowWindow(handle, 3);
-        return window;
-    }
+    internal static WindowsWindow Create(int width, int height) =>
+        new(ServiceLookup.Get<IWin32Window>().Open("DENICE — Native GPU Prototype", width, height));
 
     /// <summary>Converts a physical size to points at a monitor's DPI; an unknown DPI (0) counts as 96.</summary>
     /// <param name="pixels">The physical size.</param>
@@ -107,12 +79,8 @@ internal sealed class WindowsWindow : IDisposable
     /// <returns>The client width and height.</returns>
     internal SKSizeI GetClientSize()
     {
-        if (!ServiceLookup.Get<IWin32Window>().GetClientRect(_handle, out WindowRectangle rectangle))
-        {
-            throw new InvalidOperationException("Win32 could not read the desktop client dimensions.");
-        }
-
-        return new SKSizeI(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
+        WindowGeometry geometry = ServiceLookup.Get<IWin32Window>().Geometry(Handle);
+        return new SKSizeI(geometry.Width, geometry.Height);
     }
 
     /// <summary>
@@ -120,99 +88,52 @@ internal sealed class WindowsWindow : IDisposable
     /// the monitor the window is on.
     /// </summary>
     /// <returns>The client size in points.</returns>
-    internal SKSizeI GetClientPoints() => ToPoints(GetClientSize(), ServiceLookup.Get<IWin32Window>().WindowDpi(_handle));
+    internal SKSizeI GetClientPoints()
+    {
+        WindowGeometry geometry = ServiceLookup.Get<IWin32Window>().Geometry(Handle);
+        return ToPoints(new SKSizeI(geometry.Width, geometry.Height), geometry.Dpi);
+    }
 
     /// <summary>Shows a title, such as the recording's failure, in the window title bar.</summary>
     /// <param name="title">The title to display.</param>
-    internal void ShowTitle(string title) => _ = ServiceLookup.Get<IWin32Window>().SetWindowText(_handle, title);
+    internal void ShowTitle(string title) => _ = ServiceLookup.Get<IWin32Window>().SetTitle(Handle, title);
 
     /// <summary>
-    /// Dispatches pending native messages without blocking the browser pump; their pointer input maps to the scene as the
-    /// fit says, until the next pump.
+    /// Takes the window's pending events without blocking the browser pump; their pointer input maps to the scene as the
+    /// fit says.
     /// </summary>
     /// <param name="fit">How the scene sits in the window.</param>
+    /// <exception cref="InvalidOperationException">The window's own handling of a message failed; the message says what.</exception>
     internal void Pump(SceneFit fit)
     {
-        _fit = fit;
         IWin32Window win32 = ServiceLookup.Get<IWin32Window>();
-        while (win32.PumpMessage(out WindowMessage message))
+        while (win32.NextEvent(Handle) is { } next)
         {
-            // WM_QUIT is not dispatched: it requests the ordered close.
-            if (message.Id == 0x0012)
+            switch (next.Kind)
             {
-                _closeRequested = true;
-                break;
+                case WindowEventKind.Quit:
+                    // WM_QUIT requests the ordered close; the pump stops at it.
+                    _closeRequested = true;
+                    return;
+                case WindowEventKind.CloseRequested:
+                    _closeRequested = true;
+                    break;
+                case WindowEventKind.Closed:
+                    _closed = true;
+                    break;
+                case WindowEventKind.ReduceMotionChanged:
+                    ServiceLookup.Get<WindowsReduceMotion>().Changed();
+                    break;
+                case WindowEventKind.Failed:
+                    throw new InvalidOperationException(next.Failure);
+                default:
+                    Pointer(win32, next, fit);
+                    break;
             }
         }
     }
 
-    /// <summary>
-    /// Called from the window class's procedure (<see cref="WindowProcedure"/>, IWin32Window's trampoline): true returns
-    /// zero, false defers to DefWindowProcW.
-    /// </summary>
-    /// <param name="message">The message.</param>
-    /// <param name="wParam">The message's first parameter.</param>
-    /// <param name="lParam">The message's second parameter.</param>
-    /// <returns>Whether the message was handled.</returns>
-    internal bool HandleMessage(uint message, nuint wParam, nint lParam)
-    {
-        try
-        {
-            if (message == 0x0082)
-            {
-                _closed = true;
-                ServiceLookup.Get<WindowProcedure>().Remove(_handle);
-            }
-            else if (message == 0x0010)
-            {
-                _closeRequested = true;
-                return true;
-            }
-            else if (WindowsReduceMotion.IsChange(message, wParam))
-            {
-                ServiceLookup.Get<WindowsReduceMotion>().Changed();
-            }
-            else if (message == 0x02E0)
-            {
-                IWin32Window win32 = ServiceLookup.Get<IWin32Window>();
-                if (!win32.SetWindowPosition(_handle, win32.ReadRectangle(lParam)))
-                {
-                    // Checked, not thrown: recorded for the frame loop, which rethrows it.
-                    _ = _failures.Record(Win32CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
-                }
-            }
-            else
-            {
-                PointerMessage(message, wParam, lParam);
-            }
-        }
-        catch (Exception error) when (_failures.Record(Win32CallbackSites.WindowProcedure, error))
-        {
-            // Never unwind a managed exception across the Win32 callback ABI; the frame loop rethrows it.
-        }
-
-        return false;
-    }
-
-    private static void EnsurePhysicalCoordinates(IWin32Window win32)
-    {
-        // Windows 8.1+ provides this API. Per-monitor awareness keeps drawable and
-        // mouse coordinates physical without requiring a newer Windows 10 API.
-        if (win32.ReadProcessDpiAwareness() == 2)
-        {
-            return;
-        }
-
-        // Windows sets a process's awareness once: when another thread's window set it after the read above, this set
-        // fails as already set. What decides is the awareness the process ends up with, not whether this call set it.
-        _ = win32.SetProcessDpiAwareness(2);
-        if (win32.ReadProcessDpiAwareness() != 2)
-        {
-            throw new InvalidOperationException("DENICE requires per-monitor DPI awareness before native windows are created.");
-        }
-    }
-
-    private void PointerMessage(uint message, nuint buttons, nint position)
+    private void Pointer(IWin32Window win32, WindowEvent value, SceneFit fit)
     {
         if (!_browserAttached)
         {
@@ -220,69 +141,44 @@ internal sealed class WindowsWindow : IDisposable
         }
 
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        if (message == 0x02A3)
+        if (value.Kind == WindowEventKind.PointerLeft)
         {
             _trackingLeave = false;
             browser.MouseMove(-1, -1, true);
             return;
         }
 
-        if (message is not (0x0200 or 0x0201 or 0x0202 or 0x0204 or 0x0205 or 0x0207 or 0x0208 or 0x020A or 0x020E))
-        {
-            return;
-        }
-
-        var point = new WindowPoint { X = (short)(position.ToInt64() & 0xFFFF), Y = (short)((position.ToInt64() >> 16) & 0xFFFF) };
-        IWin32Window win32 = ServiceLookup.Get<IWin32Window>();
-        if (message is 0x020A or 0x020E && !win32.ScreenToClient(_handle, ref point))
-        {
-            throw new InvalidOperationException("Win32 could not translate mouse wheel coordinates.");
-        }
-
-        if (!ToScene(point, out SKPointI logical) && _fit != SceneFit.FollowsWindow)
+        WindowGeometry geometry = win32.Geometry(Handle);
+        SKSizeI points = ToPoints(new SKSizeI(geometry.Width, geometry.Height), geometry.Dpi);
+        if (!fit.TryToScene(value.X, value.Y, geometry.Width, geometry.Height, points, out SKPointI logical) && fit != SceneFit.FollowsWindow)
         {
             // A point in a bar beside a fixed scene maps to nothing.
             return;
         }
 
-        if (message == 0x0200)
+        switch (value.Kind)
         {
-            TrackPointerLeave(win32);
-            browser.MouseMove(logical.X, logical.Y, false);
-        }
-        else if (message is 0x020A or 0x020E)
-        {
-            int delta = (short)((buttons >> 16) & 0xFFFF);
-            browser.MouseWheel(logical.X, logical.Y, message == 0x020E ? delta : 0, message == 0x020A ? delta : 0);
-        }
-        else
-        {
-            bool up = message is 0x0202 or 0x0205 or 0x0208;
-            if (up && (buttons & 0x0013) == 0)
-            {
-                win32.CaptureMouse(_handle, capture: false);
-            }
-            else if (!up)
-            {
-                win32.CaptureMouse(_handle, capture: true);
-            }
+            case WindowEventKind.PointerMoved:
+                if (!_trackingLeave)
+                {
+                    _trackingLeave = win32.TrackPointerLeave(Handle);
+                }
 
-            int button = message switch { 0x0201 or 0x0202 => 0, 0x0207 or 0x0208 => 1, _ => 2 };
-            browser.MouseClick(logical.X, logical.Y, button, up, 1);
-        }
-    }
+                browser.MouseMove(logical.X, logical.Y, false);
+                break;
+            case WindowEventKind.Wheel:
+                browser.MouseWheel(logical.X, logical.Y, value.WheelX, value.WheelY);
+                break;
+            case WindowEventKind.PointerPressed or WindowEventKind.PointerReleased:
+                bool up = value.Kind == WindowEventKind.PointerReleased;
+                if (!up || !value.ButtonsHeld)
+                {
+                    win32.CapturePointer(Handle, capture: !up);
+                }
 
-    private bool ToScene(WindowPoint point, out SKPointI scene)
-    {
-        SKSizeI size = GetClientSize();
-        return _fit.TryToScene(point.X, point.Y, size.Width, size.Height, GetClientPoints(), out scene);
-    }
-
-    private void TrackPointerLeave(IWin32Window win32)
-    {
-        if (!_trackingLeave)
-        {
-            _trackingLeave = win32.TrackMouseLeave(_handle);
+                int button = value.Button switch { PointerButton.Left => 0, PointerButton.Middle => 1, _ => 2 };
+                browser.MouseClick(logical.X, logical.Y, button, up, 1);
+                break;
         }
     }
 }

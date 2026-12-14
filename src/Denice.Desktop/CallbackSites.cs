@@ -11,8 +11,7 @@ namespace Denice.Desktop;
 /// The native callback sites and the exception types each one documents (core-layering design §4, the per-site table).
 /// Each callback records through its run's recorder with <c>catch (Exception e) when (failures.Record(site, e))</c>: a
 /// documented type is recorded as expected, any other non-fatal type as an unexpected failure, and a fatal type is not
-/// caught. The browser frame site reports to the graphics recorder; the others to the audio one. The X11 error and window
-/// procedure sites live with their OS desktops (X11CallbackSites, Win32CallbackSites) and report to the graphics recorder.
+/// caught. The browser frame site reports to the graphics recorder; the others to the audio one.
 /// </summary>
 public static class CallbackSites
 {

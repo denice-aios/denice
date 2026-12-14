@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
@@ -115,9 +116,9 @@ internal sealed class FakeAngle : IAngle
     }
 
     /// <inheritdoc />
-    public Handle? CreateWindowSurface(Handle display, Handle config, nint window)
+    public Handle? CreateWindowSurface(Handle display, Handle config, Handle window)
     {
-        Windows.Add(window);
+        Windows.Add(window.TryValue<Win32WindowState>(out Win32WindowState? state) ? state.Window : 0);
         Handle? surface = Make(nameof(CreateWindowSurface), value => new AngleSurface(value));
         if (surface is not null)
         {

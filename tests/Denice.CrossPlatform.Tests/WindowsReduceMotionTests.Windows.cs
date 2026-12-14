@@ -1,9 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Native;
+using Denice.CrossPlatform.Windows.Native.Hardware;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using Xunit;
@@ -25,7 +25,7 @@ public sealed class WindowsReduceMotionTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
 
-        Assert.Equal(!ServiceLookup.Get<IWin32Window>().ReadClientAreaAnimation(), ServiceLookup.Get<IReduceMotionSetting>().Read());
+        Assert.Equal(!ServiceLookup.Get<IWin32Window>().ReadAnimationEffects(), ServiceLookup.Get<IReduceMotionSetting>().Read());
     }
 
     [Theory]
@@ -33,22 +33,43 @@ public sealed class WindowsReduceMotionTests
     [InlineData(SettingChange, 0x0047u, false)]
     [InlineData(SettingChange, 0u, false)]
     [InlineData(0x0005u, SetClientAreaAnimation, false)]
-    public void OnlyTheAnimationEffectsSettingChangeIsTheSignal(uint message, uint setting, bool change) =>
-        Assert.Equal(change, WindowsReduceMotion.IsChange(message, setting));
+    public void OnlyTheAnimationEffectsSettingChangeIsTheSignal(uint message, uint setting, bool change)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using var window = WindowsWindow.Create(320, 240);
+        window.Pump(SceneFit.FollowsWindow);
+        IReduceMotionSetting reduceMotion = ServiceLookup.Get<IReduceMotionSetting>();
+        _ = reduceMotion.TakeChange();
+
+        _ = Send(window, message, setting);
+        window.Pump(SceneFit.FollowsWindow);
+
+        Assert.Equal(change, reduceMotion.TakeChange());
+    }
 
     [Fact]
     public void TheDesktopWindowHandsTheSignalOnAndItIsTakenOnce()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         IReduceMotionSetting setting = ServiceLookup.Get<IReduceMotionSetting>();
-        using var window = WindowsWindow.Create(320, 240, new CallbackFailures());
+        using var window = WindowsWindow.Create(320, 240);
+        window.Pump(SceneFit.FollowsWindow);
+        _ = setting.TakeChange();
 
-        Assert.False(setting.TakeChange());
-        Assert.False(window.HandleMessage(SettingChange, 0x0047, 0));
+        _ = Send(window, SettingChange, 0x0047);
+        window.Pump(SceneFit.FollowsWindow);
         Assert.False(setting.TakeChange(), "another setting changed");
-        Assert.False(window.HandleMessage(SettingChange, SetClientAreaAnimation, 0), "Windows' own handling goes on");
+        _ = Send(window, SettingChange, SetClientAreaAnimation);
+        window.Pump(SceneFit.FollowsWindow);
 
         Assert.True(setting.TakeChange(), "the Animation effects setting changed");
         Assert.False(setting.TakeChange(), "a signal is taken once");
+    }
+
+    // Sends a message to the window through its class's procedure, as Windows would; Windows' own handling goes on.
+    private static nint Send(WindowsWindow window, uint message, nuint setting)
+    {
+        Win32WindowState state = OwnHandles.State<Win32WindowState>(window.Handle);
+        return Win32Window.Dispatch(state, state.Window, message, setting, 0);
     }
 }

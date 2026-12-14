@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.Windows.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -205,7 +204,6 @@ public sealed class CallbackFailuresTests
         Assert.Same(cause, frames[2].InnerException);
         Assert.Same(cause, devices[2].InnerException);
         Assert.Same(cause, redirections[2].InnerException);
-        Assert.True(Win32CallbackSites.WindowProcedure.Expects(new ObjectDisposedException("window")));
     }
 
     // The test's layer: the product's recorder, which each owner's failures record through.

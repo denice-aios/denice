@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
@@ -147,7 +148,7 @@ public sealed class WindowsGpuContextTests
     {
         using TestLayer t = Fake();
         WindowsGpuContext context = Open();
-        context.AttachWindow(0x77);
+        context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
         context.CreatePresentationTarget(64, 48).Dispose();
 
         context.Dispose();
@@ -185,7 +186,7 @@ public sealed class WindowsGpuContextTests
         using TestLayer t = Fake();
         WindowsGpuContext context = Open();
         _angle.FailDestroySurface = true;
-        context.AttachWindow(0x77);
+        context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
         context.CleanupFailed.Should().BeTrue("the replaced pbuffer was not destroyed");
 
         _angle.FailDestroySurface = false;
@@ -201,7 +202,7 @@ public sealed class WindowsGpuContextTests
         using WindowsGpuContext context = Open();
         nint pbuffer = _angle.Pbuffer;
 
-        context.AttachWindow(0x77);
+        context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
         context.MakeCurrent();
         context.Present();
 
@@ -223,7 +224,7 @@ public sealed class WindowsGpuContextTests
         nint pbuffer = _angle.Pbuffer;
         _angle.FailWindowCurrent = true;
 
-        Action attach = () => context.AttachWindow(0x77);
+        Action attach = () => context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
 
         attach.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not make the window surface current.");
         _angle.DestroyedSurfaces.Should().Equal(_angle.WindowSurfaces.Single());
@@ -240,7 +241,7 @@ public sealed class WindowsGpuContextTests
         using WindowsGpuContext context = Open();
         _angle.Failing.Add("CreateWindowSurface");
 
-        Action attach = () => context.AttachWindow(0x77);
+        Action attach = () => context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
 
         attach.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not create the window presentation surface; EGL error 0x300C.");
         _angle.DestroyedSurfaces.Should().BeEmpty();

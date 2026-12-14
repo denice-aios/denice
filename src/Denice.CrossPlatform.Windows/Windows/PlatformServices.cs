@@ -56,8 +56,7 @@ public static class PlatformServices
         r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
-        // The desktop: the window class's procedure, the window, and the encoder with its Media Foundation session.
-        r.Shared<WindowProcedure>(_ => new WindowProcedure());
+        // The desktop: the window, and the encoder with its Media Foundation session.
         r.Shared<WindowsDesktopWindow>(_ => new WindowsDesktopWindow());
         r.Shared<IDesktopWindow>(l => l.Get<WindowsDesktopWindow>());
         r.Shared<IWindowFrames>(l => l.Get<WindowsDesktopWindow>());

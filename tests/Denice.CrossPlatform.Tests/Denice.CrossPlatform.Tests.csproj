@@ -189,12 +189,6 @@
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/Pcm16.cs" Link="WindowsAudio/Pure/Pcm16.cs" />
   </ItemGroup>
 
-  <!-- The Windows desktop's callback sites have no native call: off Windows the tests compile the same source, so
-       CallbackFailuresTests checks their documented types on every leg, this Mac included. -->
-  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Desktop/Win32CallbackSites.cs" Link="WindowsPure/Win32CallbackSites.cs" />
-  </ItemGroup>
-
   <!-- The Windows desktop fixtures compile on every Windows leg: the GPU runner runs Category=GpuHardware, the hosted legs
        run Category=SoftwareGraphics (Chromium on Direct3D 11 with WARP) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceWindowsTestTarget)' != 'true'">

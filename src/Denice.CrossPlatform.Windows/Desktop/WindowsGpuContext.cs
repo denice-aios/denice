@@ -229,8 +229,8 @@ internal sealed class WindowsGpuContext : IDisposable
     }
 
     /// <summary>Replaces the bootstrap pbuffer with the native window's presentation surface.</summary>
-    /// <param name="window">The borrowed HWND, which must outlive this context.</param>
-    internal void AttachWindow(nint window)
+    /// <param name="window">The desktop window (<see cref="Native.IWin32Window.Open"/>), which must outlive this context.</param>
+    internal void AttachWindow(Handle window)
     {
         IAngle angle = ServiceLookup.Get<IAngle>();
         Handle replacement = angle.CreateWindowSurface(Display, Config, window) ?? throw Failed("create the window presentation surface");

@@ -73,7 +73,8 @@ internal sealed partial class Angle : IAngle
     public Handle? CreatePbuffer(Handle display, Handle config) => Surface(EglCreatePbuffer(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleConfig>(config), PbufferAttributes));
 
     /// <inheritdoc />
-    public Handle? CreateWindowSurface(Handle display, Handle config, nint window) => Surface(EglCreateWindowSurface(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleConfig>(config), window, NoAttributes));
+    public Handle? CreateWindowSurface(Handle display, Handle config, Handle window) =>
+        Surface(EglCreateWindowSurface(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleConfig>(config), OwnHandles.State<Win32WindowState>(window).Window, NoAttributes));
 
     /// <inheritdoc />
     public Handle? CreateTextureSurface(Handle display, Handle config, Handle texture) =>

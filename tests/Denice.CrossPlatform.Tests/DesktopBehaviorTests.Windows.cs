@@ -2,7 +2,6 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
@@ -21,11 +20,11 @@ public sealed class DesktopBehaviorTests
     public void WindowOpensWithAClientAreaPumpsAndDisposesCleanly()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        WindowsWindow window = WindowsWindow.Create(320, 240, new CallbackFailures());
+        WindowsWindow window = WindowsWindow.Create(320, 240);
         try
         {
             Assert.True(window.IsOpen);
-            Assert.NotEqual(0, window.Handle);
+            Assert.NotNull(window.Handle);
             SKSizeI client = window.GetClientSize();
             Assert.True(client.Width > 0 && client.Height > 0);
             window.Pump(SceneFit.FollowsWindow);

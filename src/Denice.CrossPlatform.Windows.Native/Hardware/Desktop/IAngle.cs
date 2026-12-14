@@ -124,12 +124,12 @@ public interface IAngle
     /// <param name="texture">The texture name.</param>
     void DeleteTexture(uint texture);
 
-    /// <summary>Creates a window surface on a borrowed HWND.</summary>
+    /// <summary>Creates a window surface on a desktop window <see cref="IWin32Window.Open"/> opened.</summary>
     /// <param name="display">The display.</param>
     /// <param name="config">The configuration.</param>
-    /// <param name="window">The HWND, which must outlive the surface.</param>
+    /// <param name="window">The window, which must outlive the surface.</param>
     /// <returns>The surface, an <see cref="AngleSurface"/>, or <see langword="null"/>.</returns>
-    internal Handle? CreateWindowSurface(Handle display, Handle config, nint window);
+    Handle? CreateWindowSurface(Handle display, Handle config, Handle window);
 
     /// <summary>Resolves a GLES or EGL entry point for the Skia GLES interface.</summary>
     /// <param name="name">The entry point name.</param>

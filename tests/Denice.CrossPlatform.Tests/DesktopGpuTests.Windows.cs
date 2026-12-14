@@ -166,7 +166,7 @@ public sealed partial class DesktopGpuTests
     {
         GpuFormat format = Enum.Parse<GpuFormat>(textureFormat);
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var window = WindowsWindow.Create(64, 64, new CallbackFailures());
+        using var window = WindowsWindow.Create(64, 64);
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
         using SKBitmap pattern = CornerPattern(colorType);
@@ -198,7 +198,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowSubmitsDistinctGpuFramesAndCloses()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var window = WindowsWindow.Create(SceneDrawing.Width, SceneDrawing.Height, new CallbackFailures());
+        using var window = WindowsWindow.Create(SceneDrawing.Width, SceneDrawing.Height);
         var context = WindowsGpuContext.Create();
         using (context)
         {

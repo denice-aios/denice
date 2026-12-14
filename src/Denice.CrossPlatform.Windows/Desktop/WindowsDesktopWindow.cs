@@ -85,7 +85,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILay
         _releaseFailed = false;
         _pageDrawn = new DrawnPictures();
         _popupDrawn = new DrawnPictures();
-        _window = WindowsWindow.Create(width, height, graphics);
+        _window = WindowsWindow.Create(width, height);
         try
         {
             _context = WindowsGpuContext.Create();
