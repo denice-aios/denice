@@ -16,9 +16,10 @@ namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 /// <see cref="ICudaCapture"/> hands out, made once. It keeps the decisions — device matching, the CUDA context stack, the
 /// texture registration, the event, storage and frame pools, device-frame ownership and the teardown guards — and reaches
 /// CUDA only through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine. The recorder closes it
-/// explicitly (<see cref="Close"/>) once every frame is released, before graphics shutdown.
+/// (<see cref="Close"/>, which <see cref="Dispose"/> calls) once every frame is released, before graphics shutdown; <see cref="ICudaCapture"/> hands it out
+/// as its owner's <see cref="ICudaRecordingContext"/>.
 /// </summary>
-internal sealed class LinuxCudaContext
+internal sealed class LinuxCudaContext : ICudaRecordingContext
 {
     /// <summary>CUDA_ERROR_NOT_READY: an event's work is still running.</summary>
     internal const int NotReady = 600;
@@ -46,11 +47,8 @@ internal sealed class LinuxCudaContext
         _frameCapacity = frameCapacity;
     }
 
-    /// <summary>Gets the CUDA context handle, while the context is open.</summary>
-    internal nint Context => _context != 0 ? _context : throw new ObjectDisposedException(nameof(LinuxCudaContext));
-
-    /// <summary>Gets the number of retained device allocations, copies still running included.</summary>
-    internal int OutstandingFrames
+    /// <inheritdoc />
+    public int OutstandingFrames
     {
         get
         {
@@ -60,6 +58,9 @@ internal sealed class LinuxCudaContext
             }
         }
     }
+
+    /// <summary>Gets the CUDA context handle, while the context is open.</summary>
+    internal nint Context => _context != 0 ? _context : throw new ObjectDisposedException(nameof(LinuxCudaContext));
 
     /// <summary>
     /// Gets the retained device frames, oldest first: each frame's recording slot and how many GStreamer memory references
@@ -88,6 +89,12 @@ internal sealed class LinuxCudaContext
             }
         }
     }
+
+    /// <inheritdoc />
+    public string DescribeHeldFrames() => HeldFrames;
+
+    /// <summary>Tears the context down as <see cref="Close"/> does, which throws when it cannot.</summary>
+    public void Dispose() => Close();
 
     /// <summary>
     /// Selects the CUDA device associated with the compositor GL context, which the caller made current on the calling
@@ -125,7 +132,7 @@ internal sealed class LinuxCudaContext
         }
         catch
         {
-            created.Close();
+            created.Dispose();
             throw;
         }
 

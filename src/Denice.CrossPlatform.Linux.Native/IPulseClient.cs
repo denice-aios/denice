@@ -14,12 +14,9 @@ public interface IPulseClient
     /// <summary>Connects to the default server and waits until the context is ready.</summary>
     /// <param name="clientName">The client name the server shows.</param>
     /// <param name="clock">The clock the wait is bounded by.</param>
-    /// <returns>The connection, or <see langword="null"/> when libpulse is not installed, the server refuses or fails, or it is not ready in time.</returns>
-    Handle? Connect(string clientName, TimeProvider clock);
-
-    /// <summary>Disconnects and frees the mainloop. Close its streams first.</summary>
-    /// <param name="connection">The connection.</param>
-    void Disconnect(Handle connection);
+    /// <returns>The connection, owned by the caller, or <see langword="null"/> when libpulse is not installed, the server
+    /// refuses or fails, or it is not ready in time.</returns>
+    IPulseConnection? Connect(string clientName, TimeProvider clock);
 
     /// <summary>
     /// Opens a float32 playback stream on the default sink with latency adjustment, waits until it is ready, then fills it:
@@ -33,7 +30,7 @@ public interface IPulseClient
     /// <returns>The stream.</returns>
     /// <exception cref="InvalidOperationException">The stream could not connect or failed; the message names the state and the context error.</exception>
     /// <exception cref="TimeoutException">The stream did not settle within five seconds.</exception>
-    Handle OpenPlayback(Handle connection, PulsePlayback playback, IPulsePlaybackSource source, TimeProvider clock);
+    Handle OpenPlayback(IPulseConnection connection, PulsePlayback playback, IPulsePlaybackSource source, TimeProvider clock);
 
     /// <summary>Disconnects and releases a stream; its callbacks stop.</summary>
     /// <param name="stream">The stream.</param>

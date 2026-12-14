@@ -19,19 +19,15 @@ internal sealed class PulseClient : IPulseClient
     }
 
     /// <inheritdoc />
-    public Handle? Connect(string clientName, TimeProvider clock) =>
-        PulseConnection.TryOpen(clientName, clock) is { } connection ? new PulseClientConnection(connection) : null;
+    public IPulseConnection? Connect(string clientName, TimeProvider clock) => PulseConnection.TryOpen(clientName, clock);
 
     /// <inheritdoc />
-    public void Disconnect(Handle connection) => OwnHandles.Value<PulseClientConnection, PulseConnection>(connection).Close();
-
-    /// <inheritdoc />
-    public Handle OpenPlayback(Handle connection, PulsePlayback playback, IPulsePlaybackSource source, TimeProvider clock)
+    public Handle OpenPlayback(IPulseConnection connection, PulsePlayback playback, IPulsePlaybackSource source, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(playback);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(clock);
-        PulseConnection owner = OwnHandles.Value<PulseClientConnection, PulseConnection>(connection);
+        PulseConnection owner = MadeHere.As<PulseConnection>(connection, nameof(connection));
         IPulseAudio pulse = ServiceLookup.Get<IPulseAudio>();
         var stream = new PulseClientPlayback(owner, playback, source);
         try

@@ -17,12 +17,12 @@ internal sealed class GstAudioInput : IAudioTrackInput
     /// <summary>The appsrc queue depth the track keeps below.</summary>
     internal const ulong MaximumQueuedBuffers = 32;
 
-    private readonly Handle _recording;
+    private readonly IGstRecording _recording;
 
     /// <summary>Initializes a new instance of the <see cref="GstAudioInput"/> class; made only by the
     /// <see cref="AudioInputMaker"/> registered in <see cref="Registration.Register"/>.</summary>
     /// <param name="recording">The recording whose audio input this feeds.</param>
-    internal GstAudioInput(Handle recording)
+    internal GstAudioInput(IGstRecording recording)
     {
         _recording = recording;
     }
@@ -31,7 +31,7 @@ internal sealed class GstAudioInput : IAudioTrackInput
     public bool IsReady => QueuedBuffers < MaximumQueuedBuffers;
 
     /// <summary>Gets the available GStreamer appsrc queue's current buffer count.</summary>
-    internal ulong QueuedBuffers => ServiceLookup.Get<IGstRecorder>().QueuedAudioBuffers(_recording);
+    internal ulong QueuedBuffers => _recording.QueuedAudioBuffers;
 
     /// <inheritdoc />
     public void Write(float[] interleaved, int frames, long samplePosition)

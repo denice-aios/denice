@@ -21,10 +21,10 @@ public interface ICudaCapture
     /// </summary>
     /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
     /// <param name="frameCapacity">The most device frames held at once; the pool never grows past it.</param>
-    /// <returns>The capture context.</returns>
+    /// <returns>The capture context, owned by the caller.</returns>
     /// <exception cref="NotSupportedException">No single CUDA device matches the GL context, the host driver lacks GStreamer's CUDA API, or GStreamer could not make the context.</exception>
     /// <exception cref="InvalidOperationException">A CUDA step failed; the message names it and the driver status.</exception>
-    Handle Open(string baseDirectory, int frameCapacity);
+    ICudaRecordingContext Open(string baseDirectory, int frameCapacity);
 
     /// <summary>
     /// Queues a copy of a finished GL texture into a free pooled frame, without waiting. The texture is registered with CUDA
@@ -34,10 +34,10 @@ public interface ICudaCapture
     /// <param name="texture">The GL texture name.</param>
     /// <param name="width">The texture's width in pixels.</param>
     /// <param name="height">The texture's height in pixels.</param>
-    /// <param name="slot">The recording slot the frame is for, shown by <see cref="DescribeHeldFrames"/>.</param>
+    /// <param name="slot">The recording slot the frame is for, shown by <see cref="ICudaRecordingContext.DescribeHeldFrames"/>.</param>
     /// <returns>The frame, owned by the caller until <see cref="ReleaseFrame"/>; being written until <see cref="IsCopied"/>.</returns>
     /// <exception cref="InvalidOperationException">All frames are held, a CUDA step failed, or an earlier failure needs cleanup first.</exception>
-    Handle CopyTexture(Handle capture, uint texture, int width, int height, long slot);
+    Handle CopyTexture(ICudaRecordingContext capture, uint texture, int width, int height, long slot);
 
     /// <summary>Asks, without waiting, whether a frame's copy is done.</summary>
     /// <param name="frame">A frame <see cref="CopyTexture"/> returned.</param>
@@ -51,22 +51,4 @@ public interface ICudaCapture
     /// </summary>
     /// <param name="frame">A frame <see cref="CopyTexture"/> returned.</param>
     void ReleaseFrame(Handle frame);
-
-    /// <summary>Gets the frames held now, by the caller or by GStreamer, copies still running included.</summary>
-    /// <param name="capture">The capture context.</param>
-    /// <returns>The count.</returns>
-    int OutstandingFrames(Handle capture);
-
-    /// <summary>Describes the held frames, oldest slot first, as <c>slot x GStreamer-references</c> pairs, for diagnostics.</summary>
-    /// <param name="capture">The capture context.</param>
-    /// <returns>The text.</returns>
-    string DescribeHeldFrames(Handle capture);
-
-    /// <summary>
-    /// Unregisters the texture, frees the pool, destroys the events and the stream and releases the context. No GL context
-    /// needs to be current. A failure leaves them retained. Later calls do nothing.
-    /// </summary>
-    /// <param name="capture">The capture context.</param>
-    /// <exception cref="InvalidOperationException">Frames are still held, the context stack failed earlier, or a CUDA step failed.</exception>
-    void Close(Handle capture);
 }

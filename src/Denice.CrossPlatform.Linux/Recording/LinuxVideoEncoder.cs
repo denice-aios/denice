@@ -33,8 +33,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     private const ulong NanosecondsPerSecond = 1_000_000_000;
     private readonly Queue<CapturedFrame> _captures = new();
     private SKSizeI _size;
-    private Handle? _capture;
-    private Handle? _recording;
+    private ICudaRecordingContext? _capture;
+    private IGstRecording? _recording;
     private Handle? _held;
 
     /// <summary>Initializes a new instance of the <see cref="LinuxVideoEncoder"/> class, with nothing native yet; made only
@@ -44,7 +44,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     }
 
     /// <summary>Gets the actual selected hardware factory.</summary>
-    public string Name => ServiceLookup.Get<IGstRecorder>().EncoderName(Recording);
+    public string Name => Recording.EncoderName;
 
     /// <inheritdoc />
     public IAudioTrackInput Audio => ServiceLookup.Get<AudioInputMaker>()(Recording);
@@ -53,17 +53,17 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     public bool IsReadyForVideo => QueuedVideoBuffers < MaximumQueuedFrames && HeldVideoFrames < MaximumOutstandingFrames;
 
     /// <inheritdoc />
-    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {QueuedVideoBuffers}/{MaximumQueuedFrames}, CUDA frames held {HeldVideoFrames}/{MaximumOutstandingFrames} (slot x GStreamer references: {ServiceLookup.Get<ICudaCapture>().DescribeHeldFrames(CaptureContext)})");
+    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {QueuedVideoBuffers}/{MaximumQueuedFrames}, CUDA frames held {HeldVideoFrames}/{MaximumOutstandingFrames} (slot x GStreamer references: {CaptureContext.DescribeHeldFrames()})");
 
     /// <summary>Gets the number of video buffers currently queued in appsrc.</summary>
-    internal ulong QueuedVideoBuffers => ServiceLookup.Get<IGstRecorder>().QueuedVideoFrames(Recording);
+    internal ulong QueuedVideoBuffers => Recording.QueuedVideoFrames;
 
     /// <summary>Gets the CUDA input frames currently held by the recording graph.</summary>
-    internal int HeldVideoFrames => ServiceLookup.Get<ICudaCapture>().OutstandingFrames(CaptureContext);
+    internal int HeldVideoFrames => CaptureContext.OutstandingFrames;
 
-    private Handle Recording => _recording!;
+    private IGstRecording Recording => _recording!;
 
-    private Handle CaptureContext => _capture!;
+    private ICudaRecordingContext CaptureContext => _capture!;
 
     /// <inheritdoc />
     public void ThrowIfFailed() => Guard(() => ServiceLookup.Get<IGstRecorder>().ThrowIfFailed(Recording));
@@ -205,11 +205,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// </summary>
     public void Close()
     {
-        if (_recording is { } recording)
-        {
-            ServiceLookup.Get<IGstRecorder>().Release(recording);
-            _recording = null;
-        }
+        _recording?.Dispose();
+        _recording = null;
 
         while (_captures.TryDequeue(out CapturedFrame pending))
         {
@@ -217,11 +214,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
         }
 
         ReleaseHeld();
-        if (_capture is { } capture)
-        {
-            ServiceLookup.Get<ICudaCapture>().Close(capture);
-            _capture = null;
-        }
+        _capture?.Dispose();
+        _capture = null;
     }
 
     /// <summary>Gets a frame's presentation time in nanoseconds.</summary>
