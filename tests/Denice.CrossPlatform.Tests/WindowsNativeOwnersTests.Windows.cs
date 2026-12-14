@@ -9,7 +9,8 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The COM runtime owner (<see cref="IComRuntime"/>, the one owner of ole32) and the loaded-module owner
+/// The COM runtime owner (<see cref="IComRuntime"/>, the one owner of ole32) with its apartment task
+/// (<see cref="IComApartment"/>), and the loaded-module owner
 /// (<see cref="IImagePatcher"/>, kernel32's GetModuleHandleW) against the real operating system, on every Windows test
 /// leg: creating the device enumerator needs no audio device.
 /// </summary>
@@ -34,6 +35,35 @@ public sealed class WindowsNativeOwnersTests
             ServiceLookup.Get<IComRuntime>().Uninitialize();
         }
     }
+
+    [Fact]
+    public void TheApartmentTaskJoinsTheMultithreadedApartmentAndLeavesItOnceOnTheJoiningThread()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        Assert.True(ServiceLookup.Get<IComApartment>().TryJoinMultithreaded(out IDisposable? membership, out ComFailure failure), failure.Describe());
+        try
+        {
+            int status = ServiceLookup.Get<IComRuntime>().CreateInstance(WindowsAudioRedirection.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint enumerator);
+            Assert.Equal(ComNative.Ok, status);
+            _ = ServiceLookup.Get<IComRuntime>().Release(enumerator);
+
+            Exception? wrongThread = null;
+            var other = new Thread(() => wrongThread = Record.Exception(membership.Dispose)) { IsBackground = true };
+            other.Start();
+            other.Join();
+            Assert.Equal("A COM apartment must be left on the thread that joined it.", Assert.IsType<InvalidOperationException>(wrongThread).Message);
+        }
+        finally
+        {
+            membership.Dispose();
+        }
+
+        membership.Dispose();
+    }
+
+    [Fact]
+    public void AComFailureNamesItsCallAndHresult() =>
+        Assert.Equal("CoInitializeEx failed with 0x80010106.", new ComFailure("CoInitializeEx", unchecked((int)0x80010106)).Describe());
 
     [Fact]
     public void AFailedCreationHandsBackNoObject()

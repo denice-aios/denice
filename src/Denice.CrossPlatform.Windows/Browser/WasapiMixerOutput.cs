@@ -18,8 +18,8 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// SRC_DEFAULT_QUALITY). One high-priority thread opens the stream, renders every cycle and closes it; when the default
 /// render endpoint changes or the stream's device is invalidated, it reopens the stream on the new default. A failure
 /// after the first cycle is reported through the mixer and the output keeps trying the default endpoint. The render it
-/// pulls is handed to its thread at start and lives only on that thread's stack; the device enumerator, the COM runtime
-/// and the clock come from the lookup.
+/// pulls is handed to its thread at start and lives only on that thread's stack; the thread's apartment
+/// (<see cref="IComApartment"/>), the device enumerator, the COM runtime and the clock come from the lookup.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "S3869", Justification = "IAudioClient::SetEventHandle takes the raw event handle; this output owns the event and disposes it only after its thread has stopped and released every stream.")]
 internal sealed partial class WasapiMixerOutput : IMixerOutput
@@ -179,12 +179,12 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         IMMDeviceEnumerator? enumerator = null;
         nint notifications = 0;
         Stream? stream = null;
-        int apartment = com.InitializeMultithreaded();
+        IDisposable? apartment = null;
         try
         {
-            if (apartment < 0)
+            if (!ServiceLookup.Get<IComApartment>().TryJoinMultithreaded(out apartment, out ComFailure failure))
             {
-                throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoInitializeEx failed with 0x{apartment:x8}."));
+                throw new AudioDeviceException(failure.Describe());
             }
 
             enumerator = ServiceLookup.Get<DeviceEnumeratorMaker>()();
@@ -211,10 +211,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
 
             _ = com.Release(notifications);
             ReleaseWrapper(enumerator);
-            if (apartment >= 0)
-            {
-                com.Uninitialize();
-            }
+            apartment?.Dispose();
         }
     }
 
