@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
@@ -29,12 +30,12 @@ internal sealed class NoCoreAudioProbe : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void RecordCall(nint handle, string name, string? detail)
+    public void RecordCall(Handle stream, string name, string? detail)
     {
     }
 
     /// <inheritdoc />
-    public void OwnHandle(nint handle)
+    public void OwnHandle(Handle stream)
     {
     }
 

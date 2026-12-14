@@ -297,11 +297,11 @@ public sealed partial class DesktopGpuTests
         {
         }
 
-        void IRedirectionProbe.RecordCall(nint handle, string name, string? detail)
+        void IRedirectionProbe.RecordCall(Handle stream, string name, string? detail)
         {
         }
 
-        void IRedirectionProbe.OwnHandle(nint handle)
+        void IRedirectionProbe.OwnHandle(Handle stream)
         {
         }
 

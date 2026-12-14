@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Desktop.Audio;
 
 /// <summary>The probe of a normal run: off, so every <see cref="AudioTrace"/> call returns at once and formats nothing.</summary>
@@ -28,13 +30,13 @@ internal sealed class NoRedirectionProbe : IRedirectionProbe
     }
 
     /// <inheritdoc />
-    public void RecordCall(nint handle, string name, string? detail)
+    public void RecordCall(Handle stream, string name, string? detail)
     {
         // Nothing observes a normal run.
     }
 
     /// <inheritdoc />
-    public void OwnHandle(nint handle)
+    public void OwnHandle(Handle stream)
     {
         // Nothing observes a normal run.
     }

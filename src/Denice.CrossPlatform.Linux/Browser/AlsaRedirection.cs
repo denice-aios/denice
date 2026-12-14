@@ -59,8 +59,8 @@ internal sealed class AlsaRedirection : IAlsaRedirection
             _streams[playback.Handle] = playback;
         }
 
-        AudioTrace.OwnHandle(playback.Handle);
-        AudioTrace.Call(playback.Handle, "open", $"{device},playback,mode={mode}");
+        AudioTrace.OwnHandle(playback.Pcm);
+        AudioTrace.Call(playback.Pcm, "open", $"{device},playback,mode={mode}");
         AudioTrace.Count("redirected ALSA playback opens");
         AudioTrace.Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle 0x{playback.Handle:x}");
         return playback.Handle;
@@ -72,7 +72,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
         AudioTrace.Note($"snd_pcm_open {device} capture mode={mode} -> {result} (real libasound)");
         if (result == 0)
         {
-            AudioTrace.Call(pcm, "open", $"{device},capture");
+            Trace(pcm, "open", $"{device},capture");
         }
     }
 
@@ -82,7 +82,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     /// <inheritdoc />
     public int? SetParams(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
     {
-        AudioTrace.Call(pcm, "set_params", $"format={format},access={access},channels={channels},rate={rate},resample={resample},latency={latency}us");
+        Trace(pcm, "set_params", $"format={format},access={access},channels={channels},rate={rate},resample={resample},latency={latency}us");
         if (Find(pcm) is not { } stream)
         {
             return null;
@@ -102,7 +102,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     /// <inheritdoc />
     public int? Control(nint pcm, string call)
     {
-        AudioTrace.Call(pcm, call);
+        Trace(pcm, call);
         if (Find(pcm) is not { } stream)
         {
             return null;
@@ -132,7 +132,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     /// <inheritdoc />
     public int? Close(nint pcm)
     {
-        AudioTrace.Call(pcm, "close", string.Empty);
+        Trace(pcm, "close", string.Empty);
         AlsaPlaybackStream? stream = null;
         try
         {
@@ -164,14 +164,14 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     /// <inheritdoc />
     public long? Available(nint pcm)
     {
-        AudioTrace.Call(pcm, "avail_update");
+        Trace(pcm, "avail_update");
         return Find(pcm)?.Available;
     }
 
     /// <inheritdoc />
     public int? FrameBytes(nint pcm)
     {
-        AudioTrace.Call(pcm, "writei");
+        Trace(pcm, "writei");
         return Find(pcm)?.FrameBytes;
     }
 
@@ -195,14 +195,14 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     /// <inheritdoc />
     public long? Delay(nint pcm)
     {
-        AudioTrace.Call(pcm, "delay");
+        Trace(pcm, "delay");
         return Find(pcm)?.Delay;
     }
 
     /// <inheritdoc />
     public int? Recover(nint pcm, int error)
     {
-        AudioTrace.Call(pcm, "recover", $"{error}");
+        Trace(pcm, "recover", $"{error}");
         if (Find(pcm) is not { } stream)
         {
             return null;
@@ -231,7 +231,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     public int Refuse(nint pcm, string call)
     {
         // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE handle it is refused, not emulated.
-        AudioTrace.Call(pcm, call + " refused");
+        Trace(pcm, call + " refused");
         Report($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
         return Invalid;
     }
@@ -248,6 +248,24 @@ internal sealed class AlsaRedirection : IAlsaRedirection
             {
                 _originals[replacement.Key] = original;
             }
+        }
+    }
+
+    // Traces one call on a pcm. The handle is made only when the probe is on, so a normal run allocates nothing here.
+    private static void Trace(nint pcm, string call, string? detail = null)
+    {
+        if (AudioTrace.IsOn)
+        {
+            AudioTrace.Call(new AlsaPcm(pcm), call, detail);
+        }
+    }
+
+    // Traces one call on a pcm with its arguments, which are formatted only when the probe is on.
+    private static void Trace(nint pcm, string call, ref TraceText detail)
+    {
+        if (AudioTrace.IsOn)
+        {
+            AudioTrace.Call(new AlsaPcm(pcm), call, ref detail);
         }
     }
 

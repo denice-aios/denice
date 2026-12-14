@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
 namespace Denice.Desktop.Audio;
@@ -45,25 +46,25 @@ public static class AudioTrace
         }
     }
 
-    /// <summary>Reports one call on a native stream handle.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <summary>Reports one call on a native stream.</summary>
+    /// <param name="stream">The stream.</param>
     /// <param name="call">The call.</param>
     /// <param name="detail">Its arguments, or null for a call that repeats run-length encoded.</param>
-    public static void Call(nint handle, string call, string? detail = null) => ServiceLookup.Get<IRedirectionProbe>().RecordCall(handle, call, detail);
+    public static void Call(Handle stream, string call, string? detail = null) => ServiceLookup.Get<IRedirectionProbe>().RecordCall(stream, call, detail);
 
-    /// <summary>Reports one call on a native stream handle, its arguments formatted only when the probe is on.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <summary>Reports one call on a native stream, its arguments formatted only when the probe is on.</summary>
+    /// <param name="stream">The stream.</param>
     /// <param name="call">The call.</param>
     /// <param name="detail">Its arguments.</param>
-    public static void Call(nint handle, string call, ref TraceText detail)
+    public static void Call(Handle stream, string call, ref TraceText detail)
     {
         if (detail.Text() is { } formatted)
         {
-            Call(handle, call, formatted);
+            Call(stream, call, formatted);
         }
     }
 
-    /// <summary>Marks a native stream handle as one DENICE opened.</summary>
-    /// <param name="handle">The handle.</param>
-    public static void OwnHandle(nint handle) => ServiceLookup.Get<IRedirectionProbe>().OwnHandle(handle);
+    /// <summary>Marks a native stream as one DENICE opened.</summary>
+    /// <param name="stream">The stream.</param>
+    public static void OwnHandle(Handle stream) => ServiceLookup.Get<IRedirectionProbe>().OwnHandle(stream);
 }

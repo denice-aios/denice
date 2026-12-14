@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
@@ -235,11 +236,11 @@ public sealed class LinuxBrowserAudioMixerTests
         {
         }
 
-        public void RecordCall(nint handle, string name, string? detail)
+        public void RecordCall(Handle stream, string name, string? detail)
         {
         }
 
-        public void OwnHandle(nint handle)
+        public void OwnHandle(Handle stream)
         {
         }
     }

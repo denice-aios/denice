@@ -44,10 +44,14 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
     {
         Device = device;
         Handle = ServiceLookup.Get<IAlsaRedirectionHost>().NewHandle();
+        Pcm = new AlsaPcm(Handle);
     }
 
     /// <summary>Gets the token Chromium holds as its snd_pcm_t*.</summary>
     internal nint Handle { get; }
+
+    /// <summary>Gets the stream as the audio trace names it, made once.</summary>
+    internal AlsaPcm Pcm { get; }
 
     /// <summary>Gets the device name Chromium opened.</summary>
     internal string Device { get; }

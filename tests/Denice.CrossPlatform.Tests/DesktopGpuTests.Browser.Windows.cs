@@ -148,11 +148,11 @@ public sealed partial class DesktopGpuTests
         {
         }
 
-        public void RecordCall(nint handle, string name, string? detail)
+        public void RecordCall(Handle stream, string name, string? detail)
         {
         }
 
-        public void OwnHandle(nint handle)
+        public void OwnHandle(Handle stream)
         {
         }
     }

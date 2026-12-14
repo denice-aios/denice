@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -22,13 +24,13 @@ public interface IRedirectionProbe
     /// <param name="amount">The amount.</param>
     void Count(string name, long amount);
 
-    /// <summary>Receives one call on a native stream handle, for the handle's call sequence.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <summary>Receives one call on a native stream, for the stream's call sequence.</summary>
+    /// <param name="stream">The stream, as the OS code that owns it hands it on; only that OS's code reads it back.</param>
     /// <param name="name">The function called.</param>
     /// <param name="detail">Its arguments, or null for a call that repeats run-length encoded.</param>
-    void RecordCall(nint handle, string name, string? detail);
+    void RecordCall(Handle stream, string name, string? detail);
 
-    /// <summary>Marks a native stream handle as one DENICE opened.</summary>
-    /// <param name="handle">The handle.</param>
-    void OwnHandle(nint handle);
+    /// <summary>Marks a native stream as one DENICE opened.</summary>
+    /// <param name="stream">The stream.</param>
+    void OwnHandle(Handle stream);
 }

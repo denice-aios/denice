@@ -35,8 +35,8 @@ public sealed class MacRedirectionProofTests
         probe.OnControl("dispose", 0x52, null, null);
         probe.Note("an event");
         probe.Count("a counter", 2);
-        probe.RecordCall(0x51, "start", null);
-        probe.OwnHandle(0x51);
+        probe.RecordCall(new FakeStream(0x51), "start", null);
+        probe.OwnHandle(new FakeStream(0x51));
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint pool = runtime.Call(runtime.Class("NSAutoreleasePool"), "new");

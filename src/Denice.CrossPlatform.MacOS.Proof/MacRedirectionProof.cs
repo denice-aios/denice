@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Text;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -56,10 +57,10 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     public void Count(string name, long amount) => Note(string.Create(CultureInfo.InvariantCulture, $"{name} +{amount}"));
 
     /// <inheritdoc />
-    public void RecordCall(nint handle, string name, string? detail) => Note(string.Create(CultureInfo.InvariantCulture, $"0x{handle:x} {name}({detail})"));
+    public void RecordCall(Handle stream, string name, string? detail) => Note(string.Create(CultureInfo.InvariantCulture, $"0x{Pointer(stream):x} {name}({detail})"));
 
     /// <inheritdoc />
-    public void OwnHandle(nint handle) => Note(string.Create(CultureInfo.InvariantCulture, $"own handle 0x{handle:x}"));
+    public void OwnHandle(Handle stream) => Note(string.Create(CultureInfo.InvariantCulture, $"own handle 0x{Pointer(stream):x}"));
 
     /// <inheritdoc />
     public void OnCycle(long hostNanoseconds, int frames, IMixerRender render)
@@ -151,6 +152,9 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
             runtime.Log(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-CYCLE {cycle} host={_cycleHost[slot]} callback={_cycleCallback[slot]} frames={_cycleFrames[slot]} streams={_cycleStreams[slot]}"));
         }
     }
+
+    // The stream pointer, read back from the OS handle that names it; zero for a handle that holds none.
+    private static nint Pointer(Handle stream) => stream.TryValue(out nint pointer) ? pointer : 0;
 
     // The stream's slot, found by reference without locks; with claim, a stream seen for the first time takes a free slot.
     private int Slot(RedirectedStream stream, bool claim)
