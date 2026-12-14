@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
@@ -161,13 +162,23 @@ public interface IMetalWindow
     void DrawToSharedSurface(Handle window, PixelBufferState buffer, int width, int height, Action<SKCanvas> draw);
 
     /// <summary>
+    /// Reads the IOSurface CEF lent one accelerated paint callback, for <see cref="CopyToPicture"/> during that callback
+    /// only; the surface stays CEF's and is never released.
+    /// </summary>
+    /// <param name="info">CEF's borrowed paint information.</param>
+    /// <returns>The borrowed surface.</returns>
+    /// <exception cref="ArgumentException">CEF supplied no surface.</exception>
+    Handle BorrowFrame(CefAcceleratedPaintInfo info);
+
+    /// <summary>
     /// Copies a borrowed IOSurface into a picture on the import side's own queue and Skia context, then waits for that copy
     /// only, because its owner may reuse the surface as soon as this call returns; the draw queue's work is not waited for.
     /// </summary>
     /// <param name="window">The window, whose device imports the surface.</param>
     /// <param name="import">The import side.</param>
-    /// <param name="surface">The borrowed IOSurface, the picture's size.</param>
+    /// <param name="surface">The borrowed IOSurface <see cref="BorrowFrame"/> made, the picture's size.</param>
     /// <param name="colorType">The surface's pixel layout: BGRA or RGBA, eight bits per channel.</param>
     /// <param name="picture">The picture written.</param>
-    internal void CopyToPicture(Handle window, Handle import, nint surface, SKColorType colorType, MetalPicture picture);
+    /// <exception cref="ArgumentException"><paramref name="surface"/> is no surface <see cref="BorrowFrame"/> made.</exception>
+    void CopyToPicture(Handle window, Handle import, Handle surface, SKColorType colorType, MetalPicture picture);
 }

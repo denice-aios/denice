@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
@@ -63,6 +64,6 @@ internal sealed class MacChromiumHost : IChromiumHost
     public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info)
     {
         ArgumentNullException.ThrowIfNull(info);
-        ChromiumFrames.Forward(sink, type, info, new MacBrowserFrame(new IOSurfaceReference(info.SharedTexture)));
+        ChromiumFrames.Forward(sink, type, info, ServiceLookup.Get<IMetalWindow>().BorrowFrame(info));
     }
 }

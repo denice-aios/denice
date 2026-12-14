@@ -3,7 +3,6 @@
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -159,7 +158,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILay
     /// <inheritdoc />
     public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
-        if (frame is null || !frame.TryValue(out D3D11SharedTexture texture))
+        if (frame is null)
         {
             throw new BrowserFrameException("CEF supplied an invalid shared texture.");
         }
@@ -170,7 +169,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILay
         }
 
         WindowsSharedFrame? shared = layer == BrowserLayer.Popup ? _popup : _page;
-        (shared ?? throw NotOpen()).Copy(picture, texture, width, height);
+        (shared ?? throw NotOpen()).Copy(picture, frame, width, height);
     }
 
     /// <inheritdoc />

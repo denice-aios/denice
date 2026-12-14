@@ -13,6 +13,7 @@ using Denice.TestHelpers;
 using FluentAssertions;
 using SharpGen.Runtime;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -535,7 +536,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
             real.CreateTexture(device, width, height, format, use, pixels, rowPitch);
 
-        public Handle OpenSharedTexture(Handle device, nint handle) => real.OpenSharedTexture(device, handle);
+        public Handle BorrowFrame(CefAcceleratedPaintInfo info) => real.BorrowFrame(info);
 
         public Handle OpenSharedTexture(Handle device, Handle handle) => real.OpenSharedTexture(device, handle);
 

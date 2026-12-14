@@ -6,6 +6,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
@@ -122,10 +123,14 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public void CopyToPicture(Handle window, Handle import, nint surface, SKColorType colorType, MetalPicture picture)
+    public Handle BorrowFrame(CefAcceleratedPaintInfo info) => BorrowedSurface.From(info);
+
+    /// <inheritdoc />
+    public void CopyToPicture(Handle window, Handle import, Handle surface, SKColorType colorType, MetalPicture picture)
     {
         MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         MetalImportState importState = OwnHandles.State<MetalImportState>(import);
+        nint borrowed = OwnHandles.Pointer<BorrowedSurface>(surface);
         ArgumentNullException.ThrowIfNull(picture);
         nuint format = colorType switch
         {
@@ -134,7 +139,7 @@ internal sealed partial class MetalWindow : IMetalWindow
             _ => throw new ArgumentOutOfRangeException(nameof(colorType), colorType, "Shared surfaces are BGRA or RGBA."),
         };
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint texture = ImportSurface(runtime, windowState, surface, format, picture.Width, picture.Height, ShaderReadUsage);
+        nint texture = ImportSurface(runtime, windowState, borrowed, format, picture.Width, picture.Height, ShaderReadUsage);
         try
         {
             using SKImage image = Image(importState.Context, texture, colorType, picture.Width, picture.Height);

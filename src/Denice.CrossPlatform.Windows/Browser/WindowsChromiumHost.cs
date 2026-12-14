@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
@@ -41,6 +43,6 @@ internal sealed class WindowsChromiumHost : IChromiumHost
     public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info)
     {
         ArgumentNullException.ThrowIfNull(info);
-        ChromiumFrames.Forward(sink, type, info, new WindowsBrowserFrame(new D3D11SharedTexture(info.SharedTexture)));
+        ChromiumFrames.Forward(sink, type, info, ServiceLookup.Get<IGpuDevice>().BorrowFrame(info));
     }
 }

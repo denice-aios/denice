@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
@@ -74,16 +75,17 @@ internal sealed class GpuDevice : IGpuDevice
     }
 
     /// <inheritdoc />
-    public Handle OpenSharedTexture(Handle device, Handle handle) => OpenSharedTexture(device, OwnHandles.Pointer<TextureShare>(handle));
+    public Handle BorrowFrame(CefAcceleratedPaintInfo info) => BorrowedTexture.From(info);
 
     /// <inheritdoc />
-    public Handle OpenSharedTexture(Handle device, nint handle)
+    public Handle OpenSharedTexture(Handle device, Handle handle)
     {
         GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        nint shared = SharedHandle(handle);
 
         // OpenSharedResource1 accepts the NT handle current CEF uses. The opened reference is ours; the handle is not closed.
         using var opener = state.Device.QueryInterface<ID3D11Device1>();
-        return new Direct3DTexture(new GpuTextureState(opener.OpenSharedResource1<ID3D11Texture2D>(handle)));
+        return new Direct3DTexture(new GpuTextureState(opener.OpenSharedResource1<ID3D11Texture2D>(shared)));
     }
 
     /// <inheritdoc />
@@ -141,6 +143,14 @@ internal sealed class GpuDevice : IGpuDevice
         state.Commands.Dispose();
         state.Device.Dispose();
     }
+
+    /// <summary>Reads the NT handle a shared texture handle this assembly made holds: a <see cref="BorrowedTexture"/> or a
+    /// <see cref="TextureShare"/>.</summary>
+    /// <param name="handle">The handle.</param>
+    /// <returns>The NT handle.</returns>
+    /// <exception cref="ArgumentException">The handle is neither.</exception>
+    internal static nint SharedHandle(Handle? handle) =>
+        handle is BorrowedTexture ? OwnHandles.Pointer<BorrowedTexture>(handle) : OwnHandles.Pointer<TextureShare>(handle);
 
     private static Texture2DDescription Describe(uint width, uint height, GpuFormat format, GpuTextureUse use) => new()
     {

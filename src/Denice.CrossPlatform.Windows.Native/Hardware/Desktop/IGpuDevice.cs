@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
@@ -71,10 +72,21 @@ public interface IGpuDevice
     /// <returns>A reference to the shared fence on this device, owned by the caller.</returns>
     Handle OpenSharedFence(Handle device, Handle handle);
 
-    /// <summary>Opens a shared texture handle this assembly made (<c>OpenSharedResource1</c>); the handle itself stays its owner's.</summary>
+    /// <summary>
+    /// Reads the Direct3D 11 NT shared texture handle CEF lent one accelerated paint callback, for
+    /// <see cref="OpenSharedTexture"/> during that callback only; the handle stays CEF's and is never closed.
+    /// </summary>
+    /// <param name="info">CEF's borrowed paint information.</param>
+    /// <returns>The borrowed texture handle, a <see cref="BorrowedTexture"/>.</returns>
+    /// <exception cref="ArgumentException">CEF supplied no texture.</exception>
+    Handle BorrowFrame(CefAcceleratedPaintInfo info);
+
+    /// <summary>Opens a shared texture handle (<c>OpenSharedResource1</c>); the handle itself stays its owner's.</summary>
     /// <param name="device">The device.</param>
-    /// <param name="handle">The NT handle <see cref="IGpuTexture.CreateSharedHandle"/> made, a <see cref="TextureShare"/>.</param>
+    /// <param name="handle">The NT handle: a <see cref="TextureShare"/> <see cref="IGpuTexture.CreateSharedHandle"/> made,
+    /// or a <see cref="BorrowedTexture"/> <see cref="BorrowFrame"/> made.</param>
     /// <returns>A reference to the shared texture on this device, owned by the caller.</returns>
+    /// <exception cref="ArgumentException"><paramref name="handle"/> is neither.</exception>
     Handle OpenSharedTexture(Handle device, Handle handle);
 
     /// <summary>Opens the device's hardware video processing (the RGB to NV12 converter).</summary>
@@ -96,10 +108,4 @@ public interface IGpuDevice
     /// <param name="rowPitch">The bytes between initial pixel rows.</param>
     /// <returns>The texture, owned by the caller.</returns>
     internal Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch);
-
-    /// <summary>Opens a borrowed NT shared texture handle (<c>OpenSharedResource1</c>); the handle itself stays its owner's.</summary>
-    /// <param name="device">The device.</param>
-    /// <param name="handle">The NT handle.</param>
-    /// <returns>A reference to the shared texture, owned by the caller.</returns>
-    internal Handle OpenSharedTexture(Handle device, nint handle);
 }

@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.TestHelpers;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -112,10 +113,10 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
         CreateTexture(device, width, height, format, use);
 
     /// <inheritdoc />
-    public Handle OpenSharedTexture(Handle device, nint handle) => Of<FakeGpuDevice>(device).OpenSharedTexture(handle).State;
+    public Handle BorrowFrame(CefAcceleratedPaintInfo info) => BorrowedTexture.From(info);
 
     /// <inheritdoc />
-    public Handle OpenSharedTexture(Handle device, Handle handle) => OpenSharedTexture(device, ((TextureShare)handle).Value);
+    public Handle OpenSharedTexture(Handle device, Handle handle) => Of<FakeGpuDevice>(device).OpenSharedTexture(GpuDevice.SharedHandle(handle)).State;
 
     /// <inheritdoc />
     public void Copy(Handle device, Handle destination, Handle source) =>

@@ -6,7 +6,7 @@ namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// An NT handle another device opens a shared texture through, as callers hold it:
-/// <see cref="IGpuTexture.CreateSharedHandle"/> makes it, <see cref="IGpuDevice.OpenSharedTexture(Handle, Handle)"/> opens
+/// <see cref="IGpuTexture.CreateSharedHandle"/> makes it, <see cref="IGpuDevice.OpenSharedTexture"/> opens
 /// it and <see cref="IGpuTexture.CloseSharedHandle"/> closes it.
 /// </summary>
 /// <param name="Value">The NT handle.</param>

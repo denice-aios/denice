@@ -23,8 +23,9 @@
   </PropertyGroup>
 
   <!-- The owners and their value types are internal (the hardware interfaces are public and hand out only opaque
-       Handles; their members that still carry a native pointer stay internal): the per-OS assembly (the consumer), the
-       test-only proof assembly and the tests (the fakes) see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
+       Handles; their members that still carry a native pointer stay internal): the test-only proof
+       assembly and the tests (the fakes) see them, nothing else; the per-OS assembly (the consumer) uses only the
+       public surface. Keyless in source; the signing target injects the public key on a signed build. -->
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
@@ -36,6 +37,9 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Vortice.Direct3D11" />
     <PackageReference Include="Vortice.MediaFoundation" />
+    <!-- CEF's managed binding only: IGpuDevice.BorrowFrame reads the shared texture handle CEF lends a paint callback
+         from its CefAcceleratedPaintInfo, so the raw handle is read and held only here. -->
+    <PackageReference Include="CefGlue.Next.Core" />
   </ItemGroup>
 
   <!-- The service lookup: this assembly registers its owners in its own Registration.Register. The opaque Handle
@@ -46,7 +50,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
   </ItemGroup>

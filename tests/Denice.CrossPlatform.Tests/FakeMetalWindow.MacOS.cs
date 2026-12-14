@@ -10,6 +10,7 @@ using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -102,10 +103,14 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public void CopyToPicture(Handle window, Handle import, nint surface, SKColorType colorType, MetalPicture picture)
+    public Handle BorrowFrame(CefAcceleratedPaintInfo info) => BorrowedSurface.From(info);
+
+    /// <inheritdoc />
+    public void CopyToPicture(Handle window, Handle import, Handle surface, SKColorType colorType, MetalPicture picture)
     {
-        SharedReads.Add(new SharedRead(surface, colorType, picture.Width, picture.Height));
-        _pictures[picture].Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
+        nint borrowed = OwnHandles.Pointer<BorrowedSurface>(surface);
+        SharedReads.Add(new SharedRead(borrowed, colorType, picture.Width, picture.Height));
+        _pictures[picture].Canvas.Clear(borrowed == FakeSurfaces.Popup ? PopupColor : PageColor);
     }
 
     /// <inheritdoc />

@@ -3,7 +3,6 @@
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
@@ -201,7 +200,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     /// <inheritdoc />
     public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
-        if (frame is null || !frame.TryValue(out IOSurfaceReference surface) || surface.Surface == 0)
+        if (frame is null)
         {
             throw new BrowserFrameException("The macOS compositor requires a borrowed IOSurface.");
         }
@@ -215,7 +214,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
 
         // The borrowed IOSurface may be reused as soon as this callback returns: the import queue waits for its copy only.
         MetalPicture target = Picture(layer == BrowserLayer.Popup ? _popup : _page, picture, width, height);
-        ServiceLookup.Get<IMetalWindow>().CopyToPicture(Gpu, Import, surface.Surface, colorType, target);
+        ServiceLookup.Get<IMetalWindow>().CopyToPicture(Gpu, Import, frame, colorType, target);
     }
 
     /// <inheritdoc />

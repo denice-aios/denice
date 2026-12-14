@@ -23,15 +23,19 @@
   </PropertyGroup>
 
   <!-- The owners and their handle type are internal, except IAppKitApplication, which is public and hands out its
-       autorelease pool as a Handle, and IMetalWindow, which is public and hands out its window, import side and signals
-       as Handles (with the picture and geometry types its signatures need): the per-OS assembly (the consumer), the
-       test-only proof assembly and the tests (the fakes) see them, nothing else. Keyless in source; the signing target
+       autorelease pool as a Handle, and IMetalWindow, which is public and hands out its window, import side, signals and
+       CEF's borrowed frames as Handles (with the picture and geometry types its signatures need): the test-only proof
+       assembly and the tests (the fakes) see the internals, nothing else; the per-OS assembly (the consumer) uses only
+       the public surface. Keyless in source; the signing target
        injects the public key on a signed build. -->
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />
+    <!-- CEF's managed binding only: IMetalWindow.BorrowFrame reads the IOSurface CEF lends a paint callback from its
+         CefAcceleratedPaintInfo, so the raw surface is read and held only here. -->
+    <PackageReference Include="CefGlue.Next.Core" />
   </ItemGroup>
 
   <ItemGroup>
@@ -51,7 +55,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Proof" />
   </ItemGroup>
