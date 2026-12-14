@@ -25,7 +25,7 @@ public static class Registration
         r.Add<ISettingsProvider>(new SettingsFileProvider());
         r.Add<ISettingsProvider>(new CommandLineSettingsProvider());
         r.Shared<ICommandLineSettings>(_ => new CommandLineValues());
-        r.Shared<ISettingsCatalog>(l => new SettingsCatalog(l.All<ISettingDeclarations>().SelectMany(d => d.Settings)));
+        r.Shared<ISettingsCatalog>(l => new SettingsCatalog(l.All<ISettingDeclarations>().SelectMany(d => d.Settings).Distinct(ReferenceEqualityComparer.Instance).Cast<Setting>()));
         r.Shared<ISettings>(l => new ProvidedSettings(l.All<ISettingsProvider>()));
         r.Shared<ISettingsChanges>(_ => new SettingsChanges());
     }

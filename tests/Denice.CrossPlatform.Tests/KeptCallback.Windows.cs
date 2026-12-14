@@ -18,7 +18,7 @@ internal sealed class KeptCallback(bool failsDisposal = false) : CallbackBase
     protected override void DisposeCore(bool disposing)
     {
         base.DisposeCore(disposing);
-        if (failsDisposal)
+        if (failsDisposal && disposing)
         {
             throw new InvalidOperationException("The callback's disposal failed.");
         }

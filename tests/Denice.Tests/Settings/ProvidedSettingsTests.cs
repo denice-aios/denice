@@ -246,6 +246,16 @@ public sealed class ProvidedSettingsTests
     }
 
     [Fact]
+    public void TheSameSettingDeclaredTwice_IsOneSetting()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled));
+        t.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled));
+
+        ServiceLookup.Get<ISettingsCatalog>().All.Count(s => string.Equals(s.Name, SampleSettings.Enabled.Name, StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
     public void ASettingsFileThatCannotBeRead_PassesThrough_SaysSoOnce_AndRefusesAChange()
     {
         using var bed = SettingsTestBed.Begin(prepare: t => t.SimulateFileSystem().SimulateUserDataFolder(new UserDataFolder(UnsetVariable, "Denice")));
