@@ -1,36 +1,32 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// Copies compositor textures into device-only CUDA storage on the matching GPU, without waiting: each copy maps the
 /// registered texture, copies it asynchronously and unmaps it on the context's own CUDA stream, which orders it after the
 /// GL work issued before it and the GL work issued after it behind it, and records a CUDA event that says when it is done
-/// (frame-ownership design, approved by Tim on 2026-12-05). The device storage is a pool of at most
-/// <see cref="FrameCapacity"/> allocations at the recording size, each made on first use and reused once its frame is
-/// released, with no CUDA wait; they are freed only at teardown or when the recording size changes. It keeps the
-/// decisions — device matching, the CUDA context stack, the texture registration, the event and storage pools,
-/// device-frame ownership and the teardown guards — and reaches CUDA only
-/// through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine.
+/// (frame-ownership design, approved by Tim on 2026-12-05). The device storage is a pool of at most the capacity's
+/// allocations at the recording size, each made on first use and reused once its frame is released, with no CUDA wait;
+/// they are freed only at teardown or when the recording size changes. The frames are pooled too, each with the handle
+/// <see cref="ICudaCapture"/> hands out, made once. It keeps the decisions — device matching, the CUDA context stack, the
+/// texture registration, the event, storage and frame pools, device-frame ownership and the teardown guards — and reaches
+/// CUDA only through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine. The recorder closes it
+/// explicitly (<see cref="Close"/>) once every frame is released, before graphics shutdown.
 /// </summary>
-[SuppressMessage("Design", "CA2216", Justification = "The recorder drains frames and disposes the context explicitly before graphics shutdown.")]
-internal sealed class LinuxCudaContext : IDisposable
+internal sealed class LinuxCudaContext
 {
     /// <summary>CUDA_ERROR_NOT_READY: an event's work is still running.</summary>
     internal const int NotReady = 600;
 
-    /// <summary>The most device frames a recording keeps in flight, and so the size of the storage pool.</summary>
-    internal const int FrameCapacity = 6;
-
     private readonly System.Threading.Lock _gate = new();
+    private readonly int _frameCapacity;
     private readonly HashSet<DeviceFrame> _frames = [];
+    private readonly Stack<DeviceFrame> _freeFrames = new();
     private readonly List<Handle> _events = [];
     private readonly Stack<Handle> _freeEvents = new();
     private readonly List<ulong> _storage = [];
@@ -44,9 +40,10 @@ internal sealed class LinuxCudaContext : IDisposable
     private bool _copyFailed;
     private Exception? _releaseFailure;
 
-    private LinuxCudaContext(nint context)
+    private LinuxCudaContext(nint context, int frameCapacity)
     {
         _context = context;
+        _frameCapacity = frameCapacity;
     }
 
     /// <summary>Gets the CUDA context handle, while the context is open.</summary>
@@ -92,13 +89,59 @@ internal sealed class LinuxCudaContext : IDisposable
         }
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Selects the CUDA device associated with the compositor GL context, which the caller made current on the calling
+    /// thread (the frames thread), and opens the context's copy stream.
+    /// </summary>
+    /// <param name="frameCapacity">The most device frames a recording keeps in flight, and so the size of the pools.</param>
+    /// <returns>The device-matched CUDA context.</returns>
+    internal static LinuxCudaContext Create(int frameCapacity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(frameCapacity);
+        ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
+        Require(driver.Initialize(), "initialize the CUDA driver");
+        (int status, uint count, int device) = driver.GetGlDevices();
+        Require(status, "identify the compositor CUDA device");
+        if (count != 1 || device < 0)
+        {
+            throw new NotSupportedException("CUDA recording requires one device matching the compositor GL context.");
+        }
+
+        if (!driver.LoadGstCuda())
+        {
+            throw new NotSupportedException("The host CUDA driver does not provide GStreamer's required API.");
+        }
+
+        nint context = driver.NewContext((uint)device);
+        if (context == 0)
+        {
+            throw new NotSupportedException("GStreamer could not create the compositor's CUDA context.");
+        }
+
+        var created = new LinuxCudaContext(context, frameCapacity);
+        try
+        {
+            created.OpenStream();
+        }
+        catch
+        {
+            created.Close();
+            throw;
+        }
+
+        return created;
+    }
+
+    /// <summary>
+    /// Unregisters the texture, frees the storage pool, destroys the events and the stream and releases the context; later
+    /// calls do nothing. Outstanding native references prevent the teardown.
+    /// </summary>
     /// <remarks>
     /// No GL context is made current: the encoder may close on a finalization worker while the frames thread keeps the
     /// window's context, and unregistering, freeing and destroying need only the CUDA context.
     /// </remarks>
-    [SuppressMessage("Design", "S3877", Justification = "Outstanding native references must prevent context teardown.")]
-    public void Dispose()
+    /// <exception cref="InvalidOperationException">Frames are still held, the context stack failed earlier, or a CUDA step failed.</exception>
+    internal void Close()
     {
         lock (_gate)
         {
@@ -148,60 +191,18 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     /// <summary>
-    /// Selects the CUDA device associated with the compositor GL context, current on the calling thread (the frames
-    /// thread), and opens the context's copy stream.
-    /// </summary>
-    /// <param name="graphics">The current graphics owner.</param>
-    /// <returns>The device-matched CUDA context.</returns>
-    internal static LinuxCudaContext Create(LinuxGpuContext graphics)
-    {
-        ArgumentNullException.ThrowIfNull(graphics);
-        ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-        graphics.MakeCurrent();
-        Require(driver.Initialize(), "initialize the CUDA driver");
-        (int status, uint count, int device) = driver.GetGlDevices();
-        Require(status, "identify the compositor CUDA device");
-        if (count != 1 || device < 0)
-        {
-            throw new NotSupportedException("CUDA recording requires one device matching the compositor GL context.");
-        }
-
-        if (!driver.LoadGstCuda())
-        {
-            throw new NotSupportedException("The host CUDA driver does not provide GStreamer's required API.");
-        }
-
-        nint context = driver.NewContext((uint)device);
-        if (context == 0)
-        {
-            throw new NotSupportedException("GStreamer could not create the compositor's CUDA context.");
-        }
-
-        var created = new LinuxCudaContext(context);
-        try
-        {
-            created.OpenStream();
-        }
-        catch
-        {
-            created.Dispose();
-            throw;
-        }
-
-        return created;
-    }
-
-    /// <summary>
     /// Queues a copy of a completed texture into device-only storage on the copy stream, without waiting: the GL work issued
     /// before it completes first, and GL work issued after it waits for it. <see cref="IsCopied"/> says when it is done.
     /// </summary>
-    /// <param name="texture">The recorded texture, registered with CUDA on its first copy.</param>
+    /// <param name="texture">The recorded GL texture, registered with CUDA on its first copy.</param>
+    /// <param name="width">The texture's width in pixels.</param>
+    /// <param name="height">The texture's height in pixels.</param>
+    /// <param name="slot">The recording slot the frame is for, which <see cref="HeldFrames"/> shows.</param>
     /// <returns>The owned, tightly packed RGBA device allocation, being written until <see cref="IsCopied"/>.</returns>
-    internal DeviceFrame CopyTexture(LinuxOwnedTexture texture)
+    internal DeviceFrame CopyTexture(uint texture, int width, int height, long slot)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        int width = texture.Width;
-        int height = texture.Height;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         nuint pitch = checked((nuint)width * 4);
         nuint bytes = checked(pitch * (nuint)height);
         lock (_gate)
@@ -215,7 +216,9 @@ internal sealed class LinuxCudaContext : IDisposable
             Push();
             try
             {
-                return QueueCopy(texture.Texture, width, height, pitch, bytes);
+                DeviceFrame frame = QueueCopy(texture, width, height, pitch, bytes);
+                frame.Slot = slot;
+                return frame;
             }
             finally
             {
@@ -330,7 +333,8 @@ internal sealed class LinuxCudaContext : IDisposable
             throw;
         }
 
-        var frame = new DeviceFrame(this, device, width, height) { CopyEvent = copied };
+        DeviceFrame frame = _freeFrames.TryPop(out DeviceFrame? pooled) ? pooled : new DeviceFrame(this);
+        frame.Take(device, width, height, copied);
         _ = _frames.Add(frame);
         return frame;
     }
@@ -376,7 +380,7 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     /// <summary>
-    /// Takes free storage of the recording size, allocating it on first use up to <see cref="FrameCapacity"/>. Storage of
+    /// Takes free storage of the recording size, allocating it on first use up to the frame capacity. Storage of
     /// another size, left from before the recording size changed, is freed first.
     /// </summary>
     private ulong TakeStorage(ICudaDriver driver, nuint bytes)
@@ -392,9 +396,9 @@ internal sealed class LinuxCudaContext : IDisposable
             return reused;
         }
 
-        if (_storage.Count >= FrameCapacity)
+        if (_storage.Count >= _frameCapacity)
         {
-            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"All {FrameCapacity} recording device frames are in use."));
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"All {_frameCapacity} recording device frames are in use."));
         }
 
         Require(driver.Allocate(out ulong device, bytes), "allocate device-only recording storage");
@@ -491,6 +495,7 @@ internal sealed class LinuxCudaContext : IDisposable
 
                 frame.Pointer = 0;
                 _ = _frames.Remove(frame);
+                _freeFrames.Push(frame);
             }
             finally
             {
@@ -502,29 +507,32 @@ internal sealed class LinuxCudaContext : IDisposable
     /// <summary>
     /// Owns a device-only allocation until its own reference and every native memory reference have been released. The
     /// encoder keeps its own reference while the frame is its held frame, so GStreamer may wrap the same allocation again
-    /// for a held slot; the allocation is freed when the last of them is released.
+    /// for a held slot; the allocation returns to the pool when the last of them is released, and the frame, with its
+    /// handle, to the frame pool, to be taken again by a later copy.
     /// </summary>
-    [SuppressMessage("Design", "CA2216", Justification = "The recording owner releases device frames after native consumers complete.")]
-    [SuppressMessage("Usage", "CA2213", Justification = "The frame borrows its owning context, which tracks the outstanding frame count.")]
     internal sealed class DeviceFrame : CudaFrame, IDisposable
     {
         private readonly LinuxCudaContext _owner;
         private int _nativeReferences;
         private bool _released;
 
-        /// <summary>Initializes a new instance of the <see cref="DeviceFrame"/> class.</summary>
+        /// <summary>Initializes a new instance of the <see cref="DeviceFrame"/> class, pooled and holding nothing yet.</summary>
         /// <param name="owner">The owning context.</param>
-        /// <param name="pointer">The device pointer.</param>
-        /// <param name="width">The pixel width.</param>
-        /// <param name="height">The pixel height.</param>
-        internal DeviceFrame(LinuxCudaContext owner, ulong pointer, int width, int height)
-            : base(pointer, width, height)
+        internal DeviceFrame(LinuxCudaContext owner)
+            : base(0, 0, 0)
         {
             _owner = owner;
+            Handle = new CudaRecordingFrame(this);
         }
 
         /// <inheritdoc />
         internal override nint Context => _owner.Context;
+
+        /// <summary>Gets the context that owns the frame.</summary>
+        internal LinuxCudaContext Owner => _owner;
+
+        /// <summary>Gets the handle <see cref="ICudaCapture"/> hands out for this frame, made once.</summary>
+        internal CudaRecordingFrame Handle { get; }
 
         /// <summary>Gets the size of the frame's tightly packed RGBA storage.</summary>
         internal nuint Bytes => checked((nuint)Width * 4 * (nuint)Height);
@@ -566,6 +574,21 @@ internal sealed class LinuxCudaContext : IDisposable
                     _owner.Release(this);
                 }
             }
+        }
+
+        /// <summary>Takes the pooled frame for a new copy, with no reference released yet.</summary>
+        /// <param name="pointer">The device pointer.</param>
+        /// <param name="width">The pixel width.</param>
+        /// <param name="height">The pixel height.</param>
+        /// <param name="copyEvent">The event recorded after the copy.</param>
+        internal void Take(ulong pointer, int width, int height, Handle copyEvent)
+        {
+            Pointer = pointer;
+            Width = width;
+            Height = height;
+            CopyEvent = copyEvent;
+            Slot = -1;
+            _released = false;
         }
 
         /// <inheritdoc />

@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>One element of a recording pipeline, created only from its expected packaged plugin.</summary>
 /// <param name="Factory">The element factory.</param>

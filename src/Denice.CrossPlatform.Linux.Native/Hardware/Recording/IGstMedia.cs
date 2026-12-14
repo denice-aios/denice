@@ -132,12 +132,11 @@ internal interface IGstMedia
     /// buffer could be allocated or filled.
     /// </summary>
     /// <param name="source">The appsrc.</param>
-    /// <param name="interleaved">The samples.</param>
-    /// <param name="bytes">The bytes to copy from the start of the samples.</param>
+    /// <param name="interleaved">The samples, all copied.</param>
     /// <param name="timestamp">The presentation time in nanoseconds.</param>
     /// <param name="duration">The duration in nanoseconds.</param>
     /// <returns>The GstFlowReturn of the push.</returns>
-    int PushSamples(nint source, float[] interleaved, nuint bytes, ulong timestamp, ulong duration);
+    int PushSamples(nint source, ReadOnlySpan<float> interleaved, ulong timestamp, ulong duration);
 
     /// <summary>Ends an appsrc's stream.</summary>
     /// <param name="source">The appsrc.</param>

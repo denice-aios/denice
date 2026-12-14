@@ -102,14 +102,15 @@ public sealed partial class DesktopGpuTests
         ServiceLookup.Get<IGstMedia>().Initialize(ServiceLookup.Get<IEnvironment>().GetBaseDirectory());
         using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight);
         LogGpu(graphics);
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using var opened = new OpenCuda(graphics);
+        LinuxCudaContext cuda = opened.Context;
 
         // A pitch-aligned recording size first, then one whose row pitch (5464 bytes) is not: cuMemcpy2DAsync documents that
         // array-to-device copies may fail for pitches cuMemAllocPitch did not choose.
         CopyEachFrameInOrder(graphics, cuda, 1920, 1080);
         CopyEachFrameInOrder(graphics, cuda, 1366, 767);
 
-        cuda.Dispose();
+        cuda.Close();
         graphics.Dispose();
         Assert.False(graphics.CleanupFailed);
     }

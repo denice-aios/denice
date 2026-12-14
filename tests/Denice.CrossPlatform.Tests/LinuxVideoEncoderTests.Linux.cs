@@ -47,7 +47,7 @@ public sealed class LinuxVideoEncoderTests
             "Create appsrc from libgstapp.so as browser-audio-input",
             "Create aacparse from libgstaudioparsers.so as audio-parser",
             "Configure compositor-input 3: " + GstHardwareEncoder.InputCaps(64, 48, 60),
-            "Configure browser-audio-input 0: " + RecordingAudioBranch.Caps,
+            "Configure browser-audio-input 0: " + GstAudioBranch.Caps(48_000, 2),
             "Set hardware-video-encoder bframes=0",
             "Set hardware-video-encoder rc-lookahead=0",
             "Set recording-output sync=False",
@@ -189,9 +189,9 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
         encoder.IsReadyForVideo.Should().BeTrue();
-        _media.QueuedVideoBuffers = GstRecordingGraph.MaximumQueuedFrames;
+        _media.QueuedVideoBuffers = LinuxVideoEncoder.MaximumQueuedFrames;
         encoder.IsReadyForVideo.Should().BeFalse();
-        _media.QueuedVideoBuffers = GstRecordingGraph.MaximumQueuedFrames - 1;
+        _media.QueuedVideoBuffers = LinuxVideoEncoder.MaximumQueuedFrames - 1;
         encoder.IsReadyForVideo.Should().BeTrue();
 
         for (long frame = 0; frame < LinuxVideoEncoder.MaximumOutstandingFrames; frame++)
@@ -202,7 +202,7 @@ public sealed class LinuxVideoEncoderTests
         encoder.IsReadyForVideo.Should().BeFalse("six device frames are still retained");
         _media.ReleaseFrames();
         encoder.IsReadyForVideo.Should().BeTrue();
-        GstRecordingGraph.MaximumQueuedFrames.Should().Be(3);
+        LinuxVideoEncoder.MaximumQueuedFrames.Should().Be(3);
         LinuxVideoEncoder.MaximumOutstandingFrames.Should().Be(6);
     }
 

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop.Recording;
 using Xunit;
@@ -23,8 +24,9 @@ public sealed class RecordingAudioBranchTests
                 new GstElementSpec("avenc_aac", "libgstlibav.so", "audio-encoder"),
                 new GstElementSpec("aacparse", "libgstaudioparsers.so", "audio-parser"),
             },
-            RecordingAudioBranch.Elements);
-        Assert.Equal("audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved,channel-mask=(bitmask)0x3", RecordingAudioBranch.Caps);
+            GstAudioBranch.Elements);
+        Assert.Equal("audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved,channel-mask=(bitmask)0x3", GstAudioBranch.Caps(IAudioTrackInput.SampleRate, IAudioTrackInput.Channels));
+        Assert.Throws<ArgumentOutOfRangeException>(() => GstAudioBranch.Caps(IAudioTrackInput.SampleRate, 1));
     }
 
     [Fact]
@@ -32,7 +34,7 @@ public sealed class RecordingAudioBranchTests
     {
         var cause = new NotSupportedException("The packaged GStreamer runtime has no usable avenc_aac factory.");
 
-        InvalidOperationException failure = RecordingAudioBranch.StartFailure(RecordingAudioBranch.Elements[2], cause);
+        InvalidOperationException failure = GstAudioBranch.StartFailure(GstAudioBranch.Elements[2], cause);
 
         Assert.Equal("Recording cannot start: its audio track needs the GStreamer element avenc_aac from libgstlibav.so, which is unavailable (The packaged GStreamer runtime has no usable avenc_aac factory.).", failure.Message);
         Assert.Same(cause, failure.InnerException);

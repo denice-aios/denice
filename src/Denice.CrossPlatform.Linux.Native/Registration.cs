@@ -33,5 +33,7 @@ public static class Registration
         r.Shared<IEglGraphics>(_ => new EglGraphics());
         r.Shared<IGstMedia>(_ => new GstMedia());
         r.Shared<ICudaDriver>(_ => new CudaDriver());
+        r.Shared<ICudaCapture>(_ => new CudaCapture());
+        r.Shared<IGstRecorder>(_ => new GstRecorder());
     }
 }

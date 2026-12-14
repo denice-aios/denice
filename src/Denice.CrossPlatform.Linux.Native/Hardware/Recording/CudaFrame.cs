@@ -6,7 +6,7 @@ namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 /// One owned device-only RGBA allocation, as GStreamer's CUDA memory wrapper sees it: where it is, and the ownership
 /// hand-over the wrapper drives. The recorder's CUDA context derives its frames from it and owns every ownership decision;
 /// the wrapper (<see cref="ICudaDriver.WrapFrame"/>) only calls these steps around the native transfer. It is plain
-/// state, not a service: a recording holds many frames at once.
+/// state, not a service: a recording holds many frames at once, and reuses each for a later copy.
 /// </summary>
 internal abstract class CudaFrame
 {
@@ -27,11 +27,11 @@ internal abstract class CudaFrame
     /// <summary>Gets or sets the device pointer; zero once the allocation is freed.</summary>
     internal ulong Pointer { get; set; }
 
-    /// <summary>Gets the pixel width.</summary>
-    internal int Width { get; }
+    /// <summary>Gets or sets the pixel width.</summary>
+    internal int Width { get; set; }
 
-    /// <summary>Gets the pixel height.</summary>
-    internal int Height { get; }
+    /// <summary>Gets or sets the pixel height.</summary>
+    internal int Height { get; set; }
 
     /// <summary>Takes one native memory reference for a wrapper; a held frame may be wrapped again while it is retained.</summary>
     internal abstract void BeginNativeOwnership();

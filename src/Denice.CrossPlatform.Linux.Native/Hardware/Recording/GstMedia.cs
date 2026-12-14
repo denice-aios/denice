@@ -143,14 +143,9 @@ internal sealed partial class GstMedia : IGstMedia
     }
 
     /// <inheritdoc />
-    public int PushSamples(nint source, float[] interleaved, nuint bytes, ulong timestamp, ulong duration)
+    public int PushSamples(nint source, ReadOnlySpan<float> interleaved, ulong timestamp, ulong duration)
     {
-        ArgumentNullException.ThrowIfNull(interleaved);
-        if (bytes > (nuint)interleaved.Length * sizeof(float))
-        {
-            throw new ArgumentOutOfRangeException(nameof(bytes), bytes, "The copy is larger than the samples.");
-        }
-
+        nuint bytes = (nuint)interleaved.Length * sizeof(float);
         nint buffer = GstNewAllocatedBuffer(0, bytes, 0);
         if (buffer == 0)
         {

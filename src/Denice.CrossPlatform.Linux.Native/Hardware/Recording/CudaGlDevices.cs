@@ -9,4 +9,4 @@ namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 /// <param name="Count">The number of CUDA devices behind the GL context.</param>
 /// <param name="Device">The first such device.</param>
 [StructLayout(LayoutKind.Auto)]
-public readonly record struct CudaGlDevices(int Status, uint Count, int Device);
+internal readonly record struct CudaGlDevices(int Status, uint Count, int Device);

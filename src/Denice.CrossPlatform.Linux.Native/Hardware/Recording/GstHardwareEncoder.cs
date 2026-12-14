@@ -1,20 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// Selects a concrete H.264 factory on the CUDA device that owns the compositor frames. It keeps the selection — a fixed
 /// (read-only) device association equal to the input context's device, the shared context, and the rejection of any
 /// encoder that does not answer with the input context (a CPU fallback) — and reaches GStreamer only through
-/// <see cref="IGstMedia"/>.
+/// <see cref="IGstMedia"/>. The pipeline owner releases its retained element reference (<see cref="Release"/>) after
+/// stopping native processing.
 /// </summary>
-[SuppressMessage("Design", "CA2216", Justification = "The pipeline owner releases its retained element reference after stopping native processing.")]
-internal sealed class GstHardwareEncoder : IDisposable
+internal sealed class GstHardwareEncoder
 {
     private const string DeviceProperty = "cuda-device-id";
     private nint _element;
@@ -30,16 +28,6 @@ internal sealed class GstHardwareEncoder : IDisposable
 
     /// <summary>Gets the actual selected plugin factory name.</summary>
     internal string FactoryName { get; }
-
-    /// <inheritdoc />
-    public void Dispose()
-    {
-        if (_element != 0)
-        {
-            ServiceLookup.Get<IGstMedia>().Release(_element);
-            _element = 0;
-        }
-    }
 
     /// <summary>Discovers a packaged device-specific encoder compatible with the requested CUDA frame layout.</summary>
     /// <param name="cuda">The exact context that owns every input frame.</param>
@@ -95,6 +83,16 @@ internal sealed class GstHardwareEncoder : IDisposable
     internal static string InputCaps(int width, int height, int framesPerSecond) => string.Create(
         CultureInfo.InvariantCulture,
         $"video/x-raw(memory:CUDAMemory),format=RGBA,width={width},height={height},framerate={framesPerSecond}/1,interlace-mode=progressive");
+
+    /// <summary>Releases the retained element reference; later calls do nothing.</summary>
+    internal void Release()
+    {
+        if (_element != 0)
+        {
+            ServiceLookup.Get<IGstMedia>().Release(_element);
+            _element = 0;
+        }
+    }
 
     /// <summary>Requires the encoder's context query to return the exact input-memory context.</summary>
     /// <param name="cuda">The context used for every device frame.</param>

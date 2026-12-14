@@ -3,24 +3,20 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Microsoft.Win32.SafeHandles;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// Writes the compositor's hardware video and the browser's mixed audio into one MP4: CUDA frames through the selected
-/// NVENC encoder and h264parse, and the audio track (<see cref="RecordingAudioBranch"/>) through avenc_aac and aacparse,
-/// both into mp4mux and an fdsink on the exclusively created output file. It is the Linux encoder's GStreamer graph and
-/// keeps the graph's decisions (the pipeline shape, the
-/// end-of-stream and state waits, error latching and the start-up cleanup) and reaches GStreamer and CUDA only through
-/// <see cref="IGstMedia"/> and <see cref="LinuxCudaContext"/>, so the logic runs against fakes on any machine.
+/// NVENC encoder and h264parse, and the audio track (<see cref="GstAudioBranch"/>) through avenc_aac and aacparse,
+/// both into mp4mux and an fdsink on the exclusively created output file. It is the Linux recording's GStreamer graph
+/// (<see cref="IGstRecorder"/>) and keeps the graph's decisions (the pipeline shape, the end-of-stream and state waits,
+/// error latching and the start-up cleanup) and reaches GStreamer and CUDA only through <see cref="IGstMedia"/> and
+/// <see cref="LinuxCudaContext"/>, so the logic runs against fakes on any machine.
 /// </summary>
-internal sealed class GstRecordingGraph : IDisposable
+internal sealed class GstRecordingGraph
 {
-    /// <summary>The appsrc queue depth at which a frame is refused (backpressure).</summary>
-    internal const ulong MaximumQueuedFrames = 3;
-
     /// <summary>The longest wait for a requested pipeline state, in nanoseconds.</summary>
     internal const ulong StateTimeout = 5_000_000_000;
 
@@ -41,9 +37,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
     /// <summary>GST_MESSAGE_ERROR.</summary>
     internal const uint ErrorMessage = 2;
-    private readonly int _width;
-    private readonly int _height;
-    private readonly int _framesPerSecond;
+    private readonly GstRecordingFormat _format;
     private LinuxCudaContext? _cuda;
     private GstHardwareEncoder? _encoder;
     private SafeFileHandle? _file;
@@ -56,11 +50,9 @@ internal sealed class GstRecordingGraph : IDisposable
     private bool _disposed;
     private Exception? _failure;
 
-    private GstRecordingGraph(int width, int height, int framesPerSecond)
+    private GstRecordingGraph(GstRecordingFormat format)
     {
-        _width = width;
-        _height = height;
-        _framesPerSecond = framesPerSecond;
+        _format = format;
     }
 
     /// <summary>Gets the actual selected hardware factory.</summary>
@@ -72,8 +64,43 @@ internal sealed class GstRecordingGraph : IDisposable
     /// <summary>Gets the video frames queued in the appsrc.</summary>
     internal ulong QueuedFrames => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source);
 
-    /// <inheritdoc />
-    public void Dispose()
+    /// <summary>Builds the video and audio graph on the recording's CUDA context, creates the destination and plays.</summary>
+    /// <param name="cuda">The recording's CUDA context, which outlives the graph.</param>
+    /// <param name="path">The new destination path.</param>
+    /// <param name="format">The fixed video and the audio the recording takes.</param>
+    /// <param name="createFile">Creates the destination exclusively and returns its descriptor.</param>
+    /// <returns>The playing graph, rooted until it is released.</returns>
+    /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
+    /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
+    internal static GstRecordingGraph Create(LinuxCudaContext cuda, string path, GstRecordingFormat format, Func<string, SafeFileHandle> createFile)
+    {
+        ArgumentNullException.ThrowIfNull(cuda);
+        ArgumentNullException.ThrowIfNull(format);
+        ArgumentNullException.ThrowIfNull(createFile);
+        var graph = new GstRecordingGraph(format);
+        graph._lifetime = GCHandle.Alloc(graph);
+        try
+        {
+            graph.Initialize(cuda, path, createFile);
+            return graph;
+        }
+        catch (Exception startup)
+        {
+            try
+            {
+                graph.Release();
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException("Linux encoder startup and native cleanup failed; resources remain retained.", startup, cleanup);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Stops native processing if it still runs, then lets the graph go; later calls do nothing.</summary>
+    internal void Release()
     {
         if (_disposed)
         {
@@ -88,47 +115,11 @@ internal sealed class GstRecordingGraph : IDisposable
         }
     }
 
-    /// <summary>Builds the video and audio graph on the recording's CUDA context, creates the destination and plays.</summary>
-    /// <param name="cuda">The recording's CUDA context, which outlives the graph.</param>
-    /// <param name="path">The new destination path.</param>
-    /// <param name="width">The fixed recording width.</param>
-    /// <param name="height">The fixed recording height.</param>
-    /// <param name="framesPerSecond">The frame rate the desktop records at.</param>
-    /// <param name="createFile">Creates the destination exclusively and returns its descriptor.</param>
-    /// <returns>The playing graph, rooted until it is disposed.</returns>
-    /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
-    /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
-    internal static GstRecordingGraph Create(LinuxCudaContext cuda, string path, int width, int height, int framesPerSecond, Func<string, SafeFileHandle> createFile)
-    {
-        ArgumentNullException.ThrowIfNull(cuda);
-        ArgumentNullException.ThrowIfNull(createFile);
-        var graph = new GstRecordingGraph(width, height, framesPerSecond);
-        graph._lifetime = GCHandle.Alloc(graph);
-        try
-        {
-            graph.Initialize(cuda, path, createFile);
-            return graph;
-        }
-        catch (Exception startup)
-        {
-            try
-            {
-                graph.Dispose();
-            }
-            catch (Exception cleanup)
-            {
-                throw new AggregateException("Linux encoder startup and native cleanup failed; resources remain retained.", startup, cleanup);
-            }
-
-            throw;
-        }
-    }
-
     /// <summary>Queues one device frame at its presentation time; a refused push is latched as the graph's failure.</summary>
     /// <param name="frame">The device frame; GStreamer takes one native reference to it.</param>
     /// <param name="timestamp">Its presentation time in nanoseconds.</param>
     /// <param name="duration">Its duration in nanoseconds.</param>
-    internal void Push(LinuxCudaContext.DeviceFrame frame, ulong timestamp, ulong duration)
+    internal void Push(CudaFrame frame, ulong timestamp, ulong duration)
     {
         if (_streamEnded)
         {
@@ -215,7 +206,7 @@ internal sealed class GstRecordingGraph : IDisposable
             _source = 0;
         }
 
-        _encoder?.Dispose();
+        _encoder?.Release();
         _encoder = null;
         _file?.Dispose();
         _file = null;
@@ -239,8 +230,8 @@ internal sealed class GstRecordingGraph : IDisposable
             nint next = index + 1 < audio.Length ? audio[index + 1] : muxer;
             if (!ServiceLookup.Get<IGstMedia>().Link(audio[index], next))
             {
-                GstElementSpec element = RecordingAudioBranch.Elements[index];
-                throw new NotSupportedException($"The recording's audio track cannot link {element.Factory} to {(index + 1 < audio.Length ? RecordingAudioBranch.Elements[index + 1].Factory : "mp4mux")}.");
+                GstElementSpec element = GstAudioBranch.Elements[index];
+                throw new NotSupportedException($"The recording's audio track cannot link {element.Factory} to {(index + 1 < audio.Length ? GstAudioBranch.Elements[index + 1].Factory : "mp4mux")}.");
             }
         }
     }
@@ -248,7 +239,7 @@ internal sealed class GstRecordingGraph : IDisposable
     private void Initialize(LinuxCudaContext cuda, string path, Func<string, SafeFileHandle> createFile)
     {
         _cuda = cuda;
-        _encoder = GstHardwareEncoder.Create(_cuda, _width, _height, _framesPerSecond);
+        _encoder = GstHardwareEncoder.Create(_cuda, _format.Width, _format.Height, _format.FramesPerSecond);
         HardwareEncoder = _encoder.FactoryName;
         _pipeline = ServiceLookup.Get<IGstMedia>().NewPipeline("denice-video-recording");
         if (_pipeline == 0)
@@ -276,7 +267,8 @@ internal sealed class GstRecordingGraph : IDisposable
         // The audio track is part of every recording: an element it cannot have fails the start, before the file exists.
         nint[] audio = AddAudioBranch();
         ConfigureInput();
-        AudioSource = GstAudioInput.Configure(audio[0]);
+        ConfigureAudioInput(audio[0]);
+        AudioSource = audio[0];
         ServiceLookup.Get<IGstMedia>().SetUInt(_encoder.Element, "bframes", 0);
         ServiceLookup.Get<IGstMedia>().SetUInt(_encoder.Element, "rc-lookahead", 0);
         ServiceLookup.Get<IGstMedia>().SetBoolean(sink, "sync", false);
@@ -320,7 +312,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
     private nint[] AddAudioBranch()
     {
-        IReadOnlyList<GstElementSpec> elements = RecordingAudioBranch.Elements;
+        IReadOnlyList<GstElementSpec> elements = GstAudioBranch.Elements;
         var added = new nint[elements.Count];
         for (int index = 0; index < added.Length; index++)
         {
@@ -331,7 +323,7 @@ internal sealed class GstRecordingGraph : IDisposable
             }
             catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
             {
-                throw RecordingAudioBranch.StartFailure(element, exception);
+                throw GstAudioBranch.StartFailure(element, exception);
             }
         }
 
@@ -340,9 +332,18 @@ internal sealed class GstRecordingGraph : IDisposable
 
     private void ConfigureInput()
     {
-        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_width, _height, _framesPerSecond), MaximumQueuedFrames))
+        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_format.Width, _format.Height, _format.FramesPerSecond), _format.MaximumQueuedFrames))
         {
             throw new InvalidOperationException("GStreamer could not describe the recording input caps.");
+        }
+    }
+
+    // The audio track bounds its own queue, so its appsrc holds whatever it is given.
+    private void ConfigureAudioInput(nint source)
+    {
+        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(source, GstAudioBranch.Caps(_format.AudioSampleRate, _format.AudioChannels), 0))
+        {
+            throw new InvalidOperationException("GStreamer could not parse the recording audio caps.");
         }
     }
 

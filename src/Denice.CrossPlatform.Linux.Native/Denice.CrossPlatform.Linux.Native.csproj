@@ -7,7 +7,7 @@
        the ALSA playback PCM (IAlsaPcm), and libc's image family (IImagePatcher: the loaded-image walk, the import-slot
        rewrite and the redirected dlsym). The browser audio redirection's replacements for Chromium's libpulse and snd_pcm_*
        calls live in IPulseAudio's and IAlsaPcm's classes and only translate arguments for a pointer-free target in the per-OS
-       assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget). Under Hardware/ (namespace
+       assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget), with the bookkeeping that keeps every pointer here. Under Hardware/ (namespace
        Denice.CrossPlatform.Linux.Native.Hardware) it holds the thin owned adapters for the GPU, graphics and video-encode
        native calls: EGL, the GLES functions resolved through eglGetProcAddress, the EGL DMA-BUF image import, the Skia GL
        context and the orb scene on it, the CUDA driver with GStreamer's CUDA context, and the GStreamer/GObject recording
@@ -33,8 +33,8 @@
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
   </ItemGroup>
 
-  <!-- The opaque Handle: IAlsaPcm hands its PCM out as one, and IEglGraphics and ICudaDriver their EGL, GLES and CUDA
-       objects, so no native pointer appears in a public signature. -->
+  <!-- The opaque Handle: the public task interfaces hand out their X11, PulseAudio, ALSA, EGL, GLES, CUDA and GStreamer
+       objects as Handles, so no native pointer appears in a public signature. -->
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
   </ItemGroup>
@@ -50,13 +50,14 @@
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
   </ItemGroup>
 
-  <!-- The owners and their value types are internal, except IAlsaPcm, which is public and hands out its PCM as a Handle,
-       and IEglGraphics and ICudaDriver (public, with their native-typed members internal):
-       the per-OS assembly (the consumer), the test-only proof assembly
-       (the speech sink's module and record calls) and the tests see them, nothing else. Keyless in source; the signing
-       target injects the public key on a signed build. -->
+  <!-- The owners and their value types are internal. The per-OS assembly reaches them only through this assembly's public
+       task interfaces, which take managed values, plain records and the opaque Handle: IX11Window and IX11Settings (the
+       desktop window and its XSETTINGS), IPulseClient (DENICE's own PulseAudio playback), IPulseRedirectionHost with
+       IPulseRedirectionTarget and IAlsaRedirectionTarget (Chromium's redirected audio), ICudaCapture and IGstRecorder (the
+       recording), IAlsaPcm and IEglGraphics; it has no access to the internals. Only the test-only proof assembly (the
+       speech sink's module and record calls) and the tests see them. Keyless in source; the signing target injects the
+       public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>
