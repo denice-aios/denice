@@ -15,7 +15,7 @@ public interface IRedirectedRenderClient : IDisposable
     /// <returns>Whether it is mixable.</returns>
     bool Accepts(WaveFormat format);
 
-    /// <summary>Starts the client once (<c>IAudioClient::Initialize</c>, shared mode) and registers it with the mixer.</summary>
+    /// <summary>Starts the client once (<c>IAudioClient::Initialize</c>, shared mode); it is not mixed until it is started.</summary>
     /// <param name="format">The accepted format.</param>
     /// <param name="bufferDuration">The buffer Chromium asked for, in 100 ns units.</param>
     /// <returns>The buffer size in frames the client reports.</returns>
@@ -25,7 +25,11 @@ public interface IRedirectedRenderClient : IDisposable
     /// <returns>The frames.</returns>
     int Padding();
 
-    /// <summary>Starts or stops mixing the client (<c>Start</c>, <c>Stop</c>).</summary>
+    /// <summary>
+    /// Starts or stops mixing the client (<c>Start</c>, <c>Stop</c>): starting joins the mixer, stopping leaves it once any
+    /// mix in progress is done, so the client's event is not signalled after Stop returns. Chromium may stop and start the
+    /// same client many times.
+    /// </summary>
     /// <param name="playing">Whether to mix it.</param>
     void SetPlaying(bool playing);
 

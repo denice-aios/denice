@@ -276,7 +276,7 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
-    public void InitializeJoinsTheMixerAndDisposeLeavesIt()
+    public void StartJoinsTheMixerAndStopLeavesIt_AsOftenAsChromiumRestartsTheClient()
     {
         using TestLayer t = Begin();
         MixerCore core = ServiceLookup.Get<MixerCore>();
@@ -284,16 +284,24 @@ public sealed class WindowsBrowserAudioTests
         RedirectedAudioClient client = Com(mixer);
         try
         {
-            Assert.Equal(0, core.RegisteredSources);
             Initialize(client, 2, 400_000);
-            Assert.Equal(1, core.RegisteredSources);
+            Assert.Equal(0, core.RegisteredSources);
             Assert.Equal(0, client.Start());
+            Assert.Equal(1, core.RegisteredSources);
             Write(client, 1920, 0.125f);
 
             float[] left = new float[480];
             float[] right = new float[480];
             core.RenderCycle(left, right, 0);
             Assert.All(left, sample => Assert.Equal(0.125f, sample));
+
+            // Chromium pools the stream: stopped, started again on the same client, and stopped again.
+            Assert.Equal(0, client.Stop());
+            Assert.Equal(0, core.RegisteredSources);
+            Assert.Equal(0, client.Start());
+            Assert.Equal(1, core.RegisteredSources);
+            Assert.Equal(0, client.Stop());
+            Assert.Equal(0, core.RegisteredSources);
         }
         finally
         {
@@ -301,6 +309,36 @@ public sealed class WindowsBrowserAudioTests
         }
 
         Assert.Equal(0, core.RegisteredSources);
+    }
+
+    [Fact]
+    public void DisposingAStartedClientLeavesTheMixer()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        var mixer = new WasapiRedirectedClient("endpoint");
+        RedirectedAudioClient client = Com(mixer);
+        Initialize(client, 2, 400_000);
+        Assert.Equal(0, client.Start());
+        Assert.Equal(1, core.RegisteredSources);
+
+        mixer.Dispose();
+        mixer.Dispose();
+
+        Assert.Equal(0, core.RegisteredSources);
+    }
+
+    [Fact]
+    public void TheClientsBufferHandleFreesItsMemory()
+    {
+        using TestLayer t = Begin();
+        TaskMemoryHandle buffer = TaskMemoryHandle.Own(ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[64]));
+        Assert.False(buffer.IsInvalid);
+        Assert.NotEqual(0, buffer.Address);
+
+        buffer.Dispose();
+
+        Assert.True(buffer.IsClosed);
     }
 
     [Fact]

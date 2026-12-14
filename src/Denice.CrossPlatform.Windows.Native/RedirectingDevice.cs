@@ -94,7 +94,7 @@ internal sealed partial class RedirectingDevice : IMMDevice, IMMEndpoint
             sink.Note(string.Create(CultureInfo.InvariantCulture, $"IMMDevice.Activate IAudioClient on {id} -> DENICE client"));
         }
 
-        // Chromium's COM reference owns the client; it stays registered (silent once stopped) until the process exits.
+        // Chromium's COM reference owns the client; it is in the mix only while Chromium has it started.
         instance = ServiceLookup.Get<IComRuntime>().Expose(new RedirectedAudioClient(sink.OpenRenderClient(id), id, sink), asked);
         return true;
     }

@@ -16,8 +16,10 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// and takes the output delay as written minus played, so a position that kept counting across Reset made that delay zero
 /// and let the page's output clock run ahead of the mix (run 46174966091). It is made by the registered
 /// <see cref="RedirectedClientMaker"/>; it reaches the started mixer core and the redirection probe through the lookup, and
-/// names itself to the probe by its queue. What the mixer reads of it is its <see cref="RedirectedClientSource"/>, which it
-/// registers with the mixer core and the registered <see cref="WindowsRedirectedMixing"/> mixes.
+/// names itself to the probe by its queue. What the mixer reads of it is its <see cref="RedirectedClientSource"/>, which the
+/// registered <see cref="WindowsRedirectedMixing"/> mixes: it joins the mixer core when Chromium starts it and leaves when
+/// Chromium stops it (Chromium 156 pools its streams, stopping and starting the same client, and closes idle ones after
+/// 5 s without a final release the mix can see), as the macOS redirection joins and leaves; disposing it leaves too.
 /// </summary>
 internal sealed class WasapiRedirectedClient : IRedirectedRenderClient
 {
@@ -51,7 +53,6 @@ internal sealed class WasapiRedirectedClient : IRedirectedRenderClient
         _floating = format.Floating;
         _left = new float[_bufferFrames];
         _right = new float[_bufferFrames];
-        _ = ServiceLookup.Get<IMixer>().Register(_source.MixerHandle);
         return _bufferFrames;
     }
 
@@ -61,11 +62,19 @@ internal sealed class WasapiRedirectedClient : IRedirectedRenderClient
     /// <inheritdoc />
     public void SetPlaying(bool playing)
     {
-        _source.Started = playing;
-        if (!playing)
+        if (playing)
         {
-            ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientStopped(Ring);
+            // Joins the mix only while started: Chromium pools its streams and stops and starts the same client again, and
+            // never lets the mix know when it drops its last reference.
+            _ = ServiceLookup.Get<IMixer>().Register(_source.MixerHandle);
+            _source.Started = true;
+            return;
         }
+
+        // Leaving waits out a mix in progress, so no cycle signals the event after Stop returns.
+        _source.Started = false;
+        ServiceLookup.Get<IMixer>().Unregister(_source.MixerHandle);
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientStopped(Ring);
     }
 
     /// <inheritdoc />
