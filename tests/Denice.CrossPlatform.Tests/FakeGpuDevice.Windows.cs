@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
@@ -21,7 +22,7 @@ internal sealed class FakeGpuDevice
     /// <param name="gpu">The GPU that made it, which makes its textures.</param>
     /// <param name="state">The state the device service hands out for it.</param>
     /// <param name="processor">The video processor it hands out.</param>
-    internal FakeGpuDevice(FakeGraphicsAdapters gpu, GpuDeviceState state, FakeVideoProcessor processor)
+    internal FakeGpuDevice(FakeGraphicsAdapters gpu, Handle state, FakeVideoProcessor processor)
     {
         _gpu = gpu;
         State = state;
@@ -29,7 +30,7 @@ internal sealed class FakeGpuDevice
     }
 
     /// <summary>Gets the state the device service hands out for this device.</summary>
-    internal GpuDeviceState State { get; }
+    internal Handle State { get; }
 
     /// <summary>Gets a value indicating whether the immediate context was made multithread protected.</summary>
     internal bool IsMultithreadProtected { get; private set; }

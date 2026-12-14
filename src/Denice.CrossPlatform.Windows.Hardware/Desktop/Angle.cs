@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
@@ -11,7 +12,8 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 /// ANGLE library shipped for Windows x64 and ARM64). Its imports are its own private members, and it is the single owner of
 /// the EGL and GLES constants and attribute lists the compositor passes to ANGLE. It holds no state. It is made only in
 /// this assembly's <see cref="Registration.Register"/> and handed out only as its interface. A step that acts on a display,
-/// device, context, surface or image refuses a zero handle before the native call: the compositor never passes one.
+/// device, context, surface or image refuses a missing handle, or one of another kind, before the native call: the
+/// compositor never passes one.
 /// </summary>
 internal sealed partial class Angle : IAngle
 {
@@ -42,76 +44,62 @@ internal sealed partial class Angle : IAngle
     }
 
     /// <inheritdoc />
-    public nint CreateDevice(nint d3dDevice) => EglCreateDevice(EglD3D11DeviceAngle, d3dDevice, 0);
+    public Handle? CreateDevice(Handle d3dDevice) =>
+        Made(EglCreateDevice(EglD3D11DeviceAngle, OwnHandles.Pointer<Direct3DDevicePointer>(d3dDevice), 0), device => new AngleDevice(device));
 
     /// <inheritdoc />
-    public nint GetPlatformDisplay(nint device) => EglGetPlatformDisplay(EglPlatformDeviceExt, device, 0);
+    public Handle? GetPlatformDisplay(Handle device) =>
+        Made(EglGetPlatformDisplay(EglPlatformDeviceExt, OwnHandles.Pointer<AngleDevice>(device), 0), display => new AngleDisplay(display));
 
     /// <inheritdoc />
-    public bool Initialize(nint display) => EglInitialize(display, out _, out _) != 0;
+    public bool Initialize(Handle display) => EglInitialize(OwnHandles.Pointer<AngleDisplay>(display), out _, out _) != 0;
 
     /// <inheritdoc />
     public bool BindGlesApi() => EglBindApi(EglOpenGlEsApi) != 0;
 
     /// <inheritdoc />
-    public bool ChooseConfig(nint display, out nint config, out int count) => EglChooseConfig(display, ConfigAttributes, out config, 1, out count) != 0;
-
-    /// <inheritdoc />
-    public nint CreateContext(nint display, nint config) => EglCreateContext(display, config, 0, ContextAttributes);
-
-    /// <inheritdoc />
-    public nint CreatePbuffer(nint display, nint config) => EglCreatePbuffer(display, config, PbufferAttributes);
-
-    /// <inheritdoc />
-    public nint CreateWindowSurface(nint display, nint config, nint window) => EglCreateWindowSurface(display, config, window, NoAttributes);
-
-    /// <inheritdoc />
-    public nint CreateTextureSurface(nint display, nint config, nint texture) => EglCreateTextureSurface(display, EglD3DTextureAngle, texture, config, NoAttributes);
-
-    /// <inheritdoc />
-    public bool MakeCurrent(nint display, nint surface, nint context)
+    public bool ChooseConfig(Handle display, out Handle? config, out int count)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(display);
-        return EglMakeCurrent(display, surface, surface, context) != 0;
+        bool chosen = EglChooseConfig(OwnHandles.Pointer<AngleDisplay>(display), ConfigAttributes, out nint native, 1, out count) != 0;
+        config = Made(native, value => new AngleConfig(value));
+        return chosen;
     }
 
     /// <inheritdoc />
-    public bool SwapBuffers(nint display, nint surface)
+    public Handle? CreateContext(Handle display, Handle config) =>
+        Made(EglCreateContext(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleConfig>(config), 0, ContextAttributes), context => new AngleContext(context));
+
+    /// <inheritdoc />
+    public Handle? CreatePbuffer(Handle display, Handle config) => Surface(EglCreatePbuffer(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleConfig>(config), PbufferAttributes));
+
+    /// <inheritdoc />
+    public Handle? CreateWindowSurface(Handle display, Handle config, nint window) => Surface(EglCreateWindowSurface(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleConfig>(config), window, NoAttributes));
+
+    /// <inheritdoc />
+    public Handle? CreateTextureSurface(Handle display, Handle config, Handle texture) =>
+        Surface(EglCreateTextureSurface(OwnHandles.Pointer<AngleDisplay>(display), EglD3DTextureAngle, OwnHandles.Pointer<Direct3DTexturePointer>(texture), OwnHandles.Pointer<AngleConfig>(config), NoAttributes));
+
+    /// <inheritdoc />
+    public bool MakeCurrent(Handle display, Handle? surface, Handle? context)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(display);
-        ArgumentOutOfRangeException.ThrowIfZero(surface);
-        return EglSwapBuffers(display, surface) != 0;
+        nint drawn = surface is null ? 0 : OwnHandles.Pointer<AngleSurface>(surface);
+        return EglMakeCurrent(OwnHandles.Pointer<AngleDisplay>(display), drawn, drawn, context is null ? 0 : OwnHandles.Pointer<AngleContext>(context)) != 0;
     }
 
     /// <inheritdoc />
-    public bool DestroySurface(nint display, nint surface)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(display);
-        ArgumentOutOfRangeException.ThrowIfZero(surface);
-        return EglDestroySurface(display, surface) != 0;
-    }
+    public bool SwapBuffers(Handle display, Handle surface) => EglSwapBuffers(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleSurface>(surface)) != 0;
 
     /// <inheritdoc />
-    public bool DestroyContext(nint display, nint context)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(display);
-        ArgumentOutOfRangeException.ThrowIfZero(context);
-        return EglDestroyContext(display, context) != 0;
-    }
+    public bool DestroySurface(Handle display, Handle surface) => EglDestroySurface(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleSurface>(surface)) != 0;
 
     /// <inheritdoc />
-    public bool Terminate(nint display)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(display);
-        return EglTerminate(display) != 0;
-    }
+    public bool DestroyContext(Handle display, Handle context) => EglDestroyContext(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleContext>(context)) != 0;
 
     /// <inheritdoc />
-    public bool ReleaseDevice(nint device)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(device);
-        return EglReleaseDevice(device) != 0;
-    }
+    public bool Terminate(Handle display) => EglTerminate(OwnHandles.Pointer<AngleDisplay>(display)) != 0;
+
+    /// <inheritdoc />
+    public bool ReleaseDevice(Handle device) => EglReleaseDevice(OwnHandles.Pointer<AngleDevice>(device)) != 0;
 
     /// <inheritdoc />
     public int GetError() => EglGetError();
@@ -124,24 +112,21 @@ internal sealed partial class Angle : IAngle
     }
 
     /// <inheritdoc />
-    public nint CreateTextureImage(nint display, nint texture) => EglCreateImage(display, 0, EglD3D11TextureAngle, texture, NoAttributes);
+    public Handle? CreateTextureImage(Handle display, Handle texture) =>
+        Made(EglCreateImage(OwnHandles.Pointer<AngleDisplay>(display), 0, EglD3D11TextureAngle, OwnHandles.Pointer<Direct3DTexturePointer>(texture), NoAttributes), image => new AngleImage(image));
 
     /// <inheritdoc />
-    public bool DestroyImage(nint display, nint image)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(display);
-        ArgumentOutOfRangeException.ThrowIfZero(image);
-        return EglDestroyImage(display, image) != 0;
-    }
+    public bool DestroyImage(Handle display, Handle image) => EglDestroyImage(OwnHandles.Pointer<AngleDisplay>(display), OwnHandles.Pointer<AngleImage>(image)) != 0;
 
     /// <inheritdoc />
-    public uint BindImageTexture(nint image)
+    public uint BindImageTexture(Handle image)
     {
+        nint bound = OwnHandles.Pointer<AngleImage>(image);
         GlGenTextures(1, out uint name);
         GlBindTexture(GlTexture2D, name);
         GlTexParameter(GlTexture2D, GlTextureMinFilter, GlLinear);
         GlTexParameter(GlTexture2D, GlTextureMagFilter, GlLinear);
-        GlBindImage(GlTexture2D, image);
+        GlBindImage(GlTexture2D, bound);
         return name;
     }
 
@@ -158,6 +143,10 @@ internal sealed partial class Angle : IAngle
         ArgumentOutOfRangeException.ThrowIfZero(texture);
         GlDeleteTextures(1, in texture);
     }
+
+    private static Handle? Surface(nint surface) => Made(surface, value => new AngleSurface(value));
+
+    private static Handle? Made(nint value, Func<nint, Handle> kind) => value == 0 ? null : kind(value);
 
     [LibraryImport(Library, EntryPoint = "EGL_CreateDeviceANGLE")]
     private static partial nint EglCreateDevice(int type, nint device, nint attributes);

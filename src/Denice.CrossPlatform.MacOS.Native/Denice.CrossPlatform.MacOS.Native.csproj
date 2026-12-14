@@ -17,8 +17,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
-  <!-- The owners and their handle type are internal: the hardware assembly (the consumer), the per-OS assembly (which
-       moves onto these owners in step 10) and the tests see them, nothing else. Keyless in source; the signing target
+  <!-- The owners and their handle type are internal, except IAppKitApplication, which is public and hands out its
+       autorelease pool as a Handle: the hardware assembly (the consumer), the per-OS assembly (which moves onto these
+       owners in step 10) and the tests see them, nothing else. Keyless in source; the signing target
        injects the public key on a signed build. -->
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
@@ -31,6 +32,12 @@
        it uses it. -->
   <ItemGroup>
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
+
+  <!-- The opaque Handle: IAppKitApplication hands its autorelease pool out as one, so the pool pointer never appears in a
+       public signature. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

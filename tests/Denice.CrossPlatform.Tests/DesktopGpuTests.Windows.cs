@@ -170,7 +170,7 @@ public sealed partial class DesktopGpuTests
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
         using SKBitmap pattern = CornerPattern(colorType);
-        GpuTextureState texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(context.Device, 8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
+        Handle texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(context.Device, 8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
         try
         {
             using SKSurface target = context.CreatePresentationTarget(64, 64);

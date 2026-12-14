@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
@@ -8,7 +9,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 /// <summary>
 /// The owned <see cref="IGpuTexture"/> adapter over <c>ID3D11Texture2D</c> references, and the single owner of the mapping
 /// between <see cref="GpuFormat"/> and DXGI formats. It holds no state; each reference is the caller's
-/// <see cref="GpuTextureState"/>. It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
+/// <see cref="GpuTextureState"/> (a <see cref="Direct3DTexture"/> handle). It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
 /// as its interface.
 /// </summary>
 internal sealed class GpuTexture : IGpuTexture
@@ -19,25 +20,25 @@ internal sealed class GpuTexture : IGpuTexture
     }
 
     /// <inheritdoc />
-    public GpuTextureLayout Layout(GpuTextureState texture)
+    public GpuTextureLayout Layout(Handle texture)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        Texture2DDescription description = texture.Texture.Description;
+        GpuTextureState state = OwnHandles.State<GpuTextureState>(texture);
+        Texture2DDescription description = state.Texture.Description;
         return new GpuTextureLayout(description.Width, description.Height, FromDxgi(description.Format), description.ArraySize, description.MipLevels, description.SampleDescription.Count);
     }
 
     /// <inheritdoc />
-    public nint NativePointer(GpuTextureState texture)
+    public Handle NativePointer(Handle texture)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        return texture.Texture.NativePointer;
+        GpuTextureState state = OwnHandles.State<GpuTextureState>(texture);
+        return new Direct3DTexturePointer(state.Texture.NativePointer);
     }
 
     /// <inheritdoc />
-    public nint CreateSharedHandle(GpuTextureState texture)
+    public nint CreateSharedHandle(Handle texture)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        using var resource = texture.Texture.QueryInterface<IDXGIResource1>();
+        GpuTextureState state = OwnHandles.State<GpuTextureState>(texture);
+        using var resource = state.Texture.QueryInterface<IDXGIResource1>();
         return resource.CreateSharedHandle(null, Vortice.DXGI.SharedResourceFlags.Read | Vortice.DXGI.SharedResourceFlags.Write, null);
     }
 
@@ -45,10 +46,10 @@ internal sealed class GpuTexture : IGpuTexture
     public void CloseSharedHandle(nint handle) => SharedHandle.Close(handle);
 
     /// <inheritdoc />
-    public void Release(GpuTextureState texture)
+    public void Release(Handle texture)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        texture.Texture.Dispose();
+        GpuTextureState state = OwnHandles.State<GpuTextureState>(texture);
+        state.Texture.Dispose();
     }
 
     /// <summary>Maps a format to its DXGI format.</summary>

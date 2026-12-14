@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
 /// device that the import side renders into and the draw side reads. <see cref="IMetalWindow.CreatePicture"/> creates it
 /// and <see cref="IMetalWindow.ReleasePicture"/> releases it.
 /// </summary>
-internal sealed class MetalPicture
+public sealed class MetalPicture
 {
     /// <summary>Initializes a new instance of the <see cref="MetalPicture"/> class.</summary>
     /// <param name="texture">The retained Metal texture.</param>
@@ -24,15 +24,15 @@ internal sealed class MetalPicture
         Height = height;
     }
 
+    /// <summary>Gets the pixel width.</summary>
+    public int Width { get; }
+
+    /// <summary>Gets the pixel height.</summary>
+    public int Height { get; }
+
     /// <summary>Gets the retained Metal texture.</summary>
     internal RetainedObject Texture { get; }
 
     /// <summary>Gets the texture's reference, as Skia takes it; valid until <see cref="Texture"/> is released.</summary>
     internal nint Handle { get; }
-
-    /// <summary>Gets the pixel width.</summary>
-    internal int Width { get; }
-
-    /// <summary>Gets the pixel height.</summary>
-    internal int Height { get; }
 }

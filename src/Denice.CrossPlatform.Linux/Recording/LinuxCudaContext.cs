@@ -2,6 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
@@ -30,15 +31,15 @@ internal sealed class LinuxCudaContext : IDisposable
 
     private readonly System.Threading.Lock _gate = new();
     private readonly HashSet<DeviceFrame> _frames = [];
-    private readonly List<nint> _events = [];
-    private readonly Stack<nint> _freeEvents = new();
+    private readonly List<Handle> _events = [];
+    private readonly Stack<Handle> _freeEvents = new();
     private readonly List<ulong> _storage = [];
     private readonly Stack<ulong> _freeStorage = new();
     private nuint _storageBytes;
     private nint _context;
-    private nint _stream;
+    private Handle? _stream;
     private uint _registeredTexture;
-    private nint _resource;
+    private Handle? _resource;
     private bool _contextStackFailed;
     private bool _copyFailed;
     private Exception? _releaseFailure;
@@ -115,25 +116,25 @@ internal sealed class LinuxCudaContext : IDisposable
             try
             {
                 ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-                if (_resource != 0)
+                if (_resource is { } resource)
                 {
-                    Require(driver.Unregister(_resource), "unregister the composition texture");
-                    _resource = 0;
+                    Require(driver.Unregister(resource), "unregister the composition texture");
+                    _resource = null;
                     _registeredTexture = 0;
                 }
 
                 FreeStorage(driver);
-                foreach (nint copied in _events)
+                foreach (Handle copied in _events)
                 {
                     Require(driver.DestroyEvent(copied), "destroy a copy event");
                 }
 
                 _events.Clear();
                 _freeEvents.Clear();
-                if (_stream != 0)
+                if (_stream is { } stream)
                 {
-                    Require(driver.DestroyStream(_stream), "destroy the copy stream");
-                    _stream = 0;
+                    Require(driver.DestroyStream(stream), "destroy the copy stream");
+                    _stream = null;
                 }
             }
             finally
@@ -231,7 +232,7 @@ internal sealed class LinuxCudaContext : IDisposable
         ArgumentNullException.ThrowIfNull(frame);
         lock (_gate)
         {
-            if (frame.CopyEvent == 0)
+            if (frame.CopyEvent is not { } copyEvent)
             {
                 return true;
             }
@@ -240,7 +241,7 @@ internal sealed class LinuxCudaContext : IDisposable
             int status;
             try
             {
-                status = ServiceLookup.Get<ICudaDriver>().QueryEvent(frame.CopyEvent);
+                status = ServiceLookup.Get<ICudaDriver>().QueryEvent(copyEvent);
             }
             finally
             {
@@ -253,7 +254,7 @@ internal sealed class LinuxCudaContext : IDisposable
             }
 
             Require(status, "complete the texture copy");
-            ReturnEvent(frame);
+            ReturnEvent(frame, copyEvent);
             return true;
         }
     }
@@ -286,23 +287,24 @@ internal sealed class LinuxCudaContext : IDisposable
     private DeviceFrame QueueCopy(uint texture, int width, int height, nuint pitch, nuint bytes)
     {
         ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-        Register(texture);
-        Require(driver.Map(_resource, _stream), "map the composition texture");
+        Handle resource = Register(texture);
+        Handle stream = _stream ?? throw new InvalidOperationException("The CUDA copy stream is not open.");
+        Require(driver.Map(resource, stream), "map the composition texture");
         ulong device = 0;
         try
         {
-            Require(driver.MappedArray(out nint array, _resource), "get the mapped texture array");
+            Require(driver.MappedArray(out Handle? array, resource), "get the mapped texture array");
             device = TakeStorage(driver, bytes);
-            Require(driver.CopyArrayToDeviceAsync(array, device, pitch, (nuint)height, _stream), "queue the texture copy into CUDA storage");
+            Require(driver.CopyArrayToDeviceAsync(array!, device, pitch, (nuint)height, stream), "queue the texture copy into CUDA storage");
         }
         catch
         {
-            _copyFailed |= driver.Unmap(_resource, _stream) != 0;
+            _copyFailed |= driver.Unmap(resource, stream) != 0;
             ReleaseFailedCopy(driver, device);
             throw;
         }
 
-        int unmapped = driver.Unmap(_resource, _stream);
+        int unmapped = driver.Unmap(resource, stream);
         if (unmapped != 0)
         {
             // An unmapped state CUDA did not confirm blocks every further copy until teardown.
@@ -311,15 +313,15 @@ internal sealed class LinuxCudaContext : IDisposable
             Require(unmapped, "unmap the composition texture");
         }
 
-        nint copied = 0;
+        Handle? copied = null;
         try
         {
             copied = TakeEvent();
-            Require(driver.RecordEvent(copied, _stream), "record the texture copy's event");
+            Require(driver.RecordEvent(copied, stream), "record the texture copy's event");
         }
         catch
         {
-            if (copied != 0)
+            if (copied is not null)
             {
                 _freeEvents.Push(copied);
             }
@@ -334,29 +336,30 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     /// <summary>Registers the recorded texture on its first copy; a new texture replaces the registration when no copy runs.</summary>
-    private void Register(uint texture)
+    private Handle Register(uint texture)
     {
-        if (_resource != 0 && _registeredTexture == texture)
+        if (_resource is { } registered && _registeredTexture == texture)
         {
-            return;
+            return registered;
         }
 
         ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-        if (_resource != 0)
+        if (_resource is { } replaced)
         {
-            if (_frames.Any(frame => frame.CopyEvent != 0))
+            if (_frames.Any(frame => frame.CopyEvent is not null))
             {
                 throw new InvalidOperationException("The recorded texture cannot change while a copy of it is running.");
             }
 
-            Require(driver.Unregister(_resource), "unregister the replaced composition texture");
-            _resource = 0;
+            Require(driver.Unregister(replaced), "unregister the replaced composition texture");
+            _resource = null;
             _registeredTexture = 0;
         }
 
-        Require(driver.RegisterImage(out nint resource, texture), "register the composition texture");
+        Require(driver.RegisterImage(out Handle? resource, texture), "register the composition texture");
         _resource = resource;
         _registeredTexture = texture;
+        return resource!;
     }
 
     /// <summary>
@@ -418,22 +421,22 @@ internal sealed class LinuxCudaContext : IDisposable
         }
     }
 
-    private nint TakeEvent()
+    private Handle TakeEvent()
     {
-        if (_freeEvents.TryPop(out nint reused))
+        if (_freeEvents.TryPop(out Handle? reused))
         {
             return reused;
         }
 
-        Require(ServiceLookup.Get<ICudaDriver>().CreateEvent(out nint created), "create a copy event");
-        _events.Add(created);
-        return created;
+        Require(ServiceLookup.Get<ICudaDriver>().CreateEvent(out Handle? created), "create a copy event");
+        _events.Add(created!);
+        return created!;
     }
 
-    private void ReturnEvent(DeviceFrame frame)
+    private void ReturnEvent(DeviceFrame frame, Handle copyEvent)
     {
-        _freeEvents.Push(frame.CopyEvent);
-        frame.CopyEvent = 0;
+        _freeEvents.Push(copyEvent);
+        frame.CopyEvent = null;
     }
 
     private void Push()
@@ -451,9 +454,9 @@ internal sealed class LinuxCudaContext : IDisposable
 
     private void Pop()
     {
-        nint expected = ServiceLookup.Get<ICudaDriver>().Handle(Context);
-        nint popped = ServiceLookup.Get<ICudaDriver>().Pop();
-        if (popped == 0 || popped != expected)
+        Handle expected = ServiceLookup.Get<ICudaDriver>().Handle(Context);
+        Handle? popped = ServiceLookup.Get<ICudaDriver>().Pop();
+        if (popped is null || popped != expected)
         {
             _contextStackFailed = true;
             throw new InvalidOperationException("GStreamer could not restore the preceding CUDA context.");
@@ -468,11 +471,11 @@ internal sealed class LinuxCudaContext : IDisposable
             try
             {
                 ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-                if (frame.CopyEvent != 0)
+                if (frame.CopyEvent is { } copyEvent)
                 {
                     // Only a frame released before it was captured (a closing or failed recording) can still be written.
                     Require(driver.Synchronize(), "complete the released frame's copy");
-                    ReturnEvent(frame);
+                    ReturnEvent(frame, copyEvent);
                 }
 
                 if (frame.Bytes == _storageBytes)
@@ -526,8 +529,8 @@ internal sealed class LinuxCudaContext : IDisposable
         /// <summary>Gets the size of the frame's tightly packed RGBA storage.</summary>
         internal nuint Bytes => checked((nuint)Width * 4 * (nuint)Height);
 
-        /// <summary>Gets or sets the CUDA event recorded after the frame's copy, zero once the copy is known done.</summary>
-        internal nint CopyEvent { get; set; }
+        /// <summary>Gets or sets the CUDA event recorded after the frame's copy, <see langword="null"/> once the copy is known done.</summary>
+        internal Handle? CopyEvent { get; set; }
 
         /// <summary>Gets or sets the recording slot the frame was pushed for, or -1 before it is pushed.</summary>
         internal long Slot { get; set; } = -1;

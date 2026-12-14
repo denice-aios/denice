@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
@@ -20,7 +21,7 @@ internal sealed class FakeGpuTexture
     }
 
     /// <summary>Gets the state the texture service hands out for this texture.</summary>
-    internal GpuTextureState State { get; } = new(null!);
+    internal Handle State { get; } = new Direct3DTexture(new GpuTextureState(null!));
 
     /// <summary>Gets the layout it reports.</summary>
     internal GpuTextureLayout Layout { get; }

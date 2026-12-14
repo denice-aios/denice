@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Frames;
@@ -36,7 +37,7 @@ public sealed class WindowsGpuContextTests
         using TestLayer t = adapters.Use(TestLookup.Begin(Unfaked.Fail));
         adapters.Failures[2] = unchecked((int)0x887A0004);
 
-        GpuDeviceState device = WindowsGpuContext.CreateHardwareDevice(adapters.Open());
+        Handle device = WindowsGpuContext.CreateHardwareDevice(adapters.Open());
 
         device.Should().BeSameAs(adapters.Created.Single().State);
         adapters.CreateAttempts.Should().Equal(2u, 3u);
@@ -286,7 +287,7 @@ public sealed class WindowsGpuContextTests
 
         target.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not create the owned D3D11 composition surface.");
         Device.Created.Single().IsDisposed.Should().BeTrue();
-        ((Func<GpuTextureState>)(() => context.Presentation)).Should().Throw<InvalidOperationException>();
+        ((Func<Handle>)(() => context.Presentation)).Should().Throw<InvalidOperationException>();
     }
 
     [Fact]
@@ -410,7 +411,7 @@ public sealed class WindowsGpuContextTests
         using TestLayer t = Fake();
         using WindowsGpuContext context = Open();
 
-        GpuDeviceState import = WindowsGpuContext.CreateDeviceOnAdapterOf(context.Device);
+        Handle import = WindowsGpuContext.CreateDeviceOnAdapterOf(context.Device);
 
         import.Should().BeSameAs(_adapters.Created[1].State);
         _adapters.CreateAttempts.Should().Equal(0u, 0u);

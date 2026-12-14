@@ -176,7 +176,7 @@ public sealed class LinuxSharedFrameTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         GpuTexture picture = frame.CreatePicture(Width, Height);
-        _egl.Image = 0;
+        _egl.Image = null;
         _egl.Calls.Clear();
 
         Action copy = () => Copy(t, frame, picture);

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using SkiaSharp;
@@ -42,7 +43,7 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public MetalWindowState Open(string title, int width, int height)
+    public Handle Open(string title, int width, int height)
     {
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint created = MTLCreateSystemDefaultDevice();
@@ -73,57 +74,57 @@ internal sealed partial class MetalWindow : IMetalWindow
         // Tim: start "max screen as much as the OS will easily allow": the standard zoom fills the screen's usable area.
         runtime.Call(window, "zoom:", 0);
         runtime.Call(window, "makeKeyAndOrderFront:", 0);
-        return state;
+        return new OpenMetalWindow(state);
     }
 
     /// <inheritdoc />
-    public void Close(MetalWindowState window)
+    public void Close(Handle window)
     {
-        ArgumentNullException.ThrowIfNull(window);
-        if (window.IsClosed)
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
+        if (windowState.IsClosed)
         {
             return;
         }
 
-        window.IsClosed = true;
-        window.Context.Flush(true, true);
-        window.Context.Dispose();
-        ServiceLookup.Get<IObjectiveCRuntime>().Call(window.Window, "close");
-        window.Window.Dispose();
-        window.Layer.Dispose();
-        window.Queue.Dispose();
-        window.Device.Dispose();
+        windowState.IsClosed = true;
+        windowState.Context.Flush(true, true);
+        windowState.Context.Dispose();
+        ServiceLookup.Get<IObjectiveCRuntime>().Call(windowState.Window, "close");
+        windowState.Window.Dispose();
+        windowState.Layer.Dispose();
+        windowState.Queue.Dispose();
+        windowState.Device.Dispose();
     }
 
     /// <inheritdoc />
-    public bool IsVisible(MetalWindowState window)
+    public bool IsVisible(Handle window)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        return runtime.SendBool(window.Window, runtime.Selector("isVisible"));
+        return runtime.SendBool(windowState.Window, runtime.Selector("isVisible"));
     }
 
     /// <inheritdoc />
-    public WindowGeometry Geometry(MetalWindowState window)
+    public WindowGeometry Geometry(Handle window)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        CocoaRect bounds = runtime.SendRect(runtime.Call(window.Window, "contentView"), runtime.Selector("bounds"));
-        return new WindowGeometry(bounds.Size.Width, bounds.Size.Height, runtime.SendDouble(window.Window, runtime.Selector("backingScaleFactor")));
+        CocoaRect bounds = runtime.SendRect(runtime.Call(windowState.Window, "contentView"), runtime.Selector("bounds"));
+        return new WindowGeometry(bounds.Size.Width, bounds.Size.Height, runtime.SendDouble(windowState.Window, runtime.Selector("backingScaleFactor")));
     }
 
     /// <inheritdoc />
-    public SKSurface CreateSurface(MetalWindowState window, int width, int height)
+    public SKSurface CreateSurface(Handle window, int width, int height)
     {
-        ArgumentNullException.ThrowIfNull(window);
-        return SKSurface.Create(window.Context, false, new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
+        return SKSurface.Create(windowState.Context, false, new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
     }
 
     /// <inheritdoc />
-    public void CopyToPicture(MetalWindowState window, MetalImportState import, nint surface, SKColorType colorType, MetalPicture picture)
+    public void CopyToPicture(Handle window, Handle import, nint surface, SKColorType colorType, MetalPicture picture)
     {
-        ArgumentNullException.ThrowIfNull(window);
-        ArgumentNullException.ThrowIfNull(import);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
+        MetalImportState importState = OwnHandles.State<MetalImportState>(import);
         ArgumentNullException.ThrowIfNull(picture);
         nuint format = colorType switch
         {
@@ -132,11 +133,11 @@ internal sealed partial class MetalWindow : IMetalWindow
             _ => throw new ArgumentOutOfRangeException(nameof(colorType), colorType, "Shared surfaces are BGRA or RGBA."),
         };
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint texture = ImportSurface(runtime, window, surface, format, picture.Width, picture.Height, ShaderReadUsage);
+        nint texture = ImportSurface(runtime, windowState, surface, format, picture.Width, picture.Height, ShaderReadUsage);
         try
         {
-            using SKImage image = Image(import.Context, texture, colorType, picture.Width, picture.Height);
-            Render(import.Context, picture.Handle, picture.Width, picture.Height, wait: true, canvas =>
+            using SKImage image = Image(importState.Context, texture, colorType, picture.Width, picture.Height);
+            Render(importState.Context, picture.Handle, picture.Width, picture.Height, wait: true, canvas =>
             {
                 canvas.Clear(SKColors.Transparent);
                 canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
@@ -149,15 +150,15 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public void DrawToSharedSurface(MetalWindowState window, nint surface, int width, int height, Action<SKCanvas> draw)
+    public void DrawToSharedSurface(Handle window, nint surface, int width, int height, Action<SKCanvas> draw)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         ArgumentNullException.ThrowIfNull(draw);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint texture = ImportSurface(runtime, window, surface, BgraMetalFormat, width, height, ShaderReadRenderTargetUsage);
+        nint texture = ImportSurface(runtime, windowState, surface, BgraMetalFormat, width, height, ShaderReadRenderTargetUsage);
         try
         {
-            Render(window.Context, texture, width, height, wait: false, draw);
+            Render(windowState.Context, texture, width, height, wait: false, draw);
         }
         finally
         {
@@ -166,21 +167,21 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public bool Present(MetalWindowState window, int width, int height, Action<SKCanvas> draw)
+    public bool Present(Handle window, int width, int height, Action<SKCanvas> draw)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         ArgumentNullException.ThrowIfNull(draw);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
 
         // Set only when it changes: the frames thread presents, and the layer keeps its drawable size between frames.
         var size = new CocoaSize(width, height);
-        if (size != window.DrawableSize)
+        if (size != windowState.DrawableSize)
         {
-            runtime.Send(window.Layer, runtime.Selector("setDrawableSize:"), size);
-            window.DrawableSize = size;
+            runtime.Send(windowState.Layer, runtime.Selector("setDrawableSize:"), size);
+            windowState.DrawableSize = size;
         }
 
-        nint drawable = runtime.Call(window.Layer, "nextDrawable");
+        nint drawable = runtime.Call(windowState.Layer, "nextDrawable");
         if (drawable == 0)
         {
             return false;
@@ -188,53 +189,53 @@ internal sealed partial class MetalWindow : IMetalWindow
 
         nint texture = runtime.Call(drawable, "texture");
         using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
-        using SKSurface destination = Wrap(window.Context, backend);
+        using SKSurface destination = Wrap(windowState.Context, backend);
         draw(destination.Canvas);
         destination.Flush();
-        window.Context.Flush();
-        nint command = runtime.Call(window.Queue, "commandBuffer");
+        windowState.Context.Flush();
+        nint command = runtime.Call(windowState.Queue, "commandBuffer");
         runtime.Call(command, "presentDrawable:", drawable);
         runtime.Call(command, "commit");
         return true;
     }
 
     /// <inheritdoc />
-    public MetalImportState OpenImport(MetalWindowState window)
+    public Handle OpenImport(Handle window)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint queue = runtime.Call(window.Device, "newCommandQueue");
+        nint queue = runtime.Call(windowState.Device, "newCommandQueue");
         if (queue == 0)
         {
             throw new InvalidOperationException("Cannot create the import command queue.");
         }
 
         RetainedObject ownedQueue = runtime.Own(queue);
-        return new MetalImportState(ownedQueue, CreateContext(runtime.Call(queue, "device"), queue));
+        return new MetalImport(new MetalImportState(ownedQueue, CreateContext(runtime.Call(queue, "device"), queue)));
     }
 
     /// <inheritdoc />
-    public void CloseImport(MetalImportState import)
+    public void CloseImport(Handle import)
     {
-        ArgumentNullException.ThrowIfNull(import);
-        if (import.IsClosed)
+        MetalImportState importState = OwnHandles.State<MetalImportState>(import);
+        if (importState.IsClosed)
         {
             return;
         }
 
-        import.IsClosed = true;
-        import.Context.Flush(true, true);
-        import.Context.Dispose();
-        import.Queue.Dispose();
+        importState.IsClosed = true;
+        importState.Context.Flush(true, true);
+        importState.Context.Dispose();
+        importState.Queue.Dispose();
     }
 
     /// <inheritdoc />
-    public MetalPicture CreatePicture(MetalWindowState window, int width, int height)
+    public MetalPicture CreatePicture(Handle window, int width, int height)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint descriptor = TextureDescriptor(runtime, BgraMetalFormat, width, height, ShaderReadRenderTargetUsage, PrivateStorage);
-        nint texture = runtime.Call(window.Device, "newTextureWithDescriptor:", descriptor);
+        nint texture = runtime.Call(windowState.Device, "newTextureWithDescriptor:", descriptor);
         return texture != 0 ? new MetalPicture(runtime.Own(texture), texture, width, height) : throw new InvalidOperationException("Cannot create a picture texture.");
     }
 
@@ -246,80 +247,80 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public void DrawToPicture(MetalImportState import, MetalPicture picture, Action<SKCanvas> draw)
+    public void DrawToPicture(Handle import, MetalPicture picture, Action<SKCanvas> draw)
     {
-        ArgumentNullException.ThrowIfNull(import);
+        MetalImportState importState = OwnHandles.State<MetalImportState>(import);
         ArgumentNullException.ThrowIfNull(picture);
         ArgumentNullException.ThrowIfNull(draw);
-        Render(import.Context, picture.Handle, picture.Width, picture.Height, wait: true, draw);
+        Render(importState.Context, picture.Handle, picture.Width, picture.Height, wait: true, draw);
     }
 
     /// <inheritdoc />
-    public SKImage WrapPicture(MetalWindowState window, MetalPicture picture)
+    public SKImage WrapPicture(Handle window, MetalPicture picture)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         ArgumentNullException.ThrowIfNull(picture);
-        return Image(window.Context, picture.Handle, SKColorType.Bgra8888, picture.Width, picture.Height);
+        return Image(windowState.Context, picture.Handle, SKColorType.Bgra8888, picture.Width, picture.Height);
     }
 
     /// <inheritdoc />
-    public MetalSignalState CreateSignal(MetalWindowState window)
+    public Handle CreateSignal(Handle window)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint sharedEvent = runtime.Call(window.Device, "newSharedEvent");
-        return sharedEvent != 0 ? new MetalSignalState(runtime.Own(sharedEvent)) : throw new InvalidOperationException("Cannot create a Metal shared event.");
+        nint sharedEvent = runtime.Call(windowState.Device, "newSharedEvent");
+        return sharedEvent != 0 ? new MetalSignal(new MetalSignalState(runtime.Own(sharedEvent))) : throw new InvalidOperationException("Cannot create a Metal shared event.");
     }
 
     /// <inheritdoc />
-    public void ReleaseSignal(MetalSignalState signal)
+    public void ReleaseSignal(Handle signal)
     {
-        ArgumentNullException.ThrowIfNull(signal);
-        signal.Event.Dispose();
+        MetalSignalState signalState = OwnHandles.State<MetalSignalState>(signal);
+        signalState.Event.Dispose();
     }
 
     /// <inheritdoc />
-    public void Signal(MetalWindowState window, MetalSignalState signal, ulong value)
+    public void Signal(Handle window, Handle signal, ulong value)
     {
-        ArgumentNullException.ThrowIfNull(window);
-        ArgumentNullException.ThrowIfNull(signal);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
+        MetalSignalState signalState = OwnHandles.State<MetalSignalState>(signal);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
 
-        // Skia's recorded work is submitted first, so the signal follows every step drawn on the context so far.
-        window.Context.Flush(true, false);
-        nint command = runtime.Call(window.Queue, "commandBuffer");
-        runtime.Send(command, runtime.Selector("encodeSignalEvent:value:"), signal.Event, value);
+        // Skia's recorded work is submitted first, so the signalState follows every step drawn on the context so far.
+        windowState.Context.Flush(true, false);
+        nint command = runtime.Call(windowState.Queue, "commandBuffer");
+        runtime.Send(command, runtime.Selector("encodeSignalEvent:value:"), signalState.Event, value);
         runtime.Call(command, "commit");
     }
 
     /// <inheritdoc />
-    public ulong SignaledValue(MetalSignalState signal)
+    public ulong SignaledValue(Handle signal)
     {
-        ArgumentNullException.ThrowIfNull(signal);
-        return unchecked((ulong)ServiceLookup.Get<IObjectiveCRuntime>().Call(signal.Event, "signaledValue"));
+        MetalSignalState signalState = OwnHandles.State<MetalSignalState>(signal);
+        return unchecked((ulong)ServiceLookup.Get<IObjectiveCRuntime>().Call(signalState.Event, "signaledValue"));
     }
 
     /// <inheritdoc />
-    public void WaitForGpu(MetalWindowState window)
+    public void WaitForGpu(Handle window)
     {
-        ArgumentNullException.ThrowIfNull(window);
-        window.Context.Flush(true, true);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
+        windowState.Context.Flush(true, true);
     }
 
     /// <inheritdoc />
-    public void SetTitle(MetalWindowState window, string title)
+    public void SetTitle(Handle window, string title)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        runtime.Call(window.Window, "setTitle:", runtime.NewString(title));
+        runtime.Call(windowState.Window, "setTitle:", runtime.NewString(title));
     }
 
     /// <inheritdoc />
-    public bool OwnsEvent(MetalWindowState window, nint evt)
+    public bool OwnsEvent(Handle window, nint evt)
     {
-        ArgumentNullException.ThrowIfNull(window);
+        MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        return runtime.Call(evt, "windowNumber") == runtime.Call(window.Window, "windowNumber");
+        return runtime.Call(evt, "windowNumber") == runtime.Call(windowState.Window, "windowNumber");
     }
 
     /// <inheritdoc />

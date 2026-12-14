@@ -35,7 +35,7 @@ public sealed class WindowsRecorderAudioTests
         using (MfNative.Session session = MfNative.OpenSession())
         {
             ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
-            SinkWriterState writer = writers.CreateForAudio(path);
+            Handle writer = writers.CreateForAudio(path);
             try
             {
                 int stream = WindowsVideoEncoder.AddAudioStream(writer);
@@ -68,7 +68,7 @@ public sealed class WindowsRecorderAudioTests
 
         using MfNative.Session session = MfNative.OpenSession();
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
-        SinkWriterState writer = writers.CreateForAudio(path);
+        Handle writer = writers.CreateForAudio(path);
         try
         {
             _ = WindowsVideoEncoder.AddAudioStream(writer);
@@ -93,7 +93,7 @@ public sealed class WindowsRecorderAudioTests
 
         using MfNative.Session session = MfNative.OpenSession();
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
-        SinkWriterState writer = writers.CreateForAudio(path);
+        Handle writer = writers.CreateForAudio(path);
         try
         {
             int stream = WindowsVideoEncoder.AddAudioStream(writer);
@@ -120,7 +120,7 @@ public sealed class WindowsRecorderAudioTests
     /// Through the shared audio track: half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in
     /// 10 ms packets; then the file is finalized.
     /// </summary>
-    private static void WriteSilenceThenTone(SinkWriterState writer)
+    private static void WriteSilenceThenTone(Handle writer)
     {
         AudioTrack track = AudioTrack.Create();
         track.AdvanceSilenceTo(Rate / 2);
@@ -166,7 +166,7 @@ public sealed class WindowsRecorderAudioTests
     /// </summary>
     /// <param name="writer">The audio-only writer.</param>
     /// <param name="stream">Its AAC stream.</param>
-    private sealed class AudioOnlyEncoder(SinkWriterState writer, int stream) : IVideoEncoder, IAudioTrackInput
+    private sealed class AudioOnlyEncoder(Handle writer, int stream) : IVideoEncoder, IAudioTrackInput
     {
         private short[] _pcm = [];
 

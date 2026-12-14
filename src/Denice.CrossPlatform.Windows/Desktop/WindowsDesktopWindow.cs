@@ -29,13 +29,13 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILay
 {
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
-    private GpuDeviceState? _import;
+    private Handle? _import;
     private WindowsSharedFrame? _page;
     private WindowsSharedFrame? _popup;
     private DrawnPictures _pageDrawn = new();
     private DrawnPictures _popupDrawn = new();
-    private GpuSharedFenceState? _signalled;
-    private GpuSharedFenceState? _observed;
+    private Handle? _signalled;
+    private Handle? _observed;
     private bool _drawing;
     private bool _releaseFailed;
 
@@ -90,7 +90,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILay
         {
             _context = WindowsGpuContext.Create();
             _context.AttachWindow(_window.Handle);
-            GpuDeviceState draw = _context.Device;
+            Handle draw = _context.Device;
             _import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
             _page = new WindowsSharedFrame(_import, draw);
             _popup = new WindowsSharedFrame(_import, draw);
@@ -224,11 +224,11 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILay
     private static InvalidOperationException NotOpen() => new("The desktop window is not open.");
 
     /// <summary>Creates the shared fence on the draw device and opens the import device's reference to it through its NT handle.</summary>
-    private void OpenSignal(GpuDeviceState draw, GpuDeviceState import)
+    private void OpenSignal(Handle draw, Handle import)
     {
         IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
         _signalled = ServiceLookup.Get<IGpuDevice>().CreateSharedFence(draw);
-        nint handle = fences.CreateSharedHandle(_signalled);
+        Handle handle = fences.CreateSharedHandle(_signalled);
         try
         {
             _observed = ServiceLookup.Get<IGpuDevice>().OpenSharedFence(import, handle);

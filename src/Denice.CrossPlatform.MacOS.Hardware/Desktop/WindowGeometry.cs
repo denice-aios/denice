@@ -9,4 +9,4 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
 /// <param name="Height">The content height in points.</param>
 /// <param name="BackingScale">The pixels per point.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct WindowGeometry(double Width, double Height, double BackingScale);
+public readonly record struct WindowGeometry(double Width, double Height, double BackingScale);

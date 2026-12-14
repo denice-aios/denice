@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
@@ -16,14 +17,14 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// </summary>
 internal sealed class WindowsVideoConverter : IDisposable
 {
-    private readonly VideoProcessorState _processor;
+    private readonly Handle _processor;
     private readonly uint _width;
     private readonly uint _height;
     private bool _configured;
     private uint _inputWidth;
     private uint _inputHeight;
 
-    private WindowsVideoConverter(VideoProcessorState processor, uint width, uint height)
+    private WindowsVideoConverter(Handle processor, uint width, uint height)
     {
         _processor = processor;
         _width = width;
@@ -38,7 +39,7 @@ internal sealed class WindowsVideoConverter : IDisposable
     /// <param name="width">The fixed even encoder width.</param>
     /// <param name="height">The fixed even encoder height.</param>
     /// <returns>The conversion owner.</returns>
-    internal static WindowsVideoConverter Create(GpuDeviceState device, uint width, uint height)
+    internal static WindowsVideoConverter Create(Handle device, uint width, uint height)
     {
         ArgumentNullException.ThrowIfNull(device);
         if (width == 0 || height == 0 || (width & 1) != 0 || (height & 1) != 0)
@@ -71,7 +72,7 @@ internal sealed class WindowsVideoConverter : IDisposable
     /// </summary>
     /// <param name="source">The composition texture, drawn earlier on the same device context.</param>
     /// <param name="target">The encoder's free NV12 texture, finished once the window's frame signal passes its frame.</param>
-    internal void Convert(GpuTextureState source, GpuTextureState target)
+    internal void Convert(Handle source, Handle target)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(target);

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
@@ -77,14 +78,14 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
     }
 
     /// <inheritdoc />
-    public nint CreatePool()
+    public Handle CreatePool()
     {
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        return runtime.Call(runtime.Class("NSAutoreleasePool"), "new");
+        return new AutoreleasePool(runtime.Call(runtime.Class("NSAutoreleasePool"), "new"));
     }
 
     /// <inheritdoc />
-    public void ReleasePool(nint pool) => ServiceLookup.Get<IObjectiveCRuntime>().Release(pool);
+    public void ReleasePool(Handle pool) => ServiceLookup.Get<IObjectiveCRuntime>().Release(OwnHandles.Pointer<AutoreleasePool>(pool));
 
     /// <inheritdoc />
     public nint NextEvent()

@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// The import side of the Linux GPU: a second GLES3 context in the window context's share group, current on the desktop's
 /// main thread (with no surface, or on a 1x1 pbuffer where the display lacks EGL_KHR_surfaceless_context), and the Skia GL
 /// context of its own that copies browser frames into pictures there. It is plain state, not a service: the registered
-/// <see cref="IEglGraphics"/> creates it (<see cref="IEglGraphics.CreateImportContext"/>) and makes each native step on it.
+/// <see cref="IEglGraphics"/> creates it (<see cref="IEglGraphics.CreateImportContext"/>, which hands it out as an <see cref="EglImport"/>) and makes each native step on it.
 /// </summary>
 internal sealed class EglImportState
 {

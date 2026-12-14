@@ -68,7 +68,7 @@ internal sealed class LinuxGpuContext : IDisposable
 
         IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
         egl.ReleaseSkia();
-        if (egl.Display != 0)
+        if (egl.Display is not null)
         {
             CleanupFailed |= !egl.ReleaseCurrent();
             if (_surfaceCreated)
@@ -168,7 +168,7 @@ internal sealed class LinuxGpuContext : IDisposable
     /// </summary>
     internal void BindForRelease()
     {
-        if (!_disposed && ServiceLookup.Get<IEglGraphics>().Display != 0 && _contextCreated && _surfaceCreated)
+        if (!_disposed && ServiceLookup.Get<IEglGraphics>().Display is not null && _contextCreated && _surfaceCreated)
         {
             CleanupFailed |= !ServiceLookup.Get<IEglGraphics>().MakeCurrent();
         }

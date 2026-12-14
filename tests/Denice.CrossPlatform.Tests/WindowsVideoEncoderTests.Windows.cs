@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
@@ -416,7 +417,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     public void AudioIsWrittenAtItsTimelinePositionAndARejectionNamesMediaFoundation()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<ISinkWriter>(_writer);
-        SinkWriterState writer = _writer.CreateForAudio(Destination);
+        Handle writer = _writer.CreateForAudio(Destination);
         short[] samples = new short[1024];
 
         WindowsVideoEncoder.WriteAudioSamples(writer, FakeSinkWriter.AudioStream, samples, 480, 48_000);
@@ -518,34 +519,34 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     /// <param name="real">The fake GPU's device service.</param>
     private sealed class UnprotectedDevice(IGpuDevice real) : IGpuDevice
     {
-        public nint NativePointer(GpuDeviceState device) => real.NativePointer(device);
+        public Handle NativePointer(Handle device) => real.NativePointer(device);
 
-        public bool IsMultithreadProtected(GpuDeviceState device) => false;
+        public bool IsMultithreadProtected(Handle device) => false;
 
-        public DisplayAdapter Adapter(GpuDeviceState device) => real.Adapter(device);
+        public DisplayAdapter Adapter(Handle device) => real.Adapter(device);
 
-        public int RemovedReason(GpuDeviceState device) => real.RemovedReason(device);
+        public int RemovedReason(Handle device) => real.RemovedReason(device);
 
-        public void ProtectMultithreaded(GpuDeviceState device) => real.ProtectMultithreaded(device);
+        public void ProtectMultithreaded(Handle device) => real.ProtectMultithreaded(device);
 
-        public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
+        public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
             real.CreateTexture(device, width, height, format, use);
 
-        public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
+        public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
             real.CreateTexture(device, width, height, format, use, pixels, rowPitch);
 
-        public GpuTextureState OpenSharedTexture(GpuDeviceState device, nint handle) => real.OpenSharedTexture(device, handle);
+        public Handle OpenSharedTexture(Handle device, nint handle) => real.OpenSharedTexture(device, handle);
 
-        public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source) => real.Copy(device, destination, source);
+        public void Copy(Handle device, Handle destination, Handle source) => real.Copy(device, destination, source);
 
-        public GpuFenceState CreateFence(GpuDeviceState device) => real.CreateFence(device);
+        public Handle CreateFence(Handle device) => real.CreateFence(device);
 
-        public GpuSharedFenceState CreateSharedFence(GpuDeviceState device) => real.CreateSharedFence(device);
+        public Handle CreateSharedFence(Handle device) => real.CreateSharedFence(device);
 
-        public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle) => real.OpenSharedFence(device, handle);
+        public Handle OpenSharedFence(Handle device, Handle handle) => real.OpenSharedFence(device, handle);
 
-        public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => real.CreateVideoProcessor(device);
+        public Handle CreateVideoProcessor(Handle device) => real.CreateVideoProcessor(device);
 
-        public void Release(GpuDeviceState device) => real.Release(device);
+        public void Release(Handle device) => real.Release(device);
     }
 }

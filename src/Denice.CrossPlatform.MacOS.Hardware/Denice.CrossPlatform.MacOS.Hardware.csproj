@@ -27,8 +27,15 @@
     <ProjectReference Include="../Denice.CrossPlatform.MacOS.Native/Denice.CrossPlatform.MacOS.Native.csproj" />
   </ItemGroup>
 
-  <!-- The interfaces, the state types and Registration are internal: the per-OS assembly (the one consumer) and its tests (the fakes)
-       see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
+  <!-- The opaque Handle: IMetalWindow hands its window, import side and signals out as ones, so their state never appears
+       in a public signature. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+  </ItemGroup>
+
+  <!-- The interfaces, the state types and Registration are internal, except IMetalWindow, which is public and hands out
+       its window, import side and signals as Handles (with the picture and geometry types its signatures need): the
+       per-OS assembly (the one consumer) and its tests (the fakes) see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />

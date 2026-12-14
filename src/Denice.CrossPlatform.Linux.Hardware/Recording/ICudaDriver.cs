@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 /// against a fake on any machine. The GStreamer calls need the packaged media runtime initialized first
 /// (<see cref="IGstMedia"/>).
 /// </summary>
-internal interface ICudaDriver
+public interface ICudaDriver
 {
     /// <summary>Initializes the driver (cuInit).</summary>
     /// <returns>The CUDA status.</returns>
@@ -23,96 +25,39 @@ internal interface ICudaDriver
     /// <returns>Whether the host driver provides GStreamer's required API.</returns>
     bool LoadGstCuda();
 
-    /// <summary>Creates a GstCudaContext on a device.</summary>
-    /// <param name="device">The device.</param>
-    /// <returns>The owned context, or zero.</returns>
-    nint NewContext(uint device);
-
-    /// <summary>Pushes a GstCudaContext onto this thread's context stack.</summary>
-    /// <param name="context">The context.</param>
-    /// <returns>Whether the push succeeded.</returns>
-    bool Push(nint context);
-
     /// <summary>Pops this thread's current CUDA context.</summary>
-    /// <returns>The popped CUcontext, or zero when the pop failed.</returns>
-    nint Pop();
-
-    /// <summary>Reads a GstCudaContext's CUcontext.</summary>
-    /// <param name="context">The context.</param>
-    /// <returns>The CUcontext.</returns>
-    nint Handle(nint context);
-
-    /// <summary>Releases a GstCudaContext reference.</summary>
-    /// <param name="context">The context.</param>
-    void Release(nint context);
-
-    /// <summary>Creates a gst.cuda.context GstContext carrying a GstCudaContext, for an element to share.</summary>
-    /// <param name="context">The GstCudaContext.</param>
-    /// <returns>The owned GstContext, or zero.</returns>
-    nint NewContextMessage(nint context);
-
-    /// <summary>
-    /// Wraps a device frame as GStreamer CUDA memory described by a video info. On success the frame belongs to GStreamer
-    /// until the memory's final reference releases it (<see cref="CudaFrame.ReleaseNativeOwnership"/>); on failure its
-    /// native ownership is cancelled and this throws.
-    /// </summary>
-    /// <param name="frame">The device frame.</param>
-    /// <param name="videoInfo">The frame's GstVideoInfo.</param>
-    /// <returns>The owned GstMemory.</returns>
-    nint WrapFrame(CudaFrame frame, nint videoInfo);
+    /// <returns>The popped CUcontext, or <see langword="null"/> when the pop failed.</returns>
+    Handle? Pop();
 
     /// <summary>Registers a GL_TEXTURE_2D texture for read-only CUDA access.</summary>
-    /// <param name="resource">The graphics resource.</param>
+    /// <param name="resource">The graphics resource, or <see langword="null"/> when registration failed.</param>
     /// <param name="texture">The texture name.</param>
     /// <returns>The CUDA status.</returns>
-    int RegisterImage(out nint resource, uint texture);
+    int RegisterImage(out Handle? resource, uint texture);
 
     /// <summary>
     /// Maps a graphics resource on a stream (cuGraphicsMapResources). GL work issued before the call completes before any
     /// CUDA work issued on the stream after it begins.
     /// </summary>
-    /// <param name="resource">The resource.</param>
-    /// <param name="stream">The stream, zero for the default stream.</param>
+    /// <param name="resource">The resource <see cref="RegisterImage"/> made.</param>
+    /// <param name="stream">The stream <see cref="CreateStream"/> made, <see langword="null"/> for the default stream.</param>
     /// <returns>The CUDA status.</returns>
-    int Map(nint resource, nint stream);
+    int Map(Handle resource, Handle? stream);
 
     /// <summary>Reads a mapped resource's array (level and index zero).</summary>
-    /// <param name="array">The array.</param>
-    /// <param name="resource">The resource.</param>
+    /// <param name="array">The array, or <see langword="null"/> when the call failed.</param>
+    /// <param name="resource">The resource <see cref="RegisterImage"/> made, mapped.</param>
     /// <returns>The CUDA status.</returns>
-    int MappedArray(out nint array, nint resource);
-
-    /// <summary>Allocates device memory.</summary>
-    /// <param name="device">The device pointer.</param>
-    /// <param name="bytes">The size.</param>
-    /// <returns>The CUDA status.</returns>
-    int Allocate(out ulong device, nuint bytes);
-
-    /// <summary>Copies a mapped array into tightly pitched device memory.</summary>
-    /// <param name="array">The source array.</param>
-    /// <param name="device">The destination device pointer.</param>
-    /// <param name="pitch">The row pitch and copied row width in bytes.</param>
-    /// <param name="height">The row count.</param>
-    /// <returns>The CUDA status.</returns>
-    int CopyArrayToDevice(nint array, ulong device, nuint pitch, nuint height);
+    int MappedArray(out Handle? array, Handle resource);
 
     /// <summary>
     /// Unmaps a graphics resource on a stream (cuGraphicsUnmapResources). CUDA work issued on the stream before the call
     /// completes before any GL work issued after it begins.
     /// </summary>
-    /// <param name="resource">The resource.</param>
-    /// <param name="stream">The stream, zero for the default stream.</param>
+    /// <param name="resource">The resource <see cref="RegisterImage"/> made, mapped.</param>
+    /// <param name="stream">The stream <see cref="CreateStream"/> made, <see langword="null"/> for the default stream.</param>
     /// <returns>The CUDA status.</returns>
-    int Unmap(nint resource, nint stream);
-
-    /// <summary>Queues a copy of a mapped array into tightly pitched device memory on a stream (cuMemcpy2DAsync_v2).</summary>
-    /// <param name="array">The source array.</param>
-    /// <param name="device">The destination device pointer.</param>
-    /// <param name="pitch">The row pitch and copied row width in bytes.</param>
-    /// <param name="height">The row count.</param>
-    /// <param name="stream">The stream.</param>
-    /// <returns>The CUDA status.</returns>
-    int CopyArrayToDeviceAsync(nint array, ulong device, nuint pitch, nuint height, nint stream);
+    int Unmap(Handle resource, Handle? stream);
 
     /// <summary>Copies device memory into a host buffer, waiting for the copy (cuMemcpyDtoH_v2, the buffer's length).</summary>
     /// <param name="host">The destination buffer.</param>
@@ -121,40 +66,40 @@ internal interface ICudaDriver
     int CopyDeviceToHost(byte[] host, ulong device);
 
     /// <summary>Creates a stream that does not synchronize with the default stream (cuStreamCreate, CU_STREAM_NON_BLOCKING).</summary>
-    /// <param name="stream">The stream.</param>
+    /// <param name="stream">The stream, or <see langword="null"/> when creation failed.</param>
     /// <returns>The CUDA status.</returns>
-    int CreateStream(out nint stream);
+    int CreateStream(out Handle? stream);
 
     /// <summary>Destroys a stream (cuStreamDestroy_v2).</summary>
-    /// <param name="stream">The stream.</param>
+    /// <param name="stream">The stream <see cref="CreateStream"/> made.</param>
     /// <returns>The CUDA status.</returns>
-    int DestroyStream(nint stream);
+    int DestroyStream(Handle stream);
 
     /// <summary>Creates an event without timing (cuEventCreate, CU_EVENT_DISABLE_TIMING).</summary>
-    /// <param name="cudaEvent">The event.</param>
+    /// <param name="cudaEvent">The event, or <see langword="null"/> when creation failed.</param>
     /// <returns>The CUDA status.</returns>
-    int CreateEvent(out nint cudaEvent);
+    int CreateEvent(out Handle? cudaEvent);
 
     /// <summary>Records an event after the work queued on a stream so far (cuEventRecord).</summary>
-    /// <param name="cudaEvent">The event.</param>
-    /// <param name="stream">The stream.</param>
+    /// <param name="cudaEvent">The event <see cref="CreateEvent"/> made.</param>
+    /// <param name="stream">The stream <see cref="CreateStream"/> made.</param>
     /// <returns>The CUDA status.</returns>
-    int RecordEvent(nint cudaEvent, nint stream);
+    int RecordEvent(Handle cudaEvent, Handle stream);
 
     /// <summary>Asks, without waiting, whether an event's work is done (cuEventQuery).</summary>
-    /// <param name="cudaEvent">The event.</param>
+    /// <param name="cudaEvent">The event <see cref="CreateEvent"/> made.</param>
     /// <returns>Zero when done, CUDA_ERROR_NOT_READY (600) while pending, or another CUDA status.</returns>
-    int QueryEvent(nint cudaEvent);
+    int QueryEvent(Handle cudaEvent);
 
     /// <summary>Destroys an event (cuEventDestroy_v2).</summary>
-    /// <param name="cudaEvent">The event.</param>
+    /// <param name="cudaEvent">The event <see cref="CreateEvent"/> made.</param>
     /// <returns>The CUDA status.</returns>
-    int DestroyEvent(nint cudaEvent);
+    int DestroyEvent(Handle cudaEvent);
 
     /// <summary>Unregisters a graphics resource.</summary>
-    /// <param name="resource">The resource.</param>
+    /// <param name="resource">The resource <see cref="RegisterImage"/> made.</param>
     /// <returns>The CUDA status.</returns>
-    int Unregister(nint resource);
+    int Unregister(Handle resource);
 
     /// <summary>Frees device memory.</summary>
     /// <param name="device">The device pointer.</param>
@@ -164,4 +109,61 @@ internal interface ICudaDriver
     /// <summary>Waits for the current context's work (cuCtxSynchronize).</summary>
     /// <returns>The CUDA status.</returns>
     int Synchronize();
+
+    /// <summary>Creates a GstCudaContext on a device.</summary>
+    /// <param name="device">The device.</param>
+    /// <returns>The owned context, or zero.</returns>
+    internal nint NewContext(uint device);
+
+    /// <summary>Pushes a GstCudaContext onto this thread's context stack.</summary>
+    /// <param name="context">The context.</param>
+    /// <returns>Whether the push succeeded.</returns>
+    internal bool Push(nint context);
+
+    /// <summary>Reads a GstCudaContext's CUcontext.</summary>
+    /// <param name="context">The context.</param>
+    /// <returns>The CUcontext, equal to what <see cref="Pop"/> returns for it.</returns>
+    internal Handle Handle(nint context);
+
+    /// <summary>Releases a GstCudaContext reference.</summary>
+    /// <param name="context">The context.</param>
+    internal void Release(nint context);
+
+    /// <summary>Creates a gst.cuda.context GstContext carrying a GstCudaContext, for an element to share.</summary>
+    /// <param name="context">The GstCudaContext.</param>
+    /// <returns>The owned GstContext, or zero.</returns>
+    internal nint NewContextMessage(nint context);
+
+    /// <summary>
+    /// Wraps a device frame as GStreamer CUDA memory described by a video info. On success the frame belongs to GStreamer
+    /// until the memory's final reference releases it (<see cref="CudaFrame.ReleaseNativeOwnership"/>); on failure its
+    /// native ownership is cancelled and this throws.
+    /// </summary>
+    /// <param name="frame">The device frame.</param>
+    /// <param name="videoInfo">The frame's GstVideoInfo.</param>
+    /// <returns>The owned GstMemory.</returns>
+    internal nint WrapFrame(CudaFrame frame, nint videoInfo);
+
+    /// <summary>Allocates device memory.</summary>
+    /// <param name="device">The device pointer.</param>
+    /// <param name="bytes">The size.</param>
+    /// <returns>The CUDA status.</returns>
+    internal int Allocate(out ulong device, nuint bytes);
+
+    /// <summary>Copies a mapped array into tightly pitched device memory.</summary>
+    /// <param name="array">The source array <see cref="MappedArray"/> read.</param>
+    /// <param name="device">The destination device pointer.</param>
+    /// <param name="pitch">The row pitch and copied row width in bytes.</param>
+    /// <param name="height">The row count.</param>
+    /// <returns>The CUDA status.</returns>
+    internal int CopyArrayToDevice(Handle array, ulong device, nuint pitch, nuint height);
+
+    /// <summary>Queues a copy of a mapped array into tightly pitched device memory on a stream (cuMemcpy2DAsync_v2).</summary>
+    /// <param name="array">The source array <see cref="MappedArray"/> read.</param>
+    /// <param name="device">The destination device pointer.</param>
+    /// <param name="pitch">The row pitch and copied row width in bytes.</param>
+    /// <param name="height">The row count.</param>
+    /// <param name="stream">The stream <see cref="CreateStream"/> made.</param>
+    /// <returns>The CUDA status.</returns>
+    internal int CopyArrayToDeviceAsync(Handle array, ulong device, nuint pitch, nuint height, Handle stream);
 }

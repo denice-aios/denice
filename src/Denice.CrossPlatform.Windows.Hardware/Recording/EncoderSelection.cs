@@ -8,4 +8,4 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// <param name="IsVideoEncoder">Whether the transform is in the video encoder category.</param>
 /// <param name="HardwareLink">The encoder's hardware device link (<c>MFT_ENUM_HARDWARE_URL_Attribute</c>); empty for a software encoder or a transform that is no video encoder.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct EncoderSelection(bool IsVideoEncoder, string HardwareLink);
+public readonly record struct EncoderSelection(bool IsVideoEncoder, string HardwareLink);

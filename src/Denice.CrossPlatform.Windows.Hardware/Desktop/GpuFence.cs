@@ -1,12 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Vortice.Direct3D11;
 
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuFence"/> adapter over <c>D3D11_QUERY_EVENT</c> queries on a device's immediate context. It holds
-/// no state; each query is the caller's <see cref="GpuFenceState"/>. It is made only in this assembly's
+/// no state; each query is the caller's <see cref="GpuFenceState"/> (a <see cref="EventQuery"/> handle). It is made only in this assembly's
 /// <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed class GpuFence : IGpuFence
@@ -17,24 +18,24 @@ internal sealed class GpuFence : IGpuFence
     }
 
     /// <inheritdoc />
-    public void Signal(GpuFenceState fence)
+    public void Signal(Handle fence)
     {
-        ArgumentNullException.ThrowIfNull(fence);
-        fence.Commands.End(fence.Query);
-        fence.Commands.Flush();
+        GpuFenceState state = OwnHandles.State<GpuFenceState>(fence);
+        state.Commands.End(state.Query);
+        state.Commands.Flush();
     }
 
     /// <inheritdoc />
-    public int Poll(GpuFenceState fence)
+    public int Poll(Handle fence)
     {
-        ArgumentNullException.ThrowIfNull(fence);
-        return fence.Commands.GetData(fence.Query, 0, 0, AsyncGetDataFlags.DoNotFlush).Code;
+        GpuFenceState state = OwnHandles.State<GpuFenceState>(fence);
+        return state.Commands.GetData(state.Query, 0, 0, AsyncGetDataFlags.DoNotFlush).Code;
     }
 
     /// <inheritdoc />
-    public void Release(GpuFenceState fence)
+    public void Release(Handle fence)
     {
-        ArgumentNullException.ThrowIfNull(fence);
-        fence.Query.Dispose();
+        GpuFenceState state = OwnHandles.State<GpuFenceState>(fence);
+        state.Query.Dispose();
     }
 }

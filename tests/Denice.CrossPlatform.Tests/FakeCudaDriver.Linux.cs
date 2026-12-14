@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Tests;
@@ -16,7 +17,7 @@ internal sealed class FakeCudaDriver : ICudaDriver
     /// <summary>The CUcontext of <see cref="ContextObject"/>.</summary>
     internal const nint ContextHandle = 0x7100;
 
-    private readonly Stack<nint> _stack = new();
+    private readonly Stack<Handle> _stack = new();
     private ulong _nextDevice = 0xD000;
 
     /// <summary>Gets every call in order.</summary>
@@ -75,15 +76,15 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public nint Pop()
+    public Handle? Pop()
     {
         Calls.Add(nameof(Pop));
-        nint popped = _stack.Count == 0 ? 0 : _stack.Pop();
-        return PopReturnsAnotherContext ? 0x7999 : popped;
+        Handle? popped = _stack.Count == 0 ? null : _stack.Pop();
+        return PopReturnsAnotherContext ? new CudaDriverContext(0x7999) : popped;
     }
 
     /// <inheritdoc />
-    public nint Handle(nint context) => context == ContextObject ? ContextHandle : 0;
+    public Handle Handle(nint context) => new CudaDriverContext(context == ContextObject ? ContextHandle : 0);
 
     /// <inheritdoc />
     public void Release(nint context)
@@ -108,19 +109,19 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public int RegisterImage(out nint resource, uint texture)
+    public int RegisterImage(out Handle? resource, uint texture)
     {
-        resource = 0x8000 + (nint)texture;
+        resource = new CudaGraphicsResource(0x8000 + (nint)texture);
         return Status(nameof(RegisterImage));
     }
 
     /// <inheritdoc />
-    public int Map(nint resource, nint stream) => Status(nameof(Map));
+    public int Map(Handle resource, Handle? stream) => Status(nameof(Map));
 
     /// <inheritdoc />
-    public int MappedArray(out nint array, nint resource)
+    public int MappedArray(out Handle? array, Handle resource)
     {
-        array = 0x9000;
+        array = new CudaArray(0x9000);
         return Status(nameof(MappedArray));
     }
 
@@ -138,45 +139,45 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public int CopyArrayToDevice(nint array, ulong device, nuint pitch, nuint height) => Status(nameof(CopyArrayToDevice));
+    public int CopyArrayToDevice(Handle array, ulong device, nuint pitch, nuint height) => Status(nameof(CopyArrayToDevice));
 
     /// <inheritdoc />
-    public int Unmap(nint resource, nint stream) => Status(nameof(Unmap));
+    public int Unmap(Handle resource, Handle? stream) => Status(nameof(Unmap));
 
     /// <inheritdoc />
-    public int CopyArrayToDeviceAsync(nint array, ulong device, nuint pitch, nuint height, nint stream) => Status(nameof(CopyArrayToDeviceAsync));
+    public int CopyArrayToDeviceAsync(Handle array, ulong device, nuint pitch, nuint height, Handle stream) => Status(nameof(CopyArrayToDeviceAsync));
 
     /// <inheritdoc />
     public int CopyDeviceToHost(byte[] host, ulong device) => Status(nameof(CopyDeviceToHost));
 
     /// <inheritdoc />
-    public int CreateStream(out nint stream)
+    public int CreateStream(out Handle? stream)
     {
-        stream = 0x7400;
+        stream = new CudaStream(0x7400);
         return Status(nameof(CreateStream));
     }
 
     /// <inheritdoc />
-    public int DestroyStream(nint stream) => Status(nameof(DestroyStream));
+    public int DestroyStream(Handle stream) => Status(nameof(DestroyStream));
 
     /// <inheritdoc />
-    public int CreateEvent(out nint cudaEvent)
+    public int CreateEvent(out Handle? cudaEvent)
     {
-        cudaEvent = 0x7500;
+        cudaEvent = new CudaEvent(0x7500);
         return Status(nameof(CreateEvent));
     }
 
     /// <inheritdoc />
-    public int RecordEvent(nint cudaEvent, nint stream) => Status(nameof(RecordEvent));
+    public int RecordEvent(Handle cudaEvent, Handle stream) => Status(nameof(RecordEvent));
 
     /// <inheritdoc />
-    public int QueryEvent(nint cudaEvent) => Status(nameof(QueryEvent));
+    public int QueryEvent(Handle cudaEvent) => Status(nameof(QueryEvent));
 
     /// <inheritdoc />
-    public int DestroyEvent(nint cudaEvent) => Status(nameof(DestroyEvent));
+    public int DestroyEvent(Handle cudaEvent) => Status(nameof(DestroyEvent));
 
     /// <inheritdoc />
-    public int Unregister(nint resource) => Status(nameof(Unregister));
+    public int Unregister(Handle resource) => Status(nameof(Unregister));
 
     /// <inheritdoc />
     public int Free(ulong device)

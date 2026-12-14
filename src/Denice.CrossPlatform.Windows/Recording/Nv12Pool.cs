@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 
@@ -13,8 +14,8 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// </summary>
 internal sealed class Nv12Pool : IDisposable
 {
-    private readonly GpuTextureState?[] _textures;
-    private GpuDeviceState? _device;
+    private readonly Handle?[] _textures;
+    private Handle? _device;
     private uint _width;
     private uint _height;
 
@@ -22,7 +23,7 @@ internal sealed class Nv12Pool : IDisposable
     /// <param name="capacity">The number of slots.</param>
     internal Nv12Pool(int capacity)
     {
-        _textures = new GpuTextureState?[capacity];
+        _textures = new Handle?[capacity];
     }
 
     /// <summary>Releases every texture; the next <see cref="Ensure"/> makes them again.</summary>
@@ -43,7 +44,7 @@ internal sealed class Nv12Pool : IDisposable
     /// <summary>Gets one slot's texture, made by <see cref="Ensure"/>.</summary>
     /// <param name="slot">The slot.</param>
     /// <returns>The slot's NV12 texture.</returns>
-    internal GpuTextureState Texture(int slot) => _textures[slot] ?? throw new InvalidOperationException("The NV12 pool has no textures yet.");
+    internal Handle Texture(int slot) => _textures[slot] ?? throw new InvalidOperationException("The NV12 pool has no textures yet.");
 
     /// <summary>
     /// Makes every slot's texture at a size on a device, unless the pool already holds textures of that size on that
@@ -52,7 +53,7 @@ internal sealed class Nv12Pool : IDisposable
     /// <param name="device">The compositor's device, borrowed.</param>
     /// <param name="width">The even recording width.</param>
     /// <param name="height">The even recording height.</param>
-    internal void Ensure(GpuDeviceState device, uint width, uint height)
+    internal void Ensure(Handle device, uint width, uint height)
     {
         ArgumentNullException.ThrowIfNull(device);
         if (ReferenceEquals(_device, device) && _width == width && _height == height)

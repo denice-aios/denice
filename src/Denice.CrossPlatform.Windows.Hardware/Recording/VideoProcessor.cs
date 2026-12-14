@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Vortice;
 using Vortice.Direct3D11;
@@ -10,7 +11,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// <summary>
 /// The owned <see cref="IVideoProcessor"/> adapter: the single owner of the calls on the Direct3D 11 video device, video
 /// context, processor enumerator and processor. It holds no state; each processor is the caller's
-/// <see cref="VideoProcessorState"/>. It is made only in this assembly's <see cref="Registration.Register"/> and handed out
+/// <see cref="VideoProcessorState"/> (a <see cref="VideoProcessing"/> handle). It is made only in this assembly's <see cref="Registration.Register"/> and handed out
 /// only as its interface.
 /// </summary>
 internal sealed class VideoProcessor : IVideoProcessor
@@ -21,14 +22,14 @@ internal sealed class VideoProcessor : IVideoProcessor
     }
 
     /// <inheritdoc />
-    public void Describe(VideoProcessorState processor, uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight)
+    public void Describe(Handle processor, uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight)
     {
-        ArgumentNullException.ThrowIfNull(processor);
-        processor.Processor?.Dispose();
-        processor.Processor = null;
-        processor.Enumerator?.Dispose();
-        processor.Enumerator = null;
-        processor.Enumerator = processor.VideoDevice.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription
+        VideoProcessorState state = OwnHandles.State<VideoProcessorState>(processor);
+        state.Processor?.Dispose();
+        state.Processor = null;
+        state.Enumerator?.Dispose();
+        state.Enumerator = null;
+        state.Enumerator = state.VideoDevice.CreateVideoProcessorEnumerator(new VideoProcessorContentDescription
         {
             InputFrameFormat = VideoFrameFormat.Progressive,
             InputFrameRate = new Rational(60, 1),
@@ -42,22 +43,22 @@ internal sealed class VideoProcessor : IVideoProcessor
     }
 
     /// <inheritdoc />
-    public bool SupportsInput(VideoProcessorState processor, GpuFormat format) =>
-        ((uint)Enumerator(processor).CheckVideoProcessorFormat(GpuTexture.ToDxgi(format)) & (uint)VideoProcessorFormatSupport.Input) != 0;
+    public bool SupportsInput(Handle processor, GpuFormat format) =>
+        ((uint)Enumerator(OwnHandles.State<VideoProcessorState>(processor)).CheckVideoProcessorFormat(GpuTexture.ToDxgi(format)) & (uint)VideoProcessorFormatSupport.Input) != 0;
 
     /// <inheritdoc />
-    public bool SupportsNv12Output(VideoProcessorState processor) =>
-        ((uint)Enumerator(processor).CheckVideoProcessorFormat(Format.NV12) & (uint)VideoProcessorFormatSupport.Output) != 0;
+    public bool SupportsNv12Output(Handle processor) =>
+        ((uint)Enumerator(OwnHandles.State<VideoProcessorState>(processor)).CheckVideoProcessorFormat(Format.NV12) & (uint)VideoProcessorFormatSupport.Output) != 0;
 
     /// <inheritdoc />
-    public void Configure(VideoProcessorState processor, VideoRect source, VideoRect destination, VideoRect target)
+    public void Configure(Handle processor, VideoRect source, VideoRect destination, VideoRect target)
     {
-        ArgumentNullException.ThrowIfNull(processor);
-        processor.Processor?.Dispose();
-        processor.Processor = null;
-        ID3D11VideoProcessor configured = processor.VideoDevice.CreateVideoProcessor(Enumerator(processor), 0);
-        processor.Processor = configured;
-        ID3D11VideoContext context = processor.VideoContext;
+        VideoProcessorState state = OwnHandles.State<VideoProcessorState>(processor);
+        state.Processor?.Dispose();
+        state.Processor = null;
+        ID3D11VideoProcessor configured = state.VideoDevice.CreateVideoProcessor(Enumerator(state), 0);
+        state.Processor = configured;
+        ID3D11VideoContext context = state.VideoContext;
         context.VideoProcessorSetStreamFrameFormat(configured, 0, VideoFrameFormat.Progressive);
         context.VideoProcessorSetStreamAutoProcessingMode(configured, 0, false);
         context.VideoProcessorSetStreamSourceRect(configured, 0, true, Raw(source));
@@ -69,33 +70,28 @@ internal sealed class VideoProcessor : IVideoProcessor
     }
 
     /// <inheritdoc />
-    public void Convert(VideoProcessorState processor, GpuTextureState source, GpuTextureState destination)
+    public void Convert(Handle processor, Handle source, Handle destination)
     {
-        ArgumentNullException.ThrowIfNull(processor);
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(destination);
-        ID3D11VideoProcessorEnumerator enumerator = Enumerator(processor);
-        using ID3D11VideoProcessorInputView inputView = processor.VideoDevice.CreateVideoProcessorInputView(source.Texture, enumerator, new VideoProcessorInputViewDescription { ViewDimension = VideoProcessorInputViewDimension.Texture2D });
-        using ID3D11VideoProcessorOutputView outputView = processor.VideoDevice.CreateVideoProcessorOutputView(destination.Texture, enumerator, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
-        ID3D11VideoProcessor configured = processor.Processor ?? throw new InvalidOperationException("The video processor is not configured.");
-        processor.VideoContext.VideoProcessorBlt(configured, outputView, 0, [new VideoProcessorStream { Enable = true, InputSurface = inputView }]).CheckError();
+        VideoProcessorState state = OwnHandles.State<VideoProcessorState>(processor);
+        ID3D11VideoProcessorEnumerator enumerator = Enumerator(state);
+        using ID3D11VideoProcessorInputView inputView = state.VideoDevice.CreateVideoProcessorInputView(OwnHandles.State<GpuTextureState>(source).Texture, enumerator, new VideoProcessorInputViewDescription { ViewDimension = VideoProcessorInputViewDimension.Texture2D });
+        using ID3D11VideoProcessorOutputView outputView = state.VideoDevice.CreateVideoProcessorOutputView(OwnHandles.State<GpuTextureState>(destination).Texture, enumerator, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D });
+        ID3D11VideoProcessor configured = state.Processor ?? throw new InvalidOperationException("The video processor is not configured.");
+        state.VideoContext.VideoProcessorBlt(configured, outputView, 0, [new VideoProcessorStream { Enable = true, InputSurface = inputView }]).CheckError();
     }
 
     /// <inheritdoc />
-    public void Release(VideoProcessorState processor)
+    public void Release(Handle processor)
     {
-        ArgumentNullException.ThrowIfNull(processor);
-        processor.Processor?.Dispose();
-        processor.Enumerator?.Dispose();
-        processor.VideoContext.Dispose();
-        processor.VideoDevice.Dispose();
+        VideoProcessorState state = OwnHandles.State<VideoProcessorState>(processor);
+        state.Processor?.Dispose();
+        state.Enumerator?.Dispose();
+        state.VideoContext.Dispose();
+        state.VideoDevice.Dispose();
     }
 
-    private static ID3D11VideoProcessorEnumerator Enumerator(VideoProcessorState processor)
-    {
-        ArgumentNullException.ThrowIfNull(processor);
-        return processor.Enumerator ?? throw new InvalidOperationException("No video conversion is described.");
-    }
+    private static ID3D11VideoProcessorEnumerator Enumerator(VideoProcessorState processor) =>
+        processor.Enumerator ?? throw new InvalidOperationException("No video conversion is described.");
 
     private static RawRect Raw(VideoRect rect) => new(rect.Left, rect.Top, rect.Right, rect.Bottom);
 }

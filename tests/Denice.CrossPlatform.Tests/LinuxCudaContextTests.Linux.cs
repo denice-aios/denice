@@ -99,7 +99,7 @@ public sealed class LinuxCudaContextTests
         _driver.Calls.Clear();
         cuda.IsCopied(frame).Should().BeTrue();
         _driver.Calls.Should().Equal("Push", "QueryEvent", "Pop");
-        frame.CopyEvent.Should().Be(0, "a finished copy's event returns to the pool");
+        frame.CopyEvent.Should().BeNull("a finished copy's event returns to the pool");
         ulong storage = frame.Pointer;
         _driver.Calls.Clear();
 
@@ -232,7 +232,7 @@ public sealed class LinuxCudaContextTests
         _driver.Statuses["QueryEvent"] = LinuxCudaContext.NotReady;
 
         cuda.IsCopied(frame).Should().BeFalse();
-        frame.CopyEvent.Should().NotBe(0);
+        frame.CopyEvent.Should().NotBeNull();
         _driver.Statuses["QueryEvent"] = 700;
         Action failed = () => cuda.IsCopied(frame);
 

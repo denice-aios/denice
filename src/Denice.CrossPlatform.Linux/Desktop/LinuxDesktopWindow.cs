@@ -217,8 +217,8 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow, IWindowFrames, ILayer
     public void SignalFrame(long frame)
     {
         IEglGraphics egl = Graphics.Egl;
-        nint fence = egl.FenceSync();
-        if (fence == 0)
+        Handle? fence = egl.FenceSync();
+        if (fence is null)
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"GLES could not fence frame {frame}; GL error 0x{egl.GlError():X4}."));
         }
@@ -373,5 +373,5 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow, IWindowFrames, ILayer
     /// <param name="Frame">The frame's slot.</param>
     /// <param name="Fence">The GL sync object inserted after the frame's work.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct FrameFence(long Frame, nint Fence);
+    private readonly record struct FrameFence(long Frame, Handle Fence);
 }

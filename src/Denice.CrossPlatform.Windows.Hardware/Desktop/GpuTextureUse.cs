@@ -4,7 +4,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>How a created texture is bound on the GPU, and whether another device may open it.</summary>
 [Flags]
-internal enum GpuTextureUse
+public enum GpuTextureUse
 {
     /// <summary>No binding.</summary>
     None = 0,

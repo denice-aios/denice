@@ -10,4 +10,4 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// <param name="Right">The right edge, exclusive.</param>
 /// <param name="Bottom">The bottom edge, exclusive.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct VideoRect(int Left, int Top, int Right, int Bottom);
+public readonly record struct VideoRect(int Left, int Top, int Right, int Bottom);

@@ -3,7 +3,7 @@
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>The texture pixel formats the compositor, the browser import and the encoder use.</summary>
-internal enum GpuFormat
+public enum GpuFormat
 {
     /// <summary>Any other DXGI format; never accepted from the browser and never created.</summary>
     Other,

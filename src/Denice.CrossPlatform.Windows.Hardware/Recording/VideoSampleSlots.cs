@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// releases the sample, on a Media Foundation thread. The writer owns it (<see cref="ISinkWriter.SampleSlots"/>); the
 /// recorder only reads it, to know which slot's texture is free again.
 /// </summary>
-internal sealed class VideoSampleSlots
+public sealed class VideoSampleSlots
 {
     private readonly int[] _held;
 
@@ -20,11 +20,8 @@ internal sealed class VideoSampleSlots
         _held = new int[capacity];
     }
 
-    /// <summary>Gets the number of slots.</summary>
-    internal int Capacity => _held.Length;
-
     /// <summary>Gets the samples Media Foundation holds on every slot together.</summary>
-    internal int Total
+    public int Total
     {
         get
         {
@@ -38,10 +35,13 @@ internal sealed class VideoSampleSlots
         }
     }
 
+    /// <summary>Gets the number of slots.</summary>
+    internal int Capacity => _held.Length;
+
     /// <summary>Gets the samples Media Foundation holds on one slot.</summary>
     /// <param name="slot">The slot.</param>
     /// <returns>The samples not yet released.</returns>
-    internal int Held(int slot) => Volatile.Read(ref _held[slot]);
+    public int Held(int slot) => Volatile.Read(ref _held[slot]);
 
     /// <summary>Counts a sample written on a slot.</summary>
     /// <param name="slot">The slot.</param>

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Vortice.Direct3D11;
 using Vortice.MediaFoundation;
@@ -11,7 +12,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// The owned <see cref="ISinkWriter"/> adapter: the owner of the Media Foundation platform exports in the native owner table
 /// (the runtime reference, media types, buffers, samples, the byte stream and the DXGI device manager) and of the sink
 /// writer itself, with the tracked-sample allocator callback. It holds no state; each writer is the caller's
-/// <see cref="SinkWriterState"/>. It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
+/// <see cref="SinkWriterState"/> (a <see cref="Mp4Writer"/> handle). It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
 /// as its interface.
 /// </summary>
 internal sealed class SinkWriter : ISinkWriter
@@ -25,15 +26,15 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public SinkWriterState Create(string path, GpuDeviceState device, int capacity)
+    public Handle Create(string path, Handle device, int capacity)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        GpuDeviceState opened = OwnHandles.State<GpuDeviceState>(device);
         var slots = new VideoSampleSlots(capacity);
         IMFDXGIDeviceManager manager = MediaFactory.MFCreateDXGIDeviceManager();
         IMFByteStream? stream = null;
         try
         {
-            manager.ResetDevice(device.Device).CheckError();
+            manager.ResetDevice(opened.Device).CheckError();
             stream = MediaFactory.MFCreateFile(FileAccessMode.MfAccessModeWrite, FileOpenMode.MfOpenModeFailIfExist, FileFlags.FlagsNone, path);
 
             // MF_READWRITE_DISABLE_CONVERTERS is not set: with the D3D manager and hardware transforms it makes
@@ -44,7 +45,7 @@ internal sealed class SinkWriter : ISinkWriter
             attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true).CheckError();
             attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4).CheckError();
             IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(null!, stream, attributes);
-            return new SinkWriterState(writer, stream, manager, slots, [.. Enumerable.Range(0, capacity).Select(slot => new SampleRelease(slots, slot))]);
+            return new Mp4Writer(new SinkWriterState(writer, stream, manager, slots, [.. Enumerable.Range(0, capacity).Select(slot => new SampleRelease(slots, slot))]));
         }
         catch
         {
@@ -55,54 +56,54 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public SinkWriterState CreateForAudio(string path) =>
-        new(MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!), null, null, null, null);
+    public Handle CreateForAudio(string path) =>
+        new Mp4Writer(new SinkWriterState(MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!), null, null, null, null));
 
     /// <inheritdoc />
-    public VideoSampleSlots SampleSlots(SinkWriterState writer)
+    public VideoSampleSlots SampleSlots(Handle writer)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        return writer.Slots ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        return state.Slots ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
     }
 
     /// <inheritdoc />
-    public int AddVideoStream(SinkWriterState writer, uint width, uint height, int framesPerSecond)
+    public int AddVideoStream(Handle writer, uint width, uint height, int framesPerSecond)
     {
-        ArgumentNullException.ThrowIfNull(writer);
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
         using IMFMediaType output = CreateVideoType(VideoFormatGuids.H264, width, height, framesPerSecond);
         output.Set(MediaTypeAttributeKeys.AvgBitrate, VideoBitsPerSecond).CheckError();
-        int stream = writer.Writer.AddStream(output);
+        int stream = state.Writer.AddStream(output);
         using IMFMediaType input = CreateVideoType(VideoFormatGuids.NV12, width, height, framesPerSecond);
-        writer.Writer.SetInputMediaType(stream, input, null!);
+        state.Writer.SetInputMediaType(stream, input, null!);
         return stream;
     }
 
     /// <inheritdoc />
-    public int AddAudioStream(SinkWriterState writer, int sampleRate, int channels)
+    public int AddAudioStream(Handle writer, int sampleRate, int channels)
     {
-        ArgumentNullException.ThrowIfNull(writer);
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
         using IMFMediaType output = CreateAudioType(AudioFormatGuids.Aac, sampleRate, channels);
         output.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, AacBytesPerSecond).CheckError();
-        int stream = writer.Writer.AddStream(output);
+        int stream = state.Writer.AddStream(output);
         using IMFMediaType input = CreateAudioType(AudioFormatGuids.Pcm, sampleRate, channels);
         input.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)(channels * sizeof(short))).CheckError();
         input.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)(sampleRate * channels * sizeof(short))).CheckError();
-        writer.Writer.SetInputMediaType(stream, input, null!);
+        state.Writer.SetInputMediaType(stream, input, null!);
         return stream;
     }
 
     /// <inheritdoc />
-    public void BeginWriting(SinkWriterState writer)
+    public void BeginWriting(Handle writer)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        writer.Writer.BeginWriting();
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        state.Writer.BeginWriting();
     }
 
     /// <inheritdoc />
-    public EncoderSelection DescribeEncoder(SinkWriterState writer, int stream)
+    public EncoderSelection DescribeEncoder(Handle writer, int stream)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        using var extended = writer.Writer.QueryInterface<IMFSinkWriterEx>();
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        using var extended = state.Writer.QueryInterface<IMFSinkWriterEx>();
         extended.GetTransformForStream(stream, 0, out Guid category, out IMFTransform transform);
         using (transform)
         using (IMFAttributes attributes = transform.Attributes)
@@ -114,12 +115,12 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void WriteVideo(SinkWriterState writer, int stream, int slot, GpuTextureState texture, long time, long duration)
+    public void WriteVideo(Handle writer, int stream, int slot, Handle texture, long time, long duration)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(texture);
-        SampleRelease release = (writer.Releases ?? throw new InvalidOperationException("This MP4 writer has no GPU video input."))[slot];
-        VideoSampleSlots slots = writer.Slots!;
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        ID3D11Texture2D written = OwnHandles.State<GpuTextureState>(texture).Texture;
+        SampleRelease release = (state.Releases ?? throw new InvalidOperationException("This MP4 writer has no GPU video input."))[slot];
+        VideoSampleSlots slots = state.Slots!;
         slots.Written(slot);
         bool tracked = false;
         try
@@ -127,7 +128,7 @@ internal sealed class SinkWriter : ISinkWriter
             MediaFactory.MFCreateTrackedSample(out IMFTrackedSample allocation).CheckError();
             using (allocation)
             using (IMFSample sample = allocation.QueryInterface<IMFSample>())
-            using (IMFMediaBuffer buffer = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, texture.Texture, 0, false))
+            using (IMFMediaBuffer buffer = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, written, 0, false))
             using (var layout = buffer.QueryInterface<IMF2DBuffer>())
             {
                 buffer.CurrentLength = layout.ContiguousLength;
@@ -136,7 +137,7 @@ internal sealed class SinkWriter : ISinkWriter
                 sample.SampleDuration = duration;
                 allocation.SetAllocator(release, null!);
                 tracked = true;
-                writer.Writer.WriteSample(stream, sample);
+                state.Writer.WriteSample(stream, sample);
             }
         }
         finally
@@ -149,9 +150,9 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void WriteAudio(SinkWriterState writer, int stream, short[] samples, int count, long time, long duration)
+    public void WriteAudio(Handle writer, int stream, short[] samples, int count, long time, long duration)
     {
-        ArgumentNullException.ThrowIfNull(writer);
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, samples.Length);
         int bytes = count * sizeof(short);
@@ -171,34 +172,34 @@ internal sealed class SinkWriter : ISinkWriter
         sample.AddBuffer(buffer);
         sample.SampleTime = time;
         sample.SampleDuration = duration;
-        writer.Writer.WriteSample(stream, sample);
+        state.Writer.WriteSample(stream, sample);
     }
 
     /// <inheritdoc />
-    public void EndSegment(SinkWriterState writer, int stream)
+    public void EndSegment(Handle writer, int stream)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        writer.Writer.NotifyEndOfSegment(stream);
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        state.Writer.NotifyEndOfSegment(stream);
     }
 
     /// <inheritdoc />
-    public void FinalizeFile(SinkWriterState writer)
+    public void FinalizeFile(Handle writer)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        writer.Writer.Finalize();
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        state.Writer.Finalize();
     }
 
     /// <inheritdoc />
-    public void Release(SinkWriterState writer)
+    public void Release(Handle writer)
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        writer.Writer.Dispose();
-        writer.Stream?.Dispose();
-        writer.Manager?.Dispose();
+        SinkWriterState state = OwnHandles.State<SinkWriterState>(writer);
+        state.Writer.Dispose();
+        state.Stream?.Dispose();
+        state.Manager?.Dispose();
 
         // SharpGen's native wrapper holds only a weak managed reference. Each task roots its slot's callback until native
         // COM ownership has actually ended, then disposes it.
-        foreach (SampleRelease release in writer.Releases ?? [])
+        foreach (SampleRelease release in state.Releases ?? [])
         {
             _ = release.DisposeWhenReleasedAsync();
         }

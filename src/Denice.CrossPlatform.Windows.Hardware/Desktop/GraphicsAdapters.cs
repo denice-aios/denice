@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using SharpGen.Runtime;
 using Vortice;
 using Vortice.Direct3D;
@@ -10,7 +11,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGraphicsAdapters"/> adapter: the single owner of the DXGI factory and of
-/// <c>D3D11CreateDevice</c>. It holds no state; each enumeration's factory is the caller's <see cref="GraphicsAdaptersState"/>.
+/// <c>D3D11CreateDevice</c>. It holds no state; each enumeration's factory is the caller's <see cref="GraphicsAdaptersState"/> (a <see cref="AdapterEnumeration"/> handle).
 /// It is made only in this assembly's <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed class GraphicsAdapters : IGraphicsAdapters
@@ -21,16 +22,16 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     }
 
     /// <inheritdoc />
-    public GraphicsAdaptersState Open() => new(DXGI.CreateDXGIFactory1<IDXGIFactory1>());
+    public Handle Open() => new AdapterEnumeration(new GraphicsAdaptersState(DXGI.CreateDXGIFactory1<IDXGIFactory1>()));
 
     /// <inheritdoc />
-    public bool TryDescribe(GraphicsAdaptersState adapters, uint index, out DisplayAdapter adapter)
+    public bool TryDescribe(Handle adapters, uint index, out DisplayAdapter adapter)
     {
-        ArgumentNullException.ThrowIfNull(adapters);
+        GraphicsAdaptersState state = OwnHandles.State<GraphicsAdaptersState>(adapters);
         IDXGIAdapter1? found = null;
         try
         {
-            if (!adapters.Factory.EnumAdapters1(index, out found).Success || found is null)
+            if (!state.Factory.EnumAdapters1(index, out found).Success || found is null)
             {
                 adapter = default;
                 return false;
@@ -46,14 +47,14 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     }
 
     /// <inheritdoc />
-    public int CreateDevice(GraphicsAdaptersState adapters, uint index, out GpuDeviceState? device)
+    public int CreateDevice(Handle adapters, uint index, out Handle? device)
     {
-        ArgumentNullException.ThrowIfNull(adapters);
+        GraphicsAdaptersState state = OwnHandles.State<GraphicsAdaptersState>(adapters);
         device = null;
         IDXGIAdapter1? adapter = null;
         try
         {
-            Result enumerated = adapters.Factory.EnumAdapters1(index, out adapter);
+            Result enumerated = state.Factory.EnumAdapters1(index, out adapter);
             return enumerated.Success && adapter is not null ? CreateOn(adapter, out device) : enumerated.Code;
         }
         finally
@@ -63,14 +64,14 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     }
 
     /// <inheritdoc />
-    public int CreateDeviceByLuid(GraphicsAdaptersState adapters, long luid, out GpuDeviceState? device)
+    public int CreateDeviceByLuid(Handle adapters, long luid, out Handle? device)
     {
-        ArgumentNullException.ThrowIfNull(adapters);
+        GraphicsAdaptersState state = OwnHandles.State<GraphicsAdaptersState>(adapters);
         device = null;
         IDXGIAdapter1? adapter = null;
         try
         {
-            using var factory = adapters.Factory.QueryInterface<IDXGIFactory4>();
+            using var factory = state.Factory.QueryInterface<IDXGIFactory4>();
             Result found = factory.EnumAdapterByLuid(Luid.FromInt64(luid), out adapter);
             return found.Success && adapter is not null ? CreateOn(adapter, out device) : found.Code;
         }
@@ -81,10 +82,10 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     }
 
     /// <inheritdoc />
-    public void Close(GraphicsAdaptersState adapters)
+    public void Close(Handle adapters)
     {
-        ArgumentNullException.ThrowIfNull(adapters);
-        adapters.Factory.Dispose();
+        GraphicsAdaptersState state = OwnHandles.State<GraphicsAdaptersState>(adapters);
+        state.Factory.Dispose();
     }
 
     /// <summary>Maps an adapter's DXGI description to the adapter as callers see it.</summary>
@@ -93,14 +94,14 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     internal static DisplayAdapter Describe(AdapterDescription1 description) =>
         new(description.Description, description.VendorId, description.DeviceId, (description.Flags & AdapterFlags.Software) == AdapterFlags.Software, description.Luid);
 
-    private static int CreateOn(IDXGIAdapter1 adapter, out GpuDeviceState? device)
+    private static int CreateOn(IDXGIAdapter1 adapter, out Handle? device)
     {
         device = null;
         Result created = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out ID3D11Device? native);
         if (created.Success && native is not null)
         {
             // Vortice caches the immediate context wrapper on the device; the device's release disposes it once.
-            device = new GpuDeviceState(native, native.ImmediateContext);
+            device = new Direct3DDevice(new GpuDeviceState(native, native.ImmediateContext));
         }
         else
         {

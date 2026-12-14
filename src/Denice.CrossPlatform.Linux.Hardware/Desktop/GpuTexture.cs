@@ -11,7 +11,7 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// drawing and <see cref="IEglGraphics.DeleteOwnedTexture"/> releases the surface, its backend texture description and
 /// the GLES texture; the owner completes GPU work and guards consumers before it does.
 /// </summary>
-internal sealed class GpuTexture
+public sealed class GpuTexture
 {
     /// <summary>Initializes a new instance of the <see cref="GpuTexture"/> class for a texture GLES generated.</summary>
     /// <param name="name">The GLES texture name, zero when GLES generated none.</param>

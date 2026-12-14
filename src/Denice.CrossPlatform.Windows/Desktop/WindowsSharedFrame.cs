@@ -23,15 +23,15 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// </summary>
 internal sealed class WindowsSharedFrame : IDisposable
 {
-    private readonly GpuDeviceState _import;
-    private readonly GpuDeviceState _draw;
-    private readonly GpuFenceState _completion;
+    private readonly Handle _import;
+    private readonly Handle _draw;
+    private readonly Handle _completion;
     private readonly WindowsPicture?[] _pictures = new WindowsPicture?[LayerPictures.Count];
 
     /// <summary>Initializes a new instance of the <see cref="WindowsSharedFrame"/> class on the import and draw devices.</summary>
     /// <param name="import">The main thread's import device, borrowed; it outlives this layer.</param>
     /// <param name="draw">The compositor's draw device, borrowed; it outlives this layer.</param>
-    internal WindowsSharedFrame(GpuDeviceState import, GpuDeviceState draw)
+    internal WindowsSharedFrame(Handle import, Handle draw)
     {
         ArgumentNullException.ThrowIfNull(import);
         ArgumentNullException.ThrowIfNull(draw);
@@ -129,7 +129,7 @@ internal sealed class WindowsSharedFrame : IDisposable
         // The opened reference is ours; the original HANDLE remains CEF-owned and is not closed.
         IGpuDevice device = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState source = device.OpenSharedTexture(_import, texture.SharedHandle);
+        Handle source = device.OpenSharedTexture(_import, texture.SharedHandle);
         try
         {
             GpuTextureLayout layout = textures.Layout(source);
@@ -205,8 +205,8 @@ internal sealed class WindowsSharedFrame : IDisposable
 
         IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState import = devices.CreateTexture(_import, source.Width, source.Height, source.Format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
-        GpuTextureState drawn;
+        Handle import = devices.CreateTexture(_import, source.Width, source.Height, source.Format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
+        Handle drawn;
         try
         {
             nint handle = textures.CreateSharedHandle(import);

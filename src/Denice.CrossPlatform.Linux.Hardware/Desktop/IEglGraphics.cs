@@ -1,12 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>
 /// The Linux GPU: one EGL display, configuration, GLES3 context and window surface on an X11 connection, the import side (a
-/// second GLES3 context sharing the window context's objects, with a Skia GL context of its own: <see cref="EglImportState"/>), the GLES
+/// second GLES3 context sharing the window context's objects, with a Skia GL context of its own: an <see cref="EglImport"/>), the GLES
 /// functions resolved through EGL, the EGL DMA-BUF image import, and the Skia GL context on that
 /// context. It is the only way the desktop reaches EGL, GLES or the Skia GPU context. Each member is one native step that
 /// reports its native outcome; the desktop that holds the interface owns every decision (what to require, the renderer
@@ -17,13 +18,13 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// the explicit teardown steps (<see cref="ReleaseCurrent"/>, <see cref="DestroySurface"/>, <see cref="DestroyContext"/>,
 /// <see cref="Terminate"/>), which stay callable after it, in the order the owner chooses.
 /// </remarks>
-internal interface IEglGraphics
+public interface IEglGraphics
 {
-    /// <summary>Gets the EGL display, or zero before <see cref="OpenDisplay"/> succeeds.</summary>
-    nint Display { get; }
+    /// <summary>Gets the EGL display, or <see langword="null"/> before <see cref="OpenDisplay"/> succeeds.</summary>
+    Handle? Display { get; }
 
-    /// <summary>Gets the EGL context, or zero before <see cref="CreateContext"/> succeeds.</summary>
-    nint NativeContext { get; }
+    /// <summary>Gets the EGL context, or <see langword="null"/> before <see cref="CreateContext"/> succeeds.</summary>
+    Handle? NativeContext { get; }
 
     /// <summary>Gets the most recent EGL error code (eglGetError).</summary>
     int LastError { get; }
@@ -36,11 +37,6 @@ internal interface IEglGraphics
 
     /// <summary>Gets a value indicating whether the Skia context was abandoned after a failed flush.</summary>
     bool IsSkiaAbandoned { get; }
-
-    /// <summary>Opens the EGL display of an X11 connection (eglGetDisplay).</summary>
-    /// <param name="x11Display">The X11 connection.</param>
-    /// <returns>Whether EGL returned a display.</returns>
-    bool OpenDisplay(nint x11Display);
 
     /// <summary>Initializes the display (eglInitialize).</summary>
     /// <returns>Whether initialization succeeded.</returns>
@@ -84,45 +80,40 @@ internal interface IEglGraphics
     /// Creates the import context: a second GLES3 context on the chosen configuration in the window context's share group
     /// (share_context is the window context), so textures and sync objects are visible to both.
     /// </summary>
-    /// <returns>The import side; its context is zero when EGL created none.</returns>
-    EglImportState CreateImportContext();
+    /// <returns>The import side, or <see langword="null"/> when EGL created no context.</returns>
+    Handle? CreateImportContext();
 
     /// <summary>Creates a 1x1 pbuffer for the import context, for a display without EGL_KHR_surfaceless_context.</summary>
-    /// <param name="import">The import side.</param>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made.</param>
     /// <returns>Whether EGL returned a surface.</returns>
-    bool CreateImportPbuffer(EglImportState import);
+    bool CreateImportPbuffer(Handle import);
 
     /// <summary>
     /// Makes the import context current on this thread: on its pbuffer when <see cref="CreateImportPbuffer"/> made one,
     /// otherwise with no surface (which needs EGL_KHR_surfaceless_context on the display).
     /// </summary>
-    /// <param name="import">The import side.</param>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made.</param>
     /// <returns>Whether the call succeeded.</returns>
-    bool MakeImportCurrent(EglImportState import);
+    bool MakeImportCurrent(Handle import);
 
     /// <summary>Creates the import side's own Skia GL interface and context on the current import context.</summary>
-    /// <param name="import">The import side.</param>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made.</param>
     /// <returns>What Skia could create.</returns>
-    SkiaCreation CreateImportSkia(EglImportState import);
+    SkiaCreation CreateImportSkia(Handle import);
 
     /// <summary>Releases the import side's Skia GL context and interface; later calls do nothing. The EGL handles stay.</summary>
-    /// <param name="import">The import side.</param>
-    void ReleaseImportSkia(EglImportState import);
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made.</param>
+    void ReleaseImportSkia(Handle import);
 
-    /// <summary>Destroys the import context's pbuffer, when it has one.</summary>
-    /// <param name="import">The import side.</param>
+    /// <summary>Destroys the import context's pbuffer; call it only when <see cref="CreateImportPbuffer"/> succeeded.</summary>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made.</param>
     /// <returns>Whether the call succeeded.</returns>
-    bool DestroyImportPbuffer(EglImportState import);
+    bool DestroyImportPbuffer(Handle import);
 
-    /// <summary>Destroys the import context; its context is zero afterwards.</summary>
-    /// <param name="import">The import side.</param>
+    /// <summary>Destroys the import context; the import side holds no context afterwards.</summary>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made.</param>
     /// <returns>Whether the call succeeded.</returns>
-    bool DestroyImportContext(EglImportState import);
-
-    /// <summary>Creates the presentation surface on an X11 window.</summary>
-    /// <param name="window">The X11 window created with the chosen visual.</param>
-    /// <returns>Whether EGL returned a surface.</returns>
-    bool CreateWindowSurface(nuint window);
+    bool DestroyImportContext(Handle import);
 
     /// <summary>Makes the window context and surface current on this thread.</summary>
     /// <returns>Whether the call succeeded.</returns>
@@ -176,19 +167,12 @@ internal interface IEglGraphics
     void Flush();
 
     /// <summary>Inserts a fence after the current context's submitted work (glFenceSync, GL_SYNC_GPU_COMMANDS_COMPLETE).</summary>
-    /// <returns>The sync object, visible to every context in the share group, or zero when GLES made none.</returns>
-    nint FenceSync();
-
-    /// <summary>Waits on the CPU for a fence (glClientWaitSync); a zero timeout only polls it.</summary>
-    /// <param name="sync">The sync object.</param>
-    /// <param name="flushFirst">Whether to flush the current context first (GL_SYNC_FLUSH_COMMANDS_BIT).</param>
-    /// <param name="timeoutNanoseconds">The longest wait in nanoseconds; zero polls.</param>
-    /// <returns>What the wait reported.</returns>
-    GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds);
+    /// <returns>The sync object, visible to every context in the share group, or <see langword="null"/> when GLES made none.</returns>
+    Handle? FenceSync();
 
     /// <summary>Deletes a fence (glDeleteSync).</summary>
-    /// <param name="sync">The sync object.</param>
-    void DeleteSync(nint sync);
+    /// <param name="sync">The sync object <see cref="FenceSync"/> made.</param>
+    void DeleteSync(Handle sync);
 
     /// <summary>
     /// Generates a framebuffer on the current context, binds it and attaches a texture's level zero as its colour
@@ -251,22 +235,10 @@ internal interface IEglGraphics
     bool WrapOwnedTexture(GpuTexture texture);
 
     /// <summary>Wraps an owned texture as its Skia render surface (top-left origin) on the import side's Skia context, stored on the texture.</summary>
-    /// <param name="import">The import side, current on this thread.</param>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made, current on this thread.</param>
     /// <param name="texture">The texture <see cref="CreateTexture"/> allocated on the import context.</param>
     /// <returns>Whether Skia wrapped it.</returns>
-    bool WrapImportTexture(EglImportState import, GpuTexture texture);
-
-    /// <summary>
-    /// Copies a two-dimensional RGBA8 texture into a texture <see cref="WrapImportTexture"/> wrapped, on the import side's
-    /// Skia context (a clear, then a nearest-neighbour draw at the origin), submits it, fences it and waits on the CPU for
-    /// that fence only (glClientWaitSync with the flush bit), then deletes the fence.
-    /// </summary>
-    /// <param name="import">The import side, current on this thread.</param>
-    /// <param name="source">The source texture name, such as one <see cref="TextureFromImage"/> bound to an EGL image.</param>
-    /// <param name="target">The wrapped target texture, at the source's size.</param>
-    /// <param name="timeoutNanoseconds">The longest wait for the copy, in nanoseconds.</param>
-    /// <returns>What the wait reported; <see cref="GlSyncWait.WaitFailed"/> also when Skia could not wrap the source or GLES made no fence.</returns>
-    GlSyncWait CopyToTexture(EglImportState import, uint source, GpuTexture target, ulong timeoutNanoseconds);
+    bool WrapImportTexture(Handle import, GpuTexture texture);
 
     /// <summary>
     /// Releases an owned texture: its Skia surface and backend texture description, then the GLES texture when GLES
@@ -283,18 +255,18 @@ internal interface IEglGraphics
 
     /// <summary>Creates an EGL image from DMA-BUF attributes (EGL_LINUX_DMA_BUF_EXT).</summary>
     /// <param name="attributes">The EGL_NONE-terminated attribute list.</param>
-    /// <returns>The image, or zero when EGL rejected it.</returns>
-    nint CreateDmaBufImage(int[] attributes);
+    /// <returns>The image, or <see langword="null"/> when EGL rejected it.</returns>
+    Handle? CreateDmaBufImage(int[] attributes);
 
     /// <summary>Destroys an EGL image.</summary>
-    /// <param name="image">The image.</param>
+    /// <param name="image">The image <see cref="CreateDmaBufImage"/> made.</param>
     /// <returns>Whether the call succeeded.</returns>
-    bool DestroyImage(nint image);
+    bool DestroyImage(Handle image);
 
     /// <summary>Generates a texture and binds an EGL image to it as a two-dimensional texture.</summary>
-    /// <param name="image">The image.</param>
+    /// <param name="image">The image <see cref="CreateDmaBufImage"/> made.</param>
     /// <returns>The texture name, zero when GLES generated none. Read <see cref="GlError"/> for the binding.</returns>
-    uint TextureFromImage(nint image);
+    uint TextureFromImage(Handle image);
 
     /// <summary>Deletes a texture created by <see cref="TextureFromImage"/>.</summary>
     /// <param name="texture">The texture name.</param>
@@ -309,4 +281,33 @@ internal interface IEglGraphics
 
     /// <summary>Releases the Skia GL context and interface; later calls do nothing. The EGL handles stay.</summary>
     void ReleaseSkia();
+
+    /// <summary>Opens the EGL display of an X11 connection (eglGetDisplay).</summary>
+    /// <param name="x11Display">The X11 connection.</param>
+    /// <returns>Whether EGL returned a display.</returns>
+    internal bool OpenDisplay(nint x11Display);
+
+    /// <summary>Creates the presentation surface on an X11 window.</summary>
+    /// <param name="window">The X11 window created with the chosen visual.</param>
+    /// <returns>Whether EGL returned a surface.</returns>
+    internal bool CreateWindowSurface(nuint window);
+
+    /// <summary>Waits on the CPU for a fence (glClientWaitSync); a zero timeout only polls it.</summary>
+    /// <param name="sync">The sync object <see cref="FenceSync"/> made.</param>
+    /// <param name="flushFirst">Whether to flush the current context first (GL_SYNC_FLUSH_COMMANDS_BIT).</param>
+    /// <param name="timeoutNanoseconds">The longest wait in nanoseconds; zero polls.</param>
+    /// <returns>What the wait reported.</returns>
+    internal GlSyncWait ClientWaitSync(Handle sync, bool flushFirst, ulong timeoutNanoseconds);
+
+    /// <summary>
+    /// Copies a two-dimensional RGBA8 texture into a texture <see cref="WrapImportTexture"/> wrapped, on the import side's
+    /// Skia context (a clear, then a nearest-neighbour draw at the origin), submits it, fences it and waits on the CPU for
+    /// that fence only (glClientWaitSync with the flush bit), then deletes the fence.
+    /// </summary>
+    /// <param name="import">The import side <see cref="CreateImportContext"/> made, current on this thread.</param>
+    /// <param name="source">The source texture name, such as one <see cref="TextureFromImage"/> bound to an EGL image.</param>
+    /// <param name="target">The wrapped target texture, at the source's size.</param>
+    /// <param name="timeoutNanoseconds">The longest wait for the copy, in nanoseconds.</param>
+    /// <returns>What the wait reported; <see cref="GlSyncWait.WaitFailed"/> also when Skia could not wrap the source or GLES made no fence.</returns>
+    internal GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds);
 }

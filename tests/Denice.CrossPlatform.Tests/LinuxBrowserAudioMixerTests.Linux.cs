@@ -371,26 +371,26 @@ public sealed class LinuxBrowserAudioMixerTests
 
         internal long Writes => Interlocked.Read(ref _writes);
 
-        public int OpenPlayback(string name, out nint pcm)
+        public int OpenPlayback(string name, out Handle? pcm)
         {
             Opened++;
-            pcm = 0x40;
+            pcm = new AlsaPlayback(0x40);
             return 0;
         }
 
-        public int SetParams(nint pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
+        public int SetParams(Handle pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
 
-        public long WriteInterleaved(nint pcm, ReadOnlySpan<float> interleaved, int channels)
+        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels)
         {
             _ = Interlocked.Increment(ref _writes);
             return interleaved.Length / channels;
         }
 
-        public int Recover(nint pcm, int error) => 0;
+        public int Recover(Handle pcm, int failure) => 0;
 
-        public int Drop(nint pcm) => 0;
+        public int Drop(Handle pcm) => 0;
 
-        public int Close(nint pcm)
+        public int Close(Handle pcm)
         {
             Closed = true;
             return 0;

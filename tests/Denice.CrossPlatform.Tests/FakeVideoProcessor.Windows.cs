@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 
@@ -14,7 +15,7 @@ namespace Denice.CrossPlatform.Tests;
 internal sealed class FakeVideoProcessor
 {
     /// <summary>Gets the state the video processor service hands out for this processor.</summary>
-    internal VideoProcessorState State { get; } = new(null!, null!);
+    internal Handle State { get; } = new VideoProcessing(new VideoProcessorState(null!, null!));
 
     /// <summary>Gets or sets a value indicating whether the described conversion accepts the input format.</summary>
     internal bool InputSupported { get; set; } = true;

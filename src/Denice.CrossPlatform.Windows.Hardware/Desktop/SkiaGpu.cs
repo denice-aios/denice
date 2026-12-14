@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using SkiaSharp;
 
@@ -7,7 +8,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="ISkiaGpu"/> adapter: the single owner of the Skia GLES interface and GPU context on ANGLE. It holds
-/// no state; each context is the caller's <see cref="SkiaGpuState"/>. It is made only in this assembly's
+/// no state; each context is the caller's <see cref="SkiaGpuState"/> (a <see cref="SkiaContext"/> handle). It is made only in this assembly's
 /// <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed class SkiaGpu : ISkiaGpu
@@ -21,7 +22,7 @@ internal sealed class SkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
-    public SkiaGpuState Create()
+    public Handle Create()
     {
         IAngle angle = ServiceLookup.Get<IAngle>();
         GRGlInterface gl = Require(GRGlInterface.CreateGles(angle.GetProcAddress), "the GLES interface");
@@ -43,50 +44,50 @@ internal sealed class SkiaGpu : ISkiaGpu
             throw new InvalidOperationException("ANGLE did not provide a usable Skia GPU context.");
         }
 
-        return new SkiaGpuState(gl, context);
+        return new SkiaContext(new SkiaGpuState(gl, context));
     }
 
     /// <inheritdoc />
-    public string Backend(SkiaGpuState skia)
+    public string Backend(Handle skia)
     {
-        ArgumentNullException.ThrowIfNull(skia);
-        return skia.Context.Backend.ToString();
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
+        return state.Context.Backend.ToString();
     }
 
     /// <inheritdoc />
-    public void Reset(SkiaGpuState skia)
+    public void Reset(Handle skia)
     {
-        ArgumentNullException.ThrowIfNull(skia);
-        skia.Context.ResetContext();
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
+        state.Context.ResetContext();
     }
 
     /// <inheritdoc />
-    public void Flush(SkiaGpuState skia)
+    public void Flush(Handle skia)
     {
-        ArgumentNullException.ThrowIfNull(skia);
-        skia.Context.Flush();
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
+        state.Context.Flush();
     }
 
     /// <inheritdoc />
-    public void FlushAndWait(SkiaGpuState skia)
+    public void FlushAndWait(Handle skia)
     {
-        ArgumentNullException.ThrowIfNull(skia);
-        skia.Context.Flush(true, true);
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
+        state.Context.Flush(true, true);
     }
 
     /// <inheritdoc />
-    public SKSurface? WrapFramebuffer(SkiaGpuState skia, int width, int height) => Wrap(skia, width, height, GRSurfaceOrigin.BottomLeft);
+    public SKSurface? WrapFramebuffer(Handle skia, int width, int height) => Wrap(skia, width, height, GRSurfaceOrigin.BottomLeft);
 
     /// <inheritdoc />
-    public SKSurface? WrapTextureFramebuffer(SkiaGpuState skia, int width, int height) => Wrap(skia, width, height, GRSurfaceOrigin.TopLeft);
+    public SKSurface? WrapTextureFramebuffer(Handle skia, int width, int height) => Wrap(skia, width, height, GRSurfaceOrigin.TopLeft);
 
     /// <inheritdoc />
-    public bool DrawTexture(SkiaGpuState skia, uint texture, int width, int height, Action<SKImage> draw)
+    public bool DrawTexture(Handle skia, uint texture, int width, int height, Action<SKImage> draw)
     {
-        ArgumentNullException.ThrowIfNull(skia);
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
         ArgumentNullException.ThrowIfNull(draw);
         using var backend = new GRBackendTexture(width, height, false, new GRGlTextureInfo(GlTexture2D, texture, GlRgba8));
-        using SKImage pixels = SKImage.FromTexture(skia.Context, backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using SKImage pixels = SKImage.FromTexture(state.Context, backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888, SKAlphaType.Premul);
         if (pixels is null || pixels.Handle == 0)
         {
             return false;
@@ -97,18 +98,18 @@ internal sealed class SkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
-    public SKSurface? CreateSurface(SkiaGpuState skia, int width, int height)
+    public SKSurface? CreateSurface(Handle skia, int width, int height)
     {
-        ArgumentNullException.ThrowIfNull(skia);
-        return SKSurface.Create(skia.Context, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
+        return SKSurface.Create(state.Context, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
     }
 
     /// <inheritdoc />
-    public void Release(SkiaGpuState skia)
+    public void Release(Handle skia)
     {
-        ArgumentNullException.ThrowIfNull(skia);
-        skia.Context.Dispose();
-        skia.Gl.Dispose();
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
+        state.Context.Dispose();
+        state.Gl.Dispose();
     }
 
     private static T Require<T>(T? resource, string description)
@@ -123,10 +124,10 @@ internal sealed class SkiaGpu : ISkiaGpu
         return resource;
     }
 
-    private static SKSurface? Wrap(SkiaGpuState skia, int width, int height, GRSurfaceOrigin origin)
+    private static SKSurface? Wrap(Handle skia, int width, int height, GRSurfaceOrigin origin)
     {
-        ArgumentNullException.ThrowIfNull(skia);
+        SkiaGpuState state = OwnHandles.State<SkiaGpuState>(skia);
         using var target = new GRBackendRenderTarget(width, height, 0, 0, new GRGlFramebufferInfo(0, GlRgba8));
-        return SKSurface.Create(skia.Context, target, origin, SKColorType.Rgba8888);
+        return SKSurface.Create(state.Context, target, origin, SKColorType.Rgba8888);
     }
 }

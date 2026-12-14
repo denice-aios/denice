@@ -24,7 +24,7 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// thread copies Chromium's IOSurfaces into the layers' pictures on the import queue and waits for that copy only; the
 /// frames thread draws the pictures, presents and copies the recording on the window's draw queue, and signals a shared
 /// event with each frame's number after its work, which <see cref="CompletedFrames"/> reads without waiting. Every GPU,
-/// Metal and window call goes through <see cref="IMetalWindow"/> on this window's <see cref="MetalWindowState"/>, and every
+/// Metal and window call goes through <see cref="IMetalWindow"/> on the window handle it opened, and every
 /// AppKit call through <see cref="IAppKitApplication"/>, each got from the lookup where it is used, so this logic runs
 /// against fakes on any machine. AppKit stays on the main thread: <see cref="Present"/> and the recording's copies run on
 /// the frames thread, each in its own autorelease pool, and touch only Metal, the layer's drawables and Skia, never the
@@ -42,10 +42,10 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     private const string Title = "DENICE — Native GPU Prototype";
     private readonly MetalPicture?[] _page = new MetalPicture?[LayerPictures.Count];
     private readonly MetalPicture?[] _popup = new MetalPicture?[LayerPictures.Count];
-    private MetalWindowState? _gpu;
-    private MetalImportState? _import;
-    private MetalSignalState? _signal;
-    private nint _lifetimePool;
+    private Handle? _gpu;
+    private Handle? _import;
+    private Handle? _signal;
+    private Handle? _lifetimePool;
     private IDisposable? _timely;
     private SKSurface? _recording;
     private SKSizeI _recordingSize;
@@ -92,11 +92,11 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     /// <inheritdoc />
     public long CompletedFrames => _signal is { } signal ? (long)ServiceLookup.Get<IMetalWindow>().SignaledValue(signal) : 0;
 
-    private MetalWindowState Gpu => _gpu ?? throw NotOpen();
+    private Handle Gpu => _gpu ?? throw NotOpen();
 
-    private MetalImportState Import => _import ?? throw NotOpen();
+    private Handle Import => _import ?? throw NotOpen();
 
-    private MetalSignalState Signal => _signal ?? throw NotOpen();
+    private Handle Signal => _signal ?? throw NotOpen();
 
     /// <inheritdoc />
     public void Open(int width, int height, CallbackFailures graphics)
@@ -113,9 +113,9 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
         cocoa.Start();
 
         // The window lives in an autorelease pool as long as itself.
-        nint pool = cocoa.CreatePool();
+        Handle pool = cocoa.CreatePool();
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
-        MetalWindowState? opened = null;
+        Handle? opened = null;
         try
         {
             opened = gpu.Open(Title, width, height);
@@ -156,8 +156,11 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
         _gpu = null;
         _timely?.Dispose();
         _timely = null;
-        ServiceLookup.Get<IAppKitApplication>().ReleasePool(_lifetimePool);
-        _lifetimePool = 0;
+        if (_lifetimePool is { } pool)
+        {
+            ServiceLookup.Get<IAppKitApplication>().ReleasePool(pool);
+            _lifetimePool = null;
+        }
     }
 
     /// <inheritdoc />
@@ -428,7 +431,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     /// <summary>One loop iteration's autorelease pool.</summary>
     private sealed class Pool : IDisposable
     {
-        private readonly nint _pool = ServiceLookup.Get<IAppKitApplication>().CreatePool();
+        private readonly Handle _pool = ServiceLookup.Get<IAppKitApplication>().CreatePool();
 
         public void Dispose() => ServiceLookup.Get<IAppKitApplication>().ReleasePool(_pool);
     }

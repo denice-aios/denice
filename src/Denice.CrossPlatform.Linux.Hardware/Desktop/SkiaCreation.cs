@@ -3,7 +3,7 @@
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>What <see cref="IEglGraphics.CreateSkia"/> could create on the current GLES context.</summary>
-internal enum SkiaCreation
+public enum SkiaCreation
 {
     /// <summary>The Skia GL interface and GPU context exist.</summary>
     Ready,

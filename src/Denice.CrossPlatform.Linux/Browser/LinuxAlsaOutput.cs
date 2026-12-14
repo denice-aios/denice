@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
@@ -25,7 +26,7 @@ internal sealed class LinuxAlsaOutput
     private readonly float[] _left = new float[Frames];
     private readonly float[] _right = new float[Frames];
     private readonly float[] _interleaved = new float[Frames * 2];
-    private nint _pcm;
+    private Handle? _pcm;
     private Thread? _writer;
     private volatile bool _stopping;
     private long _cycles;
@@ -42,18 +43,18 @@ internal sealed class LinuxAlsaOutput
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
-        if (_pcm != 0)
+        if (_pcm is not null)
         {
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        if (ServiceLookup.Get<IAlsaPcm>().OpenPlayback("default", out nint pcm) < 0)
+        if (ServiceLookup.Get<IAlsaPcm>().OpenPlayback("default", out Handle? pcm) < 0 || pcm is null)
         {
             throw new InvalidOperationException("DENICE could not open the ALSA default device.");
         }
 
         _pcm = pcm;
-        if (ServiceLookup.Get<IAlsaPcm>().SetParams(_pcm, FloatLittleEndian, Interleaved, 2, IMixer.SampleRate, true, 20_000) < 0)
+        if (ServiceLookup.Get<IAlsaPcm>().SetParams(pcm, FloatLittleEndian, Interleaved, 2, IMixer.SampleRate, true, 20_000) < 0)
         {
             Stop();
             throw new InvalidOperationException("The ALSA default device refused 48 kHz float stereo.");
@@ -72,19 +73,20 @@ internal sealed class LinuxAlsaOutput
         _stopping = true;
         _writer?.Join();
         _writer = null;
-        if (_pcm == 0)
+        if (_pcm is not { } pcm)
         {
             return;
         }
 
-        _ = ServiceLookup.Get<IAlsaPcm>().Drop(_pcm);
-        _ = ServiceLookup.Get<IAlsaPcm>().Close(_pcm);
-        _pcm = 0;
+        _ = ServiceLookup.Get<IAlsaPcm>().Drop(pcm);
+        _ = ServiceLookup.Get<IAlsaPcm>().Close(pcm);
+        _pcm = null;
         AudioTrace.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
     }
 
     private void Run(IMixerRender render, TimeProvider clock)
     {
+        Handle pcm = _pcm ?? throw new InvalidOperationException("The browser audio output is not open.");
         long started = clock.GetTimestamp();
         while (!_stopping)
         {
@@ -97,11 +99,11 @@ internal sealed class LinuxAlsaOutput
                 _interleaved[(2 * frame) + 1] = _right[frame];
             }
 
-            long written = ServiceLookup.Get<IAlsaPcm>().WriteInterleaved(_pcm, _interleaved, 2);
+            long written = ServiceLookup.Get<IAlsaPcm>().WriteInterleaved(pcm, _interleaved, 2);
             if (written < 0)
             {
                 _ = Interlocked.Increment(ref _errors);
-                _ = ServiceLookup.Get<IAlsaPcm>().Recover(_pcm, (int)written);
+                _ = ServiceLookup.Get<IAlsaPcm>().Recover(pcm, (int)written);
             }
 
             _ = Interlocked.Increment(ref _cycles);

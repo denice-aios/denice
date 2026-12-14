@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.Tests;
@@ -31,14 +32,14 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
     }
 
     /// <inheritdoc />
-    public nint CreatePool()
+    public Handle CreatePool()
     {
         OpenPools++;
-        return OpenPools;
+        return new AutoreleasePool(OpenPools);
     }
 
     /// <inheritdoc />
-    public void ReleasePool(nint pool) => OpenPools--;
+    public void ReleasePool(Handle pool) => OpenPools--;
 
     /// <inheritdoc />
     public nint NextEvent() => _events.Count > 0 ? _events.Dequeue() : 0;

@@ -12,7 +12,8 @@
        DN0105 are enforced here (as in every assembly): EglGraphics owns libEGL/libGLESv2, CudaDriver owns libcuda/libgstcuda
        and GstMedia owns the GStreamer, GObject and GLib libraries; each holds its imports as private members, and no class
        here has unsafe code (GLES and EGL extension functions are called through managed delegates). It references nothing
-       of the per-OS assembly (that assembly references this one), only the service lookup (Denice.Composition). GstMedia's import resolver serves THIS assembly's
+       of the per-OS assembly (that assembly references this one), only the service lookup (Denice.Composition) and the
+       opaque Handle (Denice.Abstractions). GstMedia's import resolver serves THIS assembly's
        GStreamer imports, so every GStreamer declaration lives here. The [LibraryImport] source generator requires unsafe
        blocks. -->
   <PropertyGroup>
@@ -27,12 +28,19 @@
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
   </ItemGroup>
 
+  <!-- The opaque Handle: IEglGraphics and ICudaDriver hand out their EGL, GLES and CUDA objects as Handles, so no native
+       pointer appears in a public signature. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 
-  <!-- The interfaces and adapter factories are internal: the per-OS assembly (the one consumer) and its tests (the fakes)
-       see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
+  <!-- The adapter factories, and the interfaces other than IEglGraphics and ICudaDriver (public, with their native-typed
+       members internal), are internal: the per-OS assembly (the one consumer) and its tests (the fakes) see them, nothing
+       else. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />

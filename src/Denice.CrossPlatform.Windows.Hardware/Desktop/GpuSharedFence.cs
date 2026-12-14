@@ -1,12 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Vortice.Direct3D11;
 
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuSharedFence"/> adapter over <c>ID3D11Fence</c> references. It holds no state; each reference
-/// is the caller's <see cref="GpuSharedFenceState"/>. It is made only in this assembly's <see cref="Registration.Register"/>
+/// is the caller's <see cref="GpuSharedFenceState"/> (a <see cref="SharedFence"/> handle). It is made only in this assembly's <see cref="Registration.Register"/>
 /// and handed out only as its interface.
 /// </summary>
 internal sealed class GpuSharedFence : IGpuSharedFence
@@ -17,37 +18,37 @@ internal sealed class GpuSharedFence : IGpuSharedFence
     }
 
     /// <inheritdoc />
-    public nint CreateSharedHandle(GpuSharedFenceState fence)
+    public Handle CreateSharedHandle(Handle fence)
     {
-        ArgumentNullException.ThrowIfNull(fence);
+        GpuSharedFenceState state = OwnHandles.State<GpuSharedFenceState>(fence);
 
         // Vortice's binding takes a non-null name; an empty name (L"") makes an unnamed NT object, as NULL would.
-        return fence.Fence.CreateSharedHandle(null, string.Empty);
+        return new FenceShare(state.Fence.CreateSharedHandle(null, string.Empty));
     }
 
     /// <inheritdoc />
-    public void CloseSharedHandle(nint handle) => SharedHandle.Close(handle);
+    public void CloseSharedHandle(Handle handle) => SharedHandle.Close(OwnHandles.Pointer<FenceShare>(handle));
 
     /// <inheritdoc />
-    public void Signal(GpuSharedFenceState fence, ulong value)
+    public void Signal(Handle fence, ulong value)
     {
-        ArgumentNullException.ThrowIfNull(fence);
-        using var commands = fence.Commands.QueryInterface<ID3D11DeviceContext4>();
-        commands.Signal(fence.Fence, value);
+        GpuSharedFenceState state = OwnHandles.State<GpuSharedFenceState>(fence);
+        using var commands = state.Commands.QueryInterface<ID3D11DeviceContext4>();
+        commands.Signal(state.Fence, value);
         commands.Flush();
     }
 
     /// <inheritdoc />
-    public ulong CompletedValue(GpuSharedFenceState fence)
+    public ulong CompletedValue(Handle fence)
     {
-        ArgumentNullException.ThrowIfNull(fence);
-        return fence.Fence.CompletedValue;
+        GpuSharedFenceState state = OwnHandles.State<GpuSharedFenceState>(fence);
+        return state.Fence.CompletedValue;
     }
 
     /// <inheritdoc />
-    public void Release(GpuSharedFenceState fence)
+    public void Release(Handle fence)
     {
-        ArgumentNullException.ThrowIfNull(fence);
-        fence.Fence.Dispose();
+        GpuSharedFenceState state = OwnHandles.State<GpuSharedFenceState>(fence);
+        state.Fence.Dispose();
     }
 }

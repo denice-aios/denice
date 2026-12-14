@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
@@ -25,10 +26,10 @@ internal sealed class FakeEglGraphics : IEglGraphics
     private SKSurface? _windowTarget;
 
     /// <inheritdoc />
-    public nint Display { get; private set; }
+    public Handle? Display { get; private set; }
 
     /// <inheritdoc />
-    public nint NativeContext { get; private set; }
+    public Handle? NativeContext { get; private set; }
 
     /// <inheritdoc />
     public int LastError => Error;
@@ -76,7 +77,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal GlSyncWait FencePoll { get; set; } = GlSyncWait.AlreadySignaled;
 
     /// <summary>Gets the GL sync objects made and not yet deleted.</summary>
-    internal HashSet<nint> LiveFences { get; } = [];
+    internal HashSet<Handle> LiveFences { get; } = [];
 
     /// <summary>Gets or sets what CreateSkia reports.</summary>
     internal SkiaCreation Skia { get; set; } = SkiaCreation.Ready;
@@ -85,7 +86,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal uint NextTexture { get; set; } = 7;
 
     /// <summary>Gets or sets the image CreateDmaBufImage returns.</summary>
-    internal nint Image { get; set; } = 0x1000;
+    internal Handle? Image { get; set; } = new EglImage(0x1000);
 
     /// <summary>Gets or sets a failure thrown from the next FlushSkiaAndWait calls once this many have succeeded.</summary>
     internal int? FlushAndWaitFailsAfter { get; set; }
@@ -115,7 +116,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public bool OpenDisplay(nint x11Display)
     {
         bool success = Step(nameof(OpenDisplay));
-        Display = success ? 0x500 : 0;
+        Display = success ? new EglDisplay(0x500) : null;
         return success;
     }
 
@@ -157,47 +158,47 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public EglImportState CreateImportContext()
+    public Handle? CreateImportContext()
     {
         bool success = Step(nameof(CreateImportContext));
-        return new EglImportState(success ? 0x700 : 0);
+        return success ? new EglImport(new EglImportState(0x700)) : null;
     }
 
     /// <inheritdoc />
-    public bool CreateImportPbuffer(EglImportState import)
+    public bool CreateImportPbuffer(Handle import)
     {
         ArgumentNullException.ThrowIfNull(import);
         bool success = Step(nameof(CreateImportPbuffer));
-        import.Surface = success ? 0x710 : 0;
+        Import(import).Surface = success ? 0x710 : 0;
         return success;
     }
 
     /// <inheritdoc />
-    public bool MakeImportCurrent(EglImportState import) => Step(nameof(MakeImportCurrent));
+    public bool MakeImportCurrent(Handle import) => Step(nameof(MakeImportCurrent));
 
     /// <inheritdoc />
-    public SkiaCreation CreateImportSkia(EglImportState import)
+    public SkiaCreation CreateImportSkia(Handle import)
     {
         Calls.Add(nameof(CreateImportSkia));
         return ImportSkia;
     }
 
     /// <inheritdoc />
-    public void ReleaseImportSkia(EglImportState import) => Calls.Add(nameof(ReleaseImportSkia));
+    public void ReleaseImportSkia(Handle import) => Calls.Add(nameof(ReleaseImportSkia));
 
     /// <inheritdoc />
-    public bool DestroyImportPbuffer(EglImportState import)
+    public bool DestroyImportPbuffer(Handle import)
     {
         ArgumentNullException.ThrowIfNull(import);
-        import.Surface = 0;
+        Import(import).Surface = 0;
         return Step(nameof(DestroyImportPbuffer));
     }
 
     /// <inheritdoc />
-    public bool DestroyImportContext(EglImportState import)
+    public bool DestroyImportContext(Handle import)
     {
         ArgumentNullException.ThrowIfNull(import);
-        import.Context = 0;
+        Import(import).Context = 0;
         return Step(nameof(DestroyImportContext));
     }
 
@@ -205,7 +206,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public bool CreateContext()
     {
         bool success = Step(nameof(CreateContext));
-        NativeContext = success ? 0x600 : 0;
+        NativeContext = success ? new EglContext(0x600) : null;
         return success;
     }
 
@@ -274,23 +275,23 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public void Flush() => Calls.Add(nameof(Flush));
 
     /// <inheritdoc />
-    public nint FenceSync()
+    public Handle? FenceSync()
     {
         Calls.Add(nameof(FenceSync));
-        nint fence = 0x900 + _fencesMade++;
+        Handle fence = new GlSync(0x900 + _fencesMade++);
         _ = LiveFences.Add(fence);
         return fence;
     }
 
     /// <inheritdoc />
-    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds)
+    public GlSyncWait ClientWaitSync(Handle sync, bool flushFirst, ulong timeoutNanoseconds)
     {
         Calls.Add(nameof(ClientWaitSync));
         return FencePoll;
     }
 
     /// <inheritdoc />
-    public void DeleteSync(nint sync)
+    public void DeleteSync(Handle sync)
     {
         Calls.Add(nameof(DeleteSync));
         _ = LiveFences.Remove(sync);
@@ -381,7 +382,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public bool WrapImportTexture(EglImportState import, GpuTexture texture)
+    public bool WrapImportTexture(Handle import, GpuTexture texture)
     {
         ArgumentNullException.ThrowIfNull(texture);
         if (!Step(nameof(WrapImportTexture)))
@@ -394,7 +395,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public GlSyncWait CopyToTexture(EglImportState import, uint source, GpuTexture target, ulong timeoutNanoseconds)
+    public GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds)
     {
         ArgumentNullException.ThrowIfNull(target);
         Calls.Add(nameof(CopyToTexture));
@@ -418,7 +419,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public void BindImageImport() => Calls.Add(nameof(BindImageImport));
 
     /// <inheritdoc />
-    public nint CreateDmaBufImage(int[] attributes)
+    public Handle? CreateDmaBufImage(int[] attributes)
     {
         Calls.Add(nameof(CreateDmaBufImage));
         LastAttributes = attributes;
@@ -426,10 +427,10 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public bool DestroyImage(nint image) => Step(nameof(DestroyImage));
+    public bool DestroyImage(Handle image) => Step(nameof(DestroyImage));
 
     /// <inheritdoc />
-    public uint TextureFromImage(nint image)
+    public uint TextureFromImage(Handle image)
     {
         Calls.Add(nameof(TextureFromImage));
         return NextTexture;
@@ -533,6 +534,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
         string plain = name.Split(':')[0];
         return !Failing.Contains(plain);
     }
+
+    private static EglImportState Import(Handle import) =>
+        import.TryValue<EglImportState>(out EglImportState? state) ? state : throw new ArgumentException("Not an import side this fake made.", nameof(import));
 
     private static SKSurface Raster(int width, int height) =>
         SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));

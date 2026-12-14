@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -8,7 +9,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuDevice"/> adapter: the single owner of the calls on an <c>ID3D11Device</c> reference and its
-/// immediate context. It holds no state; each device is the caller's <see cref="GpuDeviceState"/>. It is made only in this
+/// immediate context. It holds no state; each device is the caller's <see cref="GpuDeviceState"/> (a <see cref="Direct3DDevice"/> handle). It is made only in this
 /// assembly's <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed class GpuDevice : IGpuDevice
@@ -19,111 +20,109 @@ internal sealed class GpuDevice : IGpuDevice
     }
 
     /// <inheritdoc />
-    public nint NativePointer(GpuDeviceState device)
+    public Handle NativePointer(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        return device.Device.NativePointer;
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        return new Direct3DDevicePointer(state.Device.NativePointer);
     }
 
     /// <inheritdoc />
-    public bool IsMultithreadProtected(GpuDeviceState device)
+    public bool IsMultithreadProtected(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        using var protection = device.Commands.QueryInterface<ID3D11Multithread>();
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        using var protection = state.Commands.QueryInterface<ID3D11Multithread>();
         return protection.GetMultithreadProtected();
     }
 
     /// <inheritdoc />
-    public DisplayAdapter Adapter(GpuDeviceState device)
+    public DisplayAdapter Adapter(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        using var dxgi = device.Device.QueryInterface<IDXGIDevice>();
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        using var dxgi = state.Device.QueryInterface<IDXGIDevice>();
         using IDXGIAdapter adapter = dxgi.GetAdapter();
         using var described = adapter.QueryInterface<IDXGIAdapter1>();
         return GraphicsAdapters.Describe(described.Description1);
     }
 
     /// <inheritdoc />
-    public int RemovedReason(GpuDeviceState device)
+    public int RemovedReason(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        return device.Device.DeviceRemovedReason.Code;
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        return state.Device.DeviceRemovedReason.Code;
     }
 
     /// <inheritdoc />
-    public void ProtectMultithreaded(GpuDeviceState device)
+    public void ProtectMultithreaded(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        using var protection = device.Commands.QueryInterface<ID3D11Multithread>();
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        using var protection = state.Commands.QueryInterface<ID3D11Multithread>();
         _ = protection.SetMultithreadProtected(true);
     }
 
     /// <inheritdoc />
-    public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use)
+    public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        return new GpuTextureState(device.Device.CreateTexture2D(Describe(width, height, format, use)));
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        return new Direct3DTexture(new GpuTextureState(state.Device.CreateTexture2D(Describe(width, height, format, use))));
     }
 
     /// <inheritdoc />
-    public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch)
+    public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        return new GpuTextureState(device.Device.CreateTexture2D(Describe(width, height, format, use), new SubresourceData(pixels, rowPitch, 0)));
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        return new Direct3DTexture(new GpuTextureState(state.Device.CreateTexture2D(Describe(width, height, format, use), new SubresourceData(pixels, rowPitch, 0))));
     }
 
     /// <inheritdoc />
-    public GpuTextureState OpenSharedTexture(GpuDeviceState device, nint handle)
+    public Handle OpenSharedTexture(Handle device, nint handle)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
 
         // OpenSharedResource1 accepts the NT handle current CEF uses. The opened reference is ours; the handle is not closed.
-        using var opener = device.Device.QueryInterface<ID3D11Device1>();
-        return new GpuTextureState(opener.OpenSharedResource1<ID3D11Texture2D>(handle));
+        using var opener = state.Device.QueryInterface<ID3D11Device1>();
+        return new Direct3DTexture(new GpuTextureState(opener.OpenSharedResource1<ID3D11Texture2D>(handle)));
     }
 
     /// <inheritdoc />
-    public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source)
+    public void Copy(Handle device, Handle destination, Handle source)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        ArgumentNullException.ThrowIfNull(destination);
-        ArgumentNullException.ThrowIfNull(source);
-        device.Commands.CopyResource(destination.Texture, source.Texture);
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        state.Commands.CopyResource(OwnHandles.State<GpuTextureState>(destination).Texture, OwnHandles.State<GpuTextureState>(source).Texture);
     }
 
     /// <inheritdoc />
-    public GpuFenceState CreateFence(GpuDeviceState device)
+    public Handle CreateFence(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        return new GpuFenceState(device.Commands, device.Device.CreateQuery(new QueryDescription(QueryType.Event)));
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        return new EventQuery(new GpuFenceState(state.Commands, state.Device.CreateQuery(new QueryDescription(QueryType.Event))));
     }
 
     /// <inheritdoc />
-    public GpuSharedFenceState CreateSharedFence(GpuDeviceState device)
+    public Handle CreateSharedFence(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        using var fences = device.Device.QueryInterface<ID3D11Device5>();
-        return new GpuSharedFenceState(device.Commands, fences.CreateFence(0, FenceFlags.Shared));
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        using var fences = state.Device.QueryInterface<ID3D11Device5>();
+        return new SharedFence(new GpuSharedFenceState(state.Commands, fences.CreateFence(0, FenceFlags.Shared)));
     }
 
     /// <inheritdoc />
-    public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle)
+    public Handle OpenSharedFence(Handle device, Handle handle)
     {
-        ArgumentNullException.ThrowIfNull(device);
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
 
         // The opened reference is ours; the handle stays its creator's.
-        using var fences = device.Device.QueryInterface<ID3D11Device5>();
-        return new GpuSharedFenceState(device.Commands, fences.OpenSharedFence(handle));
+        using var fences = state.Device.QueryInterface<ID3D11Device5>();
+        return new SharedFence(new GpuSharedFenceState(state.Commands, fences.OpenSharedFence(OwnHandles.Pointer<FenceShare>(handle))));
     }
 
     /// <inheritdoc />
-    public VideoProcessorState CreateVideoProcessor(GpuDeviceState device)
+    public Handle CreateVideoProcessor(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        ID3D11VideoDevice videoDevice = device.Device.QueryInterface<ID3D11VideoDevice>();
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        ID3D11VideoDevice videoDevice = state.Device.QueryInterface<ID3D11VideoDevice>();
         try
         {
-            return new VideoProcessorState(videoDevice, device.Commands.QueryInterface<ID3D11VideoContext>());
+            return new VideoProcessing(new VideoProcessorState(videoDevice, state.Commands.QueryInterface<ID3D11VideoContext>()));
         }
         catch
         {
@@ -133,11 +132,11 @@ internal sealed class GpuDevice : IGpuDevice
     }
 
     /// <inheritdoc />
-    public void Release(GpuDeviceState device)
+    public void Release(Handle device)
     {
-        ArgumentNullException.ThrowIfNull(device);
-        device.Commands.Dispose();
-        device.Device.Dispose();
+        GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);
+        state.Commands.Dispose();
+        state.Device.Dispose();
     }
 
     private static Texture2DDescription Describe(uint width, uint height, GpuFormat format, GpuTextureUse use) => new()

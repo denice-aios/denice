@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
@@ -14,7 +15,7 @@ internal sealed class FakeGpuFence
     private readonly Queue<int> _results = new();
 
     /// <summary>Gets the state the fence service hands out for this fence.</summary>
-    internal GpuFenceState State { get; } = new(null!, null!);
+    internal Handle State { get; } = new EventQuery(new GpuFenceState(null!, null!));
 
     /// <summary>Gets or sets the action run at each poll, before its result is returned.</summary>
     internal Action? OnPoll { get; set; }

@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
@@ -26,6 +27,8 @@ internal sealed partial class EglGraphics : IEglGraphics
     private static readonly int[] ContextAttributes = [0x3098, 3, EglNone];
     private static readonly int[] SurfaceAttributes = [EglNone];
     private static readonly int[] PbufferAttributes = [0x3057, 1, 0x3056, 1, EglNone];
+    private nint _display;
+    private nint _context;
     private nint _config;
     private nint _surface;
     private GlesFunctions? _gles;
@@ -51,10 +54,10 @@ internal sealed partial class EglGraphics : IEglGraphics
     private delegate void ImageTargetFunction(uint target, nint image);
 
     /// <inheritdoc />
-    public nint Display { get; private set; }
+    public Handle? Display { get; private set; }
 
     /// <inheritdoc />
-    public nint NativeContext { get; private set; }
+    public Handle? NativeContext { get; private set; }
 
     /// <inheritdoc />
     public int LastError => EglGetError();
@@ -76,15 +79,16 @@ internal sealed partial class EglGraphics : IEglGraphics
     /// <inheritdoc />
     public bool OpenDisplay(nint x11Display)
     {
-        Display = EglGetDisplay(x11Display);
-        return Display != 0;
+        _display = EglGetDisplay(x11Display);
+        Display = _display != 0 ? new EglDisplay(_display) : null;
+        return _display != 0;
     }
 
     /// <inheritdoc />
-    public bool Initialize() => EglInitialize(Display, out _, out _) != 0;
+    public bool Initialize() => EglInitialize(_display, out _, out _) != 0;
 
     /// <inheritdoc />
-    public string QueryExtensions() => Marshal.PtrToStringUTF8(EglQueryString(Display, EglExtensions)) ?? string.Empty;
+    public string QueryExtensions() => Marshal.PtrToStringUTF8(EglQueryString(_display, EglExtensions)) ?? string.Empty;
 
     /// <inheritdoc />
     public void BindGles(string displayExtensions)
@@ -127,101 +131,106 @@ internal sealed partial class EglGraphics : IEglGraphics
     public bool SelectGles() => EglBindApi(0x30A0) != 0;
 
     /// <inheritdoc />
-    public bool ChooseConfig(out int count) => EglChooseConfig(Display, ConfigAttributes, out _config, 1, out count) != 0;
+    public bool ChooseConfig(out int count) => EglChooseConfig(_display, ConfigAttributes, out _config, 1, out count) != 0;
 
     /// <inheritdoc />
-    public bool ReadVisual(out int visual) => EglGetConfigAttribute(Display, _config, 0x302E, out visual) != 0;
+    public bool ReadVisual(out int visual) => EglGetConfigAttribute(_display, _config, 0x302E, out visual) != 0;
 
     /// <inheritdoc />
-    public bool ReadSurfaceTypes(out int surfaceTypes) => EglGetConfigAttribute(Display, _config, 0x3033, out surfaceTypes) != 0;
+    public bool ReadSurfaceTypes(out int surfaceTypes) => EglGetConfigAttribute(_display, _config, 0x3033, out surfaceTypes) != 0;
 
     /// <inheritdoc />
     public bool CreateContext()
     {
-        NativeContext = EglCreateContext(Display, _config, 0, ContextAttributes);
-        return NativeContext != 0;
+        _context = EglCreateContext(_display, _config, 0, ContextAttributes);
+        NativeContext = _context != 0 ? new EglContext(_context) : null;
+        return _context != 0;
     }
 
     /// <inheritdoc />
-    public EglImportState CreateImportContext() => new(EglCreateContext(Display, _config, NativeContext, ContextAttributes));
-
-    /// <inheritdoc />
-    public bool CreateImportPbuffer(EglImportState import)
+    public Handle? CreateImportContext()
     {
-        ArgumentNullException.ThrowIfNull(import);
-        import.Surface = EglCreatePbufferSurface(Display, _config, PbufferAttributes);
-        return import.Surface != 0;
+        nint context = EglCreateContext(_display, _config, _context, ContextAttributes);
+        return context != 0 ? new EglImport(new EglImportState(context)) : null;
     }
 
     /// <inheritdoc />
-    public bool MakeImportCurrent(EglImportState import)
+    public bool CreateImportPbuffer(Handle import)
     {
-        ArgumentNullException.ThrowIfNull(import);
-        return EglMakeCurrent(Display, import.Surface, import.Surface, import.Context) != 0;
+        EglImportState state = OwnHandles.State<EglImportState>(import);
+        state.Surface = EglCreatePbufferSurface(_display, _config, PbufferAttributes);
+        return state.Surface != 0;
     }
 
     /// <inheritdoc />
-    public SkiaCreation CreateImportSkia(EglImportState import)
+    public bool MakeImportCurrent(Handle import)
     {
-        ArgumentNullException.ThrowIfNull(import);
+        EglImportState state = OwnHandles.State<EglImportState>(import);
+        return EglMakeCurrent(_display, state.Surface, state.Surface, state.Context) != 0;
+    }
+
+    /// <inheritdoc />
+    public SkiaCreation CreateImportSkia(Handle import)
+    {
+        EglImportState state = OwnHandles.State<EglImportState>(import);
         SkiaCreation created = NewSkia(out GRGlInterface gl, out GRContext? skia);
-        import.Gl = gl;
-        import.Skia = skia;
+        state.Gl = gl;
+        state.Skia = skia;
         return created;
     }
 
     /// <inheritdoc />
-    public void ReleaseImportSkia(EglImportState import)
+    public void ReleaseImportSkia(Handle import)
     {
-        ArgumentNullException.ThrowIfNull(import);
-        import.Skia?.Dispose();
-        import.Gl?.Dispose();
-        import.Skia = null;
-        import.Gl = null;
+        EglImportState state = OwnHandles.State<EglImportState>(import);
+        state.Skia?.Dispose();
+        state.Gl?.Dispose();
+        state.Skia = null;
+        state.Gl = null;
     }
 
     /// <inheritdoc />
-    public bool DestroyImportPbuffer(EglImportState import)
+    public bool DestroyImportPbuffer(Handle import)
     {
-        ArgumentNullException.ThrowIfNull(import);
-        bool destroyed = EglDestroySurface(Display, import.Surface) != 0;
-        import.Surface = 0;
+        EglImportState state = OwnHandles.State<EglImportState>(import);
+        bool destroyed = EglDestroySurface(_display, state.Surface) != 0;
+        state.Surface = 0;
         return destroyed;
     }
 
     /// <inheritdoc />
-    public bool DestroyImportContext(EglImportState import)
+    public bool DestroyImportContext(Handle import)
     {
-        ArgumentNullException.ThrowIfNull(import);
-        bool destroyed = EglDestroyContext(Display, import.Context) != 0;
-        import.Context = 0;
+        EglImportState state = OwnHandles.State<EglImportState>(import);
+        bool destroyed = EglDestroyContext(_display, state.Context) != 0;
+        state.Context = 0;
         return destroyed;
     }
 
     /// <inheritdoc />
     public bool CreateWindowSurface(nuint window)
     {
-        _surface = EglCreateWindowSurface(Display, _config, window, SurfaceAttributes);
+        _surface = EglCreateWindowSurface(_display, _config, window, SurfaceAttributes);
         return _surface != 0;
     }
 
     /// <inheritdoc />
-    public bool MakeCurrent() => EglMakeCurrent(Display, _surface, _surface, NativeContext) != 0;
+    public bool MakeCurrent() => EglMakeCurrent(_display, _surface, _surface, _context) != 0;
 
     /// <inheritdoc />
-    public bool ReleaseCurrent() => EglMakeCurrent(Display, 0, 0, 0) != 0;
+    public bool ReleaseCurrent() => EglMakeCurrent(_display, 0, 0, 0) != 0;
 
     /// <inheritdoc />
-    public bool SwapBuffers() => EglSwapBuffers(Display, _surface) != 0;
+    public bool SwapBuffers() => EglSwapBuffers(_display, _surface) != 0;
 
     /// <inheritdoc />
-    public bool DestroySurface() => EglDestroySurface(Display, _surface) != 0;
+    public bool DestroySurface() => EglDestroySurface(_display, _surface) != 0;
 
     /// <inheritdoc />
-    public bool DestroyContext() => EglDestroyContext(Display, NativeContext) != 0;
+    public bool DestroyContext() => EglDestroyContext(_display, _context) != 0;
 
     /// <inheritdoc />
-    public bool Terminate() => EglTerminate(Display) != 0;
+    public bool Terminate() => EglTerminate(_display) != 0;
 
     /// <inheritdoc />
     public string ReadRenderer() => ReadGlString(0x1F01);
@@ -249,14 +258,18 @@ internal sealed partial class EglGraphics : IEglGraphics
     public void Flush() => Gles.Flush();
 
     /// <inheritdoc />
-    public nint FenceSync() => Gles.FenceSync(0x9117, 0);
+    public Handle? FenceSync()
+    {
+        nint sync = Gles.FenceSync(0x9117, 0);
+        return sync != 0 ? new GlSync(sync) : null;
+    }
 
     /// <inheritdoc />
-    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds) =>
-        (GlSyncWait)Gles.ClientWaitSync(sync != 0 ? sync : throw new ArgumentException("A GL sync object is required.", nameof(sync)), flushFirst ? 1u : 0u, timeoutNanoseconds);
+    public GlSyncWait ClientWaitSync(Handle sync, bool flushFirst, ulong timeoutNanoseconds) =>
+        WaitSync(OwnHandles.Pointer<GlSync>(sync), flushFirst, timeoutNanoseconds);
 
     /// <inheritdoc />
-    public void DeleteSync(nint sync) => Gles.DeleteSync(sync);
+    public void DeleteSync(Handle sync) => Gles.DeleteSync(OwnHandles.Pointer<GlSync>(sync));
 
     /// <inheritdoc />
     public uint CreateFramebuffer(uint texture)
@@ -322,10 +335,10 @@ internal sealed partial class EglGraphics : IEglGraphics
     public bool WrapOwnedTexture(GpuTexture texture) => Wrap(Skia, texture);
 
     /// <inheritdoc />
-    public bool WrapImportTexture(EglImportState import, GpuTexture texture) => Wrap(ImportSkia(import), texture);
+    public bool WrapImportTexture(Handle import, GpuTexture texture) => Wrap(ImportSkia(import), texture);
 
     /// <inheritdoc />
-    public GlSyncWait CopyToTexture(EglImportState import, uint source, GpuTexture target, ulong timeoutNanoseconds)
+    public GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds)
     {
         ArgumentNullException.ThrowIfNull(target);
         GRContext skia = ImportSkia(import);
@@ -346,13 +359,13 @@ internal sealed partial class EglGraphics : IEglGraphics
             surface.Flush();
         }
 
-        nint fence = FenceSync();
+        nint fence = Gles.FenceSync(0x9117, 0);
         if (fence == 0)
         {
             return GlSyncWait.WaitFailed;
         }
 
-        GlSyncWait waited = ClientWaitSync(fence, true, timeoutNanoseconds);
+        GlSyncWait waited = WaitSync(fence, true, timeoutNanoseconds);
         Gles.DeleteSync(fence);
         return waited;
     }
@@ -382,26 +395,28 @@ internal sealed partial class EglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public nint CreateDmaBufImage(int[] attributes)
+    public Handle? CreateDmaBufImage(int[] attributes)
     {
         ArgumentNullException.ThrowIfNull(attributes);
         CreateImageFunction createImage = _createImage ?? throw ImageImportUnbound();
-        return createImage(Display, 0, 0x3270, 0, attributes);
+        nint image = createImage(_display, 0, 0x3270, 0, attributes);
+        return image != 0 ? new EglImage(image) : null;
     }
 
     /// <inheritdoc />
-    public bool DestroyImage(nint image)
+    public bool DestroyImage(Handle image)
     {
         DestroyImageFunction destroyImage = _destroyImage ?? throw ImageImportUnbound();
-        return destroyImage(Display, image) != 0;
+        return destroyImage(_display, OwnHandles.Pointer<EglImage>(image)) != 0;
     }
 
     /// <inheritdoc />
-    public uint TextureFromImage(nint image)
+    public uint TextureFromImage(Handle image)
     {
         ImageTargetFunction imageTarget = _imageTarget ?? throw ImageImportUnbound();
+        nint pointer = OwnHandles.Pointer<EglImage>(image);
         uint texture = Generate();
-        imageTarget(Texture2D, image);
+        imageTarget(Texture2D, pointer);
         return texture;
     }
 
@@ -459,11 +474,8 @@ internal sealed partial class EglGraphics : IEglGraphics
         return skia.Handle == 0 ? SkiaCreation.NoContext : SkiaCreation.Ready;
     }
 
-    private static GRContext ImportSkia(EglImportState import)
-    {
-        ArgumentNullException.ThrowIfNull(import);
-        return import.Skia ?? throw new InvalidOperationException("The import side's Skia GPU context has not been created.");
-    }
+    private static GRContext ImportSkia(Handle import) =>
+        OwnHandles.State<EglImportState>(import).Skia ?? throw new InvalidOperationException("The import side's Skia GPU context has not been created.");
 
     private static bool Wrap(GRContext skia, GpuTexture texture)
     {
@@ -515,6 +527,10 @@ internal sealed partial class EglGraphics : IEglGraphics
         Gles.TexParameter(Texture2D, 0x2803, 0x812F);
         return texture;
     }
+
+    // glClientWaitSync on a sync object this adapter made; a zero timeout only polls it.
+    private GlSyncWait WaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds) =>
+        (GlSyncWait)Gles.ClientWaitSync(sync, flushFirst ? 1u : 0u, timeoutNanoseconds);
 
     private string ReadGlString(uint name) => Marshal.PtrToStringUTF8(Gles.GetString(name)) ?? string.Empty;
 }

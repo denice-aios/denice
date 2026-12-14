@@ -12,4 +12,4 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 /// <param name="MipLevels">The number of mip levels.</param>
 /// <param name="SampleCount">The multisample count.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct GpuTextureLayout(uint Width, uint Height, GpuFormat Format, uint ArraySize, uint MipLevels, uint SampleCount);
+public readonly record struct GpuTextureLayout(uint Width, uint Height, GpuFormat Format, uint ArraySize, uint MipLevels, uint SampleCount);

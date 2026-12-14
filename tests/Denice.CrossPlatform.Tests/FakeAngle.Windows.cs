@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
@@ -12,7 +13,7 @@ internal sealed class FakeAngle : IAngle
 {
     private nint _nextHandle = 0x100;
 
-    /// <summary>Gets the names of the steps that fail (return zero), such as <c>Initialize</c> or <c>Terminate</c>.</summary>
+    /// <summary>Gets the names of the steps that fail (return null or false), such as <c>Initialize</c> or <c>Terminate</c>.</summary>
     internal HashSet<string> Failing { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Gets or sets a value indicating whether making a window surface current fails.</summary>
@@ -79,91 +80,96 @@ internal sealed class FakeAngle : IAngle
     internal int Finishes { get; private set; }
 
     /// <inheritdoc />
-    public nint CreateDevice(nint d3dDevice)
+    public Handle? CreateDevice(Handle d3dDevice)
     {
-        D3DDevice = d3dDevice;
-        return Handle(nameof(CreateDevice));
+        D3DDevice = Pointer(d3dDevice);
+        return Make(nameof(CreateDevice), value => new AngleDevice(value));
     }
 
     /// <inheritdoc />
-    public nint GetPlatformDisplay(nint device) => Handle(nameof(GetPlatformDisplay));
+    public Handle? GetPlatformDisplay(Handle device) => Make(nameof(GetPlatformDisplay), value => new AngleDisplay(value));
 
     /// <inheritdoc />
-    public bool Initialize(nint display) => Result(nameof(Initialize));
+    public bool Initialize(Handle display) => Result(nameof(Initialize));
 
     /// <inheritdoc />
     public bool BindGlesApi() => Result(nameof(BindGlesApi));
 
     /// <inheritdoc />
-    public bool ChooseConfig(nint display, out nint config, out int count)
+    public bool ChooseConfig(Handle display, out Handle? config, out int count)
     {
-        config = 0xC0;
+        config = new AngleConfig(0xC0);
         count = ConfigCount;
         return Result(nameof(ChooseConfig));
     }
 
     /// <inheritdoc />
-    public nint CreateContext(nint display, nint config) => Handle(nameof(CreateContext));
+    public Handle? CreateContext(Handle display, Handle config) => Make(nameof(CreateContext), value => new AngleContext(value));
 
     /// <inheritdoc />
-    public nint CreatePbuffer(nint display, nint config) => Pbuffer = Handle(nameof(CreatePbuffer));
+    public Handle? CreatePbuffer(Handle display, Handle config)
+    {
+        Handle? surface = Make(nameof(CreatePbuffer), value => new AngleSurface(value));
+        Pbuffer = Pointer(surface);
+        return surface;
+    }
 
     /// <inheritdoc />
-    public nint CreateWindowSurface(nint display, nint config, nint window)
+    public Handle? CreateWindowSurface(Handle display, Handle config, nint window)
     {
         Windows.Add(window);
-        nint surface = Handle(nameof(CreateWindowSurface));
-        if (surface != 0)
+        Handle? surface = Make(nameof(CreateWindowSurface), value => new AngleSurface(value));
+        if (surface is not null)
         {
-            WindowSurfaces.Add(surface);
+            WindowSurfaces.Add(Pointer(surface));
         }
 
         return surface;
     }
 
     /// <inheritdoc />
-    public nint CreateTextureSurface(nint display, nint config, nint texture)
+    public Handle? CreateTextureSurface(Handle display, Handle config, Handle texture)
     {
-        SurfaceTextures.Add(texture);
-        nint surface = Handle(nameof(CreateTextureSurface));
-        if (surface != 0)
+        SurfaceTextures.Add(Pointer(texture));
+        Handle? surface = Make(nameof(CreateTextureSurface), value => new AngleSurface(value));
+        if (surface is not null)
         {
-            TextureSurfaces.Add(surface);
+            TextureSurfaces.Add(Pointer(surface));
         }
 
         return surface;
     }
 
     /// <inheritdoc />
-    public bool MakeCurrent(nint display, nint surface, nint context)
+    public bool MakeCurrent(Handle display, Handle? surface, Handle? context)
     {
-        CurrentSurfaces.Add(surface);
-        return !(FailWindowCurrent && WindowSurfaces.Contains(surface)) && Result(nameof(MakeCurrent));
+        CurrentSurfaces.Add(Pointer(surface));
+        return !(FailWindowCurrent && WindowSurfaces.Contains(Pointer(surface))) && Result(nameof(MakeCurrent));
     }
 
     /// <inheritdoc />
-    public bool SwapBuffers(nint display, nint surface)
+    public bool SwapBuffers(Handle display, Handle surface)
     {
-        Presented.Add(surface);
+        Presented.Add(Pointer(surface));
         return Result(nameof(SwapBuffers));
     }
 
     /// <inheritdoc />
-    public bool DestroySurface(nint display, nint surface)
+    public bool DestroySurface(Handle display, Handle surface)
     {
-        DestroyedSurfaces.Add(surface);
+        DestroyedSurfaces.Add(Pointer(surface));
         Calls.Add(nameof(DestroySurface));
         return !FailDestroySurface;
     }
 
     /// <inheritdoc />
-    public bool DestroyContext(nint display, nint context) => Result(nameof(DestroyContext));
+    public bool DestroyContext(Handle display, Handle context) => Result(nameof(DestroyContext));
 
     /// <inheritdoc />
-    public bool Terminate(nint display) => Result(nameof(Terminate));
+    public bool Terminate(Handle display) => Result(nameof(Terminate));
 
     /// <inheritdoc />
-    public bool ReleaseDevice(nint device) => Result(nameof(ReleaseDevice));
+    public bool ReleaseDevice(Handle device) => Result(nameof(ReleaseDevice));
 
     /// <inheritdoc />
     public int GetError() => Error;
@@ -172,27 +178,27 @@ internal sealed class FakeAngle : IAngle
     public nint GetProcAddress(string name) => 0;
 
     /// <inheritdoc />
-    public nint CreateTextureImage(nint display, nint texture)
+    public Handle? CreateTextureImage(Handle display, Handle texture)
     {
-        ImportedTextures.Add(texture);
-        nint image = Handle(nameof(CreateTextureImage));
-        if (image != 0)
+        ImportedTextures.Add(Pointer(texture));
+        Handle? image = Make(nameof(CreateTextureImage), value => new AngleImage(value));
+        if (image is not null)
         {
-            Images.Add(image);
+            Images.Add(Pointer(image));
         }
 
         return image;
     }
 
     /// <inheritdoc />
-    public bool DestroyImage(nint display, nint image)
+    public bool DestroyImage(Handle display, Handle image)
     {
-        DestroyedImages.Add(image);
+        DestroyedImages.Add(Pointer(image));
         return Result(nameof(DestroyImage));
     }
 
     /// <inheritdoc />
-    public uint BindImageTexture(nint image) => TextureName;
+    public uint BindImageTexture(Handle image) => TextureName;
 
     /// <inheritdoc />
     public uint GlError() => GlErrorCode;
@@ -203,10 +209,12 @@ internal sealed class FakeAngle : IAngle
     /// <inheritdoc />
     public void DeleteTexture(uint texture) => DeletedTextures.Add(texture);
 
-    private nint Handle(string step)
+    private static nint Pointer(Handle? handle) => handle is not null && handle.TryValue(out nint pointer) ? pointer : 0;
+
+    private Handle? Make(string step, Func<nint, Handle> kind)
     {
         Calls.Add(step);
-        return Failing.Contains(step) ? 0 : ++_nextHandle;
+        return Failing.Contains(step) ? null : kind(++_nextHandle);
     }
 
     private bool Result(string step)

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
@@ -42,7 +43,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     private uint _width;
     private uint _height;
     private WindowsVideoConverter? _converter;
-    private SinkWriterState? _writer;
+    private Handle? _writer;
     private IDisposable? _session;
     private int _videoStream;
     private int _audioStream;
@@ -221,7 +222,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// <param name="writer">The sink writer.</param>
     /// <returns>The audio stream index.</returns>
     /// <exception cref="RecordingException">Media Foundation cannot create the AAC track.</exception>
-    internal static int AddAudioStream(SinkWriterState writer)
+    internal static int AddAudioStream(Handle writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
         try
@@ -241,7 +242,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// <param name="frames">The sample frames.</param>
     /// <param name="position">The first sample position on the recording's 48 kHz timeline.</param>
     /// <exception cref="RecordingException">Media Foundation rejected the samples.</exception>
-    internal static void WriteAudioSamples(SinkWriterState writer, int stream, short[] samples, int frames, long position)
+    internal static void WriteAudioSamples(Handle writer, int stream, short[] samples, int frames, long position)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(samples);
@@ -276,7 +277,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    private void Initialize(string path, GpuDeviceState device, int framesPerSecond)
+    private void Initialize(string path, Handle device, int framesPerSecond)
     {
         _session = ServiceLookup.Get<MediaSessionMaker>()();
         if (!ServiceLookup.Get<IGpuDevice>().IsMultithreadProtected(device))
