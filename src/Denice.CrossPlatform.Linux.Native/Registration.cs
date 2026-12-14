@@ -24,7 +24,9 @@ public static class Registration
         r.Shared<IX11Window>(_ => new X11Window());
         r.Shared<IX11Settings>(_ => new X11Settings());
         r.Shared<IPulseAudio>(_ => new PulseAudio());
+        r.Shared<IPulseClient>(_ => new PulseClient());
         r.Shared<IPulseRedirectionHost>(_ => new PulseAudio());
+        r.Shared<IPulseEngineCalls>(_ => new PulseAudio());
         r.Shared<IAlsaPcm>(_ => new AlsaPcm());
         r.Shared<IAlsaRedirectionHost>(_ => new AlsaPcm());
         r.Shared<IImagePatcher>(_ => new LinuxImagePatcher());

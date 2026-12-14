@@ -1,19 +1,20 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Native;
-using Denice.Desktop.Audio;
 
-namespace Denice.CrossPlatform.Linux.Browser;
+namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// The JUMP_SLOT relocations of one loaded ELF image (found among the loaded images and read by <see cref="ElfImage"/>
 /// through the loaded-image owner's view), and the patching of a slot even inside the image's read-only GNU_RELRO segment.
-/// Only the named image's own imports change; every other image keeps its bindings.
+/// Only the named image's own imports change; every other image keeps its bindings. Each patch is described in
+/// <see cref="Describe"/>'s patch notes, for the audio trace.
 /// </summary>
 internal sealed class ElfJumpSlots
 {
     private readonly Dictionary<string, nint> _slots;
+    private readonly List<string> _patchNotes = [];
 
     private ElfJumpSlots(string path, nint baseAddress, Dictionary<string, nint> slots, ElfImage.Segments segments)
     {
@@ -77,7 +78,16 @@ internal sealed class ElfJumpSlots
 
         bool relro = slot >= RelroStart && slot < RelroEnd;
         nint original = ServiceLookup.Get<IImagePatcher>().ReplaceSlot(slot, replacement, relro);
-        AudioTrace.Note($"patched {name} slot 0x{slot:x} (image offset 0x{slot - BaseAddress:x}, in GNU_RELRO={relro}, bound before patch={original != 0}) from 0x{original:x}");
+        _patchNotes.Add(string.Create(CultureInfo.InvariantCulture, $"patched {name} slot 0x{slot:x} (image offset 0x{slot - BaseAddress:x}, in GNU_RELRO={relro}, bound before patch={original != 0}) from 0x{original:x}"));
         return original;
     }
+
+    /// <summary>Describes the image and the patches made so far, for the audio trace.</summary>
+    /// <returns>The description.</returns>
+    internal PatchedImage Describe() => new(
+        Path,
+        Count,
+        [.. Names],
+        string.Create(CultureInfo.InvariantCulture, $"load bias 0x{BaseAddress:x}, GNU_RELRO 0x{RelroStart:x}-0x{RelroEnd:x}"),
+        [.. _patchNotes]);
 }

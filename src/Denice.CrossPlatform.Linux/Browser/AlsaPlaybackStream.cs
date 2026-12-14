@@ -1,19 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.Composition;
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Audio;
-using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// One Chromium ALSA playback handle opened through libcef.so's redirected snd_pcm_open. The handle is a DENICE token that
-/// never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
+/// One Chromium ALSA playback pcm opened through libcef.so's redirected snd_pcm_open. The pcm is the native owner's token
+/// that never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
 /// and the handle reports free space and delay from that queue, as a device of the requested buffer size would.
 /// </summary>
-internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
+internal sealed class AlsaPlaybackStream : RedirectedStream
 {
     /// <summary>SND_PCM_STATE_SETUP.</summary>
     internal const int Setup = 1;
@@ -39,19 +38,16 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
     private volatile int _state = Setup;
 
     /// <summary>Initializes a new instance of the <see cref="AlsaPlaybackStream"/> class.</summary>
+    /// <param name="pcm">The pcm Chromium holds, as the owner's handle, which the audio trace names it by.</param>
     /// <param name="device">The device name Chromium opened.</param>
-    internal AlsaPlaybackStream(string device)
+    internal AlsaPlaybackStream(Handle pcm, string device)
     {
+        Pcm = pcm;
         Device = device;
-        Handle = ServiceLookup.Get<IAlsaRedirectionHost>().NewHandle();
-        Pcm = new AlsaPcm(Handle);
     }
 
-    /// <summary>Gets the token Chromium holds as its snd_pcm_t*.</summary>
-    internal nint Handle { get; }
-
-    /// <summary>Gets the stream as the audio trace names it, made once.</summary>
-    internal AlsaPcm Pcm { get; }
+    /// <summary>Gets the pcm Chromium holds, as the owner's handle.</summary>
+    internal Handle Pcm { get; }
 
     /// <summary>Gets the device name Chromium opened.</summary>
     internal string Device { get; }
@@ -89,9 +85,6 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
 
     /// <summary>Gets the delay the handle reports (snd_pcm_delay).</summary>
     internal long Delay => PcmMath.Delay(_ring.Pending, PeriodFrames);
-
-    /// <inheritdoc />
-    public void Dispose() => ServiceLookup.Get<IAlsaRedirectionHost>().FreeHandle(Handle);
 
     /// <inheritdoc />
     internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)

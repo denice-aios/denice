@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.Linux.Browser;
+namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>How a PulseAudio-compatible server has answered DENICE's connection so far.</summary>
 internal enum ServerAnswer

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
@@ -10,13 +11,12 @@ namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
 /// What answers Chromium's redirected PulseAudio playback names (windows-linux-audio-proof.md, Linux interception
-/// boundary, measured in proof stages L1 and L2), with no pointers: the replacements themselves are the PulseAudio owner's
-/// (<see cref="IPulseRedirectionHost"/>). pa_stream_new still creates Chromium's real stream; pa_stream_connect_playback
-/// turns it into a <see cref="PulsePlaybackStream"/> pulled by the mixer, and pa_stream_connect_record leaves it real. Every
-/// call on a stream DENICE did not take over goes to the real function. pa_context_get_server_info is passed through with
-/// its sample rate set to 48000; pa_context_new is passed through and its mainloop API kept for the stream's time event.
-/// It also decides libcef.so's redirected dlsym lookups (<see cref="ISymbolLookupTarget"/>): a redirected name the real
-/// library provides gets its replacement, and the real function is remembered for it.
+/// boundary, measured in proof stages L1 and L2), with handles and no pointers: the replacements, the real functions,
+/// Chromium's callbacks and its mainloop's time events are the PulseAudio owner's (<see cref="IPulseRedirectionHost"/>).
+/// pa_stream_new still creates Chromium's real stream; pa_stream_connect_playback turns it into a
+/// <see cref="PulsePlaybackStream"/> pulled by the mixer, and pa_stream_connect_record leaves it real. Every call on a
+/// stream DENICE did not take over goes to the real function. pa_context_get_server_info is passed through with its sample
+/// rate set to 48000. It also traces libcef.so's redirected dlsym lookups.
 /// </summary>
 internal sealed class PulseRedirection : IPulseRedirection
 {
@@ -24,16 +24,12 @@ internal sealed class PulseRedirection : IPulseRedirection
     private const int StreamTerminated = 4;
     private const uint InvalidIndex = uint.MaxValue;
     private const uint StartCorked = 0x1;
-    private const ulong RequestPeriodMicroseconds = 2500;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, nint> _realFunctions = new(StringComparer.Ordinal);
-    private readonly Dictionary<nint, PulsePlaybackStream> _playback = [];
-    private readonly Dictionary<nint, PendingStream> _pending = [];
-    private readonly Dictionary<nint, nint> _contextApis = [];
-    private IReadOnlyDictionary<string, nint> _replacements = new Dictionary<string, nint>(StringComparer.Ordinal);
+    private readonly Dictionary<Handle, PulsePlaybackStream> _playback = [];
+    private readonly Dictionary<Handle, PendingStream> _pending = [];
 
     /// <summary>Initializes a new instance of the <see cref="PulseRedirection"/> class; made only in
-    /// <see cref="Registration.Register"/>. <see cref="Install"/> installs it with the owner.</summary>
+    /// <see cref="Registration.Register"/>. <see cref="LinuxBrowserAudioRedirection.Install"/> installs it with the owner.</summary>
     internal PulseRedirection()
     {
     }
@@ -50,54 +46,30 @@ internal sealed class PulseRedirection : IPulseRedirection
         }
     }
 
-    /// <inheritdoc />
-    public void Install(ElfJumpSlots cef)
-    {
-        ArgumentNullException.ThrowIfNull(cef);
-
-        // The replacements are in place before the dlsym slot is patched, so every redirected lookup finds them.
-        _replacements = ServiceLookup.Get<IPulseRedirectionHost>().Redirect(this);
-        ServiceLookup.Get<IImagePatcher>().RedirectSymbolLookups(this, replacement => cef.Patch("dlsym", replacement));
-    }
+    /// <summary>
+    /// Gets how the owner offers a taken stream's write requests on Chromium's mainloop: every 2.5 ms, at most eight
+    /// requests per tick.
+    /// </summary>
+    internal static PulseRequestPacing Pacing => new(2500, 8);
 
     /// <inheritdoc />
-    public nint Resolve(string? name, nint real)
+    public void SymbolLookedUp(string? name, bool redirected)
     {
-        TraceLookup(name);
-        if (name is null || real == 0 || !_replacements.TryGetValue(name, out nint replacement))
+        AudioTrace.Count("dlsym lookups by libcef");
+        if (name is not null && (name.StartsWith("pa_", StringComparison.Ordinal) || name.StartsWith("spd_", StringComparison.Ordinal) || name.StartsWith("snd_", StringComparison.Ordinal)))
         {
-            return real;
+            AudioTrace.Count($"dlsym {name[..name.IndexOf('_', StringComparison.Ordinal)]}_* lookups");
         }
 
-        lock (_gate)
+        if (redirected)
         {
-            _realFunctions[name] = real;
-        }
-
-        AudioTrace.Count("dlsym pa_* lookups redirected");
-        AudioTrace.Note($"dlsym {name} redirected (real 0x{real:x})");
-        return replacement;
-    }
-
-    /// <inheritdoc />
-    public nint Real(string name)
-    {
-        lock (_gate)
-        {
-            return _realFunctions.TryGetValue(name, out nint function) ? function : throw new InvalidOperationException($"libcef.so never looked up {name}.");
+            AudioTrace.Count("dlsym pa_* lookups redirected");
+            AudioTrace.Note($"dlsym {name} redirected");
         }
     }
 
     /// <inheritdoc />
-    public void ContextCreated(nint context, nint api, string? name)
-    {
-        lock (_gate)
-        {
-            _contextApis[context] = api;
-        }
-
-        AudioTrace.Note($"pa_context_new {name} -> 0x{context:x}");
-    }
+    public void ContextCreated(Handle context, string? name) => AudioTrace.Note($"pa_context_new {name} -> {context}");
 
     /// <inheritdoc />
     public void ServerInfoRequested() => AudioTrace.Count("pa_context_get_server_info");
@@ -110,52 +82,19 @@ internal sealed class PulseRedirection : IPulseRedirection
     }
 
     /// <inheritdoc />
-    public void StreamCreated(nint stream, nint context, string? name, PulseSampleSpec spec)
+    public void StreamCreated(Handle stream, Handle context, string? name, PulseStreamFormat format)
     {
-        if (stream == 0)
-        {
-            return;
-        }
-
-        var pending = new PendingStream(context, spec.Format, (int)spec.Rate, spec.Channels);
+        var pending = new PendingStream(format.Format, format.Rate, format.Channels);
         lock (_gate)
         {
             _pending[stream] = pending;
         }
 
-        AudioTrace.Note($"pa_stream_new {name} -> 0x{stream:x} format {pending.Format} rate {pending.Rate} channels {pending.Channels}");
+        AudioTrace.Note($"pa_stream_new {name} -> {stream} format {pending.Format} rate {pending.Rate} channels {pending.Channels}");
     }
 
     /// <inheritdoc />
-    public bool TakeCallback(nint stream, PulseCallback callback, bool write)
-    {
-        if (Find(stream) is { } playback)
-        {
-            if (write)
-            {
-                playback.WriteCallback = callback;
-            }
-            else
-            {
-                playback.StateCallback = callback;
-            }
-
-            return true;
-        }
-
-        lock (_gate)
-        {
-            if (_pending.TryGetValue(stream, out PendingStream pending))
-            {
-                _pending[stream] = write ? pending with { WriteCallback = callback } : pending with { StateCallback = callback };
-            }
-        }
-
-        return false;
-    }
-
-    /// <inheritdoc />
-    public int? ConnectPlayback(nint stream, string? device, PulseBufferAttributes? attributes, uint flags)
+    public int? ConnectPlayback(Handle stream, string? device, PulseBufferLengths? buffer, uint flags)
     {
         try
         {
@@ -165,14 +104,14 @@ internal sealed class PulseRedirection : IPulseRedirection
                 if (!_pending.Remove(stream, out pending))
                 {
                     AudioTrace.Count("real playback connects");
-                    AudioTrace.Note($"UNREDIRECTED pa_stream_connect_playback 0x{stream:x}");
+                    AudioTrace.Note($"UNREDIRECTED pa_stream_connect_playback {stream}");
                     return null;
                 }
             }
 
-            return Redirect(stream, pending, device, attributes, flags);
+            return Redirect(stream, pending, device, buffer, flags);
         }
-        catch (Exception error) when (Record(error))
+        catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -1;
@@ -180,7 +119,7 @@ internal sealed class PulseRedirection : IPulseRedirection
     }
 
     /// <inheritdoc />
-    public void RecordConnecting(nint stream, string? device)
+    public void RecordConnecting(Handle stream, string? device)
     {
         lock (_gate)
         {
@@ -188,20 +127,31 @@ internal sealed class PulseRedirection : IPulseRedirection
         }
 
         AudioTrace.Count("record connects forwarded");
-        AudioTrace.Note($"pa_stream_connect_record 0x{stream:x} device={device ?? "(default)"} forwarded to the real library");
+        AudioTrace.Note($"pa_stream_connect_record {stream} device={device ?? "(default)"} forwarded to the real library");
     }
 
     /// <inheritdoc />
-    public bool Holds(nint stream) => Find(stream) is not null;
+    public int State(Handle stream) => Held(stream).State;
 
     /// <inheritdoc />
-    public int State(nint stream) => Held(stream).State;
+    public int RequestBytes(Handle stream) => Held(stream).RequestBytes;
 
     /// <inheritdoc />
-    public int RequestBytes(nint stream) => Held(stream).RequestBytes;
+    public int WriteRequestBytes(Handle stream)
+    {
+        try
+        {
+            return Held(stream).NextRequestBytes();
+        }
+        catch (Exception error) when (RedirectionFailures.Record(error))
+        {
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
+            return 0;
+        }
+    }
 
     /// <inheritdoc />
-    public int Write(nint stream, ReadOnlySpan<byte> data, long offset, int seek)
+    public int Write(Handle stream, ReadOnlySpan<byte> data, long offset, int seek)
     {
         try
         {
@@ -213,7 +163,7 @@ internal sealed class PulseRedirection : IPulseRedirection
             Held(stream).Write(data);
             return 0;
         }
-        catch (Exception error) when (Record(error))
+        catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -1;
@@ -221,59 +171,58 @@ internal sealed class PulseRedirection : IPulseRedirection
     }
 
     /// <inheritdoc />
-    public void Cork(nint stream, bool corked)
+    public void Cork(Handle stream, bool corked)
     {
         PulsePlaybackStream playback = Held(stream);
         playback.Corked = corked;
-        AudioTrace.Note($"pa_stream_cork 0x{stream:x} {(corked ? 1 : 0)} (queued {playback.Ring.Pending} frames)");
+        AudioTrace.Note($"pa_stream_cork {stream} {(corked ? 1 : 0)} (queued {playback.Ring.Pending} frames)");
     }
 
     /// <inheritdoc />
-    public void Flush(nint stream)
+    public void Flush(Handle stream)
     {
         PulsePlaybackStream playback = Held(stream);
-        AudioTrace.Note($"pa_stream_flush 0x{stream:x} discards {playback.Ring.Pending} queued frames");
+        AudioTrace.Note($"pa_stream_flush {stream} discards {playback.Ring.Pending} queued frames");
         playback.Ring.RequestFlush();
     }
 
     /// <inheritdoc />
-    public ulong LatencyMicroseconds(nint stream)
+    public ulong LatencyMicroseconds(Handle stream)
     {
         AudioTrace.Count("pa_stream_get_latency (redirected)");
         return Held(stream).LatencyMicroseconds;
     }
 
     /// <inheritdoc />
-    public uint DeviceIndex(nint stream)
+    public uint DeviceIndex(Handle stream)
     {
         AudioTrace.Count("pa_stream_get_device_index (redirected)");
         return InvalidIndex;
     }
 
     /// <inheritdoc />
-    public void Disconnect(nint stream)
+    public void Disconnect(Handle stream)
     {
         try
         {
             PulsePlaybackStream playback = Held(stream);
-            StopTimer(playback);
             ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
             playback.State = StreamTerminated;
-            AudioTrace.Note($"pa_stream_disconnect 0x{stream:x}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
+            AudioTrace.Note($"pa_stream_disconnect {stream}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
             AudioTrace.Count("redirected playback disconnects");
         }
-        catch (Exception error) when (Record(error))
+        catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
     }
 
     /// <inheritdoc />
-    public void Release(nint stream)
+    public void Release(Handle stream)
     {
-        PulsePlaybackStream? playback = null;
         try
         {
+            PulsePlaybackStream? playback;
             lock (_gate)
             {
                 _ = _playback.Remove(stream, out playback);
@@ -282,76 +231,19 @@ internal sealed class PulseRedirection : IPulseRedirection
 
             if (playback is not null)
             {
-                StopTimer(playback);
                 ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
             }
         }
-        catch (Exception error) when (Record(error))
+        catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
-        }
-        finally
-        {
-            playback?.Dispose();
         }
     }
 
     /// <inheritdoc />
-    public ulong TimerFired(nint timeEvent, nint userdata)
-    {
-        try
-        {
-            if (GCHandle.FromIntPtr(userdata).Target is not PulsePlaybackStream playback || playback.TimeEvent != timeEvent)
-            {
-                return 0;
-            }
+    public bool Failed(Exception failure) => RedirectionFailures.RecordOwner(failure);
 
-            playback.ServiceRequests(ServiceLookup.Get<IPulseRedirectionHost>());
-            return RequestPeriodMicroseconds;
-        }
-        catch (Exception error) when (Record(error))
-        {
-            // Recorded for the main thread: a managed exception must not cross into Chromium.
-            return 0;
-        }
-    }
-
-    private static void TraceLookup(string? name)
-    {
-        AudioTrace.Count("dlsym lookups by libcef");
-        if (name is not null && (name.StartsWith("pa_", StringComparison.Ordinal) || name.StartsWith("spd_", StringComparison.Ordinal) || name.StartsWith("snd_", StringComparison.Ordinal)))
-        {
-            AudioTrace.Count($"dlsym {name[..name.IndexOf('_', StringComparison.Ordinal)]}_* lookups");
-        }
-    }
-
-    private static bool Record(Exception error) => ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, error);
-
-    private static void Report(string message) => _ = ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
-
-    private static void StartTimer(PulsePlaybackStream playback)
-    {
-        if (playback.Api == 0)
-        {
-            Report("A browser PulseAudio stream's mainloop API is unknown, so no write request can be delivered.");
-            return;
-        }
-
-        playback.TimeEvent = ServiceLookup.Get<IPulseRedirectionHost>().NewTimer(playback.Api, playback.Context);
-    }
-
-    private static void StopTimer(PulsePlaybackStream playback)
-    {
-        if (playback.TimeEvent == 0)
-        {
-            return;
-        }
-
-        ServiceLookup.Get<IPulseRedirectionHost>().FreeTimer(playback.Api, playback.TimeEvent);
-        playback.TimeEvent = 0;
-    }
-
-    private PulsePlaybackStream? Find(nint stream)
+    private PulsePlaybackStream? Find(Handle stream)
     {
         lock (_gate)
         {
@@ -359,53 +251,38 @@ internal sealed class PulseRedirection : IPulseRedirection
         }
     }
 
-    // The owner asks about a held stream only after Holds said so.
-    private PulsePlaybackStream Held(nint stream) => Find(stream) ?? throw new InvalidOperationException($"DENICE holds no PulseAudio stream 0x{stream:x}.");
+    // The owner asks about a stream only after the target took it at connect.
+    private PulsePlaybackStream Held(Handle stream) => Find(stream) ?? throw new InvalidOperationException($"DENICE holds no PulseAudio stream {stream}.");
 
-    private int Redirect(nint stream, PendingStream pending, string? device, PulseBufferAttributes? attributes, uint flags)
+    private int Redirect(Handle stream, PendingStream pending, string? device, PulseBufferLengths? buffer, uint flags)
     {
-        // Chromium's real stream is never connected, so its own callbacks can never fire.
-        IPulseRedirectionHost host = ServiceLookup.Get<IPulseRedirectionHost>();
-        host.ClearRealCallbacks(stream, Real("pa_stream_set_state_callback"), Real("pa_stream_set_write_callback"));
-        uint tlength = attributes?.TargetLength ?? uint.MaxValue;
-        uint minreq = attributes?.MinimumRequest ?? uint.MaxValue;
+        uint tlength = buffer?.TargetLength ?? uint.MaxValue;
+        uint minreq = buffer?.MinimumRequest ?? uint.MaxValue;
         int bytesPerFrame = pending.Channels * (pending.Format == PulsePlaybackStream.Signed16 ? 2 : 4);
         int request = minreq is 0 or uint.MaxValue ? pending.Rate / 100 * bytesPerFrame : (int)minreq;
         var playback = new PulsePlaybackStream(stream, pending.Format, pending.Rate, pending.Channels, request)
         {
             Device = device,
             Corked = (flags & StartCorked) != 0,
-            WriteCallback = pending.WriteCallback,
-            StateCallback = pending.StateCallback,
             State = StreamReady,
         };
         if (pending.Format is not (PulsePlaybackStream.Float32 or PulsePlaybackStream.Signed16))
         {
-            Report($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
+            RedirectionFailures.Report($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
         }
 
         lock (_gate)
         {
             _playback[stream] = playback;
-            playback.Api = _contextApis.GetValueOrDefault(pending.Context);
         }
 
         _ = ServiceLookup.Get<IMixer>().Register(playback.MixerHandle);
-        StartTimer(playback);
-        host.Notify(playback.StateCallback, stream);
         AudioTrace.Count("redirected playback connects");
-        AudioTrace.Note($"redirected pa_stream_connect_playback 0x{stream:x} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes, api 0x{playback.Api:x}");
+        AudioTrace.Note($"redirected pa_stream_connect_playback {stream} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes");
         return 0;
     }
 
     /// <summary>A stream created by Chromium whose direction is not known yet.</summary>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct PendingStream(nint Context, int Format, int Rate, int Channels)
-    {
-        /// <summary>Gets the write callback set before the stream connected.</summary>
-        internal PulseCallback WriteCallback { get; init; }
-
-        /// <summary>Gets the state callback set before the stream connected.</summary>
-        internal PulseCallback StateCallback { get; init; }
-    }
+    private readonly record struct PendingStream(int Format, int Rate, int Channels);
 }

@@ -4,7 +4,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Denice.CrossPlatform.Linux.Browser;
+namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// Reads one loaded 64-bit ELF image's structures, with no native call and no pointer: its program headers (the dynamic

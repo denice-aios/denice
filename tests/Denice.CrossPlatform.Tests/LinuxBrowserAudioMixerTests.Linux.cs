@@ -180,7 +180,7 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.Equal(0, ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams);
     }
 
-    // The Linux mixer output over the test server and device, the mixer core it plays, the run's clock and the trace.
+    // The Linux mixer output over the native library's own PulseAudio client on the test server, the test device, the mixer core it plays, the run's clock and the trace.
     /// <summary>Begins the test's layer: the Linux output over the fake server and device, or <paramref name="output"/>.</summary>
     /// <param name="output">An output that replaces the Linux one, or <see langword="null"/>.</param>
     /// <param name="clock">The run clock, or the fixture's instant wait clock.</param>
@@ -190,6 +190,7 @@ public sealed class LinuxBrowserAudioMixerTests
         TestLayer t = TestLookup.Begin(Unfaked.Fail);
         t.Use<TimeProvider>(clock ?? _clock);
         t.Use<IPulseAudio>(_server).Use<IAlsaPcm>(_device).Use<IRedirectionProbe>(_notes);
+        t.Shared<IPulseClient>(_ => new PulseClient());
         t.Shared(_ => new MixerCore()).Shared<IMixer>(l => l.Get<MixerCore>());
         _ = output is null ? t.Shared<IMixerOutput>(_ => new LinuxMixerOutput()) : t.Use(output);
         return t;
