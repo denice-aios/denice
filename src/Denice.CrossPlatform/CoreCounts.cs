@@ -35,7 +35,7 @@ internal sealed record CoreCounts(
     /// <param name="reason">Why there are no counts.</param>
     /// <returns>The counts, each Unknown with the reason.</returns>
     internal static CoreCounts Unknown(string reason) => new(
-        MachineReads.Unknown<int>(reason),
-        MachineReads.Unknown<int>(reason),
-        MachineReads.Unknown<ImmutableArray<int>>(reason));
+        MachineFact.Unknown<int>(reason),
+        MachineFact.Unknown<int>(reason),
+        MachineFact.Unknown<ImmutableArray<int>>(reason));
 }

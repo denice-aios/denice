@@ -44,11 +44,11 @@ internal sealed partial class PosixSystem : IPlatformSystem
     public OperatingSystemReading ReadOperatingSystem() => new(
         OperatingSystemType.MacOS,
         new MachineFact<string>(MacOSName),
-        MachineReads.NotApplicable<string>(),
-        MachineReads.NotApplicable<string>(),
+        MachineFact.NotApplicable<string>(),
+        MachineFact.NotApplicable<string>(),
         TextFact(ProductVersionName),
         TextFact(OsVersionName),
-        MachineReads.NotApplicable<int>(),
+        MachineFact.NotApplicable<int>(),
         TextFact(OsReleaseName));
 
     /// <inheritdoc />
@@ -58,7 +58,7 @@ internal sealed partial class PosixSystem : IPlatformSystem
         return new ProcessorReading(
             ReadInt32(Arm64Name) is { } arm64
                 ? new MachineFact<string>(arm64.ToString(CultureInfo.InvariantCulture))
-                : MachineReads.Unknown<string>(NoValue(Arm64Name)),
+                : MachineFact.Unknown<string>(NoValue(Arm64Name)),
             TextFact(CpuVendorName),
             TextFact(CpuBrandName),
             physicalCores,
@@ -77,12 +77,12 @@ internal sealed partial class PosixSystem : IPlatformSystem
 
         return physicalCores.State == MachineFactState.Known
             ? new MachineFact<ImmutableArray<int>>([physicalCores.Value])
-            : MachineReads.Unknown<ImmutableArray<int>>(physicalCores.Reason!);
+            : MachineFact.Unknown<ImmutableArray<int>>(physicalCores.Reason!);
     }
 
-    private static MachineFact<string> TextFact(string name) => MachineReads.Text(ReadString(name), NoValue(name));
+    private static MachineFact<string> TextFact(string name) => MachineFact.Text(ReadString(name), NoValue(name));
 
-    private static MachineFact<int> NumberFact(string name) => MachineReads.Number(ReadInt32(name), NoValue(name));
+    private static MachineFact<int> NumberFact(string name) => MachineFact.Number(ReadInt32(name), NoValue(name));
 
     private static string NoValue(string name) => $"macOS gives no value for sysctl {name}.";
 

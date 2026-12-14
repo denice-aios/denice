@@ -63,10 +63,10 @@ internal sealed partial class WindowsSystem : IPlatformSystem
         MachineFact<string> build = RegistryText(CurrentVersionKey, "CurrentBuild");
         return new OperatingSystemReading(
             OperatingSystemType.Windows,
-            MachineReads.NotApplicable<string>(),
+            MachineFact.NotApplicable<string>(),
             RegistryText(ProductOptionsKey, "ProductType"),
             RegistryText(CurrentVersionKey, "DisplayVersion"),
-            MachineReads.NotApplicable<string>(),
+            MachineFact.NotApplicable<string>(),
             build,
             RegistryNumber(CurrentVersionKey, "UBR"),
             build);
@@ -98,14 +98,14 @@ internal sealed partial class WindowsSystem : IPlatformSystem
         int status = RegGetValue(LocalMachine, key, name, RegistryString, out _, null, ref length);
         if (status != 0)
         {
-            return MachineReads.Unknown<string>(RegistryFailed(key, name, status));
+            return MachineFact.Unknown<string>(RegistryFailed(key, name, status));
         }
 
         byte[] data = new byte[length];
         status = RegGetValue(LocalMachine, key, name, RegistryString, out _, data, ref length);
         return status == 0
-            ? MachineReads.Text(Encoding.Unicode.GetString(data, 0, (int)length).TrimEnd('\0'), $"The registry value {key}\\{name} is empty.")
-            : MachineReads.Unknown<string>(RegistryFailed(key, name, status));
+            ? MachineFact.Text(Encoding.Unicode.GetString(data, 0, (int)length).TrimEnd('\0'), $"The registry value {key}\\{name} is empty.")
+            : MachineFact.Unknown<string>(RegistryFailed(key, name, status));
     }
 
     /// <summary>Reads a number (<c>REG_DWORD</c>) value under <c>HKEY_LOCAL_MACHINE</c>.</summary>
@@ -119,7 +119,7 @@ internal sealed partial class WindowsSystem : IPlatformSystem
         int status = RegGetValue(LocalMachine, key, name, RegistryDoubleWord, out _, data, ref length);
         return status == 0
             ? new MachineFact<int>(BitConverter.ToInt32(data))
-            : MachineReads.Unknown<int>(RegistryFailed(key, name, status));
+            : MachineFact.Unknown<int>(RegistryFailed(key, name, status));
     }
 
     // The machine's own type (IMAGE_FILE_MACHINE_*), as hexadecimal: what the hardware is, whatever Denice runs as.
@@ -129,11 +129,11 @@ internal sealed partial class WindowsSystem : IPlatformSystem
         {
             return IsWow64Process2(CurrentProcess, out _, out ushort nativeMachine)
                 ? new MachineFact<string>(string.Create(CultureInfo.InvariantCulture, $"0x{nativeMachine:X4}"))
-                : MachineReads.Unknown<string>(Failed("IsWow64Process2", Marshal.GetLastPInvokeError()));
+                : MachineFact.Unknown<string>(Failed("IsWow64Process2", Marshal.GetLastPInvokeError()));
         }
         catch (EntryPointNotFoundException)
         {
-            return MachineReads.Unknown<string>("This Windows has no IsWow64Process2 (it came with Windows 10 version 1709).");
+            return MachineFact.Unknown<string>("This Windows has no IsWow64Process2 (it came with Windows 10 version 1709).");
         }
     }
 

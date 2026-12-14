@@ -49,6 +49,6 @@ internal sealed class KeyValueFacts
     /// <param name="key">The key.</param>
     /// <returns>The value, or Unknown with the reason there is none.</returns>
     internal MachineFact<string> Get(string key) => _unreadReason is not null
-        ? MachineReads.Unknown<string>(_unreadReason)
-        : MachineReads.Text(_values.GetValueOrDefault(key), $"{_fileName} has no {key}.");
+        ? MachineFact.Unknown<string>(_unreadReason)
+        : MachineFact.Text(_values.GetValueOrDefault(key), $"{_fileName} has no {key}.");
 }
