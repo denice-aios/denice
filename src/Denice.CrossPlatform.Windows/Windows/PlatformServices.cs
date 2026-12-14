@@ -7,6 +7,7 @@ using Denice.CrossPlatform.Windows;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Native;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -19,7 +20,7 @@ namespace Denice.CrossPlatform;
 /// Registers Windows's platform services: its file system and system information (Tim's "keep-platformservices":
 /// PlatformServices.Register replaces PlatformServices.Create()), the Windows native owners and hardware adapters (the
 /// native assembly's own <c>Registration.Register</c>), the shared desktop core's services, and what Windows supplies to them: the
-/// window, the encoder, the mixer output, the redirected streams' mixing, the CEF host, the browser audio redirection and
+/// window, the encoder (and where the native release keeper reports a callback native code will not let go of), the mixer output, the redirected streams' mixing, the CEF host, the browser audio redirection and
 /// its parts, and the page speech of a desktop whose speech travels with the redirected audio. <c>Denice.Engine</c>'s
 /// Register method is the one caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
@@ -59,5 +60,9 @@ public static class PlatformServices
         r.Shared<IWindowFrames>(l => l.Get<WindowsDesktopWindow>());
         r.Shared<MediaSessionMaker>(_ => MfNative.OpenSession);
         r.Shared<IVideoEncoder>(_ => new WindowsVideoEncoder());
+
+        // Where the native release keeper reports a callback native code will not let go of.
+        r.Shared<NativeReleaseFailureRecorder>(_ => new NativeReleaseFailureRecorder());
+        r.Shared<INativeReleaseFailures>(l => l.Get<NativeReleaseFailureRecorder>());
     }
 }

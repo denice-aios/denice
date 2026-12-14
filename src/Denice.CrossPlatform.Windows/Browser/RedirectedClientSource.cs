@@ -7,7 +7,8 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
 /// What the mixer reads of one DENICE IAudioClient (<see cref="WasapiRedirectedClient"/>): plain state, registered with
-/// the mixer core and mixed by the registered <see cref="WindowsRedirectedMixing"/> on the render thread. The client
+/// the mixer core while Chromium has the client started and mixed by the registered <see cref="WindowsRedirectedMixing"/>
+/// on the render thread. The client
 /// writes its queue, start flag and event on Chromium's threads; the render thread reads them and stamps the QPC time of
 /// each mixed cycle.
 /// </summary>

@@ -6,11 +6,12 @@ namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// DENICE's own connection to the PulseAudio-compatible server: a threaded mainloop and a ready context, opened through
-/// DENICE's own libpulse imports (<see cref="IPulseAudio"/>); <see cref="IPulseClient"/> hands it out as a handle, and the
+/// DENICE's own libpulse imports (<see cref="IPulseAudio"/>); <see cref="IPulseClient"/> hands it out as its owner's
+/// <see cref="IPulseConnection"/>, and the
 /// test-only proof assembly's speech sink uses it directly. Every call into the context is made with the mainloop locked. Like Chromium's own
 /// PulseAudio client, it never autospawns a server: a server answers only if it is already running.
 /// </summary>
-internal sealed class PulseConnection
+internal sealed class PulseConnection : IPulseConnection
 {
     /// <summary>PA_CONTEXT_NOAUTOSPAWN.</summary>
     private const int NoAutospawn = 1;
@@ -29,11 +30,32 @@ internal sealed class PulseConnection
         Context = context;
     }
 
+    /// <inheritdoc />
+    public bool IsOpen => !_closed;
+
     /// <summary>Gets the threaded mainloop.</summary>
     internal nint Mainloop { get; }
 
     /// <summary>Gets the ready context.</summary>
     internal nint Context { get; }
+
+    /// <summary>Disconnects the context and stops and frees the mainloop; later calls do nothing. Close its streams first.</summary>
+    public void Dispose()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+        Locked(() =>
+        {
+            ServiceLookup.Get<IPulseAudio>().ContextDisconnect(Context);
+            ServiceLookup.Get<IPulseAudio>().ContextUnref(Context);
+        });
+        ServiceLookup.Get<IPulseAudio>().MainloopStop(Mainloop);
+        ServiceLookup.Get<IPulseAudio>().MainloopFree(Mainloop);
+    }
 
     /// <summary>
     /// Connects to the default server and waits, bounded by the clock, until the context is ready; returns null when no
@@ -88,7 +110,7 @@ internal sealed class PulseConnection
             return connection;
         }
 
-        connection.Close();
+        connection.Dispose();
         return null;
     }
 
@@ -101,24 +123,6 @@ internal sealed class PulseConnection
         ContextFailed or ContextTerminated => ServerAnswer.Refused,
         _ => ServerAnswer.Pending,
     };
-
-    /// <summary>Disconnects the context and stops and frees the mainloop; later calls do nothing. Close its streams first.</summary>
-    internal void Close()
-    {
-        if (_closed)
-        {
-            return;
-        }
-
-        _closed = true;
-        Locked(() =>
-        {
-            ServiceLookup.Get<IPulseAudio>().ContextDisconnect(Context);
-            ServiceLookup.Get<IPulseAudio>().ContextUnref(Context);
-        });
-        ServiceLookup.Get<IPulseAudio>().MainloopStop(Mainloop);
-        ServiceLookup.Get<IPulseAudio>().MainloopFree(Mainloop);
-    }
 
     /// <summary>Creates a 48 kHz float stream whose state changes signal the mainloop; call with the mainloop locked.</summary>
     /// <param name="name">The stream name.</param>

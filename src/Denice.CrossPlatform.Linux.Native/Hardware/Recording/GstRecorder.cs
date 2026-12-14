@@ -7,9 +7,9 @@ using Microsoft.Win32.SafeHandles;
 namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
-/// The <see cref="IGstRecorder"/> task over the recording's GStreamer graph (<see cref="GstRecordingGraph"/>) and the
-/// packaged media runtime (<see cref="IGstMedia"/>). It makes no native call of its own. Made only in
-/// <see cref="Registration.Register"/>.
+/// The <see cref="IGstRecorder"/> task over the recording's GStreamer graph (<see cref="GstRecordingGraph"/>), which it
+/// hands out as an <see cref="IGstRecording"/> its caller owns, and the packaged media runtime (<see cref="IGstMedia"/>).
+/// It makes no native call of its own. Made only in <see cref="Registration.Register"/>.
 /// </summary>
 internal sealed class GstRecorder : IGstRecorder
 {
@@ -19,43 +19,31 @@ internal sealed class GstRecorder : IGstRecorder
     }
 
     /// <inheritdoc />
-    public Handle Create(Handle capture, string path, GstRecordingFormat format, Func<string, SafeFileHandle> createFile) =>
-        new GstRecording(GstRecordingGraph.Create(OwnHandles.Value<CudaRecordingContext, LinuxCudaContext>(capture), path, format, createFile));
+    public IGstRecording Create(ICudaRecordingContext capture, string path, GstRecordingFormat format, Func<string, SafeFileHandle> createFile) =>
+        GstRecordingGraph.Create(MadeHere.As<LinuxCudaContext>(capture, nameof(capture)), path, format, createFile);
 
     /// <inheritdoc />
-    public string EncoderName(Handle recording) => Graph(recording).HardwareEncoder;
-
-    /// <inheritdoc />
-    public ulong QueuedVideoFrames(Handle recording) => Graph(recording).QueuedFrames;
-
-    /// <inheritdoc />
-    public ulong QueuedAudioBuffers(Handle recording) => ServiceLookup.Get<IGstMedia>().QueuedBuffers(Graph(recording).AudioSource);
-
-    /// <inheritdoc />
-    public void WriteVideo(Handle recording, Handle frame, ulong timestamp, ulong duration) =>
+    public void WriteVideo(IGstRecording recording, Handle frame, ulong timestamp, ulong duration) =>
         Graph(recording).Push(OwnHandles.Value<CudaRecordingFrame, LinuxCudaContext.DeviceFrame>(frame), timestamp, duration);
 
     /// <inheritdoc />
-    public int WriteAudio(Handle recording, ReadOnlySpan<float> interleaved, ulong timestamp, ulong duration) =>
+    public int WriteAudio(IGstRecording recording, ReadOnlySpan<float> interleaved, ulong timestamp, ulong duration) =>
         ServiceLookup.Get<IGstMedia>().PushSamples(Graph(recording).AudioSource, interleaved, timestamp, duration);
 
     /// <inheritdoc />
-    public void EndVideo(Handle recording) => Graph(recording).EndVideo();
+    public void EndVideo(IGstRecording recording) => Graph(recording).EndVideo();
 
     /// <inheritdoc />
-    public int EndAudio(Handle recording) => ServiceLookup.Get<IGstMedia>().EndStream(Graph(recording).AudioSource);
+    public int EndAudio(IGstRecording recording) => ServiceLookup.Get<IGstMedia>().EndStream(Graph(recording).AudioSource);
 
     /// <inheritdoc />
-    public void ThrowIfFailed(Handle recording) => Graph(recording).CheckErrors();
+    public void ThrowIfFailed(IGstRecording recording) => Graph(recording).CheckErrors();
 
     /// <inheritdoc />
-    public void WaitForEnd(Handle recording) => Graph(recording).WaitForEnd();
+    public void WaitForEnd(IGstRecording recording) => Graph(recording).WaitForEnd();
 
     /// <inheritdoc />
-    public void StopPipeline(Handle recording) => Graph(recording).StopPipeline();
+    public void StopPipeline(IGstRecording recording) => Graph(recording).StopPipeline();
 
-    /// <inheritdoc />
-    public void Release(Handle recording) => Graph(recording).Release();
-
-    private static GstRecordingGraph Graph(Handle recording) => OwnHandles.Value<GstRecording, GstRecordingGraph>(recording);
+    private static GstRecordingGraph Graph(IGstRecording recording) => MadeHere.As<GstRecordingGraph>(recording, nameof(recording));
 }

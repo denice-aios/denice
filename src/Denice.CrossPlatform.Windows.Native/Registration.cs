@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// endpoint (with DENICE's own enumerator of the system's endpoints), and libcef.dll's audio import redirection (with its
 /// probe, which does nothing in production); and its hardware adapters: DXGI adapter enumeration, the Direct3D 11 device with its
 /// textures, completion queries and shared fences, ANGLE, the Skia GPU context, the video processor, and the Media
-/// Foundation sink writer and source reader. Each hardware adapter is the stateless behaviour half of its resource; the
+/// Foundation sink writer (with the keeper that disposes its sample callbacks once native code lets go of them) and source
+/// reader. Each hardware adapter is the stateless behaviour half of its resource; the
 /// resources themselves are plain state its callers hold. Windows's <c>PlatformServices.Register</c> calls it.
 /// </summary>
 public static class Registration
@@ -41,6 +42,7 @@ public static class Registration
         r.Shared<ISkiaGpu>(_ => new SkiaGpu());
         r.Shared<IVideoProcessor>(_ => new VideoProcessor());
         r.Shared<ISinkWriter>(_ => new SinkWriter());
+        r.Shared<NativeReleaseKeeper>(_ => new NativeReleaseKeeper());
         r.Shared<IMediaReader>(_ => new MediaReader());
         r.Shared<DeviceEnumeratorMaker>(_ => RenderEndpoint.CreateSystemEnumerator);
     }

@@ -27,7 +27,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
 
     private readonly float[] _left = new float[IMixer.MaximumCycleFrames];
     private readonly float[] _right = new float[IMixer.MaximumCycleFrames];
-    private Handle? _connection;
+    private IPulseConnection? _connection;
     private LinuxAlsaOutput? _device;
     private volatile bool _started;
     private Handle? _stream;
@@ -98,7 +98,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
                 pulse.CloseStream(_stream);
             }
 
-            pulse.Disconnect(_connection);
+            _connection.Dispose();
             _connection = null;
             _stream = null;
         }

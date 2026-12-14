@@ -113,7 +113,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
             _module = uint.MaxValue;
         }
 
-        _connection.Close();
+        _connection.Dispose();
         _connection = null;
     }
 

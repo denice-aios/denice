@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Composition;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
 
@@ -29,25 +28,4 @@ internal sealed class SampleRelease(VideoSampleSlots slots, int slot) : Callback
     /// no sample is reported as <c>E_FAIL</c>.
     /// </remarks>
     public Result Invoke(IMFAsyncResult asyncResult) => slots.Released(slot) ? Result.Ok : Result.Fail;
-
-    /// <summary>Retains the callback until only its initial managed-owner COM reference remains, then disposes it.</summary>
-    /// <returns>The asynchronous completion of the callback's disposal.</returns>
-    internal async Task DisposeWhenReleasedAsync()
-    {
-        // AddRef/Release uses SharpGen's interlocked native reference count.
-        // The owner's initial reference prevents a zero-count race while probing.
-        // An outstanding Invoke still has the native caller's reference even
-        // after it has counted the sample off. The cleanup is scheduled on the lookup's clock.
-        while (true)
-        {
-            _ = AddRef();
-            if (Release() == 1)
-            {
-                Dispose();
-                return;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(100), ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
-        }
-    }
 }

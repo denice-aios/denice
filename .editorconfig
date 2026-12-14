@@ -108,3 +108,6 @@ dotnet_diagnostic.DN0106.severity = warning
 
 # DN0107: a production assembly registers only in Registration.cs or PlatformServices.cs, a warning (promoted to error by TreatWarningsAsErrors).
 dotnet_diagnostic.DN0107.severity = warning
+
+# CA2000 (dispose objects before losing scope) is off: DN0109 replaces it, making the same decisions with [Owned] and [Borrowed] marks where the default is wrong.
+dotnet_diagnostic.CA2000.severity = none

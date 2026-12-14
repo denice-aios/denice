@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// memory buffer Chromium writes into, and hands the rest to its <see cref="IRedirectedRenderClient"/>: each released
 /// buffer, padding, start and stop, reset, the period event and the clock. Chromium's COM reference owns it, so it is not
 /// disposable: the period event Chromium sets is made and owned by its <see cref="IRedirectedRenderClient"/>, and the
-/// buffer lives as long as the object.
+/// buffer is a <see cref="TaskMemoryHandle"/> that lives as long as the object and is freed by critical finalization once
+/// the object is collected after Chromium's last release.
 /// </summary>
 [GeneratedComClass]
 internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRenderClient, IAudioClock
@@ -27,7 +28,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
     private readonly IRedirectedRenderClient _client;
     private readonly string _device;
     private readonly ICefAudioSink _sink;
-    private nint _buffer;
+    private TaskMemoryHandle? _buffer;
     private uint _bufferFrames;
     private WaveFormat _format;
 
@@ -67,7 +68,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
 
         _format = ComNative.ReadFormat(format);
         _bufferFrames = (uint)_client.Initialize(_format, bufferDuration);
-        _buffer = ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[(int)_bufferFrames * FrameBytes]);
+        _buffer = TaskMemoryHandle.Own(ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[(int)_bufferFrames * FrameBytes]));
         if (_sink.IsTracing)
         {
             _sink.Note(string.Create(CultureInfo.InvariantCulture, $"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {_format.Describe()}"));
@@ -194,7 +195,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
             return NotInitialized;
         }
 
-        data = _buffer;
+        data = _buffer?.Address ?? 0;
         return frames <= _bufferFrames ? ComNative.Ok : BufferTooLarge;
     }
 
@@ -209,7 +210,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
         int count = (int)frames;
         if ((flags & SilentBuffer) == 0)
         {
-            _client.Submit(ServiceLookup.Get<IComRuntime>().Borrow<byte>(_buffer, count * FrameBytes), count);
+            _client.Submit(ServiceLookup.Get<IComRuntime>().Borrow<byte>(_buffer?.Address ?? 0, count * FrameBytes), count);
         }
         else
         {

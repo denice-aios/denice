@@ -178,6 +178,9 @@
     <Compile Remove="SmbiosTableTests.Windows.cs" />
     <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
     <Compile Remove="WindowsReduceMotionTests.Windows.cs" />
+    <Compile Remove="NativeReleaseKeeperTests.Windows.cs" />
+    <Compile Remove="KeptCallback.Windows.cs" />
+    <Compile Remove="FakeReleaseFailures.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced

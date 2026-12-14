@@ -27,8 +27,7 @@ public sealed class GstHardwareEncoderTests
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using var opened = new OpenCuda(graphics);
         LinuxCudaContext cuda = opened.Context;
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
-        using var releases = Releases(encoder);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         encoder.FactoryName.Should().Be("nvcudah264enc");
         _media.Calls.Should().Equal(
@@ -50,9 +49,7 @@ public sealed class GstHardwareEncoderTests
         LinuxCudaContext cuda = opened.Context;
         _media.FixedDevices["nvh264enc"] = 1;
 
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
-
-        using var releases = Releases(encoder);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         encoder.FactoryName.Should().Be("nvcudah264enc");
     }
@@ -98,8 +95,7 @@ public sealed class GstHardwareEncoderTests
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using var opened = new OpenCuda(graphics);
         LinuxCudaContext cuda = opened.Context;
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
-        using var releases = Releases(encoder);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
 
         Action require = () => encoder.RequireContext(cuda);
 
@@ -116,8 +112,7 @@ public sealed class GstHardwareEncoderTests
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using var opened = new OpenCuda(graphics);
         LinuxCudaContext cuda = opened.Context;
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
-        using var releases = Releases(encoder);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
         _media.AnsweredContext = (nint)context;
 
         Action require = () => encoder.RequireContext(cuda);
@@ -133,8 +128,7 @@ public sealed class GstHardwareEncoderTests
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using var opened = new OpenCuda(graphics);
         LinuxCudaContext cuda = opened.Context;
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
-        using var releases = Releases(encoder);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
         _media.AnswersContextQuery = false;
 
         Action require = () => encoder.RequireContext(cuda);
@@ -147,7 +141,7 @@ public sealed class GstHardwareEncoderTests
         GstHardwareEncoder.InputCaps(1024, 768, 60).Should().Be("video/x-raw(memory:CUDAMemory),format=RGBA,width=1024,height=768,framerate=60/1,interlace-mode=progressive");
 
     [Fact]
-    public void ReleasingReleasesTheElementOnce()
+    public void DisposingReleasesTheElementOnce()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
@@ -157,21 +151,11 @@ public sealed class GstHardwareEncoderTests
         GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48, 60);
         _media.Released.Clear();
 
-        encoder.Release();
-        encoder.Release();
+        encoder.Dispose();
+        encoder.Dispose();
 
         _media.Released.Should().ContainSingle();
         Action element = () => _ = encoder.Element;
         element.Should().Throw<ObjectDisposedException>();
-    }
-
-    // The encoder's element is released when the test's scope ends, as the recording graph releases it.
-    private static EncoderRelease Releases(GstHardwareEncoder encoder) => new(encoder);
-
-    /// <summary>Releases an encoder when a test's scope ends.</summary>
-    /// <param name="encoder">The encoder.</param>
-    private sealed class EncoderRelease(GstHardwareEncoder encoder) : IDisposable
-    {
-        public void Dispose() => encoder.Release();
     }
 }

@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 /// error latching and the start-up cleanup) and reaches GStreamer and CUDA only through <see cref="IGstMedia"/> and
 /// <see cref="LinuxCudaContext"/>, so the logic runs against fakes on any machine.
 /// </summary>
-internal sealed class GstRecordingGraph
+internal sealed class GstRecordingGraph : IGstRecording
 {
     /// <summary>The longest wait for a requested pipeline state, in nanoseconds.</summary>
     internal const ulong StateTimeout = 5_000_000_000;
@@ -55,21 +55,43 @@ internal sealed class GstRecordingGraph
         _format = format;
     }
 
+    /// <inheritdoc />
+    public string EncoderName => HardwareEncoder;
+
+    /// <inheritdoc />
+    public ulong QueuedVideoFrames => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source);
+
+    /// <inheritdoc />
+    public ulong QueuedAudioBuffers => ServiceLookup.Get<IGstMedia>().QueuedBuffers(AudioSource);
+
     /// <summary>Gets the actual selected hardware factory.</summary>
     internal string HardwareEncoder { get; private set; } = string.Empty;
 
     /// <summary>Gets the audio track's appsrc, zero before the graph is built.</summary>
     internal nint AudioSource { get; private set; }
 
-    /// <summary>Gets the video frames queued in the appsrc.</summary>
-    internal ulong QueuedFrames => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source);
+    /// <summary>Stops native processing if it still runs, then lets the graph go; later calls do nothing.</summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        StopPipeline();
+        _disposed = true;
+        if (_lifetime.IsAllocated)
+        {
+            _lifetime.Free();
+        }
+    }
 
     /// <summary>Builds the video and audio graph on the recording's CUDA context, creates the destination and plays.</summary>
     /// <param name="cuda">The recording's CUDA context, which outlives the graph.</param>
     /// <param name="path">The new destination path.</param>
     /// <param name="format">The fixed video and the audio the recording takes.</param>
     /// <param name="createFile">Creates the destination exclusively and returns its descriptor.</param>
-    /// <returns>The playing graph, rooted until it is released.</returns>
+    /// <returns>The playing graph, rooted until it is disposed.</returns>
     /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
     /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
     internal static GstRecordingGraph Create(LinuxCudaContext cuda, string path, GstRecordingFormat format, Func<string, SafeFileHandle> createFile)
@@ -88,7 +110,7 @@ internal sealed class GstRecordingGraph
         {
             try
             {
-                graph.Release();
+                graph.Dispose();
             }
             catch (Exception cleanup)
             {
@@ -96,22 +118,6 @@ internal sealed class GstRecordingGraph
             }
 
             throw;
-        }
-    }
-
-    /// <summary>Stops native processing if it still runs, then lets the graph go; later calls do nothing.</summary>
-    internal void Release()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        StopPipeline();
-        _disposed = true;
-        if (_lifetime.IsAllocated)
-        {
-            _lifetime.Free();
         }
     }
 
@@ -206,7 +212,7 @@ internal sealed class GstRecordingGraph
             _source = 0;
         }
 
-        _encoder?.Release();
+        _encoder?.Dispose();
         _encoder = null;
         _file?.Dispose();
         _file = null;

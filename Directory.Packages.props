@@ -44,6 +44,9 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.14.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Analyzer.Testing.XUnit" Version="1.1.2" />
+    <!-- The analyzer tests run the real CA2000 next to DN0109, which replaces it, over the same sources. The version is
+         the one the pinned SDK (global.json) ships, so the tests compare against the CA2000 the build ran before. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="10.0.400" />
     <!-- The located-types pass (eng/located-types) loads the whole solution with resolved symbols. Its Roslyn is the
          .NET 10 one: Workspaces.MSBuild 4.14 brings MSBuild 17.7 packages with known vulnerabilities, 5.0 brings none. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="$(DeniceWorkspaceRoslynVersion)" />
