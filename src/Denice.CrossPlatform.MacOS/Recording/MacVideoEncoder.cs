@@ -61,7 +61,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     private VideoWriterState Writer => _writer ?? throw new InvalidOperationException("The video encoder has not started.");
 
     /// <inheritdoc />
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         int width = size.Width;
@@ -85,7 +85,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             _audio = RecordedAudio.Open(_writer);
-            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond))
+            if (!writer.Start(_writer, framesPerSecond))
             {
                 throw WriterError("Cannot start MP4 recording");
             }

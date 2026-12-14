@@ -223,7 +223,7 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <summary>Records the mixer output's start and stop in the event log; a scripted failure fails the start.</summary>
     private sealed class LoggedOutput(FakeDesktopHost host) : IMixerOutput
     {
-        public void Start(IMixerRender render, TimeProvider clock)
+        public void Open(IMixerRender render, TimeProvider clock)
         {
             host.Events.Add("audio start");
             if (host.AudioFailure is { } failure)
@@ -232,7 +232,7 @@ internal sealed class FakeDesktopHost : IDisposable
             }
         }
 
-        public void Stop() => host.Events.Add("audio release");
+        public void Close() => host.Events.Add("audio release");
 
         public void Dispose()
         {

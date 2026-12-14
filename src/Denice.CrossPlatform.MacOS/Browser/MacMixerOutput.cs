@@ -27,7 +27,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     }
 
     /// <inheritdoc />
-    public void Start(IMixerRender render, TimeProvider clock)
+    public void Open(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -48,7 +48,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     }
 
     /// <inheritdoc />
-    public void Stop()
+    public void Close()
     {
         if (_unit is null)
         {
@@ -63,7 +63,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     }
 
     /// <inheritdoc />
-    public void Dispose() => Stop();
+    public void Dispose() => Close();
 
     /// <inheritdoc />
     void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)

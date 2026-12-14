@@ -57,7 +57,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
 
     /// <inheritdoc />
     /// <remarks>The output paces itself on the lookup's clock, so <paramref name="clock"/> is only checked.</remarks>
-    public void Start(IMixerRender render, TimeProvider clock)
+    public void Open(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -82,13 +82,13 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         }
         catch
         {
-            Stop();
+            Close();
             throw;
         }
     }
 
     /// <inheritdoc />
-    public void Stop()
+    public void Close()
     {
         if (_thread is null)
         {
@@ -104,7 +104,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     /// <inheritdoc />
     public void Dispose()
     {
-        Stop();
+        Close();
         _signals.Wake.Dispose();
     }
 
@@ -195,7 +195,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         }
         catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
         {
-            // Recorded for the main thread; before the first cycle the failure also ends Start with its cause.
+            // Recorded for the main thread; before the first cycle the failure also ends Open with its cause.
             if (Cycles == 0)
             {
                 Volatile.Write(ref _startFailure, error);
@@ -218,8 +218,8 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         }
     }
 
-    // Stop is seen in one place only, right after the wait it wakes: Stop sets the stopping flag and then the event, so a
-    // Stop that lands while a cycle is being filled or a stream reopened is seen on the very next wait, which returns at
+    // Close is seen in one place only, right after the wait it wakes: Close sets the stopping flag and then the event, so a
+    // Close that lands while a cycle is being filled or a stream reopened is seen on the very next wait, which returns at
     // once. A second check at the top of the loop would only split the same exit between two places by thread timing.
     private void RenderUntilStopped(IMixerRender render, IMMDeviceEnumerator enumerator, ref Stream? stream)
     {
@@ -401,7 +401,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     {
         private volatile bool _defaultChanged;
 
-        /// <summary>Gets the event the stream signals every period, and Stop and an endpoint change signal.</summary>
+        /// <summary>Gets the event the stream signals every period, and Close and an endpoint change signal.</summary>
         internal EventWaitHandle Wake { get; } = new(false, EventResetMode.AutoReset);
 
         /// <summary>Gets or sets a value indicating whether the default render endpoint changed since the stream opened.</summary>

@@ -39,7 +39,6 @@
   <!-- Every type is internal: the three per-OS libraries (the consumers) and the platform tests see them, nothing else.
        Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />

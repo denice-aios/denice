@@ -312,7 +312,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         List<FakeGpuTexture> first = Nv12Textures;
 
         encoder.Close();
-        encoder.Start(Destination, new SKSizeI(32, 24));
+        encoder.Start(Destination, new SKSizeI(32, 24), FrameClock.DefaultFramesPerSecond);
 
         first.Should().OnlyContain(texture => texture.IsDisposed);
         List<FakeGpuTexture> second = [.. Nv12Textures.Except(first)];
@@ -453,7 +453,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
         try
         {
-            encoder.Start(Destination, new SKSizeI(64, 48));
+            encoder.Start(Destination, new SKSizeI(64, 48), FrameClock.DefaultFramesPerSecond);
         }
         finally
         {

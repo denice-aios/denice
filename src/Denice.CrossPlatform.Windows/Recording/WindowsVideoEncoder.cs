@@ -150,7 +150,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// session (the registered <see cref="MediaSessionMaker"/>), the converter and the sink writer on the registered
     /// window's compositor device, which is borrowed and outlives the recording. A failure releases what was opened.
     /// </remarks>
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         if (_session is not null)
         {
@@ -161,7 +161,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         _height = (uint)size.Height;
         try
         {
-            Initialize(path, Compositor.Device);
+            Initialize(path, Compositor.Device, framesPerSecond);
         }
         catch
         {
@@ -276,7 +276,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    private void Initialize(string path, GpuDeviceState device)
+    private void Initialize(string path, GpuDeviceState device, int framesPerSecond)
     {
         _session = ServiceLookup.Get<MediaSessionMaker>()();
         if (!ServiceLookup.Get<IGpuDevice>().IsMultithreadProtected(device))
@@ -288,7 +288,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         _pool.Ensure(device, _width, _height);
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
         _writer = writers.Create(path, device, Capacity);
-        _videoStream = writers.AddVideoStream(_writer, _width, _height, FrameClock.DefaultFramesPerSecond);
+        _videoStream = writers.AddVideoStream(_writer, _width, _height, framesPerSecond);
         _audioStream = AddAudioStream(_writer);
         writers.BeginWriting(_writer);
         RequireHardwareEncoder();

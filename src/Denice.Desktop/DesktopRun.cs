@@ -270,7 +270,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frameThread.StartFrames(() =>
         {
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
-            encoder.Start(recordingPath, size);
+            encoder.Start(recordingPath, size, FrameClock.DefaultFramesPerSecond);
             return encoder;
         });
         return frameThread;

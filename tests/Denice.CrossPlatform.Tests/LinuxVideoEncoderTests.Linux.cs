@@ -493,7 +493,7 @@ public sealed class LinuxVideoEncoderTests
         // Starts the encoder at the window's size and presents one frame for it to record.
         internal LinuxVideoEncoder Start()
         {
-            Encoder.Start(Destination, new SKSizeI(64, 48));
+            Encoder.Start(Destination, new SKSizeI(64, 48), FrameClock.DefaultFramesPerSecond);
             FakeEglGraphics.Present(Window, 0);
             return Encoder;
         }

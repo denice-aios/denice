@@ -8,7 +8,7 @@ namespace Denice.Desktop.Browser;
 /// The page speech of a desktop with no speech service to run: on macOS and Windows page speech travels with the redirected
 /// browser audio, and on Linux without a speech engine there is none.
 /// </summary>
-internal sealed class NoPageSpeech : IPageSpeech
+public sealed class NoPageSpeech : IPageSpeech
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="NoPageSpeech"/> class. Made only in the assembly's Register method.

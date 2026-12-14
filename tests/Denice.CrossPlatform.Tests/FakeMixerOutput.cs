@@ -110,7 +110,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     internal long AudibleCycles => Interlocked.Read(ref _audibleCycles);
 
     /// <inheritdoc />
-    public void Start(IMixerRender render, TimeProvider clock)
+    public void Open(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -126,7 +126,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     }
 
     /// <inheritdoc />
-    public void Stop()
+    public void Close()
     {
         if (_loop is null || _stop is null)
         {
@@ -141,7 +141,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     }
 
     /// <inheritdoc />
-    public void Dispose() => Stop();
+    public void Dispose() => Close();
 
     /// <summary>Gets a copy of what a recording output kept: each cycle's left channel (empty when silent) and host milliseconds.</summary>
     /// <returns>The packets and their times, in render order.</returns>

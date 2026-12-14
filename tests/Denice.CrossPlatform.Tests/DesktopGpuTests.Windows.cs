@@ -100,7 +100,7 @@ public sealed partial class DesktopGpuTests
             _ = pipeline.Start(
                 () =>
                 {
-                    encoder.Start(path, new SKSizeI(256, 256));
+                    encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
                     return encoder;
                 },
                 _ => { });
@@ -147,7 +147,7 @@ public sealed partial class DesktopGpuTests
             window.BeginDrawing();
             WindowsGpuContext context = window.Gpu;
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
-            encoder.Start(path, new SKSizeI(256, 256));
+            encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
 
             UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
             window.EndDrawing();

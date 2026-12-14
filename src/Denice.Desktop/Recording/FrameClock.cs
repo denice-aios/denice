@@ -8,7 +8,7 @@ namespace Denice.Desktop.Recording;
 /// The run's frame timeline, shared by the desktop's renderer, the video frames and the audio track: one origin on the
 /// run's clock, and at most one monotonic frame per slot (60 Hz). Not thread-safe: the desktop's main thread owns it.
 /// </summary>
-internal sealed class FrameClock
+public sealed class FrameClock
 {
     /// <summary>The desktop's frame rate.</summary>
     internal const int DefaultFramesPerSecond = 60;
@@ -37,7 +37,7 @@ internal sealed class FrameClock
     /// <param name="timestamp">The timestamp on the run's clock.</param>
     /// <returns>The same moment in nanoseconds.</returns>
     /// <exception cref="OverflowException">The timestamp lies past what nanoseconds can hold.</exception>
-    internal static long Nanoseconds(long timestamp) =>
+    public static long Nanoseconds(long timestamp) =>
         Nanoseconds(timestamp, ServiceLookup.Get<TimeProvider>().TimestampFrequency);
 
     /// <summary>
@@ -48,7 +48,7 @@ internal sealed class FrameClock
     /// <param name="frequency">The clock's timestamps per second.</param>
     /// <returns>The same moment in nanoseconds.</returns>
     /// <exception cref="OverflowException">The timestamp lies past what nanoseconds can hold.</exception>
-    internal static long Nanoseconds(long timestamp, long frequency) =>
+    public static long Nanoseconds(long timestamp, long frequency) =>
         checked((long)((Int128)timestamp * 1_000_000_000 / frequency));
 
     /// <summary>Starts a timeline at the run's clock's current time.</summary>

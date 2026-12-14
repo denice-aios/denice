@@ -41,7 +41,7 @@ internal sealed class X11StartupErrors : IX11StartupErrors
             _error = errorCode;
             return true;
         }
-        catch (Exception failure) when (_failures?.Record(CallbackSites.X11Error, failure) ?? false)
+        catch (Exception failure) when (_failures?.Record(X11CallbackSites.X11Error, failure) ?? false)
         {
             // A managed exception must not unwind into Xlib; the frame loop rethrows it.
             return true;

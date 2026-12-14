@@ -245,12 +245,12 @@ public sealed class MixerCoreTests
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(0.5f, 0.5f));
         using var output = new FakeMixerOutput();
-        output.Start(core, clock);
+        output.Open(core, clock);
         Assert.True(core.Cycles >= 1);
-        Assert.Throws<InvalidOperationException>(() => output.Start(core, clock));
-        output.Stop();
+        Assert.Throws<InvalidOperationException>(() => output.Open(core, clock));
+        output.Close();
         long stopped = core.Cycles;
-        output.Stop();
+        output.Close();
         Assert.Equal(stopped, core.Cycles);
         Assert.Equal(FakeMixerOutput.CycleFrames, core.LastCycleFrames);
     }

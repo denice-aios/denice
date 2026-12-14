@@ -178,7 +178,7 @@ internal sealed class WindowsWindow : IDisposable
                 if (!win32.SetWindowPosition(_handle, win32.ReadRectangle(lParam)))
                 {
                     // Checked, not thrown: recorded for the frame loop, which rethrows it.
-                    _ = _failures.Record(CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
+                    _ = _failures.Record(Win32CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
                 }
             }
             else
@@ -186,7 +186,7 @@ internal sealed class WindowsWindow : IDisposable
                 PointerMessage(message, wParam, lParam);
             }
         }
-        catch (Exception error) when (_failures.Record(CallbackSites.WindowProcedure, error))
+        catch (Exception error) when (_failures.Record(Win32CallbackSites.WindowProcedure, error))
         {
             // Never unwind a managed exception across the Win32 callback ABI; the frame loop rethrows it.
         }

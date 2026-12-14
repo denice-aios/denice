@@ -696,7 +696,7 @@ public sealed partial class DesktopGpuTests
 
     private static IVideoEncoder StartedAt256(IVideoEncoder encoder, string path)
     {
-        encoder.Start(path, new SKSizeI(256, 256));
+        encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
         return encoder;
     }
 

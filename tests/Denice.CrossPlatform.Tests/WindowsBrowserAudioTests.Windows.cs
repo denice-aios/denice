@@ -650,10 +650,10 @@ public sealed class WindowsBrowserAudioTests
         var render = new ConstantRender(0.25f, -0.5f);
         using var output = new WasapiMixerOutput();
 
-        output.Start(render, _clock);
+        output.Open(render, _clock);
 
         Assert.True(output.Cycles > 0);
-        Assert.Equal("The browser audio output has already started.", Assert.Throws<InvalidOperationException>(() => output.Start(render, _clock)).Message);
+        Assert.Equal("The browser audio output has already started.", Assert.Throws<InvalidOperationException>(() => output.Open(render, _clock)).Message);
         Assert.Equal(0, client.ShareMode);
         Assert.Equal(0x88040000u, client.Flags);
         Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), client.Format);
@@ -669,14 +669,14 @@ public sealed class WindowsBrowserAudioTests
         }
 
         Assert.True(render.LastHostNanoseconds > 0);
-        output.Stop();
+        output.Close();
         Assert.False(client.IsStarted);
         Assert.Equal(0, enumerator.Registered);
         Assert.Equal(1, enumerator.Unregistered);
         Assert.Null(render.Failures.First);
 
         // A second Stop changes nothing.
-        output.Stop();
+        output.Close();
         Assert.Equal(1, enumerator.Unregistered);
     }
 
@@ -693,7 +693,7 @@ public sealed class WindowsBrowserAudioTests
         t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.5f, 0.5f);
         using var output = new WasapiMixerOutput();
-        output.Start(render, _clock);
+        output.Open(render, _clock);
 
         client.Stalled = true;
         WaitUntil(() => client.FullPolls >= 3, "the output never woke to a full device buffer");
@@ -703,7 +703,7 @@ public sealed class WindowsBrowserAudioTests
         WaitUntil(() => client.Written.Length > writtenWhileStalled, "the output did not resume once the device drained");
         Assert.Equal(0, output.Reopened);
         Assert.Null(render.Failures.First);
-        output.Stop();
+        output.Close();
     }
 
     [Fact]
@@ -727,7 +727,7 @@ public sealed class WindowsBrowserAudioTests
         t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.5f, 0.5f);
         using var output = new WasapiMixerOutput();
-        output.Start(render, _clock);
+        output.Open(render, _clock);
         IMMNotificationClient notifications = ServiceLookup.Get<IComRuntime>().Wrap<IMMNotificationClient>(enumerator.Registered);
 
         // Other roles, flows and notifications do not move the output.
@@ -745,7 +745,7 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(1, clients[0].Stops);
         Assert.Equal(2, enumerator.DefaultCalls);
         Assert.Null(render.Failures.First);
-        output.Stop();
+        output.Close();
         foreach (FakeAudioClient client in clients)
         {
             client.Dispose();
@@ -771,7 +771,7 @@ public sealed class WindowsBrowserAudioTests
         t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.5f, 0.5f);
         using var output = new WasapiMixerOutput();
-        output.Start(render, _clock);
+        output.Open(render, _clock);
 
         // The device disappears and, for a while, no default endpoint exists: one failure, then retries.
         Func<int, FakeEndpoint>? factory = enumerator.Default;
@@ -796,7 +796,7 @@ public sealed class WindowsBrowserAudioTests
         enumerator.Default = factory;
         WaitUntil(() => second.Written.Length > 0, "the output did not resume on the returned endpoint");
         Assert.Same(lost, render.Failures.First);
-        output.Stop();
+        output.Close();
     }
 
     [Fact]
@@ -806,23 +806,23 @@ public sealed class WindowsBrowserAudioTests
         Func<IMMDeviceEnumerator> enumerators = () => new FakeEnumerator();
         t.Use<DeviceEnumeratorMaker>(() => enumerators());
         using var output = new WasapiMixerOutput();
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => output.Start(new ConstantRender(0, 0), _clock));
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => output.Open(new ConstantRender(0, 0), _clock));
         Assert.Equal("The Windows audio output could not start on the default render endpoint: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490.", failure.Message);
 
         using var client = new FakeAudioClient(_clock) { InitializeStatus = UnsupportedFormat };
         enumerators = () => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
         using var refused = new WasapiMixerOutput();
-        failure = Assert.Throws<InvalidOperationException>(() => refused.Start(new ConstantRender(0, 0), _clock));
+        failure = Assert.Throws<InvalidOperationException>(() => refused.Open(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("IAudioClient::Initialize failed with 0x88890008.", failure.Message, StringComparison.Ordinal);
 
         enumerators = () => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow) };
         using var noClient = new WasapiMixerOutput();
-        failure = Assert.Throws<InvalidOperationException>(() => noClient.Start(new ConstantRender(0, 0), _clock));
+        failure = Assert.Throws<InvalidOperationException>(() => noClient.Open(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("IMMDevice::Activate(IAudioClient) failed with 0x80004002.", failure.Message, StringComparison.Ordinal);
 
         enumerators = () => throw new InvalidOperationException("no enumerator");
         using var broken = new WasapiMixerOutput();
-        failure = Assert.Throws<InvalidOperationException>(() => broken.Start(new ConstantRender(0, 0), _clock));
+        failure = Assert.Throws<InvalidOperationException>(() => broken.Open(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("no enumerator", failure.Message, StringComparison.Ordinal);
     }
 
@@ -835,11 +835,11 @@ public sealed class WindowsBrowserAudioTests
         // production's system enumerator.
         var render = new ConstantRender(0, 0);
         using var output = new WasapiMixerOutput();
-        Exception? failure = Record.Exception(() => output.Start(render, _clock));
+        Exception? failure = Record.Exception(() => output.Open(render, _clock));
         if (failure is null)
         {
             Assert.True(output.Cycles > 0);
-            output.Stop();
+            output.Close();
             Assert.Null(render.Failures.First);
         }
         else
@@ -1080,9 +1080,9 @@ public sealed class WindowsBrowserAudioTests
     {
         internal bool Stopped { get; private set; }
 
-        public void Start(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
+        public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
 
-        public void Stop() => Stopped = true;
+        public void Close() => Stopped = true;
 
         public void Dispose()
         {
@@ -1098,14 +1098,14 @@ public sealed class WindowsBrowserAudioTests
 
         internal TimeProvider? Clock { get; private set; }
 
-        public void Start(IMixerRender render, TimeProvider clock)
+        public void Open(IMixerRender render, TimeProvider clock)
         {
             Render = render;
             Clock = clock;
-            inner.Start(render, clock);
+            inner.Open(render, clock);
         }
 
-        public void Stop() => inner.Stop();
+        public void Close() => inner.Close();
 
         public void Dispose() => inner.Dispose();
     }

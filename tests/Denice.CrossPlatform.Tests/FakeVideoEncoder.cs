@@ -93,7 +93,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     internal int Closes { get; private set; }
 
     /// <inheritdoc />
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         Events.Add("encoder " + path);
         StartedSize = size;

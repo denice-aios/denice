@@ -9,7 +9,7 @@ namespace Denice.Desktop.Audio;
 /// PlatformServices.Register, and the mixer gets it once per render cycle. A stream's own state is held by the
 /// <see cref="Handle"/> the OS registered with the mixer (<see cref="IMixer.Register"/>).
 /// </summary>
-internal interface IRedirectedSource
+public interface IRedirectedSource
 {
     /// <summary>
     /// Real-time thread, called only while the mixer holds this source's claim: adds this cycle's 48 kHz stereo frames

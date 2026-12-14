@@ -11,7 +11,8 @@ namespace Denice.Desktop;
 /// The native callback sites and the exception types each one documents (core-layering design §4, the per-site table).
 /// Each callback records through its run's recorder with <c>catch (Exception e) when (failures.Record(site, e))</c>: a
 /// documented type is recorded as expected, any other non-fatal type as an unexpected failure, and a fatal type is not
-/// caught. Browser frame, X11 error and window procedure sites report to the graphics recorder; the others to the audio one.
+/// caught. The browser frame site reports to the graphics recorder; the others to the audio one. The X11 error and window
+/// procedure sites live with their OS desktops (X11CallbackSites, Win32CallbackSites) and report to the graphics recorder.
 /// </summary>
 public static class CallbackSites
 {
@@ -29,10 +30,4 @@ public static class CallbackSites
 
     /// <summary>Chromium's accelerated paint, forwarded to the desktop's frame import.</summary>
     internal static readonly CallbackSite BrowserFrame = CallbackSite.Create(nameof(BrowserFrame), typeof(BrowserFrameException), typeof(ObjectDisposedException));
-
-    /// <summary>The X error handler installed during desktop startup; its error is data, so no type is documented.</summary>
-    internal static readonly CallbackSite X11Error = CallbackSite.Create(nameof(X11Error));
-
-    /// <summary>The desktop window's procedure.</summary>
-    internal static readonly CallbackSite WindowProcedure = CallbackSite.Create(nameof(WindowProcedure), typeof(ObjectDisposedException));
 }

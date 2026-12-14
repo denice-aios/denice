@@ -49,7 +49,7 @@ public sealed class RecordingSpecTests : IDisposable
         string path = Path.Combine(_directory, "existing.mp4");
         ServiceLookup.Get<IFileWriter>().WriteAllText(path, "existing data");
         using var encoder = new MacVideoEncoder();
-        Assert.Throws<RecordingException>(() => encoder.Start(path, new SKSizeI(64, 64)));
+        Assert.Throws<RecordingException>(() => encoder.Start(path, new SKSizeI(64, 64), FrameClock.DefaultFramesPerSecond));
         Assert.Equal("existing data", ServiceLookup.Get<IFileReader>().ReadAllText(path));
     }
 
@@ -229,7 +229,7 @@ public sealed class RecordingSpecTests : IDisposable
         _ = layer.Use<IVideoEncoder>(encoder);
         return () =>
         {
-            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize);
+            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize, FrameClock.DefaultFramesPerSecond);
             return encoder;
         };
     }

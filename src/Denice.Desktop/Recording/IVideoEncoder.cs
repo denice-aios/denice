@@ -38,8 +38,9 @@ public interface IVideoEncoder : IDisposable
     /// </summary>
     /// <param name="path">The MP4 destination, which must not already exist.</param>
     /// <param name="size">The encoder's even pixel size.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at, the video stream's nominal rate.</param>
     /// <exception cref="RecordingException">The encoder could not start.</exception>
-    void Start(string path, SKSizeI size);
+    void Start(string path, SKSizeI size, int framesPerSecond);
 
     /// <summary>
     /// Releases the recording's native encoder, finalized, cancelled or failed; the next recording starts it again. Closing

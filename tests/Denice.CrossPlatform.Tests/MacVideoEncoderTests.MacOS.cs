@@ -270,7 +270,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         _ = pipeline.Start(
             () =>
             {
-                encoder.Start(Destination, Size);
+                encoder.Start(Destination, Size, FrameClock.DefaultFramesPerSecond);
                 return encoder;
             },
             _ => { });
@@ -307,7 +307,7 @@ public sealed class MacVideoEncoderTests : IDisposable
     private static MacVideoEncoder Start()
     {
         var encoder = new MacVideoEncoder();
-        encoder.Start(Destination, Size);
+        encoder.Start(Destination, Size, FrameClock.DefaultFramesPerSecond);
         return encoder;
     }
 

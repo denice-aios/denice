@@ -48,7 +48,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
     internal long Cycles => Interlocked.Read(ref _cycles);
 
     /// <inheritdoc />
-    public void Start(IMixerRender render, TimeProvider clock)
+    public void Open(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -97,7 +97,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
     }
 
     /// <inheritdoc />
-    public void Stop() => Dispose();
+    public void Close() => Dispose();
 
     /// <inheritdoc />
     public void Dispose()
@@ -128,7 +128,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
     public void WriteRequested(nint stream, int bytes)
     {
         // The libpulse write callback, on its mainloop thread: it renders the registered mixer core, which BrowserMixer
-        // hands to Start as the render, and gets it where it is used.
+        // hands to Open as the render, and gets it where it is used.
         if (!_started)
         {
             return;

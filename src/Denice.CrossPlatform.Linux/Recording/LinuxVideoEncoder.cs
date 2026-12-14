@@ -154,8 +154,9 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// </summary>
     /// <param name="path">The new destination path.</param>
     /// <param name="size">The fixed recording size.</param>
+    /// <param name="framesPerSecond">The desktop's frame rate; unused here, since each frame is timestamped when it is submitted.</param>
     /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (size.Width <= 0 || size.Height <= 0)

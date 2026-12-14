@@ -199,11 +199,11 @@ public sealed class LinuxBrowserAudioMixerTests
     {
         internal bool Stopped { get; private set; }
 
-        public void Start(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
+        public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
 
-        public void Stop() => Stopped = true;
+        public void Close() => Stopped = true;
 
-        public void Dispose() => Stop();
+        public void Dispose() => Close();
     }
 
     /// <summary>The trace notes the outputs write.</summary>

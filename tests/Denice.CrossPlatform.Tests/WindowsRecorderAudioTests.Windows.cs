@@ -186,7 +186,7 @@ public sealed class WindowsRecorderAudioTests
 
         public void Complete() => ServiceLookup.Get<ISinkWriter>().EndSegment(writer, stream);
 
-        public void Start(string path, SKSizeI size) => throw new NotSupportedException("The audio-only encoder has no video.");
+        public void Start(string path, SKSizeI size, int framesPerSecond) => throw new NotSupportedException("The audio-only encoder has no video.");
 
         public void Close()
         {
