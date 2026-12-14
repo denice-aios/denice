@@ -57,9 +57,9 @@ internal static partial class NativeOwners
 
     // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS is enforced (step 10): its
     // unsafe code (the AUHAL and converter callbacks, the CEF image's GOT rewrite, the AVSpeechSynthesizer hook and the
-    // CEF-protocol application class) lives in the owners of Denice.CrossPlatform.MacOS.Native, and the code-signature
-    // check and the case query are the macOS IPosixVariant's own Security and libc pathconf calls (the OS half of the
-    // file system's owner, step 13); the machine model's libc sysctlbyname is the macOS IPlatformSystem's (design §6). A family's symbols are the entry points, exported constants or Objective-C classes
+    // CEF-protocol application class) lives in the owners of Denice.CrossPlatform.MacOS.Native, the code-signature
+    // check's Security calls are MacOS.Native's ICodeSigning, and the case query is the macOS IPosixVariant's own libc
+    // pathconf call (the OS half of the file system's owner, step 13); the machine model's libc sysctlbyname is the macOS IPlatformSystem's (design §6). A family's symbols are the entry points, exported constants or Objective-C classes
     // of that family. The rows are built inside the method, not in static fields: the production Table is a static
     // initializer in another partial file, and static initializers of different partial files run in no defined order.
     private static ImmutableArray<NativeOwnerEntry> MacOsEntries()
@@ -101,7 +101,7 @@ internal static partial class NativeOwners
                 OwnerRow.Of(NativeNamespace, "IAccessibilityDisplay", inMacOsNative),
                 "NSWorkspace",
                 "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
-            NativeOwnerEntry.WholeLibrary(Security, posixVariant),
+            NativeOwnerEntry.WholeLibrary(Security, OwnerRow.Of(NativeNamespace, "ICodeSigning", inMacOsNative)),
             NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
             NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"),
             NativeOwnerEntry.Family(

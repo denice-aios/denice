@@ -35,15 +35,15 @@ internal sealed class GpuTexture : IGpuTexture
     }
 
     /// <inheritdoc />
-    public nint CreateSharedHandle(Handle texture)
+    public Handle CreateSharedHandle(Handle texture)
     {
         GpuTextureState state = OwnHandles.State<GpuTextureState>(texture);
         using var resource = state.Texture.QueryInterface<IDXGIResource1>();
-        return resource.CreateSharedHandle(null, Vortice.DXGI.SharedResourceFlags.Read | Vortice.DXGI.SharedResourceFlags.Write, null);
+        return new TextureShare(resource.CreateSharedHandle(null, Vortice.DXGI.SharedResourceFlags.Read | Vortice.DXGI.SharedResourceFlags.Write, null));
     }
 
     /// <inheritdoc />
-    public void CloseSharedHandle(nint handle) => SharedHandle.Close(handle);
+    public void CloseSharedHandle(Handle handle) => SharedHandle.Close(OwnHandles.Pointer<TextureShare>(handle));
 
     /// <inheritdoc />
     public void Release(Handle texture)

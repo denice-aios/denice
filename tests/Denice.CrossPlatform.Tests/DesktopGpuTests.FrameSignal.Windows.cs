@@ -68,7 +68,7 @@ public sealed partial class DesktopGpuTests
         Handle picture = CreateSharedPicture(import);
         try
         {
-            nint handle = textures.CreateSharedHandle(picture);
+            Handle handle = textures.CreateSharedHandle(picture);
             Handle opened;
             try
             {

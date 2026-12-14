@@ -71,6 +71,12 @@ public interface IGpuDevice
     /// <returns>A reference to the shared fence on this device, owned by the caller.</returns>
     Handle OpenSharedFence(Handle device, Handle handle);
 
+    /// <summary>Opens a shared texture handle this assembly made (<c>OpenSharedResource1</c>); the handle itself stays its owner's.</summary>
+    /// <param name="device">The device.</param>
+    /// <param name="handle">The NT handle <see cref="IGpuTexture.CreateSharedHandle"/> made, a <see cref="TextureShare"/>.</param>
+    /// <returns>A reference to the shared texture on this device, owned by the caller.</returns>
+    Handle OpenSharedTexture(Handle device, Handle handle);
+
     /// <summary>Opens the device's hardware video processing (the RGB to NV12 converter).</summary>
     /// <param name="device">The device.</param>
     /// <returns>The video processor, owned by the caller.</returns>

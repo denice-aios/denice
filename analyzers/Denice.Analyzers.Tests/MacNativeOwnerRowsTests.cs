@@ -15,8 +15,8 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// The macOS rows of the production native owner table (steps 4 and 10): the hardware adapters own their GPU, window and
 /// encode libraries in <c>Denice.CrossPlatform.MacOS.Native</c>'s hardware area; the Objective-C runtime, Core Foundation, Core Media,
-/// native-memory, AudioToolbox, image-patcher, speech-hook and AppKit-application owners live in
-/// <c>Denice.CrossPlatform.MacOS.Native</c>; the POSIX variant owns Security and libc <c>pathconf</c> in
+/// native-memory, AudioToolbox, image-patcher, speech-hook, AppKit-application and code-signing (Security) owners live in
+/// <c>Denice.CrossPlatform.MacOS.Native</c>; the POSIX variant owns libc <c>pathconf</c> in
 /// <c>Denice.CrossPlatform.MacOS</c>. Every macOS assembly is enforced, so only an owner class may call its library. Run
 /// with the production analyzers.
 /// </summary>
@@ -55,6 +55,8 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.AudioToolbox, "AudioConverterFillComplexBuffer", Native, "IAudioToolbox")]
     [InlineData(NativeOwners.AVFAudio, "", Native, "ISpeechSynthesizerHook")]
     [InlineData(NativeOwners.AppKit, "NSApplication", Native, "IAppKitApplication")]
+    [InlineData(NativeOwners.Security, "SecStaticCodeCheckValidity", Native, "ICodeSigning")]
+    [InlineData(NativeOwners.Security, "kSecCodeInfoCertificates", Native, "ICodeSigning")]
     [InlineData(NativeOwners.AppKit, "NSWorkspace", Native, "IAccessibilityDisplay")]
     [InlineData(NativeOwners.AppKit, "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification", Native, "IAccessibilityDisplay")]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
@@ -87,12 +89,10 @@ public class MacNativeOwnerRowsTests
     public void AnUnlistedSymbolOfAnUmbrellaOrSharedLibrary_HasNoMacOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
 
-    [Theory]
-    [InlineData(NativeOwners.Security, "SecStaticCodeCheckValidity")]
-    [InlineData("libc", "pathconf")]
-    public void TheCodeSignatureAndCaseQuery_AreOwnedByThePosixVariantInThePerOsAssembly(string library, string symbol)
+    [Fact]
+    public void TheCaseQuery_IsOwnedByThePosixVariantInThePerOsAssembly()
     {
-        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve("libc", "pathconf"));
 
         Assert.Equal("Denice.CrossPlatform.Posix", row.Namespace);
         Assert.Equal("IPosixVariant", row.Name);

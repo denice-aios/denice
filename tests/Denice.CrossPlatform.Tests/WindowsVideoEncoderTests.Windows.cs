@@ -537,6 +537,8 @@ public sealed class WindowsVideoEncoderTests : IDisposable
 
         public Handle OpenSharedTexture(Handle device, nint handle) => real.OpenSharedTexture(device, handle);
 
+        public Handle OpenSharedTexture(Handle device, Handle handle) => real.OpenSharedTexture(device, handle);
+
         public void Copy(Handle device, Handle destination, Handle source) => real.Copy(device, destination, source);
 
         public Handle CreateFence(Handle device) => real.CreateFence(device);

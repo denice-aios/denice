@@ -7,7 +7,7 @@ using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
-/// Registers the macOS native owners this assembly holds: the Objective-C runtime, Core Foundation, Core Media, native
+/// Registers the macOS native owners this assembly holds: the Objective-C runtime, Core Foundation, the Security framework's code-signature check, Core Media, native
 /// memory copies, AudioToolbox, the loaded-image patcher, the AVSpeechSynthesizer hook, the Cocoa application and the
 /// workspace's accessibility display options; and its hardware adapters: the Metal GPU window and its renderer probe, and
 /// the AVFoundation video writer with its pixel buffers and AAC input. Each hardware adapter keeps no per-window or
@@ -24,6 +24,7 @@ public static class Registration
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IObjectiveCRuntime>(_ => new ObjectiveCRuntime());
         r.Shared<ICoreFoundation>(_ => new CoreFoundation());
+        r.Shared<ICodeSigning>(_ => new CodeSigning());
         r.Shared<ICoreMedia>(_ => new CoreMedia());
         r.Shared<INativeMemory>(_ => new NativeMemoryCopier());
         r.Shared<IAudioToolbox>(_ => new AudioToolbox());

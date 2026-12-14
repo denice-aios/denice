@@ -296,7 +296,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
         ArgumentNullException.ThrowIfNull(pixelBuffer);
         using var pool = new Pool();
         using SKImage presentation = SnapshotPresentation();
-        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), size.Width, size.Height, target => SceneDrawing.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
+        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, pixelBuffer, size.Width, size.Height, target => SceneDrawing.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
     }
 
     /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>

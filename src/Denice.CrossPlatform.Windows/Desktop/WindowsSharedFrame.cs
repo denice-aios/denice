@@ -209,7 +209,7 @@ internal sealed class WindowsSharedFrame : IDisposable
         Handle drawn;
         try
         {
-            nint handle = textures.CreateSharedHandle(import);
+            Handle handle = textures.CreateSharedHandle(import);
             try
             {
                 drawn = devices.OpenSharedTexture(_draw, handle);

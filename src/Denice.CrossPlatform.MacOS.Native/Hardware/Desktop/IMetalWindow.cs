@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
@@ -148,6 +149,18 @@ public interface IMetalWindow
     int ClickCount(Handle evt);
 
     /// <summary>
+    /// Wraps the BGRA IOSurface backing an encoder pixel buffer as a GPU render target for the duration of
+    /// <paramref name="draw"/> on the window's draw context, and submits the drawing to the draw queue without waiting: a
+    /// signal committed after it on that queue says when it has finished.
+    /// </summary>
+    /// <param name="window">The window.</param>
+    /// <param name="buffer">The encoder pixel buffer whose IOSurface is rendered into, held for the call.</param>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <param name="draw">Draws into the target canvas.</param>
+    void DrawToSharedSurface(Handle window, PixelBufferState buffer, int width, int height, Action<SKCanvas> draw);
+
+    /// <summary>
     /// Copies a borrowed IOSurface into a picture on the import side's own queue and Skia context, then waits for that copy
     /// only, because its owner may reuse the surface as soon as this call returns; the draw queue's work is not waited for.
     /// </summary>
@@ -157,16 +170,4 @@ public interface IMetalWindow
     /// <param name="colorType">The surface's pixel layout: BGRA or RGBA, eight bits per channel.</param>
     /// <param name="picture">The picture written.</param>
     internal void CopyToPicture(Handle window, Handle import, nint surface, SKColorType colorType, MetalPicture picture);
-
-    /// <summary>
-    /// Wraps a BGRA IOSurface as a GPU render target for the duration of <paramref name="draw"/> on the window's draw
-    /// context, and submits the drawing to the draw queue without waiting: a signal committed after it on that queue says
-    /// when it has finished.
-    /// </summary>
-    /// <param name="window">The window.</param>
-    /// <param name="surface">The IOSurface to render into.</param>
-    /// <param name="width">The pixel width.</param>
-    /// <param name="height">The pixel height.</param>
-    /// <param name="draw">Draws into the target canvas.</param>
-    internal void DrawToSharedSurface(Handle window, nint surface, int width, int height, Action<SKCanvas> draw);
 }

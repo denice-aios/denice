@@ -2,10 +2,12 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
 
@@ -106,8 +108,11 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
         _pictures[picture].Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
     }
 
-    public void DrawToSharedSurface(Handle window, nint surface, int width, int height, Action<SKCanvas> draw)
+    /// <inheritdoc />
+    public void DrawToSharedSurface(Handle window, PixelBufferState buffer, int width, int height, Action<SKCanvas> draw)
     {
+        // The IOSurface is read as the real window reads it: through the pixel buffer service, inside the native library.
+        nint surface = ServiceLookup.Get<IPixelBuffer>().Surface(buffer);
         SharedWrites.Add(new SharedWrite(surface, width, height));
         using SKSurface target = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         draw(target.Canvas);
