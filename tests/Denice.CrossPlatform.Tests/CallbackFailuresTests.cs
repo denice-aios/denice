@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -206,7 +205,6 @@ public sealed class CallbackFailuresTests
         Assert.Same(cause, frames[2].InnerException);
         Assert.Same(cause, devices[2].InnerException);
         Assert.Same(cause, redirections[2].InnerException);
-        Assert.False(X11CallbackSites.X11Error.Expects(new ObjectDisposedException("display")));
         Assert.True(Win32CallbackSites.WindowProcedure.Expects(new ObjectDisposedException("window")));
     }
 

@@ -21,6 +21,8 @@ public static class Registration
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IX11Display>(_ => new X11Display());
+        r.Shared<IX11Window>(_ => new X11Window());
+        r.Shared<IX11Settings>(_ => new X11Settings());
         r.Shared<IPulseAudio>(_ => new PulseAudio());
         r.Shared<IPulseRedirectionHost>(_ => new PulseAudio());
         r.Shared<IAlsaPcm>(_ => new AlsaPcm());

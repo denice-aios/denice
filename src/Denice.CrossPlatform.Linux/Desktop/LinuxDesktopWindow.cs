@@ -88,7 +88,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow, IWindowFrames, ILayer
 
         // X11 startup trapping is finished and restored before CefInitialize. The window's context is current on this
         // thread until the import side takes its place here, which leaves it to the frames thread.
-        LinuxGpuContext context = LinuxGpuContext.Create(width, height, graphics);
+        LinuxGpuContext context = LinuxGpuContext.Create(width, height);
         try
         {
             _import = LinuxSharedFrame.Create(context);

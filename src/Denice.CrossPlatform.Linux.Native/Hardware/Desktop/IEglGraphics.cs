@@ -302,12 +302,12 @@ public interface IEglGraphics
     GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds);
 
     /// <summary>Opens the EGL display of an X11 connection (eglGetDisplay).</summary>
-    /// <param name="x11Display">The X11 connection.</param>
+    /// <param name="x11Display">The X11 connection <see cref="IX11Window.OpenDisplay"/> opened.</param>
     /// <returns>Whether EGL returned a display.</returns>
-    internal bool OpenDisplay(nint x11Display);
+    bool OpenDisplay(Handle x11Display);
 
     /// <summary>Creates the presentation surface on an X11 window.</summary>
-    /// <param name="window">The X11 window created with the chosen visual.</param>
+    /// <param name="window">The X11 window <see cref="IX11Window.CreateWindow"/> created with the chosen visual.</param>
     /// <returns>Whether EGL returned a surface.</returns>
-    internal bool CreateWindowSurface(nuint window);
+    bool CreateWindowSurface(Handle window);
 }

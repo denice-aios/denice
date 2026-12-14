@@ -32,7 +32,6 @@ public static class Registration
         r.Shared<LinuxDesktopWindow>(_ => new LinuxDesktopWindow());
         r.Shared<IDesktopWindow>(l => l.Get<LinuxDesktopWindow>());
         r.Shared<IWindowFrames>(l => l.Get<LinuxDesktopWindow>());
-        r.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
         r.Shared<IVideoEncoder>(_ => new LinuxVideoEncoder());
         r.Shared<AudioInputMaker>(_ => source => new GstAudioInput(source));
         r.Shared<RecordingFileMaker>(_ => LinuxPosixVariant.CreateRecordingFile);

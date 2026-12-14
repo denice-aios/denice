@@ -6,7 +6,6 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
@@ -48,7 +47,7 @@ public sealed partial class DesktopGpuTests
     public void ASharedContextOnItsOwnThreadWritesPicturesTheWindowContextReadsAndFencesPassBothWays()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight);
         LogGpu(graphics);
         bool surfaceless = LinuxGpuContext.HasExtension(graphics.Extensions, SurfacelessExtension);
         _output.WriteLine(surfaceless
@@ -101,7 +100,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         ServiceLookup.Get<IGstMedia>().Initialize(ServiceLookup.Get<IEnvironment>().GetBaseDirectory());
-        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight);
         LogGpu(graphics);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
 

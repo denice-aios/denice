@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.Tests;
 /// A Linux GPU with no GPU: every native step is recorded by name and succeeds unless the test makes it fail, CPU raster
 /// Skia surfaces and images stand in for the GL ones, and GL errors are scripted, so the GPU context, owned-texture and
 /// DMA-BUF import logic runs on any machine. <see cref="Begin"/> puts it, its X11 display (<see cref="Window"/>) and the
-/// real X11 startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them, and
+/// real X11 window and its startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them, and
 /// <see cref="OpenWindow"/> the desktop window.
 /// </summary>
 internal sealed class FakeEglGraphics : IEglGraphics
@@ -113,7 +113,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal FakeLinuxWindow Window { get; } = new();
 
     /// <inheritdoc />
-    public bool OpenDisplay(nint x11Display)
+    public bool OpenDisplay(Handle x11Display)
     {
         bool success = Step(nameof(OpenDisplay));
         Display = success ? new EglDisplay(0x500) : null;
@@ -211,7 +211,8 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public bool CreateWindowSurface(nuint window) => Step(nameof(CreateWindowSurface) + ":" + window);
+    public bool CreateWindowSurface(Handle window) =>
+        Step(nameof(CreateWindowSurface) + ":" + (window.TryValue<X11WindowState>(out X11WindowState? state) ? state.Window : 0));
 
     /// <inheritdoc />
     public bool MakeCurrent() => Step(nameof(MakeCurrent));
@@ -461,7 +462,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>Starts a GPU context, 64 by 48 pixels, on this fake and its window, on the layer <see cref="Begin"/> began.</summary>
     /// <returns>The started context.</returns>
-    internal static LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48, new CallbackFailures());
+    internal static LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48);
 
     /// <summary>
     /// Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window, with the
@@ -499,8 +500,8 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <summary>
-    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
-    /// error scope runs over it; anything else the code asks for fails by name, or is production's. On a layer that fails
+    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 window and its
+    /// startup error scope run over it; anything else the code asks for fails by name, or is production's. On a layer that fails
     /// what it does not fake, the per-user data folder is faked too (<see cref="FakeUserDataFolder"/>): a test's settings
     /// override (<see cref="OpenWindow"/>) reads the settings.yaml provider below it to tell whether the read value changed.
     /// </summary>
@@ -511,7 +512,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
         TestLayer t = unfaked == Unfaked.Fail ? FakeUserDataFolder.Use(TestLookup.Begin(unfaked)) : TestLookup.Begin(unfaked);
         t.Use<IEglGraphics>(this);
         t.Use<IX11Display>(Window);
-        t.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
+        t.Shared<IX11Window>(_ => new X11Window());
         return t;
     }
 

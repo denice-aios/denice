@@ -77,9 +77,9 @@ internal sealed partial class EglGraphics : IEglGraphics
     private GlesFunctions Gles => _gles ?? throw new InvalidOperationException("OpenGL ES functions were used before EGL initialization bound them.");
 
     /// <inheritdoc />
-    public bool OpenDisplay(nint x11Display)
+    public bool OpenDisplay(Handle x11Display)
     {
-        _display = EglGetDisplay(x11Display);
+        _display = EglGetDisplay(OwnHandles.Pointer<X11Connection>(x11Display));
         Display = _display != 0 ? new EglDisplay(_display) : null;
         return _display != 0;
     }
@@ -208,9 +208,9 @@ internal sealed partial class EglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public bool CreateWindowSurface(nuint window)
+    public bool CreateWindowSurface(Handle window)
     {
-        _surface = EglCreateWindowSurface(_display, _config, window, SurfaceAttributes);
+        _surface = EglCreateWindowSurface(_display, _config, OwnHandles.Value<X11WindowReference, X11WindowState>(window).Window, SurfaceAttributes);
         return _surface != 0;
     }
 

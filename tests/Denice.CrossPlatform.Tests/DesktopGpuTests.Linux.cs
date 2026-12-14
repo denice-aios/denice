@@ -107,7 +107,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowRendersDistinctFramebuffersAndPresents()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height);
         graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), SceneFit.FollowsWindow);
         using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's particle sprite.")))
         using (SKBitmap first = DrawFrame(graphics, scene, 0))
@@ -438,7 +438,7 @@ public sealed partial class DesktopGpuTests
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
 
         // No page audio is involved: the browser mixer plays a device-free output and no redirection is installed.
-        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height);
         var importer = LinuxSharedFrame.Create(graphics);
         ServiceLookup.Get<IConsole>().WriteLine(importer.IsSurfaceless ? "Import context: surfaceless." : "Import context: on a 1x1 pbuffer.");
         var stats = new ImportStats();
