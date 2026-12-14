@@ -30,10 +30,10 @@ public interface IGpuTexture
     /// write access); the texture must have been created <see cref="GpuTextureUse.Shared"/>.
     /// </summary>
     /// <param name="texture">The texture.</param>
-    /// <returns>The handle, owned by the caller and closed by <see cref="CloseSharedHandle"/>.</returns>
-    internal nint CreateSharedHandle(Handle texture);
+    /// <returns>The handle, a <see cref="TextureShare"/> owned by the caller and closed by <see cref="CloseSharedHandle"/>.</returns>
+    Handle CreateSharedHandle(Handle texture);
 
     /// <summary>Closes a handle <see cref="CreateSharedHandle"/> made; references already opened through it stay valid.</summary>
-    /// <param name="handle">The handle.</param>
-    internal void CloseSharedHandle(nint handle);
+    /// <param name="handle">The handle, a <see cref="TextureShare"/>.</param>
+    void CloseSharedHandle(Handle handle);
 }

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
@@ -150,12 +151,13 @@ internal sealed partial class MetalWindow : IMetalWindow
     }
 
     /// <inheritdoc />
-    public void DrawToSharedSurface(Handle window, nint surface, int width, int height, Action<SKCanvas> draw)
+    public void DrawToSharedSurface(Handle window, PixelBufferState buffer, int width, int height, Action<SKCanvas> draw)
     {
         MetalWindowState windowState = OwnHandles.State<MetalWindowState>(window);
+        ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(draw);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint texture = ImportSurface(runtime, windowState, surface, BgraMetalFormat, width, height, ShaderReadRenderTargetUsage);
+        nint texture = ImportSurface(runtime, windowState, ServiceLookup.Get<IPixelBuffer>().Surface(buffer), BgraMetalFormat, width, height, ShaderReadRenderTargetUsage);
         try
         {
             Render(windowState.Context, texture, width, height, wait: false, draw);

@@ -74,6 +74,9 @@ internal sealed class GpuDevice : IGpuDevice
     }
 
     /// <inheritdoc />
+    public Handle OpenSharedTexture(Handle device, Handle handle) => OpenSharedTexture(device, OwnHandles.Pointer<TextureShare>(handle));
+
+    /// <inheritdoc />
     public Handle OpenSharedTexture(Handle device, nint handle)
     {
         GpuDeviceState state = OwnHandles.State<GpuDeviceState>(device);

@@ -115,6 +115,9 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     public Handle OpenSharedTexture(Handle device, nint handle) => Of<FakeGpuDevice>(device).OpenSharedTexture(handle).State;
 
     /// <inheritdoc />
+    public Handle OpenSharedTexture(Handle device, Handle handle) => OpenSharedTexture(device, ((TextureShare)handle).Value);
+
+    /// <inheritdoc />
     public void Copy(Handle device, Handle destination, Handle source) =>
         Of<FakeGpuDevice>(device).Copy(Of<FakeGpuTexture>(destination), Of<FakeGpuTexture>(source));
 
@@ -141,14 +144,10 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     Handle IGpuTexture.NativePointer(Handle texture) => new Direct3DTexturePointer(Of<FakeGpuTexture>(texture).NativePointer);
 
     /// <inheritdoc />
-    nint IGpuTexture.CreateSharedHandle(Handle texture) => Share(Of<FakeGpuTexture>(texture));
+    Handle IGpuTexture.CreateSharedHandle(Handle texture) => new TextureShare(Share(Of<FakeGpuTexture>(texture)));
 
     /// <inheritdoc />
-    public void CloseSharedHandle(nint handle)
-    {
-        ClosedHandles.Add(handle);
-        _ = _shared.Remove(handle);
-    }
+    void IGpuTexture.CloseSharedHandle(Handle handle) => CloseShared(((TextureShare)handle).Value);
 
     /// <inheritdoc />
     void IGpuTexture.Release(Handle texture) => Of<FakeGpuTexture>(texture).Release();
@@ -166,7 +165,7 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     Handle IGpuSharedFence.CreateSharedHandle(Handle fence) => new FenceShare(Share(Of<FakeGpuSharedFence>(fence)));
 
     /// <inheritdoc />
-    public void CloseSharedHandle(Handle handle) => CloseSharedHandle(((FenceShare)handle).Value);
+    void IGpuSharedFence.CloseSharedHandle(Handle handle) => CloseShared(((FenceShare)handle).Value);
 
     /// <inheritdoc />
     public void Signal(Handle fence, ulong value) => Of<FakeGpuSharedFence>(fence).Signal(value);
@@ -254,6 +253,12 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     /// <param name="state">The state the hardware assembly handed out.</param>
     /// <returns>The fake.</returns>
     internal T Of<T>(object state) => (T)_fakes[state];
+
+    private void CloseShared(nint handle)
+    {
+        ClosedHandles.Add(handle);
+        _ = _shared.Remove(handle);
+    }
 
     private nint Share(object shared)
     {

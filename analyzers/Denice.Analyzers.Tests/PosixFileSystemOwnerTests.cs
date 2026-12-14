@@ -13,7 +13,7 @@ namespace Denice.Analyzers.Tests;
 /// The shared POSIX file system's owners under DN0101 (core-layering design, step 13), run with the production native
 /// owner table. In the enforced <c>Denice.CrossPlatform.Posix</c> assembly the table's libc row lets only the class
 /// implementing <c>IPlatformFileSystem</c> declare and call <c>rename</c>/<c>open</c>/<c>flock</c>. In the macOS library
-/// the class implementing <c>IPosixVariant</c> is the file system's OS half and owns its own rows (libc <c>pathconf</c>, Security);
+/// the class implementing <c>IPosixVariant</c> is the file system's OS half and owns its own row (libc <c>pathconf</c>);
 /// in any other assembly it may not.
 /// </summary>
 public class PosixFileSystemOwnerTests
