@@ -41,7 +41,7 @@ public sealed class BeginRealTests
     public void OnARealLayer_EverySettingReadsItsShippedDefault_FromTheTestRunsSettings()
     {
         using TestLayer real = TestLookup.BeginReal();
-        real.Add<Setting>(SampleSettings.Channel);
+        real.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Channel));
 
         ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("stable");
         ServiceLookup.Get<ISettings>().Describe(SampleSettings.Channel).Should().Be(
@@ -52,7 +52,7 @@ public sealed class BeginRealTests
     public void OnARealLayer_AChange_IsWrittenIntoTheTestRunsHome()
     {
         using TestLayer real = TestLookup.BeginReal();
-        real.Add<Setting>(SampleSettings.Interval);
+        real.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Interval));
         string file = Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "settings.yaml");
 
         try

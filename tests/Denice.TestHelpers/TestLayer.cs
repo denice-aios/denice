@@ -149,7 +149,7 @@ public sealed class TestLayer : IDisposable
     /// layer on the test process's own layer), so a test layer inside another has its own. On a layer that fails
     /// what it does not fake, the settings services are set up on the layer itself (Tim: "Core services must be setup"):
     /// the settings assembly's own registration runs on it, as a test registers any assembly's services, and production's
-    /// registered settings are added to it, so it has its own settings services, providers and settings, with its test
+    /// registered settings are declared on it, so it has its own settings services, providers and settings, with its test
     /// provider on top. Every other service it does not fake still fails by name.
     /// </summary>
     /// <returns>This layer.</returns>
@@ -158,10 +158,7 @@ public sealed class TestLayer : IDisposable
         if (!layer.FallsThrough)
         {
             _ = Register(Denice.Settings.Registration.Register);
-            foreach (Setting setting in ServiceLookup.Process.Production<ISettingsCatalog>().All)
-            {
-                layer.Add(setting);
-            }
+            layer.Add<ISettingDeclarations>(new TestSettingDeclarations([.. ServiceLookup.Process.Production<ISettingsCatalog>().All]));
         }
 
         var id = new SettingsProviderId(string.Create(CultureInfo.InvariantCulture, $"{TestProviderName} {layer.Depth}"));

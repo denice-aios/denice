@@ -7,8 +7,9 @@ namespace Denice.Abstractions.Contracts;
 /// <summary>
 /// One setting, without its value type: what the catalog, the providers and every name-based read or write work with. A
 /// setting states facts about itself only, never about providers; each provider decides from these facts whether it holds
-/// the setting. It is data, not a service: each feature declares its own <see cref="Setting{T}"/> and registers it with
-/// <c>r.Add&lt;Setting&gt;(...)</c>; code reads it through <see cref="ISettings"/>.
+/// the setting. It is data, not a service, and is never registered in the lookup: each feature declares its own
+/// <see cref="Setting{T}"/> and lists it in its library's <see cref="ISettingDeclarations"/>; code reads it through
+/// <see cref="ISettings"/>.
 /// </summary>
 public abstract record Setting
 {

@@ -17,9 +17,7 @@ public static class Registration
     public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
-        r.Add<Setting>(UpdateSettings.Enabled);
-        r.Add<Setting>(UpdateSettings.Channel);
-        r.Add<Setting>(UpdateSettings.CheckInterval);
+        r.Add<ISettingDeclarations>(new UpdateSettingDeclarations());
         r.Shared(_ => new UpdateWaits());
         r.Add<ISettingsListener>(new UpdateSettingsListener());
     }

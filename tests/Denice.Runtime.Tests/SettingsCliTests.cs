@@ -261,10 +261,7 @@ public sealed class SettingsCliTests : IDisposable
     private TestLayer Begin()
     {
         TestLayer t = TestLookup.Begin(Unfaked.Production);
-        foreach (Setting setting in CliSampleSettings.All)
-        {
-            t.Add(setting);
-        }
+        t.Add<ISettingDeclarations>(new TestSettingDeclarations(CliSampleSettings.All));
 
         home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-settings-cli-");
         t.Use(CliRunner.HomeEnvironment(home));

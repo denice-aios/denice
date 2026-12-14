@@ -63,10 +63,7 @@ internal sealed class SettingsTestBed : IDisposable
                 variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }))
             .Use<TimeProvider>(bed.Clock)
             .Use(bed.Console.Console);
-        foreach (Setting setting in SampleSettings.All)
-        {
-            t.Add(setting);
-        }
+        t.Add<ISettingDeclarations>(new TestSettingDeclarations([.. SampleSettings.All]));
 
         return bed;
     }

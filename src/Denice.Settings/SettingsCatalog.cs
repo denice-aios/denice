@@ -9,19 +9,20 @@ using Denice.Composition;
 namespace Denice.Settings;
 
 /// <summary>
-/// Every registered setting, by name: the settings each assembly added with <c>r.Add&lt;Setting&gt;(...)</c>, in that
-/// order. Two settings with the same name stop the start, naming both.
+/// Every registered setting, by name: the settings of every <see cref="ISettingDeclarations"/> registered with
+/// <c>r.Add&lt;ISettingDeclarations&gt;(...)</c>, in that order. Two settings with the same name stop the start, naming both.
 /// </summary>
 internal sealed class SettingsCatalog : ISettingsCatalog
 {
     private readonly Dictionary<string, Setting> byName;
 
     /// <summary>Initializes a new instance of the <see cref="SettingsCatalog"/> class.</summary>
-    /// <param name="all">Every registered setting, in the order they were registered.</param>
+    /// <param name="declared">Every declared setting, in the order they were declared.</param>
     /// <exception cref="InvalidOperationException">Two settings have the same name.</exception>
-    internal SettingsCatalog(IReadOnlyList<Setting> all)
+    internal SettingsCatalog(IEnumerable<Setting> declared)
     {
-        ArgumentNullException.ThrowIfNull(all);
+        ArgumentNullException.ThrowIfNull(declared);
+        List<Setting> all = [.. declared];
         if (all.GroupBy(setting => setting.Name, StringComparer.Ordinal).FirstOrDefault(same => same.Count() > 1) is { } twice)
         {
             throw new InvalidOperationException(
@@ -51,5 +52,5 @@ internal sealed class SettingsCatalog : ISettingsCatalog
     internal static string? UnregisteredProblem(Setting setting) =>
         Equals(ServiceLookup.Get<ISettingsCatalog>().Find(setting.Name), setting)
             ? null
-            : $"{setting.Name} is not a registered setting; register it with r.Add<Setting>(...)";
+            : $"{setting.Name} is not a registered setting; declare it in its library's ISettingDeclarations";
 }

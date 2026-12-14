@@ -240,7 +240,7 @@ public sealed class ProvidedSettingsTests
         }
 
         using TestLayer twice = TestLookup.Begin(Unfaked.Production);
-        twice.Add<Setting>(SampleSettings.Enabled).Add<Setting>(Flag("sample.enabled", "Another."));
+        twice.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled, Flag("sample.enabled", "Another.")));
         FluentActions.Invoking(() => ServiceLookup.Get<ISettingsCatalog>()).Should().Throw<ServiceRegistrationException>()
             .WithMessage("*Two settings are registered with the name sample.enabled: \"Whether the sample runs.\" and \"Another.\".*");
     }

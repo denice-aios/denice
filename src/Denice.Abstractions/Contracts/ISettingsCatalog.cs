@@ -3,8 +3,9 @@
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// Every registered setting, by name. Each assembly registers its own settings in its own <c>Registration.Register</c>
-/// with <c>r.Add&lt;Setting&gt;(...)</c>; two settings with the same name stop the start, naming both.
+/// Every registered setting, by name. Each assembly lists its own settings in an <see cref="ISettingDeclarations"/> it
+/// registers in its own <c>Registration.Register</c> with <c>r.Add&lt;ISettingDeclarations&gt;(...)</c>; two settings with
+/// the same name stop the start, naming both.
 /// </summary>
 public interface ISettingsCatalog
 {

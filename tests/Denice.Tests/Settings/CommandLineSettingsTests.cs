@@ -3,6 +3,7 @@
 using System.Collections.Generic;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -64,7 +65,7 @@ public sealed class CommandLineSettingsTests
     private static SettingsTestBed Begin()
     {
         SettingsTestBed bed = SettingsTestBed.Begin();
-        bed.Layer.Add<Setting>(Mode).Add<Setting>(FileOnly);
+        bed.Layer.Add<ISettingDeclarations>(new TestSettingDeclarations(Mode, FileOnly));
         return bed;
     }
 }

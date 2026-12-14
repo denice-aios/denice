@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
@@ -24,7 +25,7 @@ public static class Registration
         r.Add<ISettingsProvider>(new SettingsFileProvider());
         r.Add<ISettingsProvider>(new CommandLineSettingsProvider());
         r.Shared<ICommandLineSettings>(_ => new CommandLineValues());
-        r.Shared<ISettingsCatalog>(l => new SettingsCatalog(l.All<Setting>()));
+        r.Shared<ISettingsCatalog>(l => new SettingsCatalog(l.All<ISettingDeclarations>().SelectMany(d => d.Settings)));
         r.Shared<ISettings>(l => new ProvidedSettings(l.All<ISettingsProvider>()));
         r.Shared<ISettingsChanges>(_ => new SettingsChanges());
     }

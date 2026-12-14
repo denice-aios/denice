@@ -50,13 +50,6 @@ public static class Registration
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());
         r.Shared<MotionPreference>(_ => new MotionPreference());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
-        r.Add<Setting>(BrowserSettings.Profile);
-        r.Add<Setting>(BrowserSettings.DebugPort);
-        r.Add<Setting>(BrowserSettings.GpuCopyTimeout);
-        r.Add<Setting>(WebEngineSettings.GpuProcess);
-        r.Add<Setting>(RecordingSettings.Size);
-        r.Add<Setting>(RunSettings.Record);
-        r.Add<Setting>(RunSettings.Duration);
-        r.Add<Setting>(RunSettings.DiagnosticsScript);
+        r.Add<ISettingDeclarations>(new DesktopSettingDeclarations());
     }
 }
