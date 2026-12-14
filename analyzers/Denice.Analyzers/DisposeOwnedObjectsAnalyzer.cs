@@ -121,13 +121,14 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeBlock(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported)
     {
-        if (context.OwningSymbol is not IMethodSymbol method || !HasDisposableCreation(context.OperationBlocks, method, types)
-            || GraphOf(context) is not { } graph || !OwnershipRun.SupportsFlowAnalysis(graph))
+        if (context.OwningSymbol is not IMethodSymbol method
+            || !(types.HasDisposableCreation(context.OperationBlocks, method) || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
+            || OwnershipRun.BodyGraphOf(context.OperationBlocks, context.GetControlFlowGraph) is not { } graph || !OwnershipRun.SupportsFlowAnalysis(graph))
         {
             return;
         }
 
-        OwnershipOptions options = OwnershipOptions.For(context.Options, context.OperationBlocks[0].Syntax.SyntaxTree);
+        OwnershipOptions options = OwnershipOptions.For(context.Options, context.OperationBlocks[0].Syntax.SyntaxTree, DiagnosticId);
         var run = new OwnershipRun(types, options, context.Compilation, context.CancellationToken);
         OwnershipResult result = OwnershipAnalysis.Analyze(run, new OwnershipFrame(graph, method));
         var notDisposed = new List<Diagnostic>();
@@ -149,22 +150,5 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(diagnostic);
         }
-    }
-
-    private static ControlFlowGraph? GraphOf(OperationBlockAnalysisContext context) =>
-        context.OperationBlocks
-            .Where(block => block is IMethodBodyOperation or IConstructorBodyOperation or IBlockOperation)
-            .Select(context.GetControlFlowGraph)
-            .FirstOrDefault();
-
-    private static bool HasDisposableCreation(ImmutableArray<IOperation> blocks, IMethodSymbol method, DisposalTypes types)
-    {
-        bool hasCreation = blocks.SelectMany(block => block.DescendantsAndSelf()).Any(operation =>
-            (operation.Kind is OperationKind.ObjectCreation or OperationKind.TypeParameterObjectCreation or OperationKind.DynamicObjectCreation or OperationKind.Invocation
-                || operation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out })
-            && types.IsDisposable(operation.Type));
-        return hasCreation
-            || (method.MethodKind == MethodKind.Constructor && method.Parameters.Any(parameter => types.IsTransferType(parameter.Type)))
-            || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None);
     }
 }

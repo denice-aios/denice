@@ -167,7 +167,7 @@ public class DisposeOwnedObjectsAnalyzerMarkTests
     }
 
     private static async Task<ImmutableArray<Diagnostic>> RunAsync(string code) =>
-        await DisposeOwnedObjectsRunner.RunDn0109Async(Types + code).ConfigureAwait(false);
+        await DisposeOwnedObjectsRunner.RunAsync(new DisposeOwnedObjectsAnalyzer(), Types + code).ConfigureAwait(false);
 
     private static void AssertAt(string code, Diagnostic diagnostic, string text)
     {

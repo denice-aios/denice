@@ -69,7 +69,14 @@ internal sealed partial class OwnershipAnalysis
     private bool ShouldTrack(ITypeSymbol? type) => TypeFacts.CanHoldNull(type) || _types.IsDisposable(type);
 
     private bool TracksEntity(FlowEntity entity) =>
-        (ShouldTrack(entity.Type) || IsLValueCapture(entity) || entity.IsThis) && entity.IsTracked;
+        ((ShouldTrack(entity.Type) || IsLValueCapture(entity) || entity.IsThis) && entity.IsTracked) || IsTrackedField(entity);
+
+    /// <summary>
+    /// Returns whether an entity is a tracked instance field of the analyzed method's object: CA2213 analyzes a Dispose
+    /// method with complete points-to analysis, which follows what those fields hold.
+    /// </summary>
+    private bool IsTrackedField(FlowEntity entity) =>
+        entity.Symbol is IFieldSymbol { IsStatic: false } field && _run.TrackedFields.Contains(field) && entity.InstanceLocation.Equals(_thisValue);
 
     private bool IsLValueCapture(FlowEntity entity) =>
         entity.CaptureKey is not null && _lvalueCaptures.Any(id => IsCapture(entity, id));

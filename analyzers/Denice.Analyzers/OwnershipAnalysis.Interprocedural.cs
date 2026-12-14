@@ -96,7 +96,7 @@ internal sealed partial class OwnershipAnalysis
 
     private bool CanFollow(IMethodSymbol method, bool isLambdaOrLocalFunction)
     {
-        if (!isLambdaOrLocalFunction && (!_run.Options.Interprocedural || (!_run.Options.ExceptionPaths && !_types.HandlesPossibleDisposable(method))))
+        if (!isLambdaOrLocalFunction && (!_run.Options.Interprocedural || (_run.SkipsCallsWithoutDisposables && !_run.Options.ExceptionPaths && !_types.HandlesPossibleDisposable(method))))
         {
             return false;
         }

@@ -28,6 +28,7 @@ internal sealed partial class OwnershipAnalysis
     public override PointsTo VisitFieldReference(IFieldReferenceOperation operation, object? argument)
     {
         PointsTo value = ReferenceValue(operation, DefaultVisit(operation, argument));
+        TrackFieldOnEntry(operation, value);
         if (IsSpecialEmpty(operation.Field) && value.NullState != NullState.Null)
         {
             return value.MakeNonNull();

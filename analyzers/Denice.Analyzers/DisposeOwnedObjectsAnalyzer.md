@@ -129,6 +129,39 @@ With no marks present DN0109 equals CA2000. Marks change only the spot they are 
   disposes it) or passing it to an `[Owned]` parameter is reported where that happens (at the call, for a followed call).
 - A mark on an `out` parameter is not read: what comes back through `out` is always the caller's.
 
+## DN0110 — dispose owned fields (CA2213 and CA1001)
+
+DN0110 (`DisposeOwnedFieldsAnalyzer`, with `TypeFieldOwnership` and `FieldSource`) is a companion rule, not part of
+DN0109: it judges a type across all its members (CA2213 and CA1001 are type-level rules reported at the type's end),
+while DN0109 judges one method body. It shares DN0109's flow analysis, types and options. With no marks it reports
+what CA2213 and CA1001 report (`DisposeOwnedFieldsAnalyzerEquivalenceTests`); CA2213 and CA1001 stay on.
+
+Carried over from CA2213 (`DisposableFieldsShouldBeDisposed`):
+- Only a disposable type with disposable fields (not a never-dispose type) is read; any invalid operation in the type
+  stops all its reports.
+- A field is owned when it has an initializer (whatever the value), or when a method with a disposable creation (or a
+  constructor with a transfer-type parameter) assigns `this.field` an object the method created, or, in such a
+  constructor, a parameter's object (points-to analysis, calls not followed by default).
+- Each Dispose method (`Dispose`, `Dispose(bool)`, `DisposeAsync`, `DisposeCoreAsync`, `Close`) is analyzed with the
+  type's disposable instance fields tracked from entry; a field counts as disposed when its object on entry ends
+  disposed, maybe disposed, escaped or unknown. Calls are followed (CA2000's skip of methods without disposables does
+  not apply here).
+- Reported at the field, only when the type (or a base type, virtually) has a Dispose method.
+
+Carried over from CA1001 (`TypesThatOwnDisposableFieldsShouldBeDisposable`):
+- A type that is not disposable owns a disposable instance field assigned a `new` object (an assignment or an
+  initializer); reported at the type, naming the fields in order.
+
+Marks:
+- A field assigned an `[Owned]` parameter's object (directly or through a local) is owned by its type, exactly as a
+  created object is: a disposable type must dispose it in its Dispose method, and a type that is not disposable is
+  reported. Both messages name the field and the parameter.
+- A `[Borrowed]` parameter's object is never owned, even a transfer-type constructor parameter.
+- A field from an unmarked parameter is unchanged.
+
+Not carried over: the `excluded_symbol_names` and `excluded_type_names_with_derived_types` skip lists (as for DN0109),
+and CA1001's skipping of generated code (DN0110 analyzes generated code, as CA2213 does).
+
 ## Not carried over
 
 - `excluded_symbol_names`, `excluded_type_names_with_derived_types` (skip lists), `points_to_analysis_kind` and

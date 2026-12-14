@@ -3,6 +3,7 @@
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Denice.Analyzers;
 
@@ -168,6 +169,26 @@ internal sealed class DisposalTypes
 
         return OtherDisposeMethodKind(method);
     }
+
+    /// <summary>
+    /// Returns whether a method's body creates a disposable object (a creation, an invocation or an <c>out</c> argument
+    /// of a disposable type) or is a constructor with a <c>Stream</c>, <c>TextReader</c>, <c>TextWriter</c> or
+    /// <c>IResourceReader</c> parameter: CA2000 and CA2213 analyze only such methods (HasAnyDisposableCreationDescendant).
+    /// </summary>
+    /// <param name="blocks">The method's operation blocks.</param>
+    /// <param name="method">The method.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool HasDisposableCreation(ImmutableArray<IOperation> blocks, IMethodSymbol method) =>
+        blocks.SelectMany(block => block.DescendantsAndSelf()).Any(IsDisposableCreation)
+        || (method.MethodKind == MethodKind.Constructor && method.Parameters.Any(parameter => IsTransferType(parameter.Type)));
+
+    /// <summary>Returns whether an operation creates a disposable object, as CA2000 and CA2213 count creations.</summary>
+    /// <param name="operation">The operation.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool IsDisposableCreation(IOperation operation) =>
+        (operation.Kind is OperationKind.ObjectCreation or OperationKind.TypeParameterObjectCreation or OperationKind.DynamicObjectCreation or OperationKind.Invocation
+            || operation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out })
+        && IsDisposable(operation.Type);
 
     /// <summary>Returns whether a method takes or returns a value that may be disposable, so interprocedural analysis of
     /// a call to it can matter on non-exception paths.</summary>

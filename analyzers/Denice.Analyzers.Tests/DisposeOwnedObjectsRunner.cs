@@ -19,17 +19,20 @@ using Xunit;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// Runs DN0109 and the real CA2000 over the same source, so the DN0109 tests can compare what each reports. The source
+/// Runs DN0109 and the real CA2000, or DN0110 and the real CA2213 and CA1001, over the same source, so the DN0109 and
+/// DN0110 tests can compare what each reports. The source
 /// is compiled with the real <c>[Owned]</c> and <c>[Borrowed]</c> attributes from <c>src/Denice.Abstractions/Ownership</c>
-/// and must compile cleanly. CA2000 comes from the Microsoft.CodeAnalysis.NetAnalyzers package the pinned SDK ships,
+/// and must compile cleanly. The CA rules come from the Microsoft.CodeAnalysis.NetAnalyzers package the pinned SDK ships,
 /// copied beside the tests and loaded as an analyzer file. Options are handed to both analyzers as
 /// <c>.editorconfig</c> entries (<c>dotnet_code_quality.&lt;name&gt; = &lt;value&gt;</c>).
 /// </summary>
 internal static class DisposeOwnedObjectsRunner
 {
-    private const string Ca2000Id = "CA2000";
+    private static readonly string[] Ca2000 = { "CA2000" };
 
-    private static readonly Lazy<DiagnosticAnalyzer> Ca2000 = new(LoadCa2000, LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly string[] Ca2213AndCa1001 = { "CA2213", "CA1001" };
+
+    private static readonly Lazy<ImmutableArray<DiagnosticAnalyzer>> NetAnalyzers = new(LoadNetAnalyzers, LazyThreadSafetyMode.ExecutionAndPublication);
 
     /// <summary>
     /// Compiles <paramref name="source"/> with the ownership attributes, failing the test on any compiler error.
@@ -50,32 +53,35 @@ internal static class DisposeOwnedObjectsRunner
             new[] { CSharpSyntaxTree.ParseText(source), CSharpSyntaxTree.ParseText("global using System;") }.Concat(attributes),
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable)
-                .WithSpecificDiagnosticOptions(ImmutableDictionary<string, ReportDiagnostic>.Empty
-                    .Add(Ca2000Id, ReportDiagnostic.Warn)
-                    .Add(DisposeOwnedObjectsAnalyzer.DiagnosticId, ReportDiagnostic.Warn)));
+                .WithSpecificDiagnosticOptions(Ca2000.Concat(Ca2213AndCa1001)
+                    .Append(DisposeOwnedObjectsAnalyzer.DiagnosticId)
+                    .Append(DisposeOwnedFieldsAnalyzer.DiagnosticId)
+                    .ToImmutableDictionary(id => id, _ => ReportDiagnostic.Warn)));
 
         Assert.Empty(compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         return compilation;
     }
 
-    /// <summary>Runs DN0109 over the source and returns what it reports.</summary>
+    /// <summary>Runs one of our analyzers over the source and returns what it reports.</summary>
+    /// <param name="analyzer">The analyzer.</param>
     /// <param name="source">The C# source.</param>
-    /// <param name="options">The options, as <c>name=value</c> pairs separated by <c>;</c>.</param>
     /// <returns>The diagnostics.</returns>
-    internal static async Task<ImmutableArray<Diagnostic>> RunDn0109Async(string source, string options = "") =>
-        await RunAsync(new DisposeOwnedObjectsAnalyzer(), await CompileAsync(source).ConfigureAwait(false), options).ConfigureAwait(false);
+    internal static async Task<ImmutableArray<Diagnostic>> RunAsync(DiagnosticAnalyzer analyzer, string source) =>
+        await RunAsync(ImmutableArray.Create(analyzer), await CompileAsync(source).ConfigureAwait(false), string.Empty).ConfigureAwait(false);
 
     /// <summary>Runs CA2000 and DN0109 over the source and returns each one's reports, in the form <see cref="Key"/> gives.</summary>
     /// <param name="source">The C# source.</param>
     /// <param name="options">The options, as <c>name=value</c> pairs separated by <c>;</c>.</param>
     /// <returns>CA2000's reports and DN0109's reports.</returns>
-    internal static async Task<(IReadOnlyList<string> Ca2000, IReadOnlyList<string> Dn0109)> CompareAsync(string source, string options = "")
-    {
-        Compilation compilation = await CompileAsync(source).ConfigureAwait(false);
-        ImmutableArray<Diagnostic> ca2000 = await RunAsync(Ca2000.Value, compilation, options).ConfigureAwait(false);
-        ImmutableArray<Diagnostic> dn0109 = await RunAsync(new DisposeOwnedObjectsAnalyzer(), compilation, options).ConfigureAwait(false);
-        return (Keys(ca2000, Ca2000Id), Keys(dn0109, DisposeOwnedObjectsAnalyzer.DiagnosticId));
-    }
+    internal static Task<(IReadOnlyList<string> Theirs, IReadOnlyList<string> Ours)> CompareAsync(string source, string options = "") =>
+        CompareAsync(new DisposeOwnedObjectsAnalyzer(), DisposeOwnedObjectsAnalyzer.DiagnosticId, Ca2000, source, options);
+
+    /// <summary>Runs CA2213 and CA1001, and DN0110, over the source and returns their reports, in the form <see cref="Key"/> gives.</summary>
+    /// <param name="source">The C# source.</param>
+    /// <param name="options">The options, as <c>name=value</c> pairs separated by <c>;</c>.</param>
+    /// <returns>CA2213's and CA1001's reports, and DN0110's reports.</returns>
+    internal static Task<(IReadOnlyList<string> Theirs, IReadOnlyList<string> Ours)> CompareFieldsAsync(string source, string options = "") =>
+        CompareAsync(new DisposeOwnedFieldsAnalyzer(), DisposeOwnedFieldsAnalyzer.DiagnosticId, Ca2213AndCa1001, source, options);
 
     /// <summary>
     /// The form a report is compared in: its line and column (zero-based) and its message, which carries the
@@ -89,27 +95,37 @@ internal static class DisposeOwnedObjectsRunner
         return string.Create(CultureInfo.InvariantCulture, $"{start.Line},{start.Character}: {diagnostic.GetMessage(CultureInfo.InvariantCulture)}");
     }
 
-    private static string[] Keys(ImmutableArray<Diagnostic> diagnostics, string id)
+    private static async Task<(IReadOnlyList<string> Theirs, IReadOnlyList<string> Ours)> CompareAsync(
+        DiagnosticAnalyzer ours, string ourId, string[] theirIds, string source, string options)
     {
-        Assert.DoesNotContain(diagnostics, diagnostic => string.Equals(diagnostic.Id, "AD0001", StringComparison.Ordinal));
-        return diagnostics.Where(diagnostic => string.Equals(diagnostic.Id, id, StringComparison.Ordinal)).Select(Key).OrderBy(key => key, StringComparer.Ordinal).ToArray();
+        Compilation compilation = await CompileAsync(source).ConfigureAwait(false);
+        ImmutableArray<DiagnosticAnalyzer> theirs = NetAnalyzers.Value
+            .Where(analyzer => analyzer.SupportedDiagnostics.Any(descriptor => theirIds.Contains(descriptor.Id, StringComparer.Ordinal)))
+            .ToImmutableArray();
+        ImmutableArray<Diagnostic> theirReports = await RunAsync(theirs, compilation, options).ConfigureAwait(false);
+        ImmutableArray<Diagnostic> ourReports = await RunAsync(ImmutableArray.Create(ours), compilation, options).ConfigureAwait(false);
+        return (Keys(theirReports, theirIds), Keys(ourReports, new[] { ourId }));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> RunAsync(DiagnosticAnalyzer analyzer, Compilation compilation, string options)
+    private static string[] Keys(ImmutableArray<Diagnostic> diagnostics, string[] ids)
+    {
+        Assert.DoesNotContain(diagnostics, diagnostic => string.Equals(diagnostic.Id, "AD0001", StringComparison.Ordinal));
+        return diagnostics.Where(diagnostic => ids.Contains(diagnostic.Id, StringComparer.Ordinal)).Select(Key).OrderBy(key => key, StringComparer.Ordinal).ToArray();
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> RunAsync(ImmutableArray<DiagnosticAnalyzer> analyzers, Compilation compilation, string options)
     {
         var analyzerOptions = new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, new OptionsProvider(options));
         CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
-            ImmutableArray.Create(analyzer),
+            analyzers,
             new CompilationWithAnalyzersOptions(analyzerOptions, onAnalyzerException: null, concurrentAnalysis: false, logAnalyzerExecutionTime: false));
         return await withAnalyzers.GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
     }
 
-    private static DiagnosticAnalyzer LoadCa2000()
+    private static ImmutableArray<DiagnosticAnalyzer> LoadNetAnalyzers()
     {
         string path = Path.Combine(AppContext.BaseDirectory, "ca2000", "Microsoft.CodeAnalysis.NetAnalyzers.dll");
-        return new AnalyzerFileReference(path, new Loader())
-            .GetAnalyzers(LanguageNames.CSharp)
-            .Single(analyzer => analyzer.SupportedDiagnostics.Any(descriptor => string.Equals(descriptor.Id, Ca2000Id, StringComparison.Ordinal)));
+        return new AnalyzerFileReference(path, new Loader()).GetAnalyzers(LanguageNames.CSharp);
     }
 
     /// <summary>Loads the analyzer assembly from its file.</summary>

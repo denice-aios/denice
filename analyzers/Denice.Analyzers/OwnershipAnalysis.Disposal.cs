@@ -184,6 +184,41 @@ internal sealed partial class OwnershipAnalysis
         }
     }
 
+    /// <summary>
+    /// In the dispose phase, starts tracking the object a tracked instance field held on entry, at the field's first
+    /// reference on each path, as CA2213's analysis of a Dispose method does.
+    /// </summary>
+    private void TrackFieldOnEntry(IFieldReferenceOperation operation, PointsTo value)
+    {
+        if (IsPointsToPhase || operation.Field.IsStatic || operation.Instance?.Kind != OperationKind.InstanceReference
+            || !_run.TrackedFields.Contains(operation.Field) || value.Kind != PointsToKind.Known || value.Locations.Count != 1)
+        {
+            return;
+        }
+
+        ObjectLocation location = value.Locations.Single();
+        if (location.Kind != ObjectLocationKind.Member)
+        {
+            return;
+        }
+
+        if (_run.FieldLocations.ContainsKey(operation.Field))
+        {
+            if (!_state.Disposal.ContainsKey(location))
+            {
+                StartTracking(operation, value);
+            }
+
+            return;
+        }
+
+        StartTracking(operation, value);
+        if (_state.Disposal.TryGetValue(location, out DisposeState? state) && state.Kind == DisposeKind.NotDisposed)
+        {
+            _run.RecordFieldLocation(operation.Field, location);
+        }
+    }
+
     private void SetDisposeState(ObjectLocation location, DisposeState state)
     {
         if (!location.IsNull && location.Type is { } type && (!type.IsValueType || type.IsRefLikeType) && _types.IsDisposable(type))
