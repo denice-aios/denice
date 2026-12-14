@@ -110,4 +110,35 @@ public class NoClassInAbstractionsAnalyzerNegativeTests
 
         Assert.Empty(await AnalyzerRunner.RunAsync<NoClassInAbstractionsAnalyzer>(source));
     }
+
+    [Fact]
+    public async Task AbstractClassInAbstractions_IsNotReported()
+    {
+        const string source = """
+            namespace Sample.Abstractions
+            {
+                public abstract class Widget
+                {
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<NoClassInAbstractionsAnalyzer>(source));
+    }
+
+    [Fact]
+    public async Task AttributeInAbstractions_IsNotReported()
+    {
+        const string source = """
+            namespace Sample.Abstractions
+            {
+                [System.AttributeUsage(System.AttributeTargets.Parameter)]
+                public sealed class MarkAttribute : System.Attribute
+                {
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<NoClassInAbstractionsAnalyzer>(source));
+    }
 }

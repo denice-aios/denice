@@ -8,8 +8,8 @@ namespace Denice.Analyzers;
 
 /// <summary>
 /// Reports a public plain class declared in an <c>.Abstractions</c> namespace, or in any namespace
-/// nested under one. Abstractions may declare interfaces, enums, records, delegates, and structs,
-/// which are contracts, but not a plain class, which is an implementation.
+/// nested under one. Abstractions may declare interfaces, enums, records, delegates, structs, abstract
+/// classes and attributes, which are contracts, but not a plain or static class, which carries logic.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NoClassInAbstractionsAnalyzer : DiagnosticAnalyzer
@@ -24,12 +24,12 @@ public sealed class NoClassInAbstractionsAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Abstractions must not declare a class",
-        messageFormat: "Type '{0}' is a class declared in an '.Abstractions' namespace; abstractions declare contracts, not implementations",
+        title: "Abstractions must not declare a plain class",
+        messageFormat: "Type '{0}' is a plain class declared in an '.Abstractions' namespace; abstractions declare contracts, not implementations",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A public class declared in an '.Abstractions' namespace, or a namespace nested under one, is not allowed. Abstractions may declare interfaces, enums, records, delegates, and structs.");
+        description: "A public plain or static class declared in an '.Abstractions' namespace, or a namespace nested under one, is not allowed. Abstractions may declare interfaces, enums, records, delegates, structs, abstract classes and attributes.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -68,12 +68,30 @@ public sealed class NoClassInAbstractionsAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        if ((symbol.IsAbstract && !symbol.IsStatic) || IsAttribute(symbol))
+        {
+            return;
+        }
+
         if (!IsUnderAbstractionsNamespace(symbol.ContainingNamespace))
         {
             return;
         }
 
         context.ReportDiagnostic(Diagnostic.Create(Rule, symbol.Locations[0], symbol.Name));
+    }
+
+    private static bool IsAttribute(INamedTypeSymbol symbol)
+    {
+        for (INamedTypeSymbol? type = symbol.BaseType; type is not null; type = type.BaseType)
+        {
+            if (string.Equals(type.Name, "Attribute", StringComparison.Ordinal) && type.ContainingNamespace is { Name: "System", ContainingNamespace.IsGlobalNamespace: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsUnderAbstractionsNamespace(INamespaceSymbol? containingNamespace)
