@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Vortice.Direct3D11;
 using Vortice.MediaFoundation;
@@ -206,11 +207,12 @@ public sealed class SinkWriter : ISinkWriter
         state.Stream?.Dispose();
         state.Manager?.Dispose();
 
-        // SharpGen's native wrapper holds only a weak managed reference. Each task roots its slot's callback until native
+        // SharpGen's native wrapper holds only a weak managed reference: the keeper roots each slot's callback until native
         // COM ownership has actually ended, then disposes it.
+        NativeReleaseKeeper keeper = ServiceLookup.Get<NativeReleaseKeeper>();
         foreach (SampleRelease release in state.Releases ?? [])
         {
-            _ = release.DisposeWhenReleasedAsync();
+            keeper.Keep(release);
         }
     }
 
