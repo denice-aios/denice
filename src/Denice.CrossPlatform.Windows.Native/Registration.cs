@@ -8,13 +8,13 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// Registers the Windows native owners this assembly holds: the COM runtime, the wave-out replacements, the Win32 window
 /// and the loaded-module patcher. Windows's <c>PlatformServices.Register</c> calls it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IComRuntime>(_ => new ComRuntime());

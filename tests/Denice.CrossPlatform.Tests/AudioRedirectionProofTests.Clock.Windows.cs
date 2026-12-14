@@ -8,7 +8,7 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The redirected WASAPI clock across Stop, Reset and Start (part of the W1 proof), compiled only with DeniceAudioRedirectionProof. Chromium
+/// The redirected WASAPI clock across Stop, Reset and Start (part of the W1 proof), run only when selected by category (Category=Proof). Chromium
 /// (media/audio/win/audio_low_latency_output_win.cc) sets its written-frame count to the endpoint buffer size at every
 /// Start and computes the output delay as written frames minus the played position, clamped at zero. These cases pin the
 /// two facts that delay depends on: Reset returns the position to 0, and written minus position equals the frames still
@@ -20,6 +20,7 @@ public sealed partial class AudioRedirectionProofTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
+    [Trait("Category", "Proof")]
     public void ResetReturnsThePositionToZeroAndDelayMatchesTheQueue()
     {
         // The client reports to a mixer of the test's own, which mixes it as the render thread does.

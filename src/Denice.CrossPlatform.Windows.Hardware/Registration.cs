@@ -12,13 +12,13 @@ namespace Denice.CrossPlatform.Windows.Hardware;
 /// Foundation sink writer and source reader. Each is the stateless behaviour half of its resource; the resources themselves
 /// are plain state its callers hold. Windows's <c>PlatformServices.Register</c> calls it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IGraphicsAdapters>(_ => new GraphicsAdapters());

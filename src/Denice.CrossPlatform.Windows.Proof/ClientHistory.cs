@@ -78,7 +78,7 @@ internal sealed class ClientHistory(string device, RedirectedRing ring)
     private string Accounting() =>
         $"released {Interlocked.Read(ref _released)} ({Interlocked.Read(ref _releasedSounding)} sounding), mixed {ring.Mixed} ({ring.MixedSounding} sounding), queued {ring.Pending} ({ring.PendingSounding} sounding)";
 
-    /// <summary>One GetPosition answer, for the diagnostic history.</summary>
+    /// <summary>One GetPosition answer, for the position history.</summary>
     /// <param name="HostMilliseconds">When Chromium asked, on the host clock.</param>
     /// <param name="Position">The position returned (frames mixed since the last Reset).</param>
     /// <param name="CounterMilliseconds">The QPC counter returned, in milliseconds.</param>

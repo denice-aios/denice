@@ -28,7 +28,7 @@
     - {name: diagnostics-macos, for: release}
 - id: macos/osx-x64
   job: macos
-  matrix: {rid: osx-x64, runner: '"macos-15-intel"', arch: X64, filter: 'Category!=GpuHardware'}
+  matrix: {rid: osx-x64, runner: '"macos-15-intel"', arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   stages: [fast, dev, main]
   version: true
@@ -70,7 +70,7 @@
     - {name: diagnostics-layout-linux-x64, for: gpu-linux}
 - id: target-tests/win-arm64
   job: target-tests
-  matrix: {rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: 'Category!=GpuHardware'}
+  matrix: {rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
   artifacts:
@@ -78,7 +78,7 @@
     - {name: evidence-win-arm64, for: none}
 - id: target-tests/linux-x64
   job: target-tests
-  matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware'}
+  matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
   artifacts:

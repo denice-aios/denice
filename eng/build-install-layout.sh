@@ -42,6 +42,8 @@ fi
 VERSION="$DENICE_VERSION"
 VERSION_ARGS="-p:DeniceDay=$DENICE_DAY -p:DeniceTime=$DENICE_TIME -p:DeniceCombined=$DENICE_COMBINED -p:DeniceHash=$DENICE_HASH -p:DeniceChannel=${DENICE_CHANNEL:-} -p:DeniceTag=$DENICE_TAG -p:DeniceVersion=$DENICE_VERSION"
 
+# shellcheck source=eng/shipped-roots.conf
+source "$REPO_ROOT/eng/shipped-roots.conf"
 # shellcheck source=eng/rust-target.sh
 source "$REPO_ROOT/eng/rust-target.sh"
 rust_target "$RID" || exit 2
@@ -72,7 +74,7 @@ esac
 #    deps.json ("GenerateDepsFile ... used by another process"); the same workaround as eng/check-single-platform-lib.sh
 #    (agent-guard issue #56).
 # shellcheck disable=SC2086
-"$DOTNET" publish "$REPO_ROOT/src/Denice.Runtime/Denice.Runtime.csproj" -c Release -r "$RID" --self-contained -m:1 \
+"$DOTNET" publish "$REPO_ROOT/$SHIPPED_DOTNET_PROJECT" -c Release -r "$RID" --self-contained -m:1 \
   -o "$VERSION_DIR" ${native_publish_args[@]+"${native_publish_args[@]}"} $VERSION_ARGS ${DENICE_DOTNET_ARGS:-}
 
 bash "$REPO_ROOT/eng/check-desktop-native.sh" "$VERSION_DIR" "$RID"
@@ -81,7 +83,7 @@ bash "$REPO_ROOT/eng/check-desktop-native.sh" "$VERSION_DIR" "$RID"
 #    invocation, version passed in before the build).
 # shellcheck disable=SC2086
 ( cd "$REPO_ROOT/rust" && DENICE_VERSION="$VERSION" $RUSTC_CMD --release --locked --target "$TARGET$GLIBC" \
-    -p denice-entry --bin denice-entry -- --emit=link="$ENTRY" )
+    -p "$SHIPPED_ENTRY_CRATE" --bin denice-entry -- --emit=link="$ENTRY" )
 # Debug symbols do not ship in the user's install. On Windows the MSVC linker writes the entry's debug file beside it
 # (denice-v<version>-<rid>.pdb); it shipped in 0.1.108558692, whose installed Denice Runtime code-signature checks every
 # denice-v* file of a new version and so refuses any release that carries one.
@@ -89,7 +91,7 @@ case "$RID" in win-*) rm -f "${ENTRY%.exe}.pdb" ;; esac
 
 # 3. The loader, built once, placed at the root and carried inside the version folder. On macOS it is the app
 #    Denice.app holding the loader program (pkg-697310396f74 macos-bundle).
-( cd "$REPO_ROOT/rust" && DENICE_VERSION="$VERSION" "$CARGO" "$BUILD" --release --locked --target "$TARGET$GLIBC" -p denice-loader --bin denice )
+( cd "$REPO_ROOT/rust" && DENICE_VERSION="$VERSION" "$CARGO" "$BUILD" --release --locked --target "$TARGET$GLIBC" -p "$SHIPPED_LOADER_CRATE" --bin denice )
 LOADER_BIN="$REPO_ROOT/rust/target/$TARGET/release/denice$EXE"
 place_loader() { # place_loader <folder>
   case "$RID" in

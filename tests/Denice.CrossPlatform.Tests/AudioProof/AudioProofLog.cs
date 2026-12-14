@@ -9,7 +9,7 @@ using Denice.TestHelpers;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The call log of the browser-audio redirection proofs (DeniceAudioRedirectionProof): ordered events,
+/// The call log of the browser-audio redirection proofs (Category=Proof): ordered events,
 /// named counters, and every call made on each native stream handle (libcef.so's redirected snd_pcm_* calls on Linux),
 /// run-length encoded with DENICE's own handles marked. The proof registers one log as the redirection's trace probe on its
 /// process-wide test layer (<see cref="Install"/>), which the native audio threads also see; <see cref="Installed"/> returns the

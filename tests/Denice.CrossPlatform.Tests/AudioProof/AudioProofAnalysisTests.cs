@@ -16,7 +16,6 @@ public sealed class AudioProofAnalysisTests
     private static readonly float[] StereoRight = [-1f, 2 / 32768f];
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void Ring_WaitsForItsPrebufferThenMixesContiguouslyAndRestartsAfterAnUnderrun()
     {
         var ring = new RedirectedRing(64) { PrebufferFrames = 8 };
@@ -42,7 +41,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void Ring_FlushDiscardsWhatWasWrittenAndOverflowIsCounted()
     {
         var ring = new RedirectedRing(8) { PrebufferFrames = 1 };
@@ -58,7 +56,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Theory]
-    [Trait("Category", "AudioRedirectionProof")]
     [InlineData(0f, 0)]
     [InlineData(0.5f, 16384)]
     [InlineData(1f, 32767)]
@@ -69,7 +66,6 @@ public sealed class AudioProofAnalysisTests
     public void ChromiumFloatToS16_ScalesBySignRoundsToEvenAndClamps(float value, short expected) => Assert.Equal(expected, PcmMath.ChromiumFloatToS16(value));
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void S16ToStereo_ReadsBackBy32768AndFoldsMonoAndExtraChannels()
     {
         short[] stereo = [16384, -32768, 1, 2];
@@ -101,7 +97,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void AlsaAccounting_ReportsFreeSpaceAndDelayFromTheQueue()
     {
         // Chromium's measured snd_pcm_set_params: 42 666 µs at 48 kHz.
@@ -121,7 +116,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void SpeechBursts_RecordCaptureStateAndTheFirstMixOfEachBurst()
     {
         var tracker = new SpeechBurstTracker(1);
@@ -141,7 +135,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void SpeechBursts_SplitOnlyAfterFiftyMillisecondsOfSilence()
     {
         var tracker = new SpeechBurstTracker(4);
@@ -154,7 +147,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void RampAnalysis_FindsWholeAndClippedFloatRampsAndIgnoresChanceMatches()
     {
         float[] channel = new float[60_000];
@@ -170,7 +162,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void RampAnalysis_OnTheSixteenBitPathMatchesOnlyTheExactlyQuantizedRamp()
     {
         float[] channel = new float[30_000];
@@ -186,7 +177,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void LeadIn_EqualToTheReferenceFadeAndFollowedByTheExactRampIsAccepted()
     {
         float[] reference = Fade();
@@ -203,7 +193,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Theory]
-    [Trait("Category", "AudioRedirectionProof")]
     [InlineData("missing", 100)]
     [InlineData("swapped", 50)]
     [InlineData("scaled", 239)]
@@ -233,7 +222,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void LeadIn_IsRejectedWhenTheRampAfterItIsCutOrALeadingSampleIsDropped()
     {
         float[] cut = FadedRamp(100);
@@ -254,7 +242,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void Score_JudgesTheMediaRowByTheFadeModelAndEveryOtherRowByAWholeRamp()
     {
         float[] left = new float[50_000];
@@ -282,7 +269,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void Reference_IsCompleteWhenSilenceOrAnEarlierRampPrecedesTheWholeFadedElement()
     {
         float[] channel = ReferenceCapture(30_000);
@@ -293,7 +279,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Theory]
-    [Trait("Category", "AudioRedirectionProof")]
     [InlineData("starts at the element", 0)]
     [InlineData("starts inside the fade", -100)]
     [InlineData("padded fade", 0)]
@@ -332,7 +317,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void CaptureErrors_AreTeardownOnlyAfterTheCloseWithAContiguousCapture()
     {
         long[] pts = [100, 121, 142, 164];
@@ -347,7 +331,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    [Trait("Category", "AudioRedirectionProof")]
     public void Score_AcceptsTheMediaRowAgainstTheFadeModelAndRecordsTheReferenceAsEvidence()
     {
         float[] right = new float[100_000];
@@ -380,7 +363,6 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Theory]
-    [Trait("Category", "AudioRedirectionProof")]
     [InlineData("missing first 5 ms (silence where the fade was)")]
     [InlineData("missing first 5 ms (the rest arrives early)")]
     [InlineData("one lead-in sample dropped")]

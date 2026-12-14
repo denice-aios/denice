@@ -8,17 +8,17 @@ using Denice.Desktop.Audio;
 namespace Denice.CrossPlatform.Windows.Proof;
 
 /// <summary>
-/// The proof's activation diagnostics: libcef.dll's WinRT activations (RoActivateInstance, RoGetActivationFactory) are
+/// The proof's activation probe: libcef.dll's WinRT activations (RoActivateInstance, RoGetActivationFactory) are
 /// counted by class, and MMDevAPI ordinal 17 is identified and, when it is ActivateAudioInterfaceAsync, its calls are
 /// logged; every call then runs the real function unchanged. The replacements are <see cref="IComRuntime"/>'s and the
 /// export lookups <see cref="IImagePatcher"/>'s (Denice.CrossPlatform.Windows.Native); this class is their probe.
 /// </summary>
-internal sealed class ActivationDiagnostics : IComActivationProbe
+internal sealed class ActivationProof : IComActivationProbe
 {
     private const string ActivateAudioInterface = "delay:mmdevapi.dll!#17";
 
-    /// <summary>Initializes a new instance of the <see cref="ActivationDiagnostics"/> class.</summary>
-    internal ActivationDiagnostics()
+    /// <summary>Initializes a new instance of the <see cref="ActivationProof"/> class.</summary>
+    internal ActivationProof()
     {
     }
 
@@ -32,7 +32,7 @@ internal sealed class ActivationDiagnostics : IComActivationProbe
         AudioTrace.Note($"ActivateAudioInterfaceAsync {device} {iid} passed through (not redirected by the proof)");
     }
 
-    /// <summary>Patches the diagnostics into libcef.dll's import slots.</summary>
+    /// <summary>Patches the probe into libcef.dll's import slots.</summary>
     /// <param name="cef">libcef.dll's import slots.</param>
     internal static void Install(PeImports cef)
     {

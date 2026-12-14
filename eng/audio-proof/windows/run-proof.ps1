@@ -23,7 +23,7 @@ $env:DENICE_AUDIO_PROOF_OUT = "$Out/evidence"
 # evidence/reference/media-reference.f32. The redirected pass judges its media row against that capture only when the
 # capture holds the element from its first sample; without it the row stays rejected.
 dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $Rid `
-    -p:DeniceAudioRedirectionProof=true --filter Category=AudioRedirectionReference `
+    --filter Category=AudioRedirectionReference `
     --logger "console;verbosity=detailed" --logger "trx;LogFileName=$Out/audio-reference.trx" --blame `
     --diag "$Out/diag-reference/vstest.log" 2>&1 | Tee-Object "$Out/reference-test.log"
 $referenceCode = $LASTEXITCODE
@@ -35,7 +35,7 @@ if (Test-Path "$Out/evidence/reference/media-reference.f32") {
 }
 
 dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $Rid `
-    -p:DeniceAudioRedirectionProof=true --filter Category=AudioRedirectionProof `
+    --filter Category=AudioRedirectionProof `
     --logger "console;verbosity=detailed" --logger "trx;LogFileName=$Out/audio-proof.trx" --blame `
     --diag "$Out/diag/vstest.log" 2>&1 | Tee-Object "$Out/test.log"
 $code = $LASTEXITCODE

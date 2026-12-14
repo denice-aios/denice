@@ -8,13 +8,13 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// Registers the Linux native owners: the X11 display, DENICE's own PulseAudio client and its browser-redirection side,
 /// the ALSA playback PCM and its browser-redirection side, and libc's image family. The Linux platform services call it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IX11Display>(_ => new X11Display());

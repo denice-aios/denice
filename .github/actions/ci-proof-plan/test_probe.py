@@ -116,7 +116,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(units["tests/macos/osx-arm64"]["execution"], "fresh")
         self.assertEqual(units["target-tests/linux-x64"]["execution"], "reuse")
         self.assertFalse(any(unit.startswith(("rust-gate", "coverage/")) for unit in units))
-        self.assertIn("(Category!=GpuHardware)&(", units["target-tests/linux-x64"]["scope"]["filter"])
+        self.assertIn("(Category!=GpuHardware&Category!=Proof)&(", units["target-tests/linux-x64"]["scope"]["filter"])
         self.assertEqual(set(units["target-tests/linux-x64"]["scope"]["filter_files"]), {ARCHITECTURE, VERSION})
 
     def test_unassigned_pr_number_uses_the_existing_pr_version_format(self):

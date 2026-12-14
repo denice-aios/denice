@@ -57,19 +57,19 @@
   <!-- References the contract always and exactly one per-OS impl, selected by RuntimeIdentifier / build-host OS. -->
   <Import Project="../../src/Denice.CrossPlatform/PlatformImplementation.targets" />
 
-  <!-- The Linux browser-audio redirection proof's speech sink, a test-only assembly over the Linux library: Linux proof
-       builds only. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and ($(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux'))))">
+  <!-- The Linux browser-audio redirection proof's speech sink, a test-only assembly over the Linux library: Linux targets
+       only. -->
+  <ItemGroup Condition="($(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux'))))">
     <ProjectReference Include="../../src/Denice.CrossPlatform.Linux.Proof/Denice.CrossPlatform.Linux.Proof.csproj" />
   </ItemGroup>
 
-  <!-- The macOS browser-audio diagnostics probe, a separate assembly over the macOS library: macOS targets only. -->
+  <!-- The macOS browser-audio redirection proof, a separate assembly over the macOS library: macOS targets only. -->
   <ItemGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
-    <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Diagnostics/Denice.CrossPlatform.MacOS.Diagnostics.csproj" />
+    <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Proof/Denice.CrossPlatform.MacOS.Proof.csproj" />
   </ItemGroup>
 
-  <!-- The Windows browser-audio redirection proof, a test-only assembly over the Windows library: Windows proof builds only. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and ($(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
+  <!-- The Windows browser-audio redirection proof, a test-only assembly over the Windows library: Windows targets only. -->
+  <ItemGroup Condition="($(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
     <ProjectReference Include="../../src/Denice.CrossPlatform.Windows.Proof/Denice.CrossPlatform.Windows.Proof.csproj" />
   </ItemGroup>
 
@@ -83,7 +83,7 @@
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
     <Compile Remove="MacNativeOwnersTests.MacOS.cs" />
-    <Compile Remove="MacAudioDiagnosticsTests.MacOS.cs" />
+    <Compile Remove="MacRedirectionProofTests.MacOS.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
@@ -117,13 +117,14 @@
       Lines="&lt;?xml version=&quot;1.0&quot; encoding=&quot;UTF-8&quot;?&gt;&lt;plist version=&quot;1.0&quot;&gt;&lt;dict&gt;&lt;key&gt;CFBundleExecutable&lt;/key&gt;&lt;string&gt;Denice.CrossPlatform.Tests&lt;/string&gt;&lt;key&gt;CFBundleIdentifier&lt;/key&gt;&lt;string&gt;ai.denice.desktop-tests&lt;/string&gt;&lt;key&gt;CFBundlePackageType&lt;/key&gt;&lt;string&gt;APPL&lt;/string&gt;&lt;/dict&gt;&lt;/plist&gt;" />
   </Target>
 
-  <!-- The Windows and Linux browser-audio redirection proofs (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
-       the shared case driver and each OS's fixture compile only in that build, against its proof library. The pure
-       analysis (ramp, lead-in, score, offline verdict) and its tests compile in every build. -->
-  <!-- The proof driver and report use the Windows and Linux proof code, so a macOS build leaves them out even when the
-       proof property is on; the pure analysis files, the proof call log (AudioProof/AudioProofLog.cs) and the speech burst
-       timing (AudioProof/SpeechBurstTracker.cs) stay on every leg. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+  <!-- The Windows and Linux browser-audio redirection proofs (windows-linux-audio-proof.md): the shared case driver and
+       each OS's fixture compile on that OS, against its proof library, in every build. They run only when selected by
+       their test category (Category=Proof marks every one, so CI's default filter leaves them out; the proof workflow
+       selects them). The pure analysis (ramp, lead-in, score, offline verdict) and its tests compile and run everywhere. -->
+  <!-- The proof driver and report use the Windows and Linux proof code, so a macOS build leaves them out; the pure
+       analysis files, the proof call log (AudioProof/AudioProofLog.cs) and the speech burst timing
+       (AudioProof/SpeechBurstTracker.cs) stay on every leg. -->
+  <ItemGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="AudioProof/AudioProofDriver.cs;AudioProof/AudioProofReport.cs;AudioProof/LoopbackPageServer.cs" />
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
     <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
@@ -132,14 +133,14 @@
        desktop fixtures and of the macOS recovery-audio fixture with a user gesture, and presses the screen's Diagnostics
        button in every OS's screen fixture (ScreenSlice.cs). -->
 
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('linux'))">
+  <ItemGroup Condition="!($(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux'))))">
     <Compile Remove="AudioRedirectionProofTests.Linux.cs" />
-    <!-- The Linux page speech proof of the production speech bridge with the stub engine: Linux proof builds only. Its stub
+    <!-- The Linux page speech proof of the production speech bridge with the stub engine: Linux targets only. Its stub
          engine, mix read-back, verdicts and evidence under AudioProof/TtsExtension and Speech are pure and compile, with
          their tests, on every leg. -->
     <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('win'))">
+  <ItemGroup Condition="!($(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
     <Compile Remove="AudioRedirectionProofTests.Windows.cs" />
     <Compile Remove="AudioRedirectionProofTests.Reference.Windows.cs" />
     <Compile Remove="AudioRedirectionProofTests.Clock.Windows.cs" />

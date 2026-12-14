@@ -111,7 +111,7 @@ public sealed class TestLayer : IDisposable
     /// <summary>
     /// Registers a whole assembly's services on this layer by running its <c>Register</c> method against the layer, so a
     /// test runs that assembly's own registrations (for example
-    /// <c>t.Register(Denice.CrossPlatform.MacOS.Diagnostics.Registration.Register)</c> from a test the assembly shows its
+    /// <c>t.Register(Denice.CrossPlatform.MacOS.Proof.Registration.Register)</c> from a test the assembly shows its
     /// internals to).
     /// </summary>
     /// <param name="register">The assembly's <c>Register</c> method.</param>

@@ -17,6 +17,7 @@ public sealed partial class AudioRedirectionProofTests
 {
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
+    [Trait("Category", "Proof")]
     public void WithNoDefaultRenderEndpointTheProofSuppliesItsVirtualOne()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);

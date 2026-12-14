@@ -8,11 +8,12 @@ using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xilium.CefGlue;
 using Xunit;
+using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Windows media-element reference pass (part of the W1 proof), compiled only with DeniceAudioRedirectionProof. Chromium
+/// The Windows media-element reference pass (part of the W1 proof), run only when selected by category (Category=Proof). Chromium
 /// fades a media element's first 240 samples in before any OS stream, so the redirected pass's media row needs an
 /// unredirected reference, as the Linux baseline gives. Here no redirection is installed; CEF's own audio capture records
 /// Chromium's audio-service output after the fade (hosted runners have no endpoint, and the capture runs on its own
@@ -28,22 +29,35 @@ public sealed partial class AudioRedirectionProofTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionReference")]
+    [Trait("Category", "Proof")]
     public void CefCaptureHoldsTheMediaElementFromItsFirstSample()
     {
         // The browser's own audio handler captures what Chromium plays; the redirection is not installed. The pass runs
         // alone in its test process, so its layer is the whole process's: CEF's capture threads see it. Its home is in the
         // pass's output folder (BeginPass).
         string directory = ProofOutput("reference");
+
+        // CEF calls its audio handler on its own threads, which see only this process-wide layer, so the evidence log is the
+        // audio sink here rather than on the driver's run layer.
+        var evidence = new AudioProofDriver.Evidence();
+        using var output = new FakeMixerOutput();
         using TestLayer t = BeginPass(directory)
             .Use<IBrowserAudioRedirection>(new NoRedirection())
+            .Use<IMixerOutput>(output)
+            .Use(LoggingSink.Create(evidence.Log))
             .Wrap<IChromiumHost>(host => new ReferenceCaptureHost(host));
         AudioProofLog.Install(t);
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
 
-        // No source registers with this mixer: the reference pass redirects nothing; the driver reads only its speech count.
-        var core = new MixerCore();
-        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, string.Empty, text => Stage(directory, text), only: ReferenceCases);
+        // The browser starts only on a started mixer, so the mixer runs on the timer-driven fake output. No source registers
+        // with it: the reference pass redirects nothing; the driver reads only its speech count.
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        using (BrowserMixer audio = ServiceLookup.Get<BrowserMixer>())
+        {
+            audio.Start(ServiceLookup.Get<TimeProvider>());
+            IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+            _ = AudioProofDriver.Run(browser, core, string.Empty, text => Stage(directory, text), only: ReferenceCases, evidence: evidence);
+        }
 
         string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
         var facts = new JsonObject { ["capture"] = "CefAudioHandler", ["redirection"] = "not installed", ["captureErrors"] = errors };

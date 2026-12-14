@@ -25,14 +25,12 @@
   </ItemGroup>
 
 
-  <!-- PlatformServices.Register is internal; Denice.Engine reaches this one door through the grant, and only from
-       its own Register method (DN0029). Keyless in source; the signing target injects the public key on a signed
-       build. -->
+  <!-- PlatformServices.Register is public, so Denice.Engine calls this one door without a grant, and only from its
+       Registration.Register (DN0029). Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
-    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), registered by a run that wants it. -->
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
+    <!-- The browser-audio redirection proof's probe (ICoreAudioProbe), registered by a proof test. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Proof" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -31,11 +31,9 @@
        test-only Denice.CrossPlatform.Windows.Proof and reaches the shipped redirection through its probe
        (IWindowsRedirectionProbe, none in production) and the CEF host decorator seam (IChromiumHost). -->
 
-  <!-- PlatformServices.Register is internal (platform-create-internal); Denice.Engine reaches this one door
-       through the grant, and only from its own Registration.Register (DN0029). Keyless in source; the signing target injects the public key
-       on a signed build. -->
+  <!-- PlatformServices.Register is public, so Denice.Engine calls this one door without a grant, and only from its
+       Registration.Register (DN0029). Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
   </ItemGroup>

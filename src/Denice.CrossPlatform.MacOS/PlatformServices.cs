@@ -22,13 +22,13 @@ namespace Denice.CrossPlatform;
 /// replaces PlatformServices.Create()). <c>Denice.Engine</c>'s Register method is the one caller (DN0029), so the type
 /// is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
-internal static class PlatformServices
+public static class PlatformServices
 {
     /// <summary>
     /// Registers macOS's platform services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IPosixVariant>(_ => new MacPosixVariant());
