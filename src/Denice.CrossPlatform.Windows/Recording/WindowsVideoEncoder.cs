@@ -3,6 +3,7 @@
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
@@ -81,10 +82,25 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// <summary>Gets the GPU video samples Media Foundation holds and the captures pending, together.</summary>
     private int Outstanding => Slots.Total + _captures.Count;
 
-    /// <summary>Does nothing: every Media Foundation failure surfaces from the call that met it.</summary>
+    /// <summary>
+    /// Raises, once, a failure the native release keeper recorded while it waited for Media Foundation to let go of a sample
+    /// callback (<see cref="NativeReleaseFailureRecorder"/>), as a <see cref="RecordingException"/>. Every Media Foundation
+    /// failure itself surfaces from the call that met it; the writer keeps no failure state.
+    /// </summary>
+    /// <exception cref="RecordingException">The native release keeper recorded a failure since it was last raised.</exception>
     public void ThrowIfFailed()
     {
-        // Media Foundation reports each failure from the call that met it; the writer keeps no failure state.
+        CallbackFailures released = ServiceLookup.Get<NativeReleaseFailureRecorder>().Failures;
+        try
+        {
+            released.ThrowIfFailed();
+        }
+        catch (CallbackFailedException failure)
+        {
+            // The keeper outlives each recording: its failure is raised once, not by every recording after it.
+            released.Reset();
+            throw new RecordingException(failure.Message, failure);
+        }
     }
 
     /// <inheritdoc />

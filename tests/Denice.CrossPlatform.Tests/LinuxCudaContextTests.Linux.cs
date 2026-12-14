@@ -202,7 +202,8 @@ public sealed class LinuxCudaContextTests
         Action next = () => cuda.CopyTexture(texture);
         next.Should().Throw<InvalidOperationException>().WithMessage("A prior CUDA transfer requires cleanup before another frame.");
 
-        cuda.Close();
+        cuda.Dispose();
+        cuda.CleanupFailure.Should().BeNull();
         _driver.ContextsReleased.Should().Be(1);
     }
 
@@ -235,10 +236,34 @@ public sealed class LinuxCudaContextTests
         cuda.CopyTexture(texture).Dispose();
         _driver.Calls.Clear();
 
-        cuda.Close();
+        cuda.Dispose();
 
         _driver.Calls.Should().Equal("Push", "Unregister", "Synchronize", "Free", "DestroyEvent", "DestroyStream", "Pop", "Release");
         _driver.Live.Should().BeEmpty("teardown frees the pooled storage");
+        cuda.CleanupFailure.Should().BeNull("a clean teardown reports no failure");
+    }
+
+    [Fact]
+    public void AFailedTeardownStepIsRecordedNotThrownAndRetainsTheContextUntilATeardownSucceeds()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        LinuxCudaContext cuda = OpenCuda.Create(graphics);
+        cuda.CopyTexture(texture).Dispose();
+        _driver.Statuses["DestroyStream"] = 4;
+
+        Action dispose = cuda.Dispose;
+
+        dispose.Should().NotThrow();
+        cuda.CleanupFailure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("CUDA could not destroy the copy stream; driver status 4.");
+        _driver.ContextsReleased.Should().Be(0, "a failed teardown keeps the context");
+        _driver.StackDepth.Should().Be(0);
+        _driver.Statuses.Clear();
+        cuda.Dispose();
+        cuda.CleanupFailure.Should().BeNull("the later teardown succeeded");
+        _driver.ContextsReleased.Should().Be(1);
     }
 
     [Fact]
@@ -324,13 +349,14 @@ public sealed class LinuxCudaContextTests
         LinuxCudaContext cuda = OpenCuda.Create(graphics);
         LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
 
-        Action close = cuda.Close;
+        cuda.Dispose();
 
-        close.Should().Throw<InvalidOperationException>().WithMessage("CUDA context teardown requires released frames and a valid context stack.");
+        cuda.CleanupFailure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("CUDA context teardown requires released frames and a valid context stack.");
         _driver.ContextsReleased.Should().Be(0);
         frame.Dispose();
-        cuda.Close();
-        cuda.Close();
+        cuda.Dispose();
+        cuda.Dispose();
+        cuda.CleanupFailure.Should().BeNull();
         _driver.ContextsReleased.Should().Be(1);
         Action context = () => _ = cuda.Context;
         context.Should().Throw<ObjectDisposedException>();
@@ -343,23 +369,16 @@ public sealed class LinuxCudaContextTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
-        Exception? copyFailure = null;
-        Exception? nextFailure = null;
+        using var opened = new OpenCuda(graphics);
+        LinuxCudaContext cuda = opened.Context;
+        _driver.PopReturnsAnotherContext = true;
 
-        // The context is closed by its using declaration; after a corrupted stack that close refuses, which is the
-        // failure the outer assertion expects. Inner failures are recorded, never thrown, so the refusal cannot mask them.
-        InvalidOperationException teardownFailure = Assert.Throws<InvalidOperationException>(() =>
-        {
-            using var opened = new OpenCuda(graphics);
-            LinuxCudaContext cuda = opened.Context;
-            _driver.PopReturnsAnotherContext = true;
-            copyFailure = Record.Exception(() => cuda.CopyTexture(texture));
-            nextFailure = Record.Exception(() => cuda.CopyTexture(texture));
-        });
+        Action copy = () => cuda.CopyTexture(texture);
 
-        copyFailure!.Message.Should().Be("GStreamer could not restore the preceding CUDA context.");
-        nextFailure!.Message.Should().Be("A prior CUDA transfer requires cleanup before another frame.");
-        teardownFailure.Message.Should().Be("CUDA context teardown requires released frames and a valid context stack.");
+        copy.Should().Throw<InvalidOperationException>().WithMessage("GStreamer could not restore the preceding CUDA context.");
+        copy.Should().Throw<InvalidOperationException>().WithMessage("A prior CUDA transfer requires cleanup before another frame.");
+        cuda.Dispose();
+        cuda.CleanupFailure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("CUDA context teardown requires released frames and a valid context stack.");
         _driver.ContextsReleased.Should().Be(0);
     }
 

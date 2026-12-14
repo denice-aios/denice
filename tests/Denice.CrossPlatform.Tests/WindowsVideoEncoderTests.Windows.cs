@@ -376,6 +376,22 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
+    public void AFailureTheNativeReleaseKeeperRecordedIsARecordingFailureRaisedOnce()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        encoder.ThrowIfFailed();
+        ServiceLookup.Get<INativeReleaseFailures>().StillHeldAtShutdown("SampleRelease");
+
+        Action check = encoder.ThrowIfFailed;
+
+        check.Should().Throw<RecordingException>().WithMessage("The native NativeRelease callback failed: *")
+            .WithInnerException<CallbackFailedException>().WithInnerException<InvalidOperationException>()
+            .WithMessage("Native code still held the SampleRelease callback when the native release keeper shut down.");
+        check.Should().NotThrow("the failure was raised once");
+    }
+
+    [Fact]
     public void ACancelledRecordingIsNotFinalized()
     {
         using Run run = Begin();

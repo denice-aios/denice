@@ -215,6 +215,11 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
         ReleaseHeld();
         _capture?.Dispose();
+        if (_capture?.CleanupFailure is { } failure)
+        {
+            throw new InvalidOperationException("The recording's CUDA context could not be torn down; it remains retained.", failure);
+        }
+
         _capture = null;
     }
 

@@ -110,7 +110,8 @@ public sealed partial class DesktopGpuTests
         CopyEachFrameInOrder(graphics, cuda, 1920, 1080);
         CopyEachFrameInOrder(graphics, cuda, 1366, 767);
 
-        cuda.Close();
+        cuda.Dispose();
+        Assert.Null(cuda.CleanupFailure);
         graphics.Dispose();
         Assert.False(graphics.CleanupFailed);
     }

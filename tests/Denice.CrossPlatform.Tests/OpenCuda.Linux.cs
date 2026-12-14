@@ -8,8 +8,8 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// A recording CUDA context a Linux test opens on its graphics the way the encoder does (the window's GL context made
-/// current, then the context with the encoder's frame capacity), closed when the test's scope ends: the context closes
-/// explicitly (<see cref="LinuxCudaContext.Close"/>), not by disposal.
+/// current, then the context with the encoder's frame capacity), disposed when the test's scope ends; a test that checks the
+/// teardown reads <see cref="LinuxCudaContext.CleanupFailure"/> afterwards.
 /// </summary>
 internal sealed class OpenCuda : IDisposable
 {
@@ -21,9 +21,9 @@ internal sealed class OpenCuda : IDisposable
     internal LinuxCudaContext Context { get; }
 
     /// <inheritdoc />
-    public void Dispose() => Context.Close();
+    public void Dispose() => Context.Dispose();
 
-    /// <summary>Opens a recording CUDA context on the graphics, as the encoder does; the caller closes it.</summary>
+    /// <summary>Opens a recording CUDA context on the graphics, as the encoder does; the caller disposes it.</summary>
     /// <param name="graphics">The window's GPU context.</param>
     /// <returns>The context.</returns>
     internal static LinuxCudaContext Create(LinuxGpuContext graphics)

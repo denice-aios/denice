@@ -15,8 +15,8 @@ namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 /// they are freed only at teardown or when the recording size changes. The frames are pooled too, each with the handle
 /// <see cref="ICudaCapture"/> hands out, made once. It keeps the decisions — device matching, the CUDA context stack, the
 /// texture registration, the event, storage and frame pools, device-frame ownership and the teardown guards — and reaches
-/// CUDA only through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine. The recorder closes it
-/// (<see cref="Close"/>, which <see cref="Dispose"/> calls) once every frame is released, before graphics shutdown; <see cref="ICudaCapture"/> hands it out
+/// CUDA only through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine. The recorder disposes it
+/// once every frame is released, before graphics shutdown, and reads <see cref="CleanupFailure"/> afterwards; <see cref="ICudaCapture"/> hands it out
 /// as its owner's <see cref="ICudaRecordingContext"/>.
 /// </summary>
 internal sealed class LinuxCudaContext : ICudaRecordingContext
@@ -40,6 +40,7 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
     private bool _contextStackFailed;
     private bool _copyFailed;
     private Exception? _releaseFailure;
+    private Exception? _cleanupFailure;
 
     private LinuxCudaContext(nint context, int frameCapacity)
     {
@@ -55,6 +56,18 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
             lock (_gate)
             {
                 return _frames.Count;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public Exception? CleanupFailure
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _cleanupFailure;
             }
         }
     }
@@ -93,8 +106,37 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
     /// <inheritdoc />
     public string DescribeHeldFrames() => HeldFrames;
 
-    /// <summary>Tears the context down as <see cref="Close"/> does, which throws when it cannot.</summary>
-    public void Dispose() => Close();
+    /// <summary>
+    /// Unregisters the texture, frees the storage pool, destroys the events and the stream and releases the context; later
+    /// calls do nothing once that succeeded. It never throws: a teardown that cannot run (frames still held, or the context
+    /// stack failed earlier) or whose CUDA step fails leaves what remains retained and is recorded as
+    /// <see cref="CleanupFailure"/>, which a later call that succeeds clears.
+    /// </summary>
+    /// <remarks>
+    /// No GL context is made current: the encoder may close on a finalization worker while the frames thread keeps the
+    /// window's context, and unregistering, freeing and destroying need only the CUDA context.
+    /// </remarks>
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_context == 0)
+            {
+                return;
+            }
+
+            try
+            {
+                TearDown();
+                _cleanupFailure = null;
+            }
+            catch (InvalidOperationException failure)
+            {
+                // Every teardown failure is one: a refused teardown, a CUDA status, or a context the stack could not restore.
+                _cleanupFailure = failure;
+            }
+        }
+    }
 
     /// <summary>
     /// Selects the CUDA device associated with the compositor GL context, which the caller made current on the calling
@@ -130,71 +172,18 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
         {
             created.OpenStream();
         }
-        catch
+        catch (Exception startup)
         {
             created.Dispose();
+            if (created.CleanupFailure is { } cleanup)
+            {
+                throw new AggregateException("CUDA context startup and its cleanup failed; the context remains retained.", startup, cleanup);
+            }
+
             throw;
         }
 
         return created;
-    }
-
-    /// <summary>
-    /// Unregisters the texture, frees the storage pool, destroys the events and the stream and releases the context; later
-    /// calls do nothing. Outstanding native references prevent the teardown.
-    /// </summary>
-    /// <remarks>
-    /// No GL context is made current: the encoder may close on a finalization worker while the frames thread keeps the
-    /// window's context, and unregistering, freeing and destroying need only the CUDA context.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Frames are still held, the context stack failed earlier, or a CUDA step failed.</exception>
-    internal void Close()
-    {
-        lock (_gate)
-        {
-            if (_context == 0)
-            {
-                return;
-            }
-
-            if (_frames.Count != 0 || _contextStackFailed)
-            {
-                throw new InvalidOperationException("CUDA context teardown requires released frames and a valid context stack.");
-            }
-
-            Push();
-            try
-            {
-                ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-                if (_resource is { } resource)
-                {
-                    Require(driver.Unregister(resource), "unregister the composition texture");
-                    _resource = null;
-                    _registeredTexture = 0;
-                }
-
-                FreeStorage(driver);
-                foreach (Handle copied in _events)
-                {
-                    Require(driver.DestroyEvent(copied), "destroy a copy event");
-                }
-
-                _events.Clear();
-                _freeEvents.Clear();
-                if (_stream is { } stream)
-                {
-                    Require(driver.DestroyStream(stream), "destroy the copy stream");
-                    _stream = null;
-                }
-            }
-            finally
-            {
-                Pop();
-            }
-
-            ServiceLookup.Get<ICudaDriver>().Release(_context);
-            _context = 0;
-        }
     }
 
     /// <summary>
@@ -275,6 +264,49 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"CUDA could not {operation}; driver status {status}."));
         }
+    }
+
+    /// <summary>Tears the context down for <see cref="Dispose"/>, under the lock, with the context still open.</summary>
+    /// <exception cref="InvalidOperationException">Frames are still held, the context stack failed earlier, or a CUDA step failed.</exception>
+    private void TearDown()
+    {
+        if (_frames.Count != 0 || _contextStackFailed)
+        {
+            throw new InvalidOperationException("CUDA context teardown requires released frames and a valid context stack.");
+        }
+
+        Push();
+        try
+        {
+            ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
+            if (_resource is { } resource)
+            {
+                Require(driver.Unregister(resource), "unregister the composition texture");
+                _resource = null;
+                _registeredTexture = 0;
+            }
+
+            FreeStorage(driver);
+            foreach (Handle copied in _events)
+            {
+                Require(driver.DestroyEvent(copied), "destroy a copy event");
+            }
+
+            _events.Clear();
+            _freeEvents.Clear();
+            if (_stream is { } stream)
+            {
+                Require(driver.DestroyStream(stream), "destroy the copy stream");
+                _stream = null;
+            }
+        }
+        finally
+        {
+            Pop();
+        }
+
+        ServiceLookup.Get<ICudaDriver>().Release(_context);
+        _context = 0;
     }
 
     private void OpenStream()

@@ -170,6 +170,23 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
+    public void ACudaTeardownFailureFailsTheCloseAndKeepsTheContextForTheNextClose()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        _driver.Statuses["DestroyStream"] = 4;
+
+        Action close = encoder.Close;
+
+        close.Should().Throw<InvalidOperationException>().WithMessage("The recording's CUDA context could not be torn down; it remains retained.")
+            .WithInnerException<InvalidOperationException>().WithMessage("CUDA could not destroy the copy stream; driver status 4.");
+        _driver.ContextsReleased.Should().Be(0);
+        _driver.Statuses.Clear();
+        encoder.Close();
+        _driver.ContextsReleased.Should().Be(1);
+    }
+
+    [Fact]
     public void AFrameOfAnotherSizeIsRefused()
     {
         using EncoderLayer layer = Begin();
