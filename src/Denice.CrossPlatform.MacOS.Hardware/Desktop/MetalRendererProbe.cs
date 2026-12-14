@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IMetalRendererProbe"/> adapter: the Metal device reads ANGLE's <c>IsMetalRendererAvailable</c>

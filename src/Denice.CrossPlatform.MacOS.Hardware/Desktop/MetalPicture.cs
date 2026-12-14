@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.MacOS.Native;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// One picture the window owns, as plain state: a BGRA, eight bits per channel, GPU-private Metal texture on the window's

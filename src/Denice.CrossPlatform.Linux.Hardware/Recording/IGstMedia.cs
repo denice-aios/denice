@@ -2,7 +2,7 @@
 
 using Microsoft.Win32.SafeHandles;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// The packaged GStreamer runtime the recorder builds its MP4 pipeline on: elements created only from their packaged

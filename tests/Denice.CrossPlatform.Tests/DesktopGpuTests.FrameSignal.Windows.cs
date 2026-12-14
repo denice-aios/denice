@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;

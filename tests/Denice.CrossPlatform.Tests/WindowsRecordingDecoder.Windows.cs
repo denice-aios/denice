@@ -3,7 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
 using Xunit;

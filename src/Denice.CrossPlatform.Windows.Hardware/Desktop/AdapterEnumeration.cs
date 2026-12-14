@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// One enumeration of the system's DXGI adapters as callers hold it: its <see cref="GraphicsAdaptersState"/>, which only

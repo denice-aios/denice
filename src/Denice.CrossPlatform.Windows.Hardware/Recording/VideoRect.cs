@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>A pixel rectangle by its edges, as the video processor takes it.</summary>
 /// <param name="Left">The left edge.</param>

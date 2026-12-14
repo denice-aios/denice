@@ -3,7 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuFence"/> adapter over <c>D3D11_QUERY_EVENT</c> queries on a device's immediate context. It holds

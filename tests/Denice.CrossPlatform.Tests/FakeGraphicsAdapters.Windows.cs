@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;

@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Tests;
 

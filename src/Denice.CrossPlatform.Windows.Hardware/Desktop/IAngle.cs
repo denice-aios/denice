@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// ANGLE's EGL and GLES entry points (<c>av_libglesv2</c>) as the compositor uses them, each one native step with its fixed

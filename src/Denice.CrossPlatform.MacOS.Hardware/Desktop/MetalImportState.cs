@@ -3,7 +3,7 @@
 using Denice.CrossPlatform.MacOS.Native;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// A window's import side, as plain state: a second Metal command queue on the window's device and the Skia GPU context

@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;

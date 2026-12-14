@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// A Skia GPU context on ANGLE as callers hold it: its <see cref="SkiaGpuState"/>, which only this assembly reads.

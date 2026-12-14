@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// A CUDA event as <see cref="ICudaDriver.CreateEvent"/> hands it out: the <c>CUevent</c>, which its holder passes back to <see cref="ICudaDriver"/> without reading.

@@ -2,7 +2,7 @@
 
 using Vortice.MediaFoundation;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// One Media Foundation source reader over an MP4 (the plain half of <see cref="IMediaReader"/>). Its holder keeps it and

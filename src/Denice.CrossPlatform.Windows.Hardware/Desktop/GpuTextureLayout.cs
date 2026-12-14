@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>A two-dimensional texture's layout as its description reports it.</summary>
 /// <param name="Width">The pixel width.</param>

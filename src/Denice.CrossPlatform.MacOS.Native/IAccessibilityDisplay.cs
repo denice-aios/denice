@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// Accessibility, Display) and observes their change notification, whose block only calls the
 /// <see cref="IAccessibilityDisplayTarget"/>.
 /// </summary>
-internal interface IAccessibilityDisplay
+public interface IAccessibilityDisplay
 {
     /// <summary>Reads <c>NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion</c>.</summary>
     /// <returns><see langword="true"/> when the Mac's Reduce Motion setting is on.</returns>

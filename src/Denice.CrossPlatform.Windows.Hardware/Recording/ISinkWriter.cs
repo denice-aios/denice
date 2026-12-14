@@ -1,9 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// The Windows hardware H.264/AAC encoder: one Media Foundation MP4 sink writer, with GPU video samples (DXGI surface

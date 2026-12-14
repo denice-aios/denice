@@ -50,8 +50,8 @@ internal static partial class NativeOwners
     /// <summary>The C library, as the umbrella OS library's symbol families name it.</summary>
     internal const string LibC = "libc.so.6";
 
-    private const string LinuxDesktopNamespace = CrossPlatformBoundary.LinuxHardwareName + ".Desktop";
-    private const string LinuxRecordingNamespace = CrossPlatformBoundary.LinuxHardwareName + ".Recording";
+    private const string LinuxDesktopNamespace = CrossPlatformBoundary.LinuxHardwareNamespace + ".Desktop";
+    private const string LinuxRecordingNamespace = CrossPlatformBoundary.LinuxHardwareNamespace + ".Recording";
     private const string LinuxNativeNamespace = CrossPlatformBoundary.LinuxNativeName;
 
     // Each Linux GPU/media library has one owner in Denice.CrossPlatform.Linux.Hardware (DN0104's Linux libraries); X11

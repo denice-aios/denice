@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The steps on one owned reference to a Direct3D 11 texture on one of the hardware devices. It is the behaviour half of a

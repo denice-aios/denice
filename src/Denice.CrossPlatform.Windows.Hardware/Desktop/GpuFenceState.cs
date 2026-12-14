@@ -2,7 +2,7 @@
 
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// One <c>D3D11_QUERY_EVENT</c> on a device's immediate context (the plain half of <see cref="IGpuFence"/>). Its holder

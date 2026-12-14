@@ -3,7 +3,7 @@
 using Denice.Abstractions.Contracts;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The Skia GPU context over ANGLE's current GLES context: the only way the compositor reaches Skia's GPU API (GRContext,

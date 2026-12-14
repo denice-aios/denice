@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// A Direct3D 11 texture's <c>ID3D11Texture2D*</c> as callers hold it, borrowed for as long as the texture reference is

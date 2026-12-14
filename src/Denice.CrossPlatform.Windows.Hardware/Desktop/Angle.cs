@@ -5,7 +5,7 @@ using Denice.Abstractions.Contracts;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IAngle"/> adapter: the owner of <c>av_libglesv2</c> in the native owner table (the stock combined

@@ -3,7 +3,7 @@
 using Denice.CrossPlatform.MacOS.Native;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// One open GPU window's native objects, as plain state: the Metal device and command queue, the Skia GPU context on that

@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>A decoded video stream's frame size.</summary>
 /// <param name="Width">The frame width.</param>

@@ -23,15 +23,16 @@ namespace Denice.Analyzers.Tests;
 public class MacNativeOwnerRowsTests
 {
     private const string Hardware = "Denice.CrossPlatform.MacOS.Hardware";
+    private const string HardwareNamespace = "Denice.CrossPlatform.MacOS.Native.Hardware";
     private const string Native = "Denice.CrossPlatform.MacOS.Native";
     private const string PerOs = "Denice.CrossPlatform.MacOS";
-    private const string Desktop = Hardware + ".Desktop";
-    private const string Recording = Hardware + ".Recording";
+    private const string Desktop = HardwareNamespace + ".Desktop";
+    private const string Recording = HardwareNamespace + ".Recording";
 
     // The production owner interfaces, declared the way the product declares them.
     private const string OwnerInterfaces = """
-        namespace Denice.CrossPlatform.MacOS.Hardware.Desktop { public interface IMetalWindow { } }
-        namespace Denice.CrossPlatform.MacOS.Hardware.Recording { public interface IVideoWriter { } public interface IPixelBuffer { } }
+        namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop { public interface IMetalWindow { } }
+        namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording { public interface IVideoWriter { } public interface IPixelBuffer { } }
         namespace Denice.CrossPlatform.MacOS.Native { public interface IObjectiveCRuntime { } public interface ICoreFoundation { } public interface INativeMemory { } public interface ICoreMedia { } public interface IAudioToolbox { } }
         """;
 

@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.MacOS.Native;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 /// <summary>
 /// One owned reference to an encoder pixel buffer, as plain state: a BGRA, Metal-compatible Core Video buffer from the

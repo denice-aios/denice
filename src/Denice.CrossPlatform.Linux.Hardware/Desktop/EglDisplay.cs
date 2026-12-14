@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// The EGL display as <see cref="IEglGraphics.Display"/> hands it out: the <c>EGLDisplay</c>, which its holder only tests for presence.

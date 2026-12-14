@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// The GStreamer, appsrc, video, GObject and GLib imports, private members of their owner (the native owner table: these

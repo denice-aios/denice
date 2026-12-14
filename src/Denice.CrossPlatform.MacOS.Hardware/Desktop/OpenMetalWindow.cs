@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// An open GPU window as <see cref="IMetalWindow.Open"/> hands it out: its <see cref="MetalWindowState"/>, which the

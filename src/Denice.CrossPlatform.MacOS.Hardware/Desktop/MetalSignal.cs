@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// A GPU signal as <see cref="IMetalWindow.CreateSignal"/> hands it out: its <see cref="MetalSignalState"/>, which its

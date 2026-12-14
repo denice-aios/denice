@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Windows.Hardware;
+namespace Denice.CrossPlatform.Windows.Native.Hardware;
 
 /// <summary>Reads back the handles this assembly made and handed out, refusing any other handle.</summary>
 internal static class OwnHandles

@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// Media Foundation's decoder for an MP4 the recorder wrote: the first audio stream as 16-bit PCM and the first video

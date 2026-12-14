@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.MacOS.Native;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 /// <summary>
 /// One AVFoundation MP4 writer, as plain state: the retained writer, its real-time H.264 input, the pixel-buffer adaptor,

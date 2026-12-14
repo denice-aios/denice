@@ -4,8 +4,8 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using SkiaSharp;
 using Xunit;
 

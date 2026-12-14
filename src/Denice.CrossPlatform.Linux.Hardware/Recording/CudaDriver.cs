@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="ICudaDriver"/> adapter and the native owner of libcuda (graphics interop) and libgstcuda (the

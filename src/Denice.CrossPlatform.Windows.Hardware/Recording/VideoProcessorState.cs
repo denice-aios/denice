@@ -2,7 +2,7 @@
 
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// One device's hardware video processing (the plain half of <see cref="IVideoProcessor"/>): the video device and context,

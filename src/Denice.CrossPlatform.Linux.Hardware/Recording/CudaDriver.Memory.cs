@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// The CUDA memory part of <see cref="CudaDriver"/>: transfers an owned device frame to GStreamer's public CUDA memory

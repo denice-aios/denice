@@ -4,8 +4,8 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.TestHelpers;
 using SkiaSharp;
 

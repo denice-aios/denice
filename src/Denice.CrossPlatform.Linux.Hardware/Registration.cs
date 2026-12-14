@@ -1,10 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
-namespace Denice.CrossPlatform.Linux.Hardware;
+namespace Denice.CrossPlatform.Linux.Native.Hardware;
 
 /// <summary>
 /// Registers the Linux hardware owners: the EGL/GLES/Skia GPU, the packaged GStreamer runtime and the CUDA driver. The

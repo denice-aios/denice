@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Vortice.MediaFoundation;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="IMediaReader"/> adapter: the owner of the Media Foundation source reader in the native owner table.

@@ -2,7 +2,7 @@
 
 using Microsoft.Win32.SafeHandles;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// Closes the NT handles <see cref="IGpuTexture.CreateSharedHandle"/> and <see cref="IGpuSharedFence.CreateSharedHandle"/>

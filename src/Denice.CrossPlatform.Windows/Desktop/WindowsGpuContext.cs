@@ -4,7 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Desktop;

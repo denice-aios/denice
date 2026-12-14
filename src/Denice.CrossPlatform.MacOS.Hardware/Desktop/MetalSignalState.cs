@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.MacOS.Native;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// A GPU signal, as plain state: a Metal shared event on the window's device. The draw queue sets its value once the work

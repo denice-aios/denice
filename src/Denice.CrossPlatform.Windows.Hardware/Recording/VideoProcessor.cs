@@ -1,12 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Vortice;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="IVideoProcessor"/> adapter: the single owner of the calls on the Direct3D 11 video device, video

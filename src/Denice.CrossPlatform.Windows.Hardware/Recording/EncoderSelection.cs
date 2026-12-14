@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>The transform Media Foundation selected for a stream.</summary>
 /// <param name="IsVideoEncoder">Whether the transform is in the video encoder category.</param>

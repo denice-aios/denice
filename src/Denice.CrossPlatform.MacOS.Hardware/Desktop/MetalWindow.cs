@@ -6,7 +6,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IMetalWindow"/> adapter: the single owner of the AppKit window, its <c>CAMetalLayer</c>, the

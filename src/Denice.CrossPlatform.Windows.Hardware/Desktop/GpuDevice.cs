@@ -1,11 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuDevice"/> adapter: the single owner of the calls on an <c>ID3D11Device</c> reference and its

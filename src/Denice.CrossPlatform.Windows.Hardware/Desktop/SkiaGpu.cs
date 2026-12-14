@@ -4,7 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="ISkiaGpu"/> adapter: the single owner of the Skia GLES interface and GPU context on ANGLE. It holds

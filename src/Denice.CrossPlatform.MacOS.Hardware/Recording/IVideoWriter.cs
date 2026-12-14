@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 /// <summary>
 /// The macOS hardware H.264 encoder: AVFoundation MP4 writers (<see cref="VideoWriterState"/>), each with its real-time

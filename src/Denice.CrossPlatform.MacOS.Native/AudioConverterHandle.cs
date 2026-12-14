@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// An AudioConverter and the source its input procedure pulls. Disposing it disposes the converter through
 /// <see cref="AudioToolbox"/> and then releases the source. Only <see cref="AudioToolbox"/> constructs it.
 /// </summary>
-internal sealed class AudioConverterHandle : SafeHandle
+public sealed class AudioConverterHandle : SafeHandle
 {
     private GCHandle _source;
 
@@ -25,10 +25,10 @@ internal sealed class AudioConverterHandle : SafeHandle
     public override bool IsInvalid => handle == 0;
 
     /// <summary>Gets the converter's leading priming frames, from kAudioConverterPrimeInfo.</summary>
-    internal int PrimeLeadingFrames { get; }
+    public int PrimeLeadingFrames { get; }
 
     /// <summary>Gets the converter's trailing priming frames.</summary>
-    internal int PrimeTrailingFrames { get; }
+    public int PrimeTrailingFrames { get; }
 
     /// <summary>Gets the source's handle, the input procedure's context.</summary>
     internal nint Context => GCHandle.ToIntPtr(_source);

@@ -2,7 +2,7 @@
 
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// One hardware Direct3D 11 device (the plain half of <see cref="IGpuDevice"/>): the owned <c>ID3D11Device</c> reference

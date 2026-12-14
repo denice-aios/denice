@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// A DMA-BUF image as <see cref="IEglGraphics.CreateDmaBufImage"/> hands it out: the <c>EGLImage</c>, which its holder passes back to <see cref="IEglGraphics"/> without reading.

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>The libEGL.so.1 imports, private members of their owner (the native owner table: libEGL belongs to IEglGraphics).</summary>
 internal sealed partial class EglGraphics

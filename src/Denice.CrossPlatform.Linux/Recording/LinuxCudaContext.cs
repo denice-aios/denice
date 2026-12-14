@@ -5,7 +5,7 @@ using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 

@@ -2,8 +2,8 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Windows.Recording;
 

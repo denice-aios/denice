@@ -2,7 +2,7 @@
 
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// The import side of the Linux GPU: a second GLES3 context in the window context's share group, current on the desktop's

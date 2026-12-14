@@ -1,10 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
-namespace Denice.CrossPlatform.Windows.Hardware;
+namespace Denice.CrossPlatform.Windows.Native.Hardware;
 
 /// <summary>
 /// Registers the Windows hardware adapters this assembly holds: DXGI adapter enumeration, the Direct3D 11 device with its

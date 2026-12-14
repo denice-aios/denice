@@ -4,7 +4,7 @@ using Denice.Composition;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// One NV12 slot's tracked-sample allocator callback (<c>IMFTrackedSample::SetAllocator</c>): Media Foundation invokes it

@@ -30,7 +30,7 @@ public static class PlatformServices
         r.Shared<IPlatformSystem>(_ => new LinuxSystem());
         global::Denice.Desktop.Registration.Register(r);
         Linux.Native.Registration.Register(r);
-        Linux.Hardware.Registration.Register(r);
+        Linux.Native.Hardware.Registration.Register(r);
         Linux.Registration.Register(r);
     }
 }

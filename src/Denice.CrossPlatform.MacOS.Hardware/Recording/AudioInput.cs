@@ -3,7 +3,7 @@
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="IAudioInput"/> adapter: the messages to a retained AAC <c>AVAssetWriterInput</c>

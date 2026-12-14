@@ -23,15 +23,16 @@ namespace Denice.Analyzers.Tests;
 public class LinuxNativeOwnerRowsTests
 {
     private const string Hardware = "Denice.CrossPlatform.Linux.Hardware";
+    private const string HardwareNamespace = "Denice.CrossPlatform.Linux.Native.Hardware";
     private const string PerOs = "Denice.CrossPlatform.Linux";
     private const string LinuxNative = "Denice.CrossPlatform.Linux.Native";
-    private const string Desktop = Hardware + ".Desktop";
-    private const string Recording = Hardware + ".Recording";
+    private const string Desktop = HardwareNamespace + ".Desktop";
+    private const string Recording = HardwareNamespace + ".Recording";
 
     // The production owner interfaces, declared the way the product declares them.
     private const string OwnerInterfaces = """
-        namespace Denice.CrossPlatform.Linux.Hardware.Desktop { public interface IEglGraphics { } public interface IGpuTexture { } }
-        namespace Denice.CrossPlatform.Linux.Hardware.Recording { public interface ICudaDriver { } public interface IGstMedia { } }
+        namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop { public interface IEglGraphics { } public interface IGpuTexture { } }
+        namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording { public interface ICudaDriver { } public interface IGstMedia { } }
         namespace Denice.CrossPlatform.Linux.Native { public interface IX11Display { } public interface IPulseAudio { } public interface IAlsaPcm { } public interface IImagePatcher { } }
         """;
 

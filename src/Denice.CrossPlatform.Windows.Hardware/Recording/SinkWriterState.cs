@@ -2,7 +2,7 @@
 
 using Vortice.MediaFoundation;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// One Media Foundation MP4 sink writer (the plain half of <see cref="ISinkWriter"/>): the writer, its byte stream, its DXGI

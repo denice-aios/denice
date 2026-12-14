@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// The window's GLES context as <see cref="IEglGraphics.NativeContext"/> hands it out: the <c>EGLContext</c>, which no other assembly reads.

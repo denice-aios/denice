@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// The Linux desktop's OpenGL ES functions as managed delegates. <see cref="EglGraphics"/>, the owner of libEGL and

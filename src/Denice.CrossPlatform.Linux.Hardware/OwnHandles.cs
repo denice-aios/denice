@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Linux.Hardware;
+namespace Denice.CrossPlatform.Linux.Native.Hardware;
 
 /// <summary>Reads back the handles this assembly hands out, and only those.</summary>
 internal static class OwnHandles

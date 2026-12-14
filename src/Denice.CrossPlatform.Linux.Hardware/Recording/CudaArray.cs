@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>
 /// A mapped resource's array as <see cref="ICudaDriver.MappedArray"/> hands it out: the <c>CUarray</c>, which its holder passes back to <see cref="ICudaDriver"/> without reading.

@@ -2,7 +2,7 @@
 
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// One reference to a shared Direct3D 11 fence on one device, with that device's immediate context (the plain half of

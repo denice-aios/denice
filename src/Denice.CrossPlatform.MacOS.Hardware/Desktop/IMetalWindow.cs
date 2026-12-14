@@ -3,7 +3,7 @@
 using Denice.Abstractions.Contracts;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>
 /// The macOS GPU windows: each one AppKit window whose content view is backed by a <c>CAMetalLayer</c>, the Metal device

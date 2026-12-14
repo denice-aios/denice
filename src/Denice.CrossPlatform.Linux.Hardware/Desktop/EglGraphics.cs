@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IEglGraphics"/> adapter and the native owner of libEGL and libGLESv2: the single owner of the EGL
@@ -530,7 +530,13 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     // glClientWaitSync on a sync object this adapter made; a zero timeout only polls it.
     private GlSyncWait WaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds) =>
-        (GlSyncWait)Gles.ClientWaitSync(sync, flushFirst ? 1u : 0u, timeoutNanoseconds);
+        Gles.ClientWaitSync(sync, flushFirst ? 1u : 0u, timeoutNanoseconds) switch
+        {
+            0x911A => GlSyncWait.AlreadySignaled,
+            0x911B => GlSyncWait.TimeoutExpired,
+            0x911C => GlSyncWait.ConditionSatisfied,
+            _ => GlSyncWait.WaitFailed,
+        };
 
     private string ReadGlString(uint name) => Marshal.PtrToStringUTF8(Gles.GetString(name)) ?? string.Empty;
 }

@@ -3,7 +3,7 @@
 using Denice.Abstractions.Contracts;
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 
 /// <summary>
 /// The Linux GPU: one EGL display, configuration, GLES3 context and window surface on an X11 connection, the import side (a
@@ -282,22 +282,12 @@ public interface IEglGraphics
     /// <summary>Releases the Skia GL context and interface; later calls do nothing. The EGL handles stay.</summary>
     void ReleaseSkia();
 
-    /// <summary>Opens the EGL display of an X11 connection (eglGetDisplay).</summary>
-    /// <param name="x11Display">The X11 connection.</param>
-    /// <returns>Whether EGL returned a display.</returns>
-    internal bool OpenDisplay(nint x11Display);
-
-    /// <summary>Creates the presentation surface on an X11 window.</summary>
-    /// <param name="window">The X11 window created with the chosen visual.</param>
-    /// <returns>Whether EGL returned a surface.</returns>
-    internal bool CreateWindowSurface(nuint window);
-
     /// <summary>Waits on the CPU for a fence (glClientWaitSync); a zero timeout only polls it.</summary>
     /// <param name="sync">The sync object <see cref="FenceSync"/> made.</param>
     /// <param name="flushFirst">Whether to flush the current context first (GL_SYNC_FLUSH_COMMANDS_BIT).</param>
     /// <param name="timeoutNanoseconds">The longest wait in nanoseconds; zero polls.</param>
     /// <returns>What the wait reported.</returns>
-    internal GlSyncWait ClientWaitSync(Handle sync, bool flushFirst, ulong timeoutNanoseconds);
+    GlSyncWait ClientWaitSync(Handle sync, bool flushFirst, ulong timeoutNanoseconds);
 
     /// <summary>
     /// Copies a two-dimensional RGBA8 texture into a texture <see cref="WrapImportTexture"/> wrapped, on the import side's
@@ -309,5 +299,15 @@ public interface IEglGraphics
     /// <param name="target">The wrapped target texture, at the source's size.</param>
     /// <param name="timeoutNanoseconds">The longest wait for the copy, in nanoseconds.</param>
     /// <returns>What the wait reported; <see cref="GlSyncWait.WaitFailed"/> also when Skia could not wrap the source or GLES made no fence.</returns>
-    internal GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds);
+    GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds);
+
+    /// <summary>Opens the EGL display of an X11 connection (eglGetDisplay).</summary>
+    /// <param name="x11Display">The X11 connection.</param>
+    /// <returns>Whether EGL returned a display.</returns>
+    internal bool OpenDisplay(nint x11Display);
+
+    /// <summary>Creates the presentation surface on an X11 window.</summary>
+    /// <param name="window">The X11 window created with the chosen visual.</param>
+    /// <returns>Whether EGL returned a surface.</returns>
+    internal bool CreateWindowSurface(nuint window);
 }

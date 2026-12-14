@@ -4,7 +4,7 @@ using Denice.Abstractions.Contracts;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuTexture"/> adapter over <c>ID3D11Texture2D</c> references, and the single owner of the mapping

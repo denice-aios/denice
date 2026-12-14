@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>The GObject property part of <see cref="GstMedia"/>: checks native property types, ranges and applied values before
 /// media processing begins.</summary>

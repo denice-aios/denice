@@ -35,7 +35,7 @@ public static class PlatformServices
         Posix.Registration.Register(r);
         r.Shared<IPlatformSystem>(_ => new PosixSystem());
         MacOS.Native.Registration.Register(r);
-        MacOS.Hardware.Registration.Register(r);
+        MacOS.Native.Hardware.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
 
         // The desktop's window and its H.264/AAC encoder.

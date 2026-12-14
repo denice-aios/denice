@@ -3,7 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGpuSharedFence"/> adapter over <c>ID3D11Fence</c> references. It holds no state; each reference

@@ -3,7 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Linux.Recording;

@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 /// <summary>A window content view's size in points and the window's backing scale factor (pixels per point).</summary>
 /// <param name="Width">The content width in points.</param>

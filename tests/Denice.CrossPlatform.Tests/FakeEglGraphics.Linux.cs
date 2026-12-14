@@ -3,8 +3,8 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Native;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Settings;
 using Denice.TestHelpers;

@@ -2,11 +2,11 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Vortice.Direct3D11;
 using Vortice.MediaFoundation;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Recording;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="ISinkWriter"/> adapter: the owner of the Media Foundation platform exports in the native owner table
@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// <see cref="SinkWriterState"/> (a <see cref="Mp4Writer"/> handle). It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
 /// as its interface.
 /// </summary>
-internal sealed class SinkWriter : ISinkWriter
+public sealed class SinkWriter : ISinkWriter
 {
     private const uint VideoBitsPerSecond = 12_000_000;
     private const uint AacBytesPerSecond = 16_000;
@@ -24,6 +24,15 @@ internal sealed class SinkWriter : ISinkWriter
     internal SinkWriter()
     {
     }
+
+    /// <summary>
+    /// Acquires a Media Foundation runtime reference (<c>MFStartup</c>). The per-OS assembly's session balances it with the
+    /// calling thread's COM apartment reference and keeps both on that thread.
+    /// </summary>
+    public static void StartRuntime() => MediaFactory.MFStartup().CheckError();
+
+    /// <summary>Releases a Media Foundation runtime reference (<c>MFShutdown</c>).</summary>
+    public static void StopRuntime() => MediaFactory.MFShutdown().CheckError();
 
     /// <inheritdoc />
     public Handle Create(string path, Handle device, int capacity)
@@ -204,15 +213,6 @@ internal sealed class SinkWriter : ISinkWriter
             _ = release.DisposeWhenReleasedAsync();
         }
     }
-
-    /// <summary>
-    /// Acquires a Media Foundation runtime reference (<c>MFStartup</c>). The per-OS assembly's session balances it with the
-    /// calling thread's COM apartment reference and keeps both on that thread.
-    /// </summary>
-    internal static void StartRuntime() => MediaFactory.MFStartup().CheckError();
-
-    /// <summary>Releases a Media Foundation runtime reference (<c>MFShutdown</c>).</summary>
-    internal static void StopRuntime() => MediaFactory.MFShutdown().CheckError();
 
     /// <summary>Creates a media type with its major type and subtype set; the caller owns it and sets the rest.</summary>
     /// <param name="majorType">The major type.</param>

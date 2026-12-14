@@ -2,7 +2,7 @@
 
 using Vortice.Direct3D11;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// One owned reference to a Direct3D 11 texture on one of the hardware devices (the plain half of <see cref="IGpuTexture"/>).

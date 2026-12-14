@@ -2,7 +2,7 @@
 
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using SkiaSharp;

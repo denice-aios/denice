@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;

@@ -2,7 +2,7 @@
 
 using Vortice.DXGI;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The state of one enumeration of the system's adapters (the plain half of <see cref="IGraphicsAdapters"/>): the DXGI

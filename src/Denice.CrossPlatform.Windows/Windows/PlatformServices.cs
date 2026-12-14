@@ -33,7 +33,7 @@ public static class PlatformServices
     {
         ArgumentNullException.ThrowIfNull(r);
         Windows.Native.Registration.Register(r);
-        Windows.Hardware.Registration.Register(r);
+        Windows.Native.Hardware.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
         r.Shared<IPlatformFileSystem>(_ => new WindowsFileSystem());
         r.Shared<IPlatformSystem>(_ => new WindowsSystem());

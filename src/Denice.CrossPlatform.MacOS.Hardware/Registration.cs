@@ -1,10 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
-namespace Denice.CrossPlatform.MacOS.Hardware;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware;
 
 /// <summary>
 /// Registers the macOS hardware adapters this assembly holds: the Metal GPU window and its renderer probe, and the

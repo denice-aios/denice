@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Hardware.Recording;
+namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 
 /// <summary>What cuGLGetDevices reported for the current GL context.</summary>
 /// <param name="Status">The CUDA status; zero is success.</param>

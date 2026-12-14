@@ -52,8 +52,8 @@ internal static partial class NativeOwners
 
     private const string Frameworks = "/System/Library/Frameworks/";
     private const string NativeNamespace = CrossPlatformBoundary.MacOsNativeName;
-    private const string DesktopNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Desktop";
-    private const string RecordingNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Recording";
+    private const string DesktopNamespace = CrossPlatformBoundary.MacOsHardwareNamespace + ".Desktop";
+    private const string RecordingNamespace = CrossPlatformBoundary.MacOsHardwareNamespace + ".Recording";
 
     // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS is enforced (step 10): its
     // unsafe code (the AUHAL and converter callbacks, the CEF image's GOT rewrite, the AVSpeechSynthesizer hook and the

@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Native;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using SharpGen.Runtime;
 
 namespace Denice.CrossPlatform.Windows.Recording;

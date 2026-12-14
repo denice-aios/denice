@@ -74,6 +74,18 @@ internal static class CrossPlatformBoundary
     /// X11 display, PulseAudio client and ALSA PCM owners, the only Linux home of unsafe code (DN0105).</summary>
     internal const string LinuxNativeName = LinuxName + NativeSuffix;
 
+    /// <summary>The namespace of the macOS hardware code — <c>Denice.CrossPlatform.MacOS.Native.Hardware</c>, a child of the
+    /// native namespace.</summary>
+    internal const string MacOsHardwareNamespace = MacOsNativeName + HardwareSuffix;
+
+    /// <summary>The namespace of the Linux hardware code — <c>Denice.CrossPlatform.Linux.Native.Hardware</c>, a child of the
+    /// native namespace.</summary>
+    internal const string LinuxHardwareNamespace = LinuxNativeName + HardwareSuffix;
+
+    /// <summary>The namespace of the Windows hardware code — <c>Denice.CrossPlatform.Windows.Native.Hardware</c>, a child of
+    /// the native namespace.</summary>
+    internal const string WindowsHardwareNamespace = WindowsNativeName + HardwareSuffix;
+
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
     /// that pulls a compilation's assembly name and calls <see cref="IsPerOsImplementationAssembly"/>. Owned here,

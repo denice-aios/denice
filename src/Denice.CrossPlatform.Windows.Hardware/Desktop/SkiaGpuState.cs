@@ -2,7 +2,7 @@
 
 using SkiaSharp;
 
-namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 /// <summary>
 /// The Skia GLES interface and GPU context on ANGLE (the plain half of <see cref="ISkiaGpu"/>). Its holder keeps it in a

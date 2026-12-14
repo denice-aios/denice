@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 /// <summary>
 /// The native steps on an encoder pixel buffer (<see cref="PixelBufferState"/>): a BGRA, Metal-compatible Core Video buffer

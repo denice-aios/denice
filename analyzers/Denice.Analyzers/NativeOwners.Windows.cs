@@ -53,8 +53,8 @@ internal static partial class NativeOwners
     /// <summary>The advanced Windows services library, whose registry reads the system-information owner makes.</summary>
     internal const string Advapi32 = "advapi32.dll";
 
-    private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Desktop";
-    private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
+    private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareNamespace + ".Desktop";
+    private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareNamespace + ".Recording";
     private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
 
     // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows is enforced like every assembly: every

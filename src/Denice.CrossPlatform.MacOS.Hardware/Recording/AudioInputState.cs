@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.MacOS.Native;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 
 /// <summary>
 /// The MP4 writer's real-time AAC input, as plain state: one retained AVFoundation <c>AVAssetWriterInput</c>, which

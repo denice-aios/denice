@@ -22,14 +22,15 @@ namespace Denice.Analyzers.Tests;
 public class WindowsNativeOwnerRowsTests
 {
     private const string Hardware = "Denice.CrossPlatform.Windows.Hardware";
+    private const string HardwareNamespace = "Denice.CrossPlatform.Windows.Native.Hardware";
     private const string PerOs = "Denice.CrossPlatform.Windows";
     private const string WindowsNative = "Denice.CrossPlatform.Windows.Native";
-    private const string Desktop = Hardware + ".Desktop";
-    private const string Recording = Hardware + ".Recording";
+    private const string Desktop = HardwareNamespace + ".Desktop";
+    private const string Recording = HardwareNamespace + ".Recording";
 
     // The production owner interfaces, declared the way the product declares them.
     private const string OwnerInterfaces = """
-        namespace Denice.CrossPlatform.Windows.Hardware.Desktop
+        namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop
         {
             public interface IAngle { }
             public interface IGraphicsAdapters { }
@@ -39,7 +40,7 @@ public class WindowsNativeOwnerRowsTests
             public interface IGpuSharedFence { }
         }
 
-        namespace Denice.CrossPlatform.Windows.Hardware.Recording
+        namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording
         {
             public interface IVideoProcessor { }
             public interface ISinkWriter { }
