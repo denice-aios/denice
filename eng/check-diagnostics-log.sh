@@ -72,7 +72,7 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
       if (orb[i] == "normal") { normal++; normal_ms = orb_at[i] }
     }
     if (degraded != 1) { print "the orb went degraded " degraded + 0 " time(s), not exactly once" }
-    else if (!(degraded_ms > down_ms && degraded_ms < up_ms)) { print "the orb went degraded at " degraded_ms " ms, not between " part "'"'"'s down (" down_ms " ms) and up (" up_ms " ms)" }
+    else if (!(degraded_ms >= down_ms && degraded_ms < up_ms)) { print "the orb went degraded at " degraded_ms " ms, not between " part "'"'"'s down (" down_ms " ms) and up (" up_ms " ms)" }
     if (after_up != "" && after_runs != 1) { print "the step " after_up " ran " after_runs + 0 " time(s), not exactly once" }
     else if (after_up != "" && !(after_ms > up_ms)) { print "the step " after_up " started at " after_ms " ms, not after " part "'"'"'s up (" up_ms " ms)" }
     if (normal != 1) { print "the orb went back to normal " normal + 0 " time(s), not exactly once" }

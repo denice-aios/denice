@@ -175,6 +175,8 @@ expect fail "an orb that never degrades fails" "the orb went degraded 0 time(s),
 expect fail "an orb that degrades after the up fails" \
   "the orb went degraded at 21500 ms, not between webengine.graphics's down (18840 ms) and up (21360 ms)" \
   "$(broken late-degraded 's/^orb state=degraded ms=18930/orb state=degraded ms=21500/')" "${part[@]}"
+expect pass "an orb that degrades in the same millisecond the graphics go down passes" "" \
+  "$(broken same-ms-degraded 's/^orb state=degraded ms=18930/orb state=degraded ms=18840/')" "${part[@]}"
 expect fail "an orb that never goes back to normal fails" "the orb went back to normal 0 time(s), not exactly once" \
   "$(broken no-normal '/^orb state=normal/d')" "${part[@]}"
 expect fail "an orb back to normal before the up fails" \
