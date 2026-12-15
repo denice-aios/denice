@@ -21,6 +21,6 @@
        `dotnet build`), and no project has compiled yet, so every compilation of this build reads the one file. -->
   <Target Name="DeniceSolutionBinaryCategories"
           BeforeTargets="Build;Rebuild;Publish;Pack"
-          DependsOnTargets="DeniceWriteBinaryCategories" />
+          DependsOnTargets="DeniceWriteBinaryCategoriesOnce" />
 
 </Project>

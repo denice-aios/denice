@@ -37,10 +37,11 @@
     which loads every project with resolved symbols once per OS and takes the union over every OS; empty for a Rust package.
     A registration the pass cannot resolve on any OS is named in the build log, never guessed.
 
-    DeniceWriteBinaryCategories runs after restore and before compile: once before the projects of a solution build
-    (Directory.Solution.targets), and before CoreCompile of each project for a build of a single project
-    (Directory.Build.targets), where its inputs and outputs make it run only when a project, Cargo or roots file, or what
-    the located-types pass found, changed. The located-types pass runs first, only when a project or build file, a
+    DeniceWriteBinaryCategories runs after restore and before compile, in the one shared project eng/binary-categories.proj
+    (DeniceWriteBinaryCategoriesOnce): once before the projects of a solution build (Directory.Solution.targets), and
+    before CoreCompile of each project for a build of a single project (Directory.Build.targets), where MSBuild runs the
+    shared request once for all of them, and its inputs and outputs make it run only when a project, Cargo or roots file,
+    or what the located-types pass found, changed. The located-types pass runs first, only when a project or build file, a
     Registration.cs or PlatformServices.cs file, or the pass's own source (eng/located-types, Denice.Analyzers) changed,
     and rewrites its own file only when what it found changed. Each build computes the whole file itself, for every OS, so
     a CI job that restores only its own OS still writes the same file as every other job.
@@ -71,6 +72,18 @@
     <_DeniceDotnet>$(DOTNET_HOST_PATH)</_DeniceDotnet>
     <_DeniceDotnet Condition="'$(_DeniceDotnet)' == ''">dotnet</_DeniceDotnet>
   </PropertyGroup>
+
+  <!-- The pass runs in one shared project, eng/binary-categories.proj, asked the same way from every place that needs the
+       file (Directory.Solution.targets before a solution build, Directory.Build.targets before each project's compile).
+       MSBuild runs a project once per set of global properties in a build, and every other request waits for that one and
+       gets its result, so concurrent projects never start the located-types build twice. The request sets one fixed
+       property and drops the global properties that differ from project to project in a build (the RID, the per-OS
+       reference RID, the target framework, the solution's own), so every request from one build has the same set. -->
+  <Target Name="DeniceWriteBinaryCategoriesOnce">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)binary-categories.proj" Targets="DeniceWriteBinaryCategories"
+             Properties="DeniceBinaryCategoriesHost=true"
+             RemoveProperties="RuntimeIdentifier;SelfContained;DenicePlatformRid;TargetFramework;Platform;BuildingSolutionFile;CurrentSolutionConfigurationContents;SolutionDir;SolutionExt;SolutionFileName;SolutionName;SolutionPath;_DeniceReferenceRid" />
+  </Target>
 
   <!-- Query: this project's assembly name and those of its transitive assembly references (the shipped closure when
        asked of the packaged project). Analyzer references (ReferenceOutputAssembly="false") are not followed. -->

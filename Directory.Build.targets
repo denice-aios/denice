@@ -38,7 +38,8 @@
   <!-- Binary categories (eng/binary-categories.targets): every C# compilation receives the file, so an analyzer can ask
        the category of the assembly it analyzes. The solution build writes it once before any project builds
        (Directory.Solution.targets); a build of a single project writes it here, before its compile, when it is missing
-       or a project, Cargo or C# source file has changed since. Not in a design-time build, which never compiles. Not in a
+       or a project, Cargo or C# source file has changed since, through the one shared request every project of the build
+       waits on (eng/binary-categories.targets, DeniceWriteBinaryCategoriesOnce). Not in a design-time build, which never compiles. Not in a
        project that sets DeniceBuildsBeforeBinaryCategories (the analyzers and the located-types pass, which the writing of
        the file builds and runs, so they compile before it exists). -->
   <ItemGroup Condition="'$(DeniceBuildsBeforeBinaryCategories)' != 'true'">
@@ -46,7 +47,7 @@
   </ItemGroup>
   <Target Name="DeniceEnsureBinaryCategories"
           BeforeTargets="CoreCompile"
-          DependsOnTargets="DeniceWriteBinaryCategories"
+          DependsOnTargets="DeniceWriteBinaryCategoriesOnce"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(DeniceBuildsBeforeBinaryCategories)' != 'true'" />
 
   <!-- coverlet's in-process collector (.runsettings, issue #30) is named by a relative codebase, which the test host looks
