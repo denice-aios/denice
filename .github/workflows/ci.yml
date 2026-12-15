@@ -1788,7 +1788,10 @@ jobs:
   # with the EGL/GLES, CUDA and GStreamer owners) is gated at its locked 50% floor on linux-x64 only when the same-tree T4
   # GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
   coverage:
-    needs: [plan, macos, windows, linux, target-tests, restore]
+    # gpu-windows / gpu-linux: when the run holds them, their same-tree win-x64 / linux-x64 hardware coverage
+    # (eng/find-hardware-coverage.sh, CURRENT_RUN_ID) must exist before the gate reads it. always() keeps a skipped or
+    # failed GPU job from skipping this one; the gate then has the ordinary coverage alone.
+    needs: [plan, macos, windows, linux, target-tests, restore, gpu-windows, gpu-linux]
     # A reused test unit's reports come from the restore job.
     if: always() && contains(needs.plan.outputs.run, '"coverage"') && contains(fromJSON('["success","skipped"]'), needs.restore.result)
     strategy:
@@ -1821,6 +1824,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
       - name: Gate ${{ matrix.target }} (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
