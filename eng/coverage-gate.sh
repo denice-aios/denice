@@ -133,11 +133,14 @@ LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Native)
 # coverage when it is supplied; on win-arm64 (no GPU run) it is gated as device-backed and reported NOT COUNTED.
 WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 # HARDWARE_FLOORS: space-separated name=floor pairs for device-backed assemblies held below HARDWARE_MIN (issue #19).
-HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_FLOORS="" HARDWARE_COUNTED=no OWNER_NATIVE=""
+HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_FLOORS="" HARDWARE_COUNTED=no OWNER_NATIVE="" OWNER_NATIVE_NO_GPU_MIN=$MIN
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
-  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  # Windows.Native on win-x64: 75% when this run's same-tree Windows GPU coverage is merged; 70% on a run without it
+  # (runs into working do not run the Windows GPU job), so every PR passes, until its GPU and Media Foundation code is
+  # behind testable interfaces (issue #237; approved by Tim, 2026-12-14).
+  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; OWNER_NATIVE_NO_GPU_MIN=70; POSIX="" ;;
   # win-arm64 has no GPU runner: since the Windows hardware assembly merged into Windows.Native, its GPU code is never
   # exercised there, so Windows.Native is NOT COUNTED on win-arm64, the same rule as Linux.Native on linux-arm64. It is
   # still counted at 75% on win-x64 (approved by Tim, 2026-12-14).
@@ -386,11 +389,11 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$POSIX" "$LOOKUP" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$OWNER_NATIVE_NO_GPU_MIN" "$POSIX" "$LOOKUP" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_floors, hardware_counted, owner_native, posix, lookup = sys.argv[1:]
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_floors, hardware_counted, owner_native, owner_native_no_gpu_min, posix, lookup = sys.argv[1:]
 min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (49.30)
 hardware_min = Decimal(hardware_min)
 hardware_floors = {name: Decimal(floor) for name, floor in (pair.split('=') for pair in hardware_floors.split())}
@@ -475,7 +478,7 @@ gate_per_os(per_os, per_os_min)
 
 # The OS's native owners that are not device-backed (Windows), at 75% on every run of the target.
 for native_owner in owner_native.split():
-    gate_per_os(native_owner, min_pct)
+    gate_per_os(native_owner, min_pct if use_hardware == 'yes' else Decimal(owner_native_no_gpu_min))
 
 # The OS's device-backed assemblies: each counted only where the run has GPU hardware; otherwise named, measured, and
 # left out.
