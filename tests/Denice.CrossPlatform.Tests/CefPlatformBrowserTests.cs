@@ -448,6 +448,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         .Use<IChromiumRuntime>(_runtime)
         .Use<IBrowserView>(_runtime.View)
         .Use(_core)
+        .Shared<IMixer>(l => l.Get<MixerCore>())
         .Use<IMixerOutput>(_output)
         .Shared(_ => new BrowserMixer())
         .Use<IBrowserAudioRedirection>(_redirection)

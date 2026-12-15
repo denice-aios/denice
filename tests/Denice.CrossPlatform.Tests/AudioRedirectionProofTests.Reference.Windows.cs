@@ -78,7 +78,7 @@ public sealed partial class AudioRedirectionProofTests
     {
         public int OpenStreams => 0;
 
-        public void Install(MixerCore core, TimeProvider clock)
+        public void Install(IMixer core, TimeProvider clock)
         {
             // The reference capture redirects nothing.
         }

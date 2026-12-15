@@ -3,12 +3,12 @@
 using System;
 using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace Denice.Analyzers.Tests;
@@ -23,6 +23,8 @@ public class BinaryCategoriesTests
             language: dotnet
             references: [Denice.Abstractions]
             internalsVisibleTo: [Denice.Tests]
+            located: [Denice.Abstractions.Contracts.IRunClock, System.TimeProvider]
+            locatedImplementations: [Denice.Engine.RunClock]
           - name: denice-core
             type: production
             language: rust
@@ -31,6 +33,8 @@ public class BinaryCategoriesTests
             type: test
             language: dotnet
             references: [Denice.Engine]
+            located: [Denice.Tests.Composition.Parts.IDep]
+            locatedImplementations: []
           - name: Denice.Analyzers
             type: analyzer
             language: dotnet
@@ -96,6 +100,28 @@ public class BinaryCategoriesTests
     }
 
     [Fact]
+    public void Located_IsWhatEveryBinaryLocates_TypesAndImplementations()
+    {
+        Assert.Equal(
+            ["Denice.Abstractions.Contracts.IRunClock", "Denice.Engine.RunClock", "Denice.Tests.Composition.Parts.IDep", "System.TimeProvider"],
+            BinaryCategories.Parse(Yaml).Located.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Denice.Abstractions.Contracts.ISettings")]
+    [InlineData("Denice.Abstractions.Contracts.IRunClock")]
+    [InlineData("Denice.Abstractions.Contracts.IStatus")]
+    [InlineData("System.TimeProvider")]
+    [InlineData("Denice.Engine.RunClock")]
+    public void TheBuildsOwnFile_ListsWhatTheSolutionLocates(string name)
+    {
+        // The located-types pass wrote these into the file before this test project compiled (eng/binary-categories.targets).
+        string file = Path.Combine(RepositoryFiles.FindRepositoryRoot(), "eng", "obj", BinaryCategories.FileName);
+
+        Assert.Contains(name, BinaryCategories.Parse(File.ReadAllText(file)).Located);
+    }
+
+    [Fact]
     public void Parse_WindowsLineEndings_ReadsTheSameCategories()
     {
         Assert.Equal(BinaryCategory.Production, BinaryCategories.Parse(Yaml.Replace("\n", "\r\n", StringComparison.Ordinal)).CategoryOf("Denice.Engine"));
@@ -150,15 +176,5 @@ public class BinaryCategoriesTests
     private static AnalyzerOptions Options(params AdditionalText[] files)
     {
         return new AnalyzerOptions(ImmutableArray.Create(files));
-    }
-
-    private sealed class InMemoryText(string path, string content) : AdditionalText
-    {
-        public override string Path { get; } = path;
-
-        public override SourceText GetText(CancellationToken cancellationToken = default)
-        {
-            return SourceText.From(content);
-        }
     }
 }

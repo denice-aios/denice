@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Text;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -56,10 +57,10 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     public void Count(string name, long amount) => Note(string.Create(CultureInfo.InvariantCulture, $"{name} +{amount}"));
 
     /// <inheritdoc />
-    public void Call(nint handle, string call, string? detail) => Note(string.Create(CultureInfo.InvariantCulture, $"0x{handle:x} {call}({detail})"));
+    public void RecordCall(Handle stream, string name, string? detail) => Note(string.Create(CultureInfo.InvariantCulture, $"0x{Pointer(stream):x} {name}({detail})"));
 
     /// <inheritdoc />
-    public void OwnHandle(nint handle) => Note(string.Create(CultureInfo.InvariantCulture, $"own handle 0x{handle:x}"));
+    public void OwnHandle(Handle stream) => Note(string.Create(CultureInfo.InvariantCulture, $"own handle 0x{Pointer(stream):x}"));
 
     /// <inheritdoc />
     public void OnCycle(long hostNanoseconds, int frames, IMixerRender render)
@@ -114,7 +115,7 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     }
 
     /// <inheritdoc />
-    public void OnControl(string what, nint unit, RedirectedStream? stream, MixerCore? mixer)
+    public void OnControl(string what, Handle unit, RedirectedStream? stream, IMixer? mixer)
     {
         // Host time, completed cycles and the cycle in progress, if any.
         long completed = mixer?.Cycles ?? -1;
@@ -127,15 +128,16 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
             pulls = string.Create(CultureInfo.InvariantCulture, $" firstPull={value.FirstPullCycle} lastPull={value.LastPullCycle} firstSound={value.FirstSoundCycle}@{value.FirstSoundFrame} lastSound={value.LastSoundCycle}@{value.LastSoundFrameEnd}");
         }
 
-        Note(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}"));
+        Note(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-EVENT {what} unit={unit} device={stream?.Device ?? 0} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}"));
     }
 
     /// <inheritdoc />
-    public void Report(MixerCore core)
+    public void Report(IMixer core)
     {
         ArgumentNullException.ThrowIfNull(core);
+        var mixerCore = (MixerCore)core;
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        string mixer = string.Create(CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
+        string mixer = string.Create(CultureInfo.InvariantCulture, $"cycles={mixerCore.Cycles}, last cycle frames={mixerCore.LastCycleFrames}, registered={mixerCore.RegisteredSources}, speech queued/mixed={mixerCore.SpeechFramesQueued}/{mixerCore.SpeechFramesMixed}, failure={mixerCore.Failure ?? "none"}");
         string events;
         lock (_gate)
         {
@@ -150,6 +152,9 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
             runtime.Log(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-CYCLE {cycle} host={_cycleHost[slot]} callback={_cycleCallback[slot]} frames={_cycleFrames[slot]} streams={_cycleStreams[slot]}"));
         }
     }
+
+    // The stream pointer, read back from the OS handle that names it; zero for a handle that holds none.
+    private static nint Pointer(Handle stream) => stream.TryValue(out nint pointer) ? pointer : 0;
 
     // The stream's slot, found by reference without locks; with claim, a stream seen for the first time takes a free slot.
     private int Slot(RedirectedStream stream, bool claim)

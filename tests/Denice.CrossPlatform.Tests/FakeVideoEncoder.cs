@@ -93,7 +93,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     internal int Closes { get; private set; }
 
     /// <inheritdoc />
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         Events.Add("encoder " + path);
         StartedSize = size;
@@ -204,6 +204,6 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
             Writes.Add(new AudioBlock(samplePosition, frames, interleaved.AsSpan(0, frames * 2).IndexOfAnyExcept(0f) < 0));
 
         /// <inheritdoc />
-        public void End() => Ended = true;
+        public void Complete() => Ended = true;
     }
 }

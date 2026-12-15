@@ -3,7 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
 using Xunit;
@@ -20,7 +20,7 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     /// <summary>The most reads before a track must have ended: far more than any fixture recording's samples.</summary>
     private const int MaxReads = 10_000;
 
-    private const int Rate = RecordingAudioTimeline.SampleRate;
+    private const int Rate = IAudioTrackInput.SampleRate;
 
     /// <summary>Initializes a new instance of the <see cref="WindowsRecordingDecoder"/> class.</summary>
     internal WindowsRecordingDecoder()

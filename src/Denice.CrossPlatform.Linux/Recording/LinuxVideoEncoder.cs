@@ -4,8 +4,8 @@ using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -13,8 +13,8 @@ using SkiaSharp;
 namespace Denice.CrossPlatform.Linux.Recording;
 
 /// <summary>
-/// The Linux hardware H.264/AAC MP4 encoder for the shared <see cref="RecordingPipeline"/>: NVENC through GStreamer
-/// (<see cref="GstRecordingGraph"/>) fed from CUDA (<see cref="LinuxCudaContext"/>). Its own parts are only what differs
+/// The Linux hardware H.264/AAC MP4 encoder for the shared <see cref="RecordingPipeline"/>: NVENC through the native
+/// library's GStreamer graph (<see cref="IGstRecorder"/>) fed from its CUDA capture (<see cref="ICudaCapture"/>). Its own parts are only what differs
 /// on Linux: a frame is captured by queueing a copy of the recording texture into device-only CUDA memory on the CUDA
 /// context's stream, without waiting; the capture has finished once that copy's CUDA event has; the finished frame stays
 /// the held frame and is pushed again for held slots; readiness is the appsrc queue below three frames and fewer than six retained
@@ -24,15 +24,18 @@ namespace Denice.CrossPlatform.Linux.Recording;
 /// </summary>
 internal sealed class LinuxVideoEncoder : IVideoEncoder
 {
-    /// <summary>The retained device-frame count at which a frame is refused (backpressure).</summary>
-    internal const int MaximumOutstandingFrames = LinuxCudaContext.FrameCapacity;
+    /// <summary>The retained device-frame count at which a frame is refused (backpressure), and so the capture's frame pool.</summary>
+    internal const int MaximumOutstandingFrames = 6;
+
+    /// <summary>The video input's queue depth at which a frame is refused (backpressure).</summary>
+    internal const ulong MaximumQueuedFrames = 3;
 
     private const ulong NanosecondsPerSecond = 1_000_000_000;
     private readonly Queue<CapturedFrame> _captures = new();
     private SKSizeI _size;
-    private LinuxCudaContext? _cuda;
-    private GstRecordingGraph? _graph;
-    private LinuxCudaContext.DeviceFrame? _held;
+    private ICudaRecordingContext? _capture;
+    private IGstRecording? _recording;
+    private Handle? _held;
 
     /// <summary>Initializes a new instance of the <see cref="LinuxVideoEncoder"/> class, with nothing native yet; made only
     /// in <see cref="Registration.Register"/>. <see cref="Start"/> opens it for one recording.</summary>
@@ -41,34 +44,34 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     }
 
     /// <summary>Gets the actual selected hardware factory.</summary>
-    public string Name => Graph.HardwareEncoder;
+    public string Name => Recording.EncoderName;
 
     /// <inheritdoc />
-    public IAudioTrackInput Audio => ServiceLookup.Get<AudioInputMaker>()(Graph.AudioSource);
+    public IAudioTrackInput Audio => ServiceLookup.Get<AudioInputMaker>()(Recording);
 
     /// <inheritdoc />
-    public bool IsReadyForVideo => Graph.QueuedFrames < GstRecordingGraph.MaximumQueuedFrames && Cuda.OutstandingFrames < MaximumOutstandingFrames;
+    public bool IsReadyForVideo => QueuedVideoBuffers < MaximumQueuedFrames && HeldVideoFrames < MaximumOutstandingFrames;
 
     /// <inheritdoc />
-    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames} (slot x GStreamer references: {Cuda.HeldFrames})");
+    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {QueuedVideoBuffers}/{MaximumQueuedFrames}, CUDA frames held {HeldVideoFrames}/{MaximumOutstandingFrames} (slot x GStreamer references: {CaptureContext.DescribeHeldFrames()})");
 
     /// <summary>Gets the number of video buffers currently queued in appsrc.</summary>
-    internal ulong QueuedVideoBuffers => Graph.QueuedFrames;
+    internal ulong QueuedVideoBuffers => Recording.QueuedVideoFrames;
 
     /// <summary>Gets the CUDA input frames currently held by the recording graph.</summary>
-    internal int HeldVideoFrames => Cuda.OutstandingFrames;
+    internal int HeldVideoFrames => CaptureContext.OutstandingFrames;
 
-    private GstRecordingGraph Graph => _graph!;
+    private IGstRecording Recording => _recording!;
 
-    private LinuxCudaContext Cuda => _cuda!;
+    private ICudaRecordingContext CaptureContext => _capture!;
 
     /// <inheritdoc />
-    public void ThrowIfFailed() => Guard(Graph.CheckErrors);
+    public void ThrowIfFailed() => Guard(() => ServiceLookup.Get<IGstRecorder>().ThrowIfFailed(Recording));
 
     /// <inheritdoc />
     public void Capture(long frameIndex)
     {
-        LinuxOwnedTexture texture = ((LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>()).RecordedTexture();
+        LinuxOwnedTexture texture = ServiceLookup.Get<LinuxDesktopWindow>().RecordedTexture();
         if (texture.Width != _size.Width || texture.Height != _size.Height)
         {
             throw new RecordingException("The recording frame must match the encoder's dimensions.");
@@ -76,10 +79,10 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
         Guard(() =>
         {
-            LinuxCudaContext.DeviceFrame frame;
+            Handle frame;
             try
             {
-                frame = Cuda.CopyTexture(texture);
+                frame = ServiceLookup.Get<ICudaCapture>().CopyTexture(CaptureContext, texture.Texture, texture.Width, texture.Height, frameIndex);
             }
             finally
             {
@@ -87,7 +90,6 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
                 ServiceLookup.Get<IEglGraphics>().ResetSkia();
             }
 
-            frame.Slot = frameIndex;
             _captures.Enqueue(new CapturedFrame(frameIndex, frame));
         });
     }
@@ -96,44 +98,45 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     public bool IsCaptured(long frameIndex)
     {
         bool copied = false;
-        Guard(() => copied = Cuda.IsCopied(Captured(frameIndex).Frame));
+        Guard(() => copied = ServiceLookup.Get<ICudaCapture>().IsCopied(Captured(frameIndex).Frame));
         return copied;
     }
 
     /// <inheritdoc />
     public void Submit(long frameIndex, int fps)
     {
-        LinuxCudaContext.DeviceFrame frame = Captured(frameIndex).Frame;
+        Handle frame = Captured(frameIndex).Frame;
         _ = _captures.Dequeue();
         Guard(() =>
         {
+            ICudaCapture cuda = ServiceLookup.Get<ICudaCapture>();
             try
             {
-                Graph.Push(frame, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps));
+                ServiceLookup.Get<IGstRecorder>().WriteVideo(Recording, frame, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps));
             }
             catch
             {
                 // A frame GStreamer took is released by its final memory reference; only this reference is dropped.
-                frame.Dispose();
+                cuda.ReleaseFrame(frame);
                 throw;
             }
 
-            _held?.Dispose();
+            ReleaseHeld();
             _held = frame;
         });
     }
 
     /// <inheritdoc />
-    public void EndVideo() => Guard(Graph.EndVideo);
+    public void EndVideo() => Guard(() => ServiceLookup.Get<IGstRecorder>().EndVideo(Recording));
 
     /// <inheritdoc />
     public bool FinishWriting()
     {
         Guard(() =>
         {
-            Graph.WaitForEnd();
+            ServiceLookup.Get<IGstRecorder>().WaitForEnd(Recording);
             ReleaseHeld();
-            if (Cuda.OutstandingFrames != 0)
+            if (HeldVideoFrames != 0)
             {
                 throw new InvalidOperationException("The Linux encoder has not released all device frames.");
             }
@@ -142,20 +145,21 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     }
 
     /// <summary>Stops native processing of a recording that has no video, without its end of stream.</summary>
-    public void Cancel() => Guard(Graph.StopPipeline);
+    public void Cancel() => Guard(() => ServiceLookup.Get<IGstRecorder>().StopPipeline(Recording));
 
     /// <inheritdoc />
     public void Dispose() => Close();
 
     /// <summary>
-    /// Records the desktop window's frames at a size: loads the packaged media runtime, then builds the recording's CUDA
-    /// context on the window's GPU context and its graph, which creates the destination and plays. A failed start releases
-    /// what it built.
+    /// Records the desktop window's frames at a size: makes the window's GPU context current, then opens the recording's CUDA
+    /// capture on it (which loads the packaged media runtime) and builds its graph, which creates the destination and
+    /// plays. A failed start releases what it built.
     /// </summary>
     /// <param name="path">The new destination path.</param>
     /// <param name="size">The fixed recording size.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at, which the encoder's input caps declare.</param>
     /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (size.Width <= 0 || size.Height <= 0)
@@ -163,20 +167,21 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
             throw new ArgumentOutOfRangeException(nameof(size), size, "The recording size must be positive.");
         }
 
-        if (_graph is not null || _cuda is not null)
+        if (_recording is not null || _capture is not null)
         {
             throw new InvalidOperationException("The Linux encoder is already recording.");
         }
 
-        LinuxDesktopWindow window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
+        LinuxDesktopWindow window = ServiceLookup.Get<LinuxDesktopWindow>();
         window.StartRecording(size);
         _size = size;
-        ServiceLookup.Get<IGstMedia>().Initialize(ServiceLookup.Get<IEnvironment>().GetBaseDirectory());
         try
         {
-            _cuda = LinuxCudaContext.Create(window.Graphics);
+            window.Graphics.MakeCurrent();
+            _capture = ServiceLookup.Get<ICudaCapture>().Open(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), MaximumOutstandingFrames);
             RecordingFileMaker createFile = ServiceLookup.Get<RecordingFileMaker>();
-            _graph = GstRecordingGraph.Create(_cuda, path, size.Width, size.Height, file => createFile(file));
+            var format = new GstRecordingFormat(size.Width, size.Height, framesPerSecond, MaximumQueuedFrames, IAudioTrackInput.SampleRate, IAudioTrackInput.Channels);
+            _recording = ServiceLookup.Get<IGstRecorder>().Create(_capture, path, format, file => createFile(file));
         }
         catch (Exception startup) when (startup is not AggregateException)
         {
@@ -200,16 +205,22 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// </summary>
     public void Close()
     {
-        _graph?.Dispose();
-        _graph = null;
+        _recording?.Dispose();
+        _recording = null;
+
         while (_captures.TryDequeue(out CapturedFrame pending))
         {
-            pending.Frame.Dispose();
+            ServiceLookup.Get<ICudaCapture>().ReleaseFrame(pending.Frame);
         }
 
         ReleaseHeld();
-        _cuda?.Dispose();
-        _cuda = null;
+        _capture?.Dispose();
+        if (_capture?.CleanupFailure is { } failure)
+        {
+            throw new InvalidOperationException("The recording's CUDA context could not be torn down; it remains retained.", failure);
+        }
+
+        _capture = null;
     }
 
     /// <summary>Gets a frame's presentation time in nanoseconds.</summary>
@@ -244,13 +255,16 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
     private void ReleaseHeld()
     {
-        _held?.Dispose();
-        _held = null;
+        if (_held is { } held)
+        {
+            ServiceLookup.Get<ICudaCapture>().ReleaseFrame(held);
+            _held = null;
+        }
     }
 
     /// <summary>A captured frame whose copy may still run on the CUDA stream.</summary>
     /// <param name="FrameIndex">The frame's slot.</param>
     /// <param name="Frame">The device frame being written.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct CapturedFrame(long FrameIndex, LinuxCudaContext.DeviceFrame Frame);
+    private readonly record struct CapturedFrame(long FrameIndex, Handle Frame);
 }

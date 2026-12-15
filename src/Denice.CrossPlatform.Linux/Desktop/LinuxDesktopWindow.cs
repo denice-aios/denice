@@ -1,13 +1,15 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
@@ -22,7 +24,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// thread. While recording, the presented frame is drawn (aspect-fitted when its size differs) into one recording texture
 /// at the encoder's size, which CUDA copies on its stream.
 /// </summary>
-internal sealed class LinuxDesktopWindow : IDesktopWindow
+internal sealed class LinuxDesktopWindow : IDesktopWindow, IWindowFrames, ILayerPainter
 {
     private readonly GpuTexture?[] _page = new GpuTexture?[LayerPictures.Count];
     private readonly GpuTexture?[] _popup = new GpuTexture?[LayerPictures.Count];
@@ -86,7 +88,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
 
         // X11 startup trapping is finished and restored before CefInitialize. The window's context is current on this
         // thread until the import side takes its place here, which leaves it to the frames thread.
-        LinuxGpuContext context = LinuxGpuContext.Create(width, height, graphics);
+        LinuxGpuContext context = LinuxGpuContext.Create(width, height);
         try
         {
             _import = LinuxSharedFrame.Create(context);
@@ -170,10 +172,15 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         Graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate an offscreen GPU surface.");
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
+        if (frame is null || !frame.TryValue<DmaBuffer>(out DmaBuffer? buffer))
+        {
+            throw new BrowserFrameException("A Linux native pixmap with one to four planes is required.");
+        }
+
         GpuTexture target = Picture(layer == BrowserLayer.Popup ? _popup : _page, picture, width, height);
-        Import.Copy(in buffer, format, target);
+        Import.Copy(buffer, format, target);
     }
 
     /// <inheritdoc />
@@ -181,7 +188,10 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     {
         PollFences(Graphics.Egl);
         LinuxOwnedTexture presentation = PresentationTexture(layout.PixelSize);
-        Compose(presentation.Surface.Canvas, seconds, layout);
+        SKCanvas canvas = presentation.Surface.Canvas;
+        canvas.Save();
+        layout.Compose(canvas, seconds, this);
+        canvas.Restore();
         presentation.Surface.Flush();
         if (!toScreen)
         {
@@ -192,7 +202,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         using SKSurface target = Graphics.CreateWindowTarget();
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            OrbScene.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
+            SceneDrawing.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         target.Flush();
@@ -200,11 +210,15 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
+    public void DrawLayer(SKCanvas canvas, SceneLayer layer, PictureSource source, SKRect destination) =>
+        DrawPicture(canvas, layer == SceneLayer.Popup ? _popup : _page, source, destination);
+
+    /// <inheritdoc />
     public void SignalFrame(long frame)
     {
         IEglGraphics egl = Graphics.Egl;
-        nint fence = egl.FenceSync();
-        if (fence == 0)
+        Handle? fence = egl.FenceSync();
+        if (fence is null)
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"GLES could not fence frame {frame}; GL error 0x{egl.GlError():X4}."));
         }
@@ -233,7 +247,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         LinuxOwnedTexture recording = RecordingTexture();
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            OrbScene.DrawFitted(recording.Surface.Canvas, image, recording.Width, recording.Height, new SKSamplingOptions(SKFilterMode.Linear));
+            SceneDrawing.DrawFitted(recording.Surface.Canvas, image, recording.Width, recording.Height, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         recording.Surface.Flush();
@@ -290,18 +304,6 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         {
             egl.DeleteSync(pending.Fence);
         }
-    }
-
-    /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
-    private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
-    {
-        canvas.Clear(OrbScene.Ground);
-        canvas.Save();
-        layout.MapScene(canvas);
-        layout.DrawOrb(canvas, seconds);
-        DrawPicture(canvas, _page, layout.PageSource, layout.SceneBounds);
-        DrawPicture(canvas, _popup, layout.PopupSource, layout.PopupDestination);
-        canvas.Restore();
     }
 
     /// <summary>Returns the presentation texture at the composition's pixel size, replacing it when that size changes.</summary>
@@ -371,5 +373,5 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     /// <param name="Frame">The frame's slot.</param>
     /// <param name="Fence">The GL sync object inserted after the frame's work.</param>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct FrameFence(long Frame, nint Fence);
+    private readonly record struct FrameFence(long Frame, Handle Fence);
 }

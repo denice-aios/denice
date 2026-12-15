@@ -240,9 +240,19 @@ public sealed class ProvidedSettingsTests
         }
 
         using TestLayer twice = TestLookup.Begin(Unfaked.Production);
-        twice.Add<Setting>(SampleSettings.Enabled).Add<Setting>(Flag("sample.enabled", "Another."));
+        twice.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled, Flag("sample.enabled", "Another.")));
         FluentActions.Invoking(() => ServiceLookup.Get<ISettingsCatalog>()).Should().Throw<ServiceRegistrationException>()
             .WithMessage("*Two settings are registered with the name sample.enabled: \"Whether the sample runs.\" and \"Another.\".*");
+    }
+
+    [Fact]
+    public void TheSameSettingDeclaredTwice_IsOneSetting()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled));
+        t.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled));
+
+        ServiceLookup.Get<ISettingsCatalog>().All.Count(s => string.Equals(s.Name, SampleSettings.Enabled.Name, StringComparison.Ordinal)).Should().Be(1);
     }
 
     [Fact]

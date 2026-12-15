@@ -60,7 +60,7 @@ internal static class UnevenFrameTimesProof
                 // As the frames thread does: the copy is submitted without waiting, the window signals the frame after it,
                 // and the frame is handed to the encoder once the signal says its copy has finished.
                 encoder.Capture(slot);
-                ServiceLookup.Get<IDesktopWindow>().SignalFrame(slot);
+                ServiceLookup.Get<IWindowFrames>().SignalFrame(slot);
                 long copying = clock.GetTimestamp();
                 while (!encoder.IsCaptured(slot))
                 {

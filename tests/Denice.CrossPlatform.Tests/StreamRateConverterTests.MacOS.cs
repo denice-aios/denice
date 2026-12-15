@@ -500,14 +500,14 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
 
         internal RedirectedStream Stream(double rate, int channels, uint[] labels)
         {
-            var stream = new RedirectedStream(1);
-            stream.Format = new RedirectedStream.StreamFormat(rate, 0x29, (uint)channels, 32);
+            var stream = new RedirectedStream(new AudioUnitReference(1));
+            stream.Format = new OutputUnitFormat(rate, 0x29, (uint)channels, 32);
             stream.ChannelLabels = labels;
             _chromium.Connect(stream, Dispatch);
             return stream;
         }
 
-        private static int Fill(AudioRenderTime time, RenderBufferList buffers, int channels, int frames, Func<double, float> signal)
+        private static int Fill(AudioCycleTime time, RenderBufferList buffers, int channels, int frames, Func<double, float> signal)
         {
             for (int channel = 0; channel < channels; channel++)
             {
@@ -521,7 +521,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             return 0;
         }
 
-        private int Dispatch(AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
+        private int Dispatch(AudioCycleTime time, RenderBufferList buffers, int channels, int frames)
         {
             if (Recording)
             {

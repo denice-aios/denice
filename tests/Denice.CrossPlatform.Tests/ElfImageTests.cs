@@ -2,7 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
-using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;

@@ -17,25 +17,21 @@
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) and Denice.CrossPlatform.Linux
 #                                      (linux-*) at 75%.
 #   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
-#                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW) at 75% on win-x64 and
-#                                      win-arm64. It is not GPU code, so every Windows run measures it.
-#   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
-#                                      adapters, Option A) and Denice.CrossPlatform.MacOS.Native (the Objective-C runtime,
-#                                      Core Foundation and native-memory owners the adapters call through), each at 75% on
-#                                      osx-arm64, whose run has a GPU and runs the GPU tests. On osx-x64 (no GPU hardware,
-#                                      Category!=GpuHardware) they are NOT COUNTED: the gate prints each name and coverable
-#                                      line count and leaves it out. Denice.CrossPlatform.Windows.Hardware (the D3D11,
-#                                      ANGLE, Skia GPU and Media Foundation adapters) at 75% on win-x64 ONLY when the
-#                                      same-target, same-tree Azure T4 GPU run's hardware coverage is merged (--hardware);
-#                                      a win-x64 gate without it, and every win-arm64 gate (no GPU machine), report it as
-#                                      NOT COUNTED.
-#                                      Denice.CrossPlatform.Linux.Hardware (the EGL/GLES, CUDA and GStreamer owners) at
-#                                      75% on linux-x64 ONLY when the same-target, same-tree T4 GPU run's hardware
-#                                      coverage is merged (--hardware); a linux-x64 gate without it, and every linux-arm64
-#                                      gate (no GPU runner), report it as NOT COUNTED.
-#                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners) is
-#                                      gated with it, at a locked 50% floor (issue #103): its calls need the display
-#                                      and audio server only the GPU run has.
+#                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW; and, since the Windows
+#                                      hardware assembly merged into it, the D3D11, ANGLE, Skia GPU and Media Foundation
+#                                      adapters) at 75% on win-x64 (NOT COUNTED on win-arm64, which has no GPU run), merged with the same-target, same-tree
+#                                      Azure T4 GPU run's hardware coverage on win-x64 when it is supplied (--hardware).
+#   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Native (the Objective-C runtime, Core Foundation and
+#                                      native-memory owners, and the GPU, GPU-window and video-encode adapters, Option A,
+#                                      merged from the macOS hardware assembly) at 75% on osx-arm64, whose run has a GPU
+#                                      and runs the GPU tests. On osx-x64 (no GPU hardware, Category!=GpuHardware) it is
+#                                      NOT COUNTED: the gate prints its name and coverable line count and leaves it out.
+#                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners, and
+#                                      the EGL/GLES, CUDA and GStreamer owners merged from the Linux hardware assembly) at
+#                                      a locked 50% floor (issue #103) on linux-x64 ONLY when the same-target, same-tree T4
+#                                      GPU run's hardware coverage is merged (--hardware): its calls need the display,
+#                                      audio server and GPU only the GPU run has. A linux-x64 gate without it, and every
+#                                      linux-arm64 gate (no GPU runner), report it as NOT COUNTED.
 #   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
 #                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
 #   the central service lookup         Denice.Composition at 75% on its own, on every target, from the ordinary reports
@@ -131,18 +127,21 @@ LOOKUP=Denice.Composition
 # shared POSIX implementation where the target builds it.
 # HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own. HARDWARE_COUNTED is yes,
 # no, or with-hardware-report (counted only when a GPU run's hardware coverage is merged).
-MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
-WINDOWS_DEVICE_BACKED=(Denice.CrossPlatform.Windows.Hardware)
-LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware Denice.CrossPlatform.Linux.Native)
-# The Windows native-owner assembly: not device-backed, so counted at 75% on every Windows target (OWNER_NATIVE).
+MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Native)
+LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Native)
+# The Windows native-owner assembly: counted at 75% on win-x64 (OWNER_NATIVE), merged with the GPU run's hardware
+# coverage when it is supplied; on win-arm64 (no GPU run) it is gated as device-backed and reported NOT COUNTED.
 WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 # HARDWARE_FLOORS: space-separated name=floor pairs for device-backed assemblies held below HARDWARE_MIN (issue #19).
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_FLOORS="" HARDWARE_COUNTED=no OWNER_NATIVE=""
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
-  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
-  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  # win-arm64 has no GPU runner: since the Windows hardware assembly merged into Windows.Native, its GPU code is never
+  # exercised there, so Windows.Native is NOT COUNTED on win-arm64, the same rule as Linux.Native on linux-arm64. It is
+  # still counted at 75% on win-x64 (approved by Tim, 2026-12-14).
+  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; HARDWARE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
   linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_FLOORS="Denice.CrossPlatform.Linux.Native=50"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
@@ -152,7 +151,7 @@ esac
 # hardware and otherwise named NOT COUNTED with its coverable line count, and the Windows native owners counted on every
 # Windows target. The counted-set self-check requires the instrumented .Hardware/.Native assemblies to be exactly these,
 # so a new one is never measured and then silently ignored.
-HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}" "$WINDOWS_OWNER_NATIVE")
+HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}" "$WINDOWS_OWNER_NATIVE")
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.

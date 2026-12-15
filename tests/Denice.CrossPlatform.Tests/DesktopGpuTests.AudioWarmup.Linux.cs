@@ -234,7 +234,7 @@ public sealed partial class DesktopGpuTests
     /// </summary>
     private sealed class AudioWarmupTrace(TimeProvider clock) : IRedirectionProbe
     {
-        private const int SampleRate = RecordingAudioTimeline.SampleRate;
+        private const int SampleRate = IAudioTrackInput.SampleRate;
 
         // The design source for the baked Inviting asset stops its Thump oscillator 450 ms after the WAV cue.
         private const int ThumpFrames = SampleRate * 450 / 1000;
@@ -242,7 +242,7 @@ public sealed partial class DesktopGpuTests
         private const int MaximumBlocks = CaptureSeconds * 400;
         private readonly float[] _left = new float[CaptureSeconds * SampleRate];
         private readonly float[] _right = new float[CaptureSeconds * SampleRate];
-        private readonly float[] _recorded = new float[CaptureSeconds * SampleRate * AudioTrack.Channels];
+        private readonly float[] _recorded = new float[CaptureSeconds * SampleRate * IAudioTrackInput.Channels];
         private readonly AudioBlock[] _cycles = new AudioBlock[MaximumBlocks];
         private readonly AudioBlock[] _writes = new AudioBlock[MaximumBlocks];
         private readonly NativeEvent[] _native = new NativeEvent[512];
@@ -297,11 +297,11 @@ public sealed partial class DesktopGpuTests
         {
         }
 
-        void IRedirectionProbe.Call(nint handle, string call, string? detail)
+        void IRedirectionProbe.RecordCall(Handle stream, string name, string? detail)
         {
         }
 
-        void IRedirectionProbe.OwnHandle(nint handle)
+        void IRedirectionProbe.OwnHandle(Handle stream)
         {
         }
 
@@ -377,7 +377,7 @@ public sealed partial class DesktopGpuTests
             SaveBlocks("recorder-writes.csv", _writes, _writeCount);
             SaveSamples("mixer-left.f32le", _left.AsSpan(0, _mixedFrames));
             SaveSamples("mixer-right.f32le", _right.AsSpan(0, _mixedFrames));
-            SaveSamples("recorder-stereo.f32le", _recorded.AsSpan(0, _recordedFrames * AudioTrack.Channels));
+            SaveSamples("recorder-stereo.f32le", _recorded.AsSpan(0, _recordedFrames * IAudioTrackInput.Channels));
 
             void SaveBlocks(string file, AudioBlock[] blocks, int count)
             {
@@ -538,7 +538,7 @@ public sealed partial class DesktopGpuTests
                 else
                 {
                     trace._writes[trace._writeCount++] = new AudioBlock(now, samplePosition, 0, trace._recordedFrames, frames);
-                    interleaved.AsSpan(0, frames * AudioTrack.Channels).CopyTo(trace._recorded.AsSpan(trace._recordedFrames * AudioTrack.Channels));
+                    interleaved.AsSpan(0, frames * IAudioTrackInput.Channels).CopyTo(trace._recorded.AsSpan(trace._recordedFrames * IAudioTrackInput.Channels));
                     trace._recordedFrames += frames;
                 }
 
@@ -546,7 +546,7 @@ public sealed partial class DesktopGpuTests
                 _completedWrites++;
             }
 
-            public void End() => input.End();
+            public void Complete() => input.Complete();
         }
     }
 }

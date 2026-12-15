@@ -20,12 +20,12 @@ internal static class SystemFiles
         try
         {
             return files.Exists(path)
-                ? MachineReads.Text(files.ReadAllText(path), $"{path} is empty.")
-                : MachineReads.Unknown<string>($"{path} is missing.");
+                ? MachineFact.Text(files.ReadAllText(path), $"{path} is empty.")
+                : MachineFact.Unknown<string>($"{path} is missing.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return MachineReads.Unknown<string>($"{path} could not be read: {exception.Message}");
+            return MachineFact.Unknown<string>($"{path} could not be read: {exception.Message}");
         }
     }
 
@@ -47,6 +47,6 @@ internal static class SystemFiles
             reasons.Add(read.Reason!);
         }
 
-        return MachineReads.Unknown<string>(reasons.Count == 0 ? "No file was named." : string.Join(' ', reasons));
+        return MachineFact.Unknown<string>(reasons.Count == 0 ? "No file was named." : string.Join(' ', reasons));
     }
 }

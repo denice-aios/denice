@@ -80,11 +80,10 @@ internal static class BrowserAudioFixture
     private static Action Pump(IAppKitApplication app, IPlatformBrowser browser) => () =>
     {
         // The main dispatch queue, where AVFoundation delivers rendered speech, drains while the run loop runs.
-        nint pool = app.CreatePool();
+        Handle pool = app.CreatePool();
         try
         {
-            nint evt = app.NextEvent();
-            if (evt != 0)
+            if (app.NextEvent() is { } evt)
             {
                 app.SendEvent(evt);
             }

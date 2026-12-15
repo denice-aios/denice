@@ -4,7 +4,6 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
@@ -14,8 +13,9 @@ namespace Denice.CrossPlatform.Windows.Proof;
 /// The one virtual render endpoint the proof's endpoint source supplies when the system has none (hosted runners).
 /// Activate(IAudioClient) returns a DENICE client; it has no real device, and its property store holds only a friendly name.
 /// </summary>
+/// <param name="sink">The redirection's sink, which the endpoint's clients report to.</param>
 [GeneratedComClass]
-internal sealed partial class VirtualDevice : IMMDevice, IMMEndpoint, IPropertyStore
+internal sealed partial class VirtualDevice(ICefAudioSink sink) : IMMDevice, IMMEndpoint, IPropertyStore
 {
     // E_INVALIDARG; DEVICE_STATE_ACTIVE; an empty PROPVARIANT's size.
     private const int InvalidArgument = unchecked((int)0x80070057);
@@ -34,7 +34,7 @@ internal sealed partial class VirtualDevice : IMMDevice, IMMEndpoint, IPropertyS
     /// <inheritdoc />
     public int Activate(in Guid iid, uint context, nint parameters, out nint instance)
     {
-        if (RedirectingDevice.TryActivateClient(iid, VirtualEndpointEnumerator.VirtualId, out instance))
+        if (RedirectingDevice.TryActivateClient(iid, VirtualEndpointEnumerator.VirtualId, sink, out instance))
         {
             return ComNative.Ok;
         }

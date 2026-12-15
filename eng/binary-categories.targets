@@ -12,6 +12,8 @@
           language: dotnet | rust
           references: [<names of the binaries this one references directly>]
           internalsVisibleTo: [<names this binary's InternalsVisibleTo grants open its internals to>]
+          located: [<metadata names of the types this binary's registrations locate>]
+          locatedImplementations: [<metadata names of the classes its registrations' factories make with new>]
 
     The rule:
       analyzer    a .NET project referenced as an analyzer (OutputItemType="Analyzer", ReferenceOutputAssembly="false"),
@@ -28,12 +30,20 @@
     are chosen by RID; a Rust package's local (path) normal and build dependencies.
     The internalsVisibleTo: a .NET project's InternalsVisibleTo items, as written (a name that is not a built binary is kept,
     so a stale grant shows), taken as the union over every OS; empty for a Rust package.
+    The located and locatedImplementations: what each .NET project's Registrar.Shared<T> and Registrar.Each<T> calls locate
+    and Registrar.Add<T> calls locate, read only from files named Registration.cs or PlatformServices.cs (Denice.Analyzers'
+    LocatedRegistrations decides: T is located; the class the factory makes with new as its result, or Add's item made with
+    new, is a located implementation; any other shape locates only T), read by the located-types pass (eng/located-types),
+    which loads every project with resolved symbols once per OS and takes the union over every OS; empty for a Rust package.
+    A registration the pass cannot resolve on any OS is named in the build log, never guessed.
 
     DeniceWriteBinaryCategories runs after restore and before compile: once before the projects of a solution build
     (Directory.Solution.targets), and before CoreCompile of each project for a build of a single project
-    (Directory.Build.targets), where its inputs and outputs make it run only when a project, Cargo or roots file changed. Each
-    build computes the whole file itself, for every OS, so a CI job that restores only its own OS still writes the same
-    file as every other job.
+    (Directory.Build.targets), where its inputs and outputs make it run only when a project, Cargo or roots file, or what
+    the located-types pass found, changed. The located-types pass runs first, only when a project or build file, a
+    Registration.cs or PlatformServices.cs file, or the pass's own source (eng/located-types, Denice.Analyzers) changed,
+    and rewrites its own file only when what it found changed. Each build computes the whole file itself, for every OS, so
+    a CI job that restores only its own OS still writes the same file as every other job.
   -->
 
   <PropertyGroup>
@@ -51,6 +61,15 @@
     <!-- Every query below runs in project instances of its own, never in one the build is building, so a project that
          writes the file while its references build can never wait on itself. -->
     <_DeniceBinaryQuery>DeniceBinaryCategoryQuery=true</_DeniceBinaryQuery>
+    <!-- The located-types pass: its project, the folder it is built into (Release, so it never shares output with a Debug
+         build of the analyzers it uses), the project list it is given, what it writes, and the stamp of its last run. -->
+    <_DeniceLocatedTypesProject>$(MSBuildThisFileDirectory)located-types/LocatedTypes.csproj</_DeniceLocatedTypesProject>
+    <_DeniceLocatedTypesToolDir>$(MSBuildThisFileDirectory)obj/located-types/tool/</_DeniceLocatedTypesToolDir>
+    <_DeniceLocatedTypesProjects>$(MSBuildThisFileDirectory)obj/located-types/projects.txt</_DeniceLocatedTypesProjects>
+    <_DeniceLocatedTypesFile>$(MSBuildThisFileDirectory)obj/located-types/located.tsv</_DeniceLocatedTypesFile>
+    <_DeniceLocatedTypesStamp>$(MSBuildThisFileDirectory)obj/located-types/located.stamp</_DeniceLocatedTypesStamp>
+    <_DeniceDotnet>$(DOTNET_HOST_PATH)</_DeniceDotnet>
+    <_DeniceDotnet Condition="'$(_DeniceDotnet)' == ''">dotnet</_DeniceDotnet>
   </PropertyGroup>
 
   <!-- Query: this project's assembly name and those of its transitive assembly references (the shipped closure when
@@ -114,7 +133,27 @@
       <_DeniceBuildFile Include="$(DeniceRepoRoot)**/*.props;$(DeniceRepoRoot)**/*.targets"
                         Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
       <_DeniceCargoManifest Include="$(_DeniceCargoManifests)" />
+      <!-- What the located-types pass reads (the registration files) and the pass's own source. -->
+      <_DeniceLocatedTypesInput Include="$(DeniceRepoRoot)**/Registration.cs;$(DeniceRepoRoot)**/PlatformServices.cs;$(DeniceRepoRoot)eng/located-types/**/*.cs;$(DeniceRepoRoot)analyzers/Denice.Analyzers/**/*.cs"
+                                Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
     </ItemGroup>
+  </Target>
+
+  <!-- The located-types pass: builds eng/located-types (in a process of its own, so it restores and builds apart from this
+       build) and runs it over every .NET project for every OS. It runs when a project or build file, a registration file
+       (Registration.cs, PlatformServices.cs) or its own source is newer than its last run, and rewrites its file only when
+       what it found changed, so the categories file below is rewritten only then. Its result depends only on those files,
+       so every machine, local or CI, writes the same list. -->
+  <Target Name="DeniceWriteLocatedTypes"
+          DependsOnTargets="_DeniceFindBinaryCategoryInputs"
+          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceLocatedTypesInput)"
+          Outputs="$(_DeniceLocatedTypesStamp)">
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; build &quot;$(_DeniceLocatedTypesProject)&quot; -c Release -o &quot;$(_DeniceLocatedTypesToolDir)&quot; -nologo -v q"
+          StandardOutputImportance="low" />
+    <WriteLinesToFile File="$(_DeniceLocatedTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; &quot;$(_DeniceLocatedTypesFile)&quot; &quot;$(_DeniceShippedOsRids)&quot; &quot;$(_DeniceLocatedTypesProjects)&quot;"
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" />
+    <Touch Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
   </Target>
 
   <!-- The packaging roots from eng/shipped-roots.conf (KEY=value lines; '#' starts a comment): the .NET project the
@@ -136,8 +175,8 @@
   </Target>
 
   <Target Name="DeniceWriteBinaryCategories"
-          DependsOnTargets="_DeniceFindBinaryCategoryInputs;_DeniceReadShippedRoots"
-          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCargoManifest);$(_DeniceShippedRootsFile)"
+          DependsOnTargets="_DeniceFindBinaryCategoryInputs;_DeniceReadShippedRoots;DeniceWriteLocatedTypes"
+          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCargoManifest);$(_DeniceShippedRootsFile);$(_DeniceLocatedTypesFile)"
           Outputs="$(DeniceBinaryCategoriesFile)">
     <!-- .NET: every project's assembly name, the analyzers they reference, and the packaged project's closure per OS. -->
     <MSBuild Projects="@(_DeniceDotnetProject)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
@@ -186,7 +225,8 @@
     <!-- Written beside, then moved over the file, so a compilation running in parallel never reads a torn file. -->
     <DeniceWriteBinaryCategoriesFile OutputFile="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp"
                                      Binaries="@(_DeniceBinary)" RustBinaries="@(_DeniceRustBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
-                                     References="@(_DeniceBinaryReference)" InternalsVisibleTo="@(_DeniceBinaryInternalsVisibleTo)" />
+                                     References="@(_DeniceBinaryReference)" InternalsVisibleTo="@(_DeniceBinaryInternalsVisibleTo)"
+                                     LocatedFile="$(_DeniceLocatedTypesFile)" />
     <Move SourceFiles="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp" DestinationFiles="$(DeniceBinaryCategoriesFile)" OverwriteReadOnlyFiles="true" />
     <Message Importance="high" Text="Denice binary categories written: $(DeniceBinaryCategoriesFile)" />
   </Target>
@@ -269,8 +309,9 @@
   </UsingTask>
 
   <!-- Applies the rule (analyzer, else production, else test) and writes the file, sorted so it is byte-identical on
-       every OS. A name that is not one binary, or a shipped, analyzer or referenced name that is not a built binary,
-       fails the build rather than being guessed. -->
+       every OS. A name that is not one binary, or a shipped, analyzer, referenced or locating name that is not a built
+       binary, fails the build rather than being guessed. The located-types file's lines are tab-separated: the assembly,
+       then located, implementation, other or unresolved, then the text; each unresolved line is logged. -->
   <UsingTask TaskName="DeniceWriteBinaryCategoriesFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <OutputFile ParameterType="System.String" Required="true" />
@@ -280,6 +321,7 @@
       <Analyzers ParameterType="System.String[]" Required="true" />
       <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <InternalsVisibleTo ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="false" />
+      <LocatedFile ParameterType="System.String" Required="true" />
     </ParameterGroup>
     <Task>
       <Using Namespace="System.Collections.Generic" />
@@ -317,6 +359,51 @@
             .GroupBy(g => g.GetMetadata("From"), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(i => i.ItemSpec).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
 
+        var located = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var implementations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (string line in File.ReadAllLines(LocatedFile))
+        {
+            string[] parts = line.Split('\t');
+            if (parts.Length != 3)
+            {
+                continue;
+            }
+
+            if (parts[1] == "unresolved")
+            {
+                Log.LogMessage(MessageImportance.High, "Denice located types: " + parts[0] + " could not be resolved: " + parts[2]);
+                continue;
+            }
+
+            Dictionary<string, List<string>> into = parts[1] == "located" ? located : parts[1] == "implementation" ? implementations : null;
+            if (into == null)
+            {
+                continue;
+            }
+
+            if (!Binaries.Contains(parts[0], StringComparer.Ordinal))
+            {
+                Log.LogError("Binary categories: '" + parts[0] + "' locates types but is not a built binary.");
+                return false;
+            }
+
+            List<string> names;
+            if (!into.TryGetValue(parts[0], out names))
+            {
+                into[parts[0]] = names = new List<string>();
+            }
+
+            names.Add(parts[2]);
+        }
+
+        Func<Dictionary<string, List<string>>, string, string> listOf = (lists, name) =>
+        {
+            List<string> names;
+            return lists.TryGetValue(name, out names)
+                ? string.Join(", ", names.Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal))
+                : string.Empty;
+        };
+
         var shipped = new HashSet<string>(Shipped, StringComparer.Ordinal);
         var analyzers = new HashSet<string>(Analyzers, StringComparer.Ordinal);
         Func<string, string> typeOf = name => analyzers.Contains(name) ? "analyzer" : shipped.Contains(name) ? "production" : "test";
@@ -337,6 +424,8 @@
             yaml.Append("    internalsVisibleTo: [")
                 .Append(grantsOf.TryGetValue(name, out grants) ? string.Join(", ", grants) : string.Empty)
                 .Append("]\n");
+            yaml.Append("    located: [").Append(listOf(located, name)).Append("]\n");
+            yaml.Append("    locatedImplementations: [").Append(listOf(implementations, name)).Append("]\n");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));

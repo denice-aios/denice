@@ -5,7 +5,7 @@ using SkiaSharp;
 namespace Denice.Desktop.Browser;
 
 /// <summary>Owns the embedded browser on the application main thread.</summary>
-internal interface IPlatformBrowser
+public interface IPlatformBrowser
 {
     /// <summary>Gets a value indicating whether all browsers have closed.</summary>
     bool IsClosed { get; }

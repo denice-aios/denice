@@ -2,7 +2,8 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
@@ -97,14 +98,12 @@ public sealed class MacGpuWindowTests : IDisposable
         using var gpu = new FakeMetalWindow();
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
-        BrowserGpuPlane[] planes = [new BrowserGpuPlane(3, 0, 64, 4096)];
-
-        Action noSurface = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, default, (int)CefColorType.Bgra8888, 10, 10);
-        Action pixmap = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new BrowserGpuBuffer(planes, 0), (int)CefColorType.Bgra8888, 10, 10);
-        Action unknown = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new BrowserGpuBuffer(FakeSurfaces.Page), 99, 100, 100);
+        Action noSurface = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, null!, CefColorType.Bgra8888, 10, 10);
+        Action pixmap = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new FakeFrame(3), CefColorType.Bgra8888, 10, 10);
+        Action unknown = () => window.ImportBrowserFrame(BrowserLayer.Page, 0, new BorrowedSurface(FakeSurfaces.Page), (CefColorType)99, 100, 100);
 
         noSurface.Should().Throw<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
-        pixmap.Should().Throw<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
+        pixmap.Should().Throw<ArgumentException>().WithMessage("*BorrowedSurface*");
         unknown.Should().Throw<BrowserFrameException>().WithMessage("*color format 99*");
         gpu.SharedReads.Should().BeEmpty();
     }
@@ -240,8 +239,8 @@ public sealed class MacGpuWindowTests : IDisposable
 
         window.Present(0, Layout(window), toScreen: true);
 
-        gpu.LastPresented!.GetPixel(100, 384).Should().Be(OrbScene.Ground, "the scene is the window's whole content");
-        gpu.LastPresented.GetPixel(2040, 10).Should().Be(OrbScene.Ground);
+        gpu.LastPresented!.GetPixel(100, 384).Should().Be(SceneDrawing.Ground, "the scene is the window's whole content");
+        gpu.LastPresented.GetPixel(2040, 10).Should().Be(SceneDrawing.Ground);
     }
 
     [Fact]
@@ -253,8 +252,8 @@ public sealed class MacGpuWindowTests : IDisposable
 
         window.Present(1.5, Layout(window) with { OrbSlot = SKRect.Create(100, 100, 276, 276) }, toScreen: true);
 
-        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(OrbScene.Ground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
-        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(OrbScene.Ground, "the orb stays inside its slot");
+        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(SceneDrawing.Ground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
+        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(SceneDrawing.Ground, "the orb stays inside its slot");
     }
 
     [Fact]
@@ -309,7 +308,7 @@ public sealed class MacGpuWindowTests : IDisposable
         }
 
         int corner = ((10 * recording.Width) + 10) * 4;
-        pixels.AsSpan(corner, 4).ToArray().Should().Equal(OrbScene.Ground.Blue, OrbScene.Ground.Green, OrbScene.Ground.Red, (byte)255);
+        pixels.AsSpan(corner, 4).ToArray().Should().Equal(SceneDrawing.Ground.Blue, SceneDrawing.Ground.Green, SceneDrawing.Ground.Red, (byte)255);
     }
 
     [Fact]
@@ -341,8 +340,8 @@ public sealed class MacGpuWindowTests : IDisposable
         gpu.CreatedSurfaces.Should().Equal([Size(1920, 1080)], "the composition, at the fixed size");
         gpu.CreatedPictures.Should().Equal([Size(1920, 1080)], "the page's picture, at the fixed size");
         gpu.LastPresented!.GetPixel(512, 384).Should().Be(SKColors.Red, "the composition is shown in the window");
-        gpu.LastPresented.GetPixel(512, 90).Should().Be(OrbScene.Ground, "1920x1080 fits 1024x768 as 1024x576, with bars of the ground above");
-        gpu.LastPresented.GetPixel(512, 680).Should().Be(OrbScene.Ground, "and below");
+        gpu.LastPresented.GetPixel(512, 90).Should().Be(SceneDrawing.Ground, "1920x1080 fits 1024x768 as 1024x576, with bars of the ground above");
+        gpu.LastPresented.GetPixel(512, 680).Should().Be(SceneDrawing.Ground, "and below");
         gpu.LastPresented.GetPixel(512, 100).Should().Be(SKColors.Red);
     }
 
@@ -375,7 +374,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
 
         browser.Input.Should().Equal(expected);
     }
@@ -391,7 +390,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), new SceneFit(new SKSizeI(1920, 1080)));
 
         browser.Input.Should().BeEmpty();
     }
@@ -416,7 +415,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), SceneFit.FollowsWindow);
 
         browser.Input.Should().Equal(expected);
     }
@@ -431,7 +430,7 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), SceneFit.FollowsWindow);
 
         browser.Input.Should().Equal("move 612,100");
     }
@@ -447,10 +446,10 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.HandleEvent(1, browser.Browser(), SceneFit.FollowsWindow);
-        window.HandleEvent(2, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(1), browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(2), browser.Browser(), SceneFit.FollowsWindow);
         gpu.CurrentGeometry = new WindowGeometry(0, 0, 1);
-        window.HandleEvent(3, browser.Browser(), SceneFit.FollowsWindow);
+        window.HandleEvent(new AppKitEvent(3), browser.Browser(), SceneFit.FollowsWindow);
 
         browser.Input.Should().BeEmpty();
     }
@@ -516,7 +515,7 @@ public sealed class MacGpuWindowTests : IDisposable
 
     /// <summary>Imports the layer's fake IOSurface into one of its pictures.</summary>
     private static void Import(MacGpuWindow window, BrowserLayer layer, int picture, CefColorType format, int width, int height) =>
-        window.ImportBrowserFrame(layer, picture, new BrowserGpuBuffer(layer == BrowserLayer.Popup ? FakeSurfaces.Popup : FakeSurfaces.Page), (int)format, width, height);
+        window.ImportBrowserFrame(layer, picture, new BorrowedSurface(layer == BrowserLayer.Popup ? FakeSurfaces.Popup : FakeSurfaces.Page), format, width, height);
 
     /// <summary>Opens a window and presents a red page over a fixed 1920x1080 composition.</summary>
     private MacGpuWindow PresentFixedPage(FakeMetalWindow gpu, TestLayer layer)

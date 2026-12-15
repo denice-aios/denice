@@ -10,7 +10,7 @@ namespace Denice.Desktop.Frames;
 /// <c>Gtk/EnableAnimations</c> value and its manager's property changes on Linux. Tim: "THEY DON"T turn on REDUCED on
 /// their OS!~" - the OS setting is the switch. <see cref="MotionPreference"/> is the one reader. Main thread only.
 /// </summary>
-internal interface IReduceMotionSetting
+public interface IReduceMotionSetting
 {
     /// <summary>
     /// Reads the setting now. The first read also starts following the OS's change signal. An OS that has no value for

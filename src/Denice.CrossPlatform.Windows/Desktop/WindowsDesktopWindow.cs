@@ -1,8 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
@@ -23,17 +24,17 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// Nothing on the frames thread waits for the GPU per frame. It is registered once per process; the run opens it
 /// (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again.
 /// </summary>
-internal sealed class WindowsDesktopWindow : IDesktopWindow
+internal sealed class WindowsDesktopWindow : IDesktopWindow, IWindowFrames, ILayerPainter
 {
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
-    private GpuDeviceState? _import;
+    private Handle? _import;
     private WindowsSharedFrame? _page;
     private WindowsSharedFrame? _popup;
     private DrawnPictures _pageDrawn = new();
     private DrawnPictures _popupDrawn = new();
-    private GpuSharedFenceState? _signalled;
-    private GpuSharedFenceState? _observed;
+    private Handle? _signalled;
+    private Handle? _observed;
     private bool _drawing;
     private bool _releaseFailed;
 
@@ -83,12 +84,12 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         _releaseFailed = false;
         _pageDrawn = new DrawnPictures();
         _popupDrawn = new DrawnPictures();
-        _window = WindowsWindow.Create(width, height, graphics);
+        _window = WindowsWindow.Create(width, height);
         try
         {
             _context = WindowsGpuContext.Create();
             _context.AttachWindow(_window.Handle);
-            GpuDeviceState draw = _context.Device;
+            Handle draw = _context.Device;
             _import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
             _page = new WindowsSharedFrame(_import, draw);
             _popup = new WindowsSharedFrame(_import, draw);
@@ -155,15 +156,20 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     public SKSurface CreateSurface(int width, int height) => Gpu.CreateSurface(width, height);
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
-        if ((CefColorType)format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
+        if (frame is null)
+        {
+            throw new BrowserFrameException("CEF supplied an invalid shared texture.");
+        }
+
+        if (format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
         {
             throw new BrowserFrameException("CEF supplied an unsupported Windows GPU color format.");
         }
 
-        WindowsSharedFrame? frame = layer == BrowserLayer.Popup ? _popup : _page;
-        (frame ?? throw NotOpen()).Copy(picture, in buffer, width, height);
+        WindowsSharedFrame? shared = layer == BrowserLayer.Popup ? _popup : _page;
+        (shared ?? throw NotOpen()).Copy(picture, frame, width, height);
     }
 
     /// <inheritdoc />
@@ -173,12 +179,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         WindowsGpuContext context = Gpu;
         using (SKSurface target = context.CreatePresentationTarget(size.Width, size.Height))
         {
-            SKCanvas canvas = target.Canvas;
-            canvas.Clear(OrbScene.Ground);
-            layout.MapScene(canvas);
-            layout.DrawOrb(canvas, seconds);
-            DrawLayer(canvas, _page, _pageDrawn, layout.PageSource, layout.SceneBounds);
-            DrawLayer(canvas, _popup, _popupDrawn, layout.PopupSource, layout.PopupDestination);
+            layout.Compose(target.Canvas, seconds, this);
             target.Flush();
         }
 
@@ -193,10 +194,23 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         context.ResetSkia();
         SKSizeI window = layout.WindowSize;
         using SKSurface screen = context.CreateWindowTarget(window.Width, window.Height);
-        screen.Canvas.Clear(OrbScene.Ground);
+        screen.Canvas.Clear(SceneDrawing.Ground);
         context.DrawPresentation(screen.Canvas, layout.WindowDestination);
         screen.Flush();
         context.Present();
+    }
+
+    /// <inheritdoc />
+    public void DrawLayer(SKCanvas canvas, SceneLayer layer, PictureSource source, SKRect destination)
+    {
+        if (layer == SceneLayer.Popup)
+        {
+            DrawLayer(canvas, _popup, _popupDrawn, source, destination);
+        }
+        else
+        {
+            DrawLayer(canvas, _page, _pageDrawn, source, destination);
+        }
     }
 
     /// <inheritdoc />
@@ -209,11 +223,11 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     private static InvalidOperationException NotOpen() => new("The desktop window is not open.");
 
     /// <summary>Creates the shared fence on the draw device and opens the import device's reference to it through its NT handle.</summary>
-    private void OpenSignal(GpuDeviceState draw, GpuDeviceState import)
+    private void OpenSignal(Handle draw, Handle import)
     {
         IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
         _signalled = ServiceLookup.Get<IGpuDevice>().CreateSharedFence(draw);
-        nint handle = fences.CreateSharedHandle(_signalled);
+        Handle handle = fences.CreateSharedHandle(_signalled);
         try
         {
             _observed = ServiceLookup.Get<IGpuDevice>().OpenSharedFence(import, handle);

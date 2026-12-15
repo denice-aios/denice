@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Settings;
 using Denice.TestHelpers;
@@ -162,7 +162,7 @@ public sealed class WindowsSharedFrameTests
         using WindowsSharedFrame frame = NewFrame();
 
         Copy(frame, 64, 48);
-        frame.Copy(1, new BrowserGpuBuffer(Handle), 64, 48);
+        frame.Copy(1, new BorrowedTexture(Handle), 64, 48);
 
         _device.Created.Should().HaveCount(2, "each of the layer's pictures has its own texture");
         _draw.OpenedHandles.Should().HaveCount(2).And.OnlyHaveUniqueItems();
@@ -179,7 +179,7 @@ public sealed class WindowsSharedFrameTests
         using TestLayer t = Fake();
         using WindowsSharedFrame frame = NewFrame();
 
-        Action copy = () => frame.Copy(picture, new BrowserGpuBuffer(Handle), 64, 48);
+        Action copy = () => frame.Copy(picture, new BorrowedTexture(Handle), 64, 48);
 
         copy.Should().Throw<ArgumentOutOfRangeException>();
         _device.OpenedHandles.Should().BeEmpty();
@@ -210,7 +210,7 @@ public sealed class WindowsSharedFrameTests
         _draw.IsDisposed.Should().BeFalse();
     }
 
-    private static void Copy(WindowsSharedFrame frame, int width, int height) => frame.Copy(0, new BrowserGpuBuffer(Handle), width, height);
+    private static void Copy(WindowsSharedFrame frame, int width, int height) => frame.Copy(0, new BorrowedTexture(Handle), width, height);
 
     /// <summary>
     /// Begins the test's layer with this test's GPU and clock, an environment whose fail-fast throws, a faked per-user data

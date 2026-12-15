@@ -9,6 +9,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.Desktop;
 
@@ -133,12 +134,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         // After CEF shutdown: page speech is detached, closing its connections, before the mixer it plays through.
-        ServiceLookup.Get<IPageSpeech>().Stop();
+        ServiceLookup.Get<IPageSpeech>().Shutdown();
         return Release();
     }
 
     /// <inheritdoc />
-    public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+    public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
         // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.
         if (!DesktopFrames.TryVisible(width, height, visibleX, visibleY, visibleWidth, visibleHeight, out SKRect visible))
@@ -155,7 +156,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
         try
         {
-            frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, in buffer, format, width, height, visible);
+            frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, frame, format, width, height, visible);
         }
         catch (Exception error) when (_graphics.Record(CallbackSites.BrowserFrame, error))
         {
@@ -241,7 +242,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private IDesktopWindow OpenWindow()
     {
         IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
-        window.Open(OrbScene.Width, OrbScene.Height, _graphics);
+        window.Open(SceneDrawing.Width, SceneDrawing.Height, _graphics);
         _windowRetained = true;
         _statistics.Renderer = window.Renderer;
         return window;
@@ -269,7 +270,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frameThread.StartFrames(() =>
         {
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
-            encoder.Start(recordingPath, size);
+            encoder.Start(recordingPath, size, FrameClock.DefaultFramesPerSecond);
             return encoder;
         });
         return frameThread;

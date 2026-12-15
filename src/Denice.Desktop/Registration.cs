@@ -36,6 +36,7 @@ public static class Registration
         r.Shared<IPlatformBrowserAudioSink>(l => l.Get<DesktopRun>());
         r.Shared<IFrameRunner>(_ => new FrameThread());
         r.Shared<MixerCore>(_ => new MixerCore());
+        r.Shared<IMixer>(l => l.Get<MixerCore>());
         r.Shared<BrowserMixer>(_ => new BrowserMixer());
         r.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
         r.Shared<IChromiumRuntime>(_ => new CefChromiumRuntime());
@@ -50,13 +51,6 @@ public static class Registration
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());
         r.Shared<MotionPreference>(_ => new MotionPreference());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
-        r.Add<Setting>(BrowserSettings.Profile);
-        r.Add<Setting>(BrowserSettings.DebugPort);
-        r.Add<Setting>(BrowserSettings.GpuCopyTimeout);
-        r.Add<Setting>(WebEngineSettings.GpuProcess);
-        r.Add<Setting>(RecordingSettings.Size);
-        r.Add<Setting>(RunSettings.Record);
-        r.Add<Setting>(RunSettings.Duration);
-        r.Add<Setting>(RunSettings.DiagnosticsScript);
+        r.Add<ISettingDeclarations>(new DesktopSettingDeclarations());
     }
 }

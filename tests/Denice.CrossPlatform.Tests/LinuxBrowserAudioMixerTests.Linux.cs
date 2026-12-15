@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
@@ -179,7 +180,7 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.Equal(0, ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams);
     }
 
-    // The Linux mixer output over the test server and device, the mixer core it plays, the run's clock and the trace.
+    // The Linux mixer output over the native library's own PulseAudio client on the test server, the test device, the mixer core it plays, the run's clock and the trace.
     /// <summary>Begins the test's layer: the Linux output over the fake server and device, or <paramref name="output"/>.</summary>
     /// <param name="output">An output that replaces the Linux one, or <see langword="null"/>.</param>
     /// <param name="clock">The run clock, or the fixture's instant wait clock.</param>
@@ -189,7 +190,8 @@ public sealed class LinuxBrowserAudioMixerTests
         TestLayer t = TestLookup.Begin(Unfaked.Fail);
         t.Use<TimeProvider>(clock ?? _clock);
         t.Use<IPulseAudio>(_server).Use<IAlsaPcm>(_device).Use<IRedirectionProbe>(_notes);
-        t.Shared(_ => new MixerCore());
+        t.Shared<IPulseClient>(_ => new PulseClient());
+        t.Shared(_ => new MixerCore()).Shared<IMixer>(l => l.Get<MixerCore>());
         _ = output is null ? t.Shared<IMixerOutput>(_ => new LinuxMixerOutput()) : t.Use(output);
         return t;
     }
@@ -199,11 +201,11 @@ public sealed class LinuxBrowserAudioMixerTests
     {
         internal bool Stopped { get; private set; }
 
-        public void Start(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
+        public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
 
-        public void Stop() => Stopped = true;
+        public void Close() => Stopped = true;
 
-        public void Dispose() => Stop();
+        public void Dispose() => Close();
     }
 
     /// <summary>The trace notes the outputs write.</summary>
@@ -235,11 +237,11 @@ public sealed class LinuxBrowserAudioMixerTests
         {
         }
 
-        public void Call(nint handle, string call, string? detail)
+        public void RecordCall(Handle stream, string name, string? detail)
         {
         }
 
-        public void OwnHandle(nint handle)
+        public void OwnHandle(Handle stream)
         {
         }
     }
@@ -370,26 +372,26 @@ public sealed class LinuxBrowserAudioMixerTests
 
         internal long Writes => Interlocked.Read(ref _writes);
 
-        public int OpenPlayback(string name, out nint pcm)
+        public int OpenPlayback(string name, out Handle? pcm)
         {
             Opened++;
-            pcm = 0x40;
+            pcm = new AlsaPlayback(0x40);
             return 0;
         }
 
-        public int SetParams(nint pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
+        public int SetParams(Handle pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
 
-        public long WriteInterleaved(nint pcm, ReadOnlySpan<float> interleaved, int channels)
+        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels)
         {
             _ = Interlocked.Increment(ref _writes);
             return interleaved.Length / channels;
         }
 
-        public int Recover(nint pcm, int error) => 0;
+        public int Recover(Handle pcm, int failure) => 0;
 
-        public int Drop(nint pcm) => 0;
+        public int Drop(Handle pcm) => 0;
 
-        public int Close(nint pcm)
+        public int Close(Handle pcm)
         {
             Closed = true;
             return 0;

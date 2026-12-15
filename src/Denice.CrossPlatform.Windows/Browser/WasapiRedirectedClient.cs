@@ -1,275 +1,135 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices.Marshalling;
 using Denice.Composition;
+using Denice.CrossPlatform.Audio;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// The DENICE IAudioClient, IAudioRenderClient and IAudioClock a wrapped render endpoint activates for Chromium. It
-/// reports a 48 kHz float stereo mix format, accepts shared event-driven Initialize, signals Chromium's event once per
-/// mixer cycle, reports frames not yet mixed as padding and queues what Chromium releases for the mixer. Its clock
-/// reports frames mixed since the last Reset against the QPC time of the latest cycle: as WASAPI documents, Reset
-/// "resets the audio clock stream position to 0". Chromium re-seeds its written-frame count at every Start and takes
-/// the output delay as written minus played, so a position that kept counting across Reset made that delay zero and
-/// let the page's output clock run ahead of the mix (run 46174966091). Chromium's COM reference owns each client, so it is
-/// made by the registered <see cref="RedirectedClientMaker"/>; it reaches the started mixer core, the clock and the
-/// redirection probe through the lookup, and names itself to the probe by its queue. What the mixer reads of it is its
-/// <see cref="RedirectedClientSource"/>, which it registers with the mixer core and the registered
-/// <see cref="WindowsRedirectedMixing"/> mixes.
+/// The mixer side of one DENICE IAudioClient a wrapped render endpoint activates for Chromium
+/// (<see cref="IRedirectedRenderClient"/>; the native COM object answers Chromium's calls). It accepts mixable formats at
+/// the mixer's rate, holds at least 40 ms, reports frames not yet mixed as padding and queues what Chromium releases for
+/// the mixer as planar stereo. Its clock reports frames mixed since the last Reset against the QPC time of the latest cycle: as WASAPI
+/// documents, Reset "resets the audio clock stream position to 0". Chromium re-seeds its written-frame count at every Start
+/// and takes the output delay as written minus played, so a position that kept counting across Reset made that delay zero
+/// and let the page's output clock run ahead of the mix (run 46174966091). It is made by the registered
+/// <see cref="RedirectedClientMaker"/>; it reaches the started mixer core and the redirection probe through the lookup, and
+/// names itself to the probe by its queue. What the mixer reads of it is its <see cref="RedirectedClientSource"/>, which the
+/// registered <see cref="WindowsRedirectedMixing"/> mixes: it joins the mixer core when Chromium starts it and leaves when
+/// Chromium stops it (Chromium 156 pools its streams, stopping and starting the same client, and closes idle ones after
+/// 5 s without a final release the mix can see), as the macOS redirection joins and leaves; disposing it leaves too.
 /// </summary>
-[GeneratedComClass]
-internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRenderClient, IAudioClock, IDisposable
+internal sealed class WasapiRedirectedClient : IRedirectedRenderClient
 {
-    private const uint EventCallback = 0x00040000;
-    private const uint SilentBuffer = 0x2;
-    private const int UnsupportedFormat = unchecked((int)0x88890008);
-    private const int NotInitialized = unchecked((int)0x88890001);
-    private const int AlreadyInitialized = unchecked((int)0x88890002);
-    private const int BufferTooLarge = unchecked((int)0x88890006);
-    private const int InvalidSize = unchecked((int)0x88890011);
-    private const int MinimumBufferFrames = MixerCore.SampleRate / 25;
+    private const int MinimumBufferFrames = IMixer.SampleRate / 25;
     private readonly RedirectedClientSource _source = new();
-    private readonly string _device;
-    private nint _buffer;
-    private uint _bufferFrames;
+    private int _bufferFrames;
     private int _channels;
-    private int _bits;
     private bool _floating;
+    private float[] _left = [];
+    private float[] _right = [];
     private long _positionBase;
 
     /// <summary>Initializes a new instance of the <see cref="WasapiRedirectedClient"/> class.</summary>
     /// <param name="device">The endpoint id Chromium asked for.</param>
-    internal WasapiRedirectedClient(string device)
-    {
-        _device = device;
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientCreated(device, _source.Ring);
-    }
+    internal WasapiRedirectedClient(string device) => ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientCreated(device, _source.Ring);
 
     private RedirectedRing Ring => _source.Ring;
 
-    private int FrameBytes => _channels * (_bits / 8);
-
-    private int BufferBytes => (int)_bufferFrames * FrameBytes;
+    /// <inheritdoc />
+    public bool Accepts(WaveFormat format) => format.IsMixable(IMixer.SampleRate);
 
     /// <inheritdoc />
-    public int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, nint session)
+    public int Initialize(WaveFormat format, long bufferDuration)
     {
-        AudioTrace.Count("IAudioClient.Initialize");
-        if (_bufferFrames != 0)
-        {
-            return AlreadyInitialized;
-        }
-
-        if (shareMode != 0 || !ReadFormat(format))
-        {
-            AudioTrace.Note($"IAudioClient.Initialize refused: share mode {shareMode}, {DescribeFormat(format)}");
-            return UnsupportedFormat;
-        }
-
         // At least 40 ms: Chromium refills in whole 10 ms packets only when one fits, and a mixer clock that wakes coarsely
         // (about 15.6 ms on a default Windows timer) renders two or three 5 ms cycles at once. A 20 ms buffer could not hold
         // that burst plus the unfillable part of a packet and underran (run 46103627848); 40 ms absorbs it.
-        _bufferFrames = (uint)Math.Clamp(bufferDuration * MixerCore.SampleRate / 10_000_000, MinimumBufferFrames, MixerCore.SampleRate);
+        _bufferFrames = (int)Math.Clamp(bufferDuration * IMixer.SampleRate / 10_000_000, MinimumBufferFrames, IMixer.SampleRate);
         Ring.PrebufferFrames = MinimumBufferFrames / 2;
-        _buffer = ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[BufferBytes]);
-        AudioTrace.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
-        _ = ServiceLookup.Get<MixerCore>().Register(_source);
-        return ComNative.Ok;
+        _channels = format.Channels;
+        _floating = format.Floating;
+        _left = new float[_bufferFrames];
+        _right = new float[_bufferFrames];
+        return _bufferFrames;
     }
 
     /// <inheritdoc />
-    public int GetBufferSize(out uint frames)
-    {
-        frames = _bufferFrames;
-        return _bufferFrames == 0 ? NotInitialized : ComNative.Ok;
-    }
+    public int Padding() => (int)Math.Min(Ring.Pending, _bufferFrames);
 
     /// <inheritdoc />
-    public int GetStreamLatency(out long latency)
+    public void SetPlaying(bool playing)
     {
-        latency = 100_000;
-        return ComNative.Ok;
-    }
+        if (playing)
+        {
+            // Joins the mix only while started: Chromium pools its streams and stops and starts the same client again, and
+            // never lets the mix know when it drops its last reference.
+            _ = ServiceLookup.Get<IMixer>().Register(_source.MixerHandle);
+            _source.Started = true;
+            return;
+        }
 
-    /// <inheritdoc />
-    public int GetCurrentPadding(out uint frames)
-    {
-        frames = (uint)Math.Min(Ring.Pending, _bufferFrames);
-        return ComNative.Ok;
-    }
-
-    /// <inheritdoc />
-    public int IsFormatSupported(int shareMode, nint format, nint closest)
-    {
-        _ = ServiceLookup.Get<IComRuntime>().Store<nint>(closest, 0);
-
-        bool supported = shareMode == 0 && IsMixable(format);
-        AudioTrace.Note($"IAudioClient.IsFormatSupported {DescribeFormat(format)} -> {supported}");
-        return supported ? ComNative.Ok : UnsupportedFormat;
-    }
-
-    /// <inheritdoc />
-    public int GetMixFormat(out nint format)
-    {
-        format = ComNative.TaskFormat(MixerCore.SampleRate, 2, 32, true);
-        return ComNative.Ok;
-    }
-
-    /// <inheritdoc />
-    public int GetDevicePeriod(nint defaultPeriod, nint minimumPeriod)
-    {
-        IComRuntime com = ServiceLookup.Get<IComRuntime>();
-        _ = com.Store(defaultPeriod, 100_000L);
-        _ = com.Store(minimumPeriod, 30_000L);
-
-        return ComNative.Ok;
-    }
-
-    /// <inheritdoc />
-    public int Start()
-    {
-        _source.Started = true;
-        AudioTrace.Note($"IAudioClient.Start on {_device}");
-        return ComNative.Ok;
-    }
-
-    /// <inheritdoc />
-    public int Stop()
-    {
+        // Leaving waits out a mix in progress, so no cycle signals the event after Stop returns.
         _source.Started = false;
+        ServiceLookup.Get<IMixer>().Unregister(_source.MixerHandle);
         ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientStopped(Ring);
-        return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int Reset()
+    public void Reset()
     {
         ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientReset(Ring);
         Ring.RequestFlush();
 
         // Chromium resets only a stopped stream, so nothing is mixed while the base moves.
         Interlocked.Exchange(ref _positionBase, Ring.Mixed);
-        return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int SetEventHandle(nint handle)
+    public void UseEvent(Func<EventWaitHandle>? open)
     {
-        _source.Event?.Dispose();
-        _source.Event = BorrowedEvent.Create(handle);
-        return ComNative.Ok;
+        // The new event is in place before the old one is disposed, so the mixer never signals a disposed event.
+        EventWaitHandle? previous = _source.Event;
+        _source.Event = open?.Invoke();
+        previous?.Dispose();
     }
 
     /// <inheritdoc />
-    public int GetService(in Guid iid, out nint service)
+    public void Submit(ReadOnlySpan<byte> interleaved, int frames)
     {
-        service = 0;
-        Guid asked = iid;
-        AudioTrace.Count($"IAudioClient.GetService {asked}");
-        if (asked == typeof(IAudioRenderClient).GUID || asked == typeof(IAudioClock).GUID)
+        Span<float> left = _left.AsSpan(0, frames);
+        Span<float> right = _right.AsSpan(0, frames);
+        if (interleaved.IsEmpty)
         {
-            service = ServiceLookup.Get<IComRuntime>().Expose(this, asked);
-            return ComNative.Ok;
-        }
-
-        AudioTrace.Note($"IAudioClient.GetService E_NOINTERFACE for {asked}");
-        return ComNative.NoInterface;
-    }
-
-    /// <inheritdoc />
-    public int GetBuffer(uint frames, out nint data)
-    {
-        if (_bufferFrames == 0)
-        {
-            data = 0;
-            return NotInitialized;
-        }
-
-        data = _buffer;
-        return frames <= _bufferFrames ? ComNative.Ok : BufferTooLarge;
-    }
-
-    /// <inheritdoc />
-    public int ReleaseBuffer(uint frames, uint flags)
-    {
-        if (frames > _bufferFrames)
-        {
-            return InvalidSize;
-        }
-
-        int count = (int)frames;
-        float[] left = new float[count];
-        float[] right = new float[count];
-        if ((flags & SilentBuffer) == 0)
-        {
-            WaveFormat.ToStereo(ServiceLookup.Get<IComRuntime>().Borrow<byte>(_buffer, count * FrameBytes), _channels, _floating, left, right);
+            left.Clear();
+            right.Clear();
         }
         else
         {
-            AudioTrace.Count("ReleaseBuffer AUDCLNT_BUFFERFLAGS_SILENT");
+            PcmFrames.ToStereo(interleaved, _channels, _floating, left, right);
         }
 
         ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientReleased(Ring, left, right);
         _ = Ring.Write(left, right);
-        return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetFrequency(out ulong frequency)
-    {
-        frequency = MixerCore.SampleRate;
-        return ComNative.Ok;
-    }
-
-    /// <inheritdoc />
-    public int GetPosition(out ulong position, nint counter)
+    public ClientPosition Position()
     {
         long mixed = Ring.Mixed - Interlocked.Read(ref _positionBase);
-        long reportedCounter = _source.Counter;
-        position = (ulong)mixed;
-        _ = ServiceLookup.Get<IComRuntime>().Store(counter, (ulong)reportedCounter);
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientPosition(Ring, mixed, reportedCounter);
-        return ComNative.Ok;
-    }
-
-    /// <inheritdoc />
-    public int GetCharacteristics(out uint characteristics)
-    {
-        characteristics = 0;
-        return ComNative.Ok;
+        long counter = _source.Counter;
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientPosition(Ring, mixed, counter);
+        return new ClientPosition(mixed, counter);
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        ServiceLookup.Get<MixerCore>().Unregister(_source);
-        _source.Event?.Dispose();
+        ServiceLookup.Get<IMixer>().Unregister(_source.MixerHandle);
+        EventWaitHandle? wake = _source.Event;
         _source.Event = null;
-        if (_buffer != 0)
-        {
-            ServiceLookup.Get<IComRuntime>().FreeTaskMemory(_buffer);
-            _buffer = 0;
-        }
-    }
-
-    private static bool IsMixable(nint format) => format != 0 && ComNative.ReadFormat(format).IsMixable(MixerCore.SampleRate);
-
-    private static string DescribeFormat(nint format) => format == 0 ? "no format" : ComNative.ReadFormat(format).Describe();
-
-    private bool ReadFormat(nint format)
-    {
-        if (!IsMixable(format))
-        {
-            return false;
-        }
-
-        WaveFormat wave = ComNative.ReadFormat(format);
-        _channels = wave.Channels;
-        _bits = wave.Bits;
-        _floating = wave.Floating;
-        return true;
+        wake?.Dispose();
     }
 }

@@ -5,12 +5,13 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using SkiaSharp;
 using Xunit;
 using Xunit.Abstractions;
@@ -24,6 +25,8 @@ public sealed partial class DesktopGpuTests
     // Fails at random on win-arm64 (refcount 2, expected 1); still runs and gates (Tim: "IF it randomly FAILS it get's the tag.").
     private const string AllocatorCleanupRandomRefCount = "issue #100 random refcount on win-arm64 https://github.com/denice-aios/denice/issues/100";
 
+    private static readonly TimeSpan KeeperPeriod = TimeSpan.FromMilliseconds(100);
+
     private readonly ITestOutputHelper _output;
 
     /// <summary>Initializes a new instance of the <see cref="DesktopGpuTests"/> class.</summary>
@@ -34,23 +37,28 @@ public sealed partial class DesktopGpuTests
     }
 
     [Fact]
-    public async Task AllocatorCleanupWaitsForNativeReleaseAfterInvoke()
+    public void AllocatorCleanupWaitsForNativeReleaseAfterInvoke()
     {
-        // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
-        InstantWaitClock clock = InstantWaitClock.Create();
-        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock);
+        // The keeper's checks run as the test advances its clock; the native reference count alone decides.
+        var clock = new FakeTimeProvider();
+        var failures = new FakeReleaseFailures();
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use<INativeReleaseFailures>(failures);
         var slots = new VideoSampleSlots(1);
         slots.Written(0);
-        using var callback = new SampleRelease(slots, 0);
+        var callback = new SampleRelease(slots, 0);
         Assert.Equal(2u, callback.AddRef());
-        Task cleanup = callback.DisposeWhenReleasedAsync();
-        Assert.False(cleanup.IsCompleted);
+        var keeper = new NativeReleaseKeeper();
+        keeper.Keep(callback);
+        clock.Advance(KeeperPeriod);
         Assert.True(callback.Invoke(null!).Success);
         Assert.Equal(0, slots.Held(0));
-        Assert.False(cleanup.IsCompleted);
+        clock.Advance(KeeperPeriod);
         Assert.Equal(1u, callback.Release());
-        await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
-        await cleanup;
+        clock.Advance(KeeperPeriod);
+
+        // Disposed by now: nothing is left for the keeper to report at shutdown.
+        keeper.Dispose();
+        Assert.Empty(failures.Reports);
         Assert.False(callback.Invoke(null!).Success);
     }
 
@@ -58,12 +66,14 @@ public sealed partial class DesktopGpuTests
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, AllocatorCleanupRandomRefCount)]
     [SuppressMessage("CodeQuality", "S1215", Justification = "This regression must force collection to detect a native callback retained only by a weak GCHandle.")]
-    public async Task AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
+    public void AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
     {
-        // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
-        InstantWaitClock clock = InstantWaitClock.Create();
-        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock);
-        Task cleanup = BeginDetachedCleanup(out VideoSampleSlots slots, out WeakReference<SampleRelease> reference);
+        // The keeper's checks run as the test advances its clock; the native reference count alone decides.
+        var clock = new FakeTimeProvider();
+        var failures = new FakeReleaseFailures();
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use<INativeReleaseFailures>(failures);
+        var keeper = new NativeReleaseKeeper();
+        KeepDetached(keeper, out VideoSampleSlots slots, out WeakReference<SampleRelease> reference);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -71,8 +81,11 @@ public sealed partial class DesktopGpuTests
         Assert.True(callback.Invoke(null!).Success);
         Assert.Equal(0, slots.Held(0));
         Assert.Equal(1u, callback.Release());
-        await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
-        await cleanup;
+        clock.Advance(KeeperPeriod);
+
+        // Disposed by now: nothing is left for the keeper to report at shutdown.
+        keeper.Dispose();
+        Assert.Empty(failures.Reports);
     }
 
     [Fact]
@@ -85,11 +98,11 @@ public sealed partial class DesktopGpuTests
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string path = HardwareArtifact(_output, "hardware.mp4");
-        using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
+        using (WindowsDesktopWindow window = ServiceLookup.Get<WindowsDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures());
             window.BeginDrawing();
-            WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
+            WindowsGpuContext context = window.Gpu;
 
             // The recording runs through the shared pipeline on this test's thread, the frames thread: each capture is
             // submitted without waiting and signalled on the window after it, as the core does, and handed to the encoder
@@ -100,7 +113,7 @@ public sealed partial class DesktopGpuTests
             _ = pipeline.Start(
                 () =>
                 {
-                    encoder.Start(path, new SKSizeI(256, 256));
+                    encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
                     return encoder;
                 },
                 _ => { });
@@ -141,13 +154,13 @@ public sealed partial class DesktopGpuTests
         using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string path = HardwareArtifact(_output, "windows-uneven-frame-times.mp4");
-        using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
+        using (WindowsDesktopWindow window = ServiceLookup.Get<WindowsDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures());
             window.BeginDrawing();
-            WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
+            WindowsGpuContext context = window.Gpu;
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
-            encoder.Start(path, new SKSizeI(256, 256));
+            encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
 
             UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
             window.EndDrawing();
@@ -166,11 +179,11 @@ public sealed partial class DesktopGpuTests
     {
         GpuFormat format = Enum.Parse<GpuFormat>(textureFormat);
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var window = WindowsWindow.Create(64, 64, new CallbackFailures());
+        using var window = WindowsWindow.Create(64, 64);
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
         using SKBitmap pattern = CornerPattern(colorType);
-        GpuTextureState texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(context.Device, 8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
+        Handle texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(context.Device, 8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
         try
         {
             using SKSurface target = context.CreatePresentationTarget(64, 64);
@@ -198,7 +211,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowSubmitsDistinctGpuFramesAndCloses()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
+        using var window = WindowsWindow.Create(SceneDrawing.Width, SceneDrawing.Height);
         var context = WindowsGpuContext.Create();
         using (context)
         {
@@ -221,15 +234,14 @@ public sealed partial class DesktopGpuTests
         Assert.False(window.CleanupFailed);
     }
 
-    [SuppressMessage("Reliability", "CA2000", Justification = "The cleanup task owns and disposes the callback after the simulated native reference is released.")]
-    private static Task BeginDetachedCleanup(out VideoSampleSlots slots, out WeakReference<SampleRelease> reference)
+    private static void KeepDetached(NativeReleaseKeeper keeper, out VideoSampleSlots slots, out WeakReference<SampleRelease> reference)
     {
         slots = new VideoSampleSlots(1);
         slots.Written(0);
         var callback = new SampleRelease(slots, 0);
         _ = callback.AddRef();
         reference = new WeakReference<SampleRelease>(callback);
-        return callback.DisposeWhenReleasedAsync();
+        keeper.Keep(callback);
     }
 
     /// <summary>

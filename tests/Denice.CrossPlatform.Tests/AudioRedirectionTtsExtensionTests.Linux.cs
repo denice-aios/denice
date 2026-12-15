@@ -92,7 +92,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         finally
         {
             // After the browser has shut down (the driver's last step): page speech is detached, then the mixer released.
-            speech.Stop();
+            speech.Shutdown();
             application.Session.RequestStop();
             audio.Dispose();
             _ = watchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);

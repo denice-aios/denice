@@ -17,4 +17,9 @@ public interface ICommandLineSettings
     /// <param name="setting">The setting.</param>
     /// <returns>The answer.</returns>
     SettingAnswer Answer(Setting setting);
+
+    /// <summary>The command-line option that gives a setting: <c>--&lt;setting name&gt;</c>.</summary>
+    /// <param name="setting">The setting.</param>
+    /// <returns>The option's name.</returns>
+    string OptionName(Setting setting);
 }

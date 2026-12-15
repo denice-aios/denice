@@ -13,8 +13,8 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -25,6 +25,7 @@ using Denice.Engine;
 using Denice.TestHelpers;
 using Denice.Updates;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -527,11 +528,11 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         var frameStats = new FrameLog();
         IPlatformBrowserFrameSink sink = RecordingFrameSink.Create(
             frameStats,
-            (scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup) =>
+            (Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup) =>
             {
                 if (DesktopFrames.TryVisible(width, height, visibleX, visibleY, visibleWidth, visibleHeight, out SkiaSharp.SKRect visible))
                 {
-                    frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, in buffer, format, width, height, visible);
+                    frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, frame, format, width, height, visible);
                 }
             },
             frames.Popup);

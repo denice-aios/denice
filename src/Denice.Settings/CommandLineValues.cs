@@ -32,7 +32,7 @@ internal sealed class CommandLineValues : ICommandLineSettings
         {
             if (Problem(setting, text) is { } problem)
             {
-                problems.Add($"{CommandLineSettingsProvider.OptionName(setting)}: {problem}");
+                problems.Add($"{OptionName(setting)}: {problem}");
             }
         }
 
@@ -64,6 +64,13 @@ internal sealed class CommandLineValues : ICommandLineSettings
     }
 
     /// <inheritdoc />
+    public string OptionName(Setting setting)
+    {
+        ArgumentNullException.ThrowIfNull(setting);
+        return "--" + setting.Name;
+    }
+
+    /// <inheritdoc />
     public SettingAnswer Answer(Setting setting)
     {
         ArgumentNullException.ThrowIfNull(setting);
@@ -82,6 +89,6 @@ internal sealed class CommandLineValues : ICommandLineSettings
             return unregistered + ".";
         }
 
-        return CommandLineSettingsProvider.Takes(setting) ? setting.Problem(text) : $"{setting.Name} is not accepted on the command line.";
+        return setting.CommandLine ? setting.Problem(text) : $"{setting.Name} is not accepted on the command line.";
     }
 }

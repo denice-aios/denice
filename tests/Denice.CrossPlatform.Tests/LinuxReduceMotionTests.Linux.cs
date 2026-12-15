@@ -80,5 +80,6 @@ public sealed class LinuxReduceMotionTests
 
     private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
         .Use<IX11Display>(_x11)
+        .Shared<IX11Settings>(_ => new X11Settings())
         .Shared<IReduceMotionSetting>(_ => new LinuxReduceMotion());
 }

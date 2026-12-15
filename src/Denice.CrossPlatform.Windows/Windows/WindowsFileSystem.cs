@@ -23,7 +23,7 @@ namespace Denice.CrossPlatform.Windows;
 /// (windows-atomic-repoint). Windows carries a directory-vs-file distinction that POSIX does not, so a fresh link
 /// infers its kind from the target. Its OS-UNIFORM operations (create a directory, delete a file/link, existence
 /// checks, the case-sensitivity probe) are NOT authored here — they go through the injected
-/// <see cref="PlatformFileSystemShared"/>, which routes each through an owned adapter, so this class makes no raw
+/// <see cref="IPortableFileSystem"/>, which routes each through an owned adapter, so this class makes no raw
 /// OS-uniform filesystem call. Windows has no executable bit, so <see cref="NeedsExecutableFlag"/> is
 /// <see langword="false"/> and the executable-flag methods throw.
 /// </summary>
@@ -68,13 +68,13 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
     public bool IsLinkTarget(string linkPath) => ReadLinkTarget(linkPath) is not null;
 
     /// <inheritdoc />
-    public string? ReadLinkTarget(string linkPath) => PlatformFileSystemShared.ReadLinkTarget(linkPath);
+    public string? ReadLinkTarget(string linkPath) => ServiceLookup.Get<IPortableFileSystem>().ReadLinkTarget(linkPath);
 
     /// <inheritdoc/>
     public void MakeLinkTarget(string linkPath, string relativeTarget)
     {
-        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
-        PlatformFileSystemShared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
+        ServiceLookup.Get<IPortableFileSystem>().RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(linkPath)!);
 
         // A version pointer is a directory symlink, which MoveFileEx cannot rename over. So a fresh link is created
         // directly, and an existing link is re-pointed by rewriting its reparse data in place (never absent, never a
@@ -93,12 +93,12 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
     /// <inheritdoc/>
     public void RemoveLinkTarget(string linkPath)
     {
-        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
+        ServiceLookup.Get<IPortableFileSystem>().RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
 
         // Removes the link itself (the directory-symlink delete for a directory link, the file-symlink delete for a
         // file link) through the owned adapters; each removes the link and never follows it, so the target is
         // untouched. A no-op when absent.
-        PlatformFileSystemShared.DeleteLinkEntry(linkPath, IsLinkTarget(linkPath));
+        ServiceLookup.Get<IPortableFileSystem>().DeleteLinkEntry(linkPath, IsLinkTarget(linkPath));
     }
 
     /// <inheritdoc/>
@@ -128,7 +128,7 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
             return caseSensitive;
         }
 
-        return PlatformFileSystemShared.ProbeCaseSensitive(path);
+        return ServiceLookup.Get<IPortableFileSystem>().ProbeCaseSensitive(path);
     }
 
     /// <inheritdoc/>
@@ -318,7 +318,7 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
 
         try
         {
-            if (PlatformFileSystemShared.DirectoryExists(Path.GetFullPath(relativeTarget, linkDirectory)))
+            if (ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(Path.GetFullPath(relativeTarget, linkDirectory)))
             {
                 Directory.CreateSymbolicLink(linkPath, relativeTarget);
             }

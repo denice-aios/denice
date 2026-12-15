@@ -2,7 +2,7 @@
 
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -61,7 +61,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     private VideoWriterState Writer => _writer ?? throw new InvalidOperationException("The video encoder has not started.");
 
     /// <inheritdoc />
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         int width = size.Width;
@@ -85,7 +85,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             _audio = RecordedAudio.Open(_writer);
-            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond))
+            if (!writer.Start(_writer, framesPerSecond))
             {
                 throw WriterError("Cannot start MP4 recording");
             }
@@ -145,7 +145,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         _reserved = null;
         try
         {
-            MacGpuWindow window = ServiceLookup.Get<IDesktopWindow>() as MacGpuWindow ?? throw new RecordingException("The encoder captures the macOS window.");
+            MacGpuWindow window = ServiceLookup.Get<MacGpuWindow>();
             window.CopyRecordingFrame(buffer, _size);
         }
         catch (IOException exception)
@@ -170,7 +170,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     /// </remarks>
     public bool IsCaptured(long frameIndex)
     {
-        if (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frameIndex)
+        if (ServiceLookup.Get<IWindowFrames>().CompletedFrames <= frameIndex)
         {
             return false;
         }

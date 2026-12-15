@@ -87,7 +87,7 @@ internal static class SettingsYaml
             }
 
             Setting setting = saved.FirstOrDefault(each => string.Equals(each.Name, name, StringComparison.Ordinal))
-                ?? throw Error(source, number, UnknownNameProblem(name, saved));
+                ?? throw Error(source, number, SettingsCatalog.UnknownNameProblemAmong(name, saved));
             if (lineOfName.TryGetValue(name, out int first))
             {
                 throw Error(source, number, $"{name} is already set on line {first}; each setting may appear only once");
@@ -129,13 +129,6 @@ internal static class SettingsYaml
 
         return text.ToString();
     }
-
-    /// <summary>Describes a name that is not a setting the file holds, listing the names that are.</summary>
-    /// <param name="name">The unknown name.</param>
-    /// <param name="saved">The settings the file may hold.</param>
-    /// <returns>The problem, for a message.</returns>
-    internal static string UnknownNameProblem(string name, IReadOnlyList<Setting> saved) =>
-        $"'{name}' is not a setting; the settings are {string.Join(", ", saved.Select(setting => setting.Name))}";
 
     private static InvalidDataException Error(string source, int number, string problem) =>
         new($"{source}, line {number}: {problem}.");

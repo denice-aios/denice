@@ -178,14 +178,17 @@
     <Compile Remove="SmbiosTableTests.Windows.cs" />
     <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
     <Compile Remove="WindowsReduceMotionTests.Windows.cs" />
+    <Compile Remove="NativeReleaseKeeperTests.Windows.cs" />
+    <Compile Remove="KeptCallback.Windows.cs" />
+    <Compile Remove="FakeReleaseFailures.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
        implementation is not the Windows library, the tests compile the same source, so WindowsAudioPureTests runs on
        every leg, this Mac included. -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows.Native/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows.Native/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/Pcm16.cs" Link="WindowsAudio/Pure/Pcm16.cs" />
   </ItemGroup>
 
@@ -236,6 +239,8 @@
     <Compile Remove="LinuxOwnedTextureTests.Linux.cs" />
     <Compile Remove="LinuxSharedFrameTests.Linux.cs" />
     <Compile Remove="LinuxCudaContextTests.Linux.cs" />
+    <Compile Remove="OpenCuda.Linux.cs" />
+    <Compile Remove="OpenCudaCopies.Linux.cs" />
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
     <Compile Remove="ImagePatcherProbe.Linux.cs" />
@@ -243,12 +248,15 @@
     <Compile Remove="LinuxReduceMotionTests.Linux.cs" />
   </ItemGroup>
 
-  <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
-       description, the XSETTINGS reader behind the Reduce Motion setting) have no native calls, so the tests compile the same source themselves on every other leg. -->
+  <!-- The Linux libraries' pure pieces (the native library's ELF reader behind the browser-audio redirection, the ALSA output's pacing, the
+       recorder's audio branch shape and timeline, the XSETTINGS reader behind the Reduce Motion setting) have no
+       native calls, so the tests compile the same source themselves on every other leg. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/AlsaPacing.cs" Link="LinuxPure/AlsaPacing.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/RecordingAudioBranch.cs" Link="LinuxPure/RecordingAudioBranch.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/GstAudioBranch.cs" Link="LinuxPure/GstAudioBranch.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Desktop/XSettings.cs" Link="LinuxPure/XSettings.cs" />
   </ItemGroup>
 

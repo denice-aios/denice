@@ -13,7 +13,7 @@ namespace Denice.Desktop.Recording;
 /// again. Once started, every member throws only <see cref="RecordingException"/>. Disposing it (the lookup does at
 /// shutdown) closes it if it is started.
 /// </summary>
-internal interface IVideoEncoder : IDisposable
+public interface IVideoEncoder : IDisposable
 {
     /// <summary>Gets the encoder the OS selected, for the run's report.</summary>
     string Name { get; }
@@ -38,8 +38,9 @@ internal interface IVideoEncoder : IDisposable
     /// </summary>
     /// <param name="path">The MP4 destination, which must not already exist.</param>
     /// <param name="size">The encoder's even pixel size.</param>
+    /// <param name="framesPerSecond">The frame rate the desktop records at, the video stream's nominal rate.</param>
     /// <exception cref="RecordingException">The encoder could not start.</exception>
-    void Start(string path, SKSizeI size);
+    void Start(string path, SKSizeI size, int framesPerSecond);
 
     /// <summary>
     /// Releases the recording's native encoder, finalized, cancelled or failed; the next recording starts it again. Closing

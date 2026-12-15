@@ -19,7 +19,7 @@ public sealed class FailLayerSettingsTests
     [Fact]
     public void TestSettings_WorkOnALayerThatFailsWhatItDoesNotFake()
     {
-        using TestLayer t = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail)).Add<Setting>(SampleSettings.Enabled).Add<Setting>(SampleSettings.Interval);
+        using TestLayer t = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail)).Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled, SampleSettings.Interval));
 
         _ = t.Settings(s => s.Override(SampleSettings.Enabled, false));
 
@@ -43,7 +43,7 @@ public sealed class FailLayerSettingsTests
     [Fact]
     public void ALayerThatFallsThrough_KeepsItsTestProviderOnItself()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production).Add<Setting>(SampleSettings.Enabled);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Enabled));
 
         _ = t.Settings(s => s.Override(SampleSettings.Enabled, false));
 

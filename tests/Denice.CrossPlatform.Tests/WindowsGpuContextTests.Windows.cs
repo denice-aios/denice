@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -36,7 +38,7 @@ public sealed class WindowsGpuContextTests
         using TestLayer t = adapters.Use(TestLookup.Begin(Unfaked.Fail));
         adapters.Failures[2] = unchecked((int)0x887A0004);
 
-        GpuDeviceState device = WindowsGpuContext.CreateHardwareDevice(adapters.Open());
+        Handle device = WindowsGpuContext.CreateHardwareDevice(adapters.Open());
 
         device.Should().BeSameAs(adapters.Created.Single().State);
         adapters.CreateAttempts.Should().Equal(2u, 3u);
@@ -146,7 +148,7 @@ public sealed class WindowsGpuContextTests
     {
         using TestLayer t = Fake();
         WindowsGpuContext context = Open();
-        context.AttachWindow(0x77);
+        context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
         context.CreatePresentationTarget(64, 48).Dispose();
 
         context.Dispose();
@@ -184,7 +186,7 @@ public sealed class WindowsGpuContextTests
         using TestLayer t = Fake();
         WindowsGpuContext context = Open();
         _angle.FailDestroySurface = true;
-        context.AttachWindow(0x77);
+        context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
         context.CleanupFailed.Should().BeTrue("the replaced pbuffer was not destroyed");
 
         _angle.FailDestroySurface = false;
@@ -200,7 +202,7 @@ public sealed class WindowsGpuContextTests
         using WindowsGpuContext context = Open();
         nint pbuffer = _angle.Pbuffer;
 
-        context.AttachWindow(0x77);
+        context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
         context.MakeCurrent();
         context.Present();
 
@@ -222,7 +224,7 @@ public sealed class WindowsGpuContextTests
         nint pbuffer = _angle.Pbuffer;
         _angle.FailWindowCurrent = true;
 
-        Action attach = () => context.AttachWindow(0x77);
+        Action attach = () => context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
 
         attach.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not make the window surface current.");
         _angle.DestroyedSurfaces.Should().Equal(_angle.WindowSurfaces.Single());
@@ -239,7 +241,7 @@ public sealed class WindowsGpuContextTests
         using WindowsGpuContext context = Open();
         _angle.Failing.Add("CreateWindowSurface");
 
-        Action attach = () => context.AttachWindow(0x77);
+        Action attach = () => context.AttachWindow(new Win32WindowReference(new Win32WindowState { Window = 0x77 }));
 
         attach.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not create the window presentation surface; EGL error 0x300C.");
         _angle.DestroyedSurfaces.Should().BeEmpty();
@@ -286,7 +288,7 @@ public sealed class WindowsGpuContextTests
 
         target.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not create the owned D3D11 composition surface.");
         Device.Created.Single().IsDisposed.Should().BeTrue();
-        ((Func<GpuTextureState>)(() => context.Presentation)).Should().Throw<InvalidOperationException>();
+        ((Func<Handle>)(() => context.Presentation)).Should().Throw<InvalidOperationException>();
     }
 
     [Fact]
@@ -410,7 +412,7 @@ public sealed class WindowsGpuContextTests
         using TestLayer t = Fake();
         using WindowsGpuContext context = Open();
 
-        GpuDeviceState import = WindowsGpuContext.CreateDeviceOnAdapterOf(context.Device);
+        Handle import = WindowsGpuContext.CreateDeviceOnAdapterOf(context.Device);
 
         import.Should().BeSameAs(_adapters.Created[1].State);
         _adapters.CreateAttempts.Should().Equal(0u, 0u);

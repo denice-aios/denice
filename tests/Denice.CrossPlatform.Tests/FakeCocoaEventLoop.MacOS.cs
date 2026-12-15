@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.Tests;
@@ -7,7 +8,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>A Cocoa application with no AppKit behind it: it hands out scripted events and counts pools and dispatches.</summary>
 internal sealed class FakeCocoaEventLoop : IAppKitApplication
 {
-    private readonly Queue<nint> _events = new();
+    private readonly Queue<Handle> _events = new();
 
     /// <inheritdoc />
     public bool QuitRequested => false;
@@ -31,20 +32,20 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
     }
 
     /// <inheritdoc />
-    public nint CreatePool()
+    public Handle CreatePool()
     {
         OpenPools++;
-        return OpenPools;
+        return new AutoreleasePool(OpenPools);
     }
 
     /// <inheritdoc />
-    public void ReleasePool(nint pool) => OpenPools--;
+    public void ReleasePool(Handle pool) => OpenPools--;
 
     /// <inheritdoc />
-    public nint NextEvent() => _events.Count > 0 ? _events.Dequeue() : 0;
+    public Handle? NextEvent() => _events.Count > 0 ? _events.Dequeue() : null;
 
     /// <inheritdoc />
-    public void SendEvent(nint evt) => Sent.Add(evt);
+    public void SendEvent(Handle evt) => Sent.Add(((AppKitEvent)evt).Value);
 
     /// <inheritdoc />
     public void UpdateWindows() => Pumps++;
@@ -62,7 +63,7 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
     {
         foreach (nint evt in events)
         {
-            _events.Enqueue(evt);
+            _events.Enqueue(new AppKitEvent(evt));
         }
     }
 

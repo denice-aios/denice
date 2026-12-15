@@ -3,7 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Settings;
 using Denice.TestHelpers;
@@ -176,7 +176,7 @@ public sealed class LinuxSharedFrameTests
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         GpuTexture picture = frame.CreatePicture(Width, Height);
-        _egl.Image = 0;
+        _egl.Image = null;
         _egl.Calls.Clear();
 
         Action copy = () => Copy(t, frame, picture);
@@ -206,7 +206,7 @@ public sealed class LinuxSharedFrameTests
     private static void Copy(TestLayer t, LinuxSharedFrame frame, GpuTexture picture)
     {
         _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(2)));
-        var buffer = new BrowserGpuBuffer([new BrowserGpuPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
-        frame.Copy(in buffer, (int)CefColorType.Rgba8888, picture);
+        var buffer = new DmaBuffer([new DmaBufferPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
+        frame.Copy(buffer, CefColorType.Rgba8888, picture);
     }
 }

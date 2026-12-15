@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Denice.Composition;
+using Denice.CrossPlatform.Audio;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Proof;

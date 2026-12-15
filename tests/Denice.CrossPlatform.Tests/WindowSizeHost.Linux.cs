@@ -36,10 +36,10 @@ internal sealed class WindowSizeHost(IVideoEncoder encoder, Func<IAudioTrackInpu
     internal SKSizeI? RecordedWindowSize { get; private set; }
 
     /// <inheritdoc />
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         RecordedWindowSize = ServiceLookup.Get<IDesktopWindow>().PixelSize;
-        encoder.Start(path, size);
+        encoder.Start(path, size, framesPerSecond);
     }
 
     /// <inheritdoc />

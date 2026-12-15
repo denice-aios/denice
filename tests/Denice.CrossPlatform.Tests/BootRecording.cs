@@ -33,7 +33,7 @@ internal static class BootRecording
     /// <summary>The sound a beat's stretch of the recording must carry for it not to be silent.</summary>
     private const double HeardSeconds = 0.1;
 
-    private const int Rate = RecordingAudioTimeline.SampleRate;
+    private const int Rate = IAudioTrackInput.SampleRate;
 
     /// <summary>The slack for the start's timeline, which counts whole milliseconds.</summary>
     private const double TimelineSlack = 0.002;

@@ -2,7 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
-using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Windows.Proof;
 

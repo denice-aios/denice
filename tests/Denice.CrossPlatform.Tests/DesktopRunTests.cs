@@ -237,7 +237,7 @@ public sealed class DesktopRunTests : IDisposable
     public void AnAcceleratedFrameOutsideItsTextureIsRecordedAndRethrownByTheLoop()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 100, 100, 50, 0, 60, 100, popup: false);
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 100, 100, 50, 0, 60, 100, popup: false);
 
         Action run = () => Run(host, recordingPath: null);
 
@@ -251,7 +251,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Window.ImportFailure = new BrowserFrameException("Unsupported Chromium GPU color format 99.");
-        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), 99, 10, 10, 0, 0, 0, 0, popup: false);
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), (CefColorType)99, 10, 10, 0, 0, 0, 0, popup: false);
 
         Action run = () => Run(host, recordingPath: null);
 
@@ -262,7 +262,7 @@ public sealed class DesktopRunTests : IDisposable
     public void AFrameBeforeTheWindowExistsIsRecordedAsUnavailable()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
+        Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
 
         Action run = () => Run(host, recordingPath: null);
@@ -296,8 +296,8 @@ public sealed class DesktopRunTests : IDisposable
         frames.HasPage.Should().BeFalse();
 
         frames.Popup(true, 1, 2, 30, 40);
-        frames.Import(BrowserLayer.Popup, new BrowserGpuBuffer(PopupTexture), (int)CefColorType.Bgra8888, 30, 40, SKRect.Create(30, 40));
-        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Rgba8888, 1024, 768, SKRect.Create(512, 384));
+        frames.Import(BrowserLayer.Popup, new FakeFrame(PopupTexture), CefColorType.Bgra8888, 30, 40, SKRect.Create(30, 40));
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Rgba8888, 1024, 768, SKRect.Create(512, 384));
         _clock.Advance(TimeSpan.FromMilliseconds(17));
         frames.Render();
         frames.Popup(false, 1, 2, 30, 40);
@@ -306,8 +306,8 @@ public sealed class DesktopRunTests : IDisposable
 
         frames.HasPage.Should().BeTrue();
         host.Window.Imports.Should().Equal(
-            new FakeDesktopWindow.Import(BrowserLayer.Popup, 0, PopupTexture, (int)CefColorType.Bgra8888, 30, 40),
-            new FakeDesktopWindow.Import(BrowserLayer.Page, 0, PageTexture, (int)CefColorType.Rgba8888, 1024, 768));
+            new FakeDesktopWindow.Import(BrowserLayer.Popup, 0, PopupTexture, CefColorType.Bgra8888, 30, 40),
+            new FakeDesktopWindow.Import(BrowserLayer.Page, 0, PageTexture, CefColorType.Rgba8888, 1024, 768));
         FakeDesktopWindow.Presentation shown = host.Window.Presented[^2];
         shown.PageSource.Should().Be(new PictureSource(0, SKRect.Create(512, 384)));
         shown.PopupSource.Should().Be(new PictureSource(0, SKRect.Create(30, 40)));
@@ -475,7 +475,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Script.Ready = true;
-        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
         CloseWindowAfter(host, TimeSpan.FromSeconds(8));
 
         int exit = Run(host, recordingPath: null);
@@ -708,7 +708,7 @@ public sealed class DesktopRunTests : IDisposable
     public void TheOrbDrawsOnAnyCanvasAndASpriteSurfaceThatCannotBeAllocatedFails()
     {
         using (OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))))
-        using (SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul)))
+        using (SKSurface target = SKSurface.Create(new SKImageInfo(SceneDrawing.Width, SceneDrawing.Height, SKColorType.Bgra8888, SKAlphaType.Premul)))
         {
             target.Canvas.Clear(SKColors.Black);
             scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276), OrbPose.AtRest(OrbLook.Idle));

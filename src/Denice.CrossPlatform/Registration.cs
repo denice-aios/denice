@@ -31,5 +31,6 @@ public static class Registration
         r.Shared<IRandomGenerator>(_ => new RandomGeneratorAdapter());
         r.Shared<IUserDataFolder>(_ => new UserDataFolderFiles());
         r.Shared<ICallbackFailures>(_ => new CallbackFailureRecorder());
+        r.Shared<IPortableFileSystem>(_ => new PortableFileSystem());
     }
 }

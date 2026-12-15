@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
@@ -10,20 +11,26 @@ namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
 /// The Linux mixer output. With a PulseAudio-compatible server it is one 48 kHz float stereo playback stream on the
-/// default sink, through DENICE's own libpulse imports and threaded mainloop; each server write request is one or more
-/// mixer cycles of at most <see cref="MixerCore.MaximumCycleFrames"/> frames. When no server answers at start it plays
+/// default sink, through the native library's own PulseAudio client (<see cref="IPulseClient"/>); each server write
+/// request is one or more mixer cycles of at most <see cref="IMixer.MaximumCycleFrames"/> frames. When no server answers at start it plays
 /// through the ALSA default device instead (<see cref="LinuxAlsaOutput"/>). Each start chooses again; a stopped output
 /// starts again.
 /// </summary>
-internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
+internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
 {
-    private const int FrameBytes = 2 * sizeof(float);
-    private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
-    private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
-    private PulseConnection? _connection;
+    // 48 kHz float stereo on the default sink: a 960-frame target, 240-frame requests, the rest the server's.
+    private static readonly PulsePlayback MixPlayback = new(
+        "DENICE browser mix",
+        2,
+        new PulseBufferLengths(uint.MaxValue, 960 * 8, uint.MaxValue, 240 * 8, uint.MaxValue),
+        IMixer.MaximumCycleFrames);
+
+    private readonly float[] _left = new float[IMixer.MaximumCycleFrames];
+    private readonly float[] _right = new float[IMixer.MaximumCycleFrames];
+    private IPulseConnection? _connection;
     private LinuxAlsaOutput? _device;
     private volatile bool _started;
-    private nint _stream;
+    private Handle? _stream;
     private long _cycles;
     private long _pulseFrames;
     private long _pulseCaptureOrigin;
@@ -48,7 +55,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
     internal long Cycles => Interlocked.Read(ref _cycles);
 
     /// <inheritdoc />
-    public void Start(IMixerRender render, TimeProvider clock)
+    public void Open(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -60,101 +67,51 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
         _pulseFrames = 0;
         _started = true;
         _ = Interlocked.Exchange(ref _cycles, 0);
-        _connection = PulseConnection.TryOpen("DENICE browser audio", clock);
-        if (_connection is not { } connection)
+        IPulseClient pulse = ServiceLookup.Get<IPulseClient>();
+        _connection = pulse.Connect("DENICE browser audio", clock);
+        if (_connection is null)
         {
             _device = new LinuxAlsaOutput();
             _device.Start(render, clock);
             return;
         }
 
-        connection.Locked(() =>
-        {
-            _stream = connection.NewStream("DENICE browser mix", 2);
-            ServiceLookup.Get<IPulseAudio>().StreamSetWriter(_stream, this);
-            var attributes = new PulseBufferAttributes { MaximumLength = uint.MaxValue, TargetLength = 960 * 8, Prebuffer = uint.MaxValue, MinimumRequest = 240 * 8, FragmentSize = uint.MaxValue };
-            if (ServiceLookup.Get<IPulseAudio>().StreamConnectPlayback(_stream, in attributes, PulseNative.AdjustLatency) < 0)
-            {
-                throw new InvalidOperationException("DENICE's mixer stream could not connect to the default sink.");
-            }
-        });
-        int state = -1;
-        connection.WaitUntil(
-            () =>
-            {
-                state = ServiceLookup.Get<IPulseAudio>().StreamGetState(_stream);
-                return state is PulseNative.StreamReady or 3;
-            },
-            clock,
-            "the mixer stream");
-        if (state != PulseNative.StreamReady)
-        {
-            throw new InvalidOperationException($"DENICE's mixer stream failed (state {state}, context error {ServiceLookup.Get<IPulseAudio>().ContextErrno(connection.Context)}).");
-        }
-
+        _stream = pulse.OpenPlayback(_connection, MixPlayback, this, clock);
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
         AudioTrace.Note("DENICE mixer output: libpulse playback stream on the default sink, 48 kHz float stereo");
     }
 
     /// <inheritdoc />
-    public void Stop() => Dispose();
+    public void Close() => Dispose();
 
     /// <inheritdoc />
     public void Dispose()
     {
         _device?.Stop();
         _device = null;
-        _started = false;
-        if (_connection is null)
+        if (_connection is not null)
         {
-            return;
-        }
-
-        if (_stream != 0)
-        {
-            _connection.Locked(() =>
+            // The stream is closed before the output stops, so no write request reaches a stopped output.
+            IPulseClient pulse = ServiceLookup.Get<IPulseClient>();
+            if (_stream is not null)
             {
-                _ = ServiceLookup.Get<IPulseAudio>().StreamDisconnect(_stream);
-                ServiceLookup.Get<IPulseAudio>().StreamUnref(_stream);
-            });
+                pulse.CloseStream(_stream);
+            }
+
+            _connection.Dispose();
+            _connection = null;
+            _stream = null;
         }
 
-        _connection.Dispose();
-        _connection = null;
-        _stream = 0;
+        _started = false;
     }
 
     /// <inheritdoc />
-    public void WriteRequested(nint stream, int bytes)
+    public bool Failed(Exception failure)
     {
-        // The libpulse write callback, on its mainloop thread: it renders the registered mixer core, which BrowserMixer
-        // hands to Start as the render, and gets it where it is used.
-        if (!_started)
-        {
-            return;
-        }
-
-        MixerCore render = ServiceLookup.Get<MixerCore>();
-
-        try
-        {
-            // Each chunk is one mixer cycle of at most MaximumCycleFrames frames, rendered into the server's own buffer.
-            for (int frames = bytes / FrameBytes; frames > 0;)
-            {
-                int written = ServiceLookup.Get<IPulseAudio>().StreamWriteInterleaved(stream, Math.Min(frames, MixerCore.MaximumCycleFrames) * FrameBytes, this);
-                if (written <= 0)
-                {
-                    return;
-                }
-
-                _ = Interlocked.Increment(ref _cycles);
-                frames -= written / FrameBytes;
-            }
-        }
-        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
-        {
-            // Recorded for the main thread: a managed exception must not cross the libpulse callback.
-        }
+        // A write request's failure, on the libpulse mainloop thread: recorded for the main thread on the registered mixer
+        // core's recorder, which BrowserMixer hands to Open as the render.
+        return ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.MixerRender, failure);
     }
 
     /// <inheritdoc />
@@ -166,11 +123,12 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
             return;
         }
 
-        // Called inside WriteRequested on the libpulse mainloop thread; the clock is the run's clock from the lookup.
-        MixerCore render = ServiceLookup.Get<MixerCore>();
+        // One mixer cycle, on the libpulse mainloop thread; the clock is the run's clock from the lookup.
+        _ = Interlocked.Increment(ref _cycles);
+        IMixer render = ServiceLookup.Get<IMixer>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
 
-        int chunk = Math.Min(interleaved.Length / 2, MixerCore.MaximumCycleFrames);
+        int chunk = Math.Min(interleaved.Length / 2, IMixer.MaximumCycleFrames);
         long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
         if (_pulseFrames == 0)
         {
@@ -182,7 +140,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
         // sample sequence before submission to the sink. Keep the callback clock for scheduling the mix itself.
         long capture = _pulseCaptureThrough;
         _pulseFrames += chunk;
-        _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, MixerCore.SampleRate);
+        _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, IMixer.SampleRate);
         Span<float> left = _left.AsSpan(0, chunk);
         Span<float> right = _right.AsSpan(0, chunk);
         render.RenderCycle(left, right, host, capture, _pulseCaptureThrough);

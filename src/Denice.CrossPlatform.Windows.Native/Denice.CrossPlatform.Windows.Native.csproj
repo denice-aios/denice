@@ -1,22 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The Windows native-owner assembly (core-layering design §2/§3, the owner table: "user32, shcore → IWin32Window →
-       Windows.Native"). It holds ONLY the non-GPU native owners the per-OS Windows assembly reaches the operating system
-       through: the Win32 window and message loop with the process DPI awareness (IWin32Window). Each owner is internal
+       Windows.Native"). It holds ONLY the native owners the per-OS Windows assembly reaches the operating system
+       through: the Win32 window and message loop with the process DPI awareness (IWin32Window), the COM runtime, the
+       loaded-module patcher and the wave-out replacements; and, under Hardware/ (namespace
+       Denice.CrossPlatform.Windows.Native.Hardware), the thin owned adapters for the GPU, graphics and video-encode native
+       calls: DXGI adapter enumeration, the Direct3D 11 device with its textures, completion queries and video processor,
+       ANGLE's EGL/GLES (av_libglesv2), the Skia GL context, and the Media Foundation sink writer. Each owner is internal
        sealed, made only in this assembly's Registration.Register and handed out only as its interface; its LibraryImport
-       declarations are its own private members. A native callback's target is a private static slot read only inside
-       the [UnmanagedCallersOnly] callback. The native owner table (DN0101) and DN0105 are enforced here (as in every assembly), so
-       a native use or unsafe code outside an owner class fails the build. It is not GPU code, so it is counted like any
-       product assembly on the Windows targets. It references nothing of the per-OS or hardware assemblies (the per-OS
-       assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
+       declarations are its own private members. The resources a hardware adapter acts on (device, textures, fences,
+       processor, Skia context, writer, reader) are plain state its callers hold, handed out as opaque Handles (the
+       reader's state as itself). A native callback's target is a private static slot read only inside the
+       [UnmanagedCallersOnly] callback. DN0104 allows av_libglesv2, the Vortice Direct3D11/DXGI/MediaFoundation types and
+       the Skia GPU types only here, and the native owner table (DN0101) and DN0105 are enforced here (as in every
+       assembly), so a native use or unsafe code outside an owner class fails the build. It references nothing of the
+       per-OS assembly (the per-OS assembly references this one). The [LibraryImport] source generator requires unsafe
+       blocks. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.Windows.Native</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.Windows.Native</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
-  <!-- The owners and their value types are internal: the per-OS assembly (the consumer) and the tests see them, nothing
-       else. Keyless in source; the signing target injects the public key on a signed build. -->
+  <!-- The owners and their value types are internal (the hardware interfaces are public and hand out only opaque
+       Handles; their members that still carry a native pointer stay internal): the test-only proof
+       assembly and the tests (the fakes) see them, nothing else; the per-OS assembly (the consumer) uses only the
+       public surface. Keyless in source; the signing target injects the public key on a signed build. -->
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
@@ -24,13 +33,23 @@
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
   </ItemGroup>
 
-  <!-- The service lookup: this assembly registers its owners in its own Registration.Register. -->
   <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="Vortice.Direct3D11" />
+    <PackageReference Include="Vortice.MediaFoundation" />
+    <!-- CEF's managed binding only: IGpuDevice.BorrowFrame reads the shared texture handle CEF lends a paint callback
+         from its CefAcceleratedPaintInfo, so the raw handle is read and held only here. -->
+    <PackageReference Include="CefGlue.Next.Core" />
+  </ItemGroup>
+
+  <!-- The service lookup: this assembly registers its owners in its own Registration.Register. The opaque Handle
+       (Denice.Abstractions): the hardware interfaces hand out the resources they make only as Handles. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
   </ItemGroup>

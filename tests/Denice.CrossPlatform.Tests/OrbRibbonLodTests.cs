@@ -113,7 +113,7 @@ public sealed class OrbRibbonLodTests(ITestOutputHelper output)
     private static SKBitmap Draw(OrbScene scene, double seconds)
     {
         using SKSurface surface = SKSurface.Create(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
-        surface.Canvas.Clear(OrbScene.Ground);
+        surface.Canvas.Clear(SceneDrawing.Ground);
         scene.Draw(surface.Canvas, seconds, SKRect.Create(Size, Size), OrbPose.AtRest(OrbLook.Idle) with { Faster = true });
         using SKImage image = surface.Snapshot();
         return SKBitmap.FromImage(image);

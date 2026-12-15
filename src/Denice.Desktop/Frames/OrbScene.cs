@@ -25,18 +25,12 @@ namespace Denice.Desktop.Frames;
 /// fog and the core the same way; the jitter's knocks, flicker, shakes and tumble are the clip's stored draws. Lines and
 /// ribbons are drawn in batches and points as sprites. It also holds the one mapping from a window's own input units to
 /// the scene. Its sprites live on the window's GPU context: the window creates the sprites' surface
-/// (<see cref="IDesktopWindow.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time;
+/// (<see cref="IWindowFrames.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time;
 /// the fog's per-strand work of a frame is split across its workers (<see cref="OrbWorkers"/>), each its own particles,
 /// and their ribbons are gathered in the particles' order, so the frame is the same as drawn on one thread.
 /// </summary>
 internal sealed class OrbScene : IDisposable
 {
-    /// <summary>The window's initial content width in points.</summary>
-    internal const int Width = 1024;
-
-    /// <summary>The window's initial content height in points.</summary>
-    internal const int Height = 768;
-
     /// <summary>The fitted sphere's largest radius.</summary>
     internal const double SphereMax = 30;
 
@@ -51,12 +45,6 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>The seconds the fog takes to turn once: with the orb, a little slower (Tim: "it shoudl at least move with the orb a bit.").</summary>
     internal const double FogTurnSeconds = 38;
-
-    /// <summary>
-    /// The window behind everything, on every OS and in every recording: the design's ground, <c>--dn-ground</c> (#050812)
-    /// in components.css, which the page's own shell also draws.
-    /// </summary>
-    internal static readonly SKColor Ground = new(0x05, 0x08, 0x12);
 
     // The sprites: a square (the active core's points) and a round dot (the crust's), apart so neither bleeds.
     private const int SpriteSize = 8;
@@ -318,23 +306,6 @@ internal sealed class OrbScene : IDisposable
     {
         float scale = Math.Min(width / imageWidth, height / imageHeight);
         return SKRect.Create((width - (imageWidth * scale)) / 2, (height - (imageHeight * scale)) / 2, imageWidth * scale, imageHeight * scale);
-    }
-
-    /// <summary>
-    /// Clears a target to the scene's ground and draws an image fitted into it (<see cref="AspectFit"/>): 1:1 when the
-    /// sizes match, otherwise scaled with bars of the ground.
-    /// </summary>
-    /// <param name="canvas">The target's canvas.</param>
-    /// <param name="image">The image, such as the composed frame.</param>
-    /// <param name="width">The target's pixel width.</param>
-    /// <param name="height">The target's pixel height.</param>
-    /// <param name="sampling">How the image is sampled when it is scaled.</param>
-    internal static void DrawFitted(SKCanvas canvas, SKImage image, int width, int height, SKSamplingOptions sampling)
-    {
-        ArgumentNullException.ThrowIfNull(canvas);
-        ArgumentNullException.ThrowIfNull(image);
-        canvas.Clear(Ground);
-        canvas.DrawImage(image, AspectFit(image.Width, image.Height, width, height), sampling);
     }
 
     /// <summary>

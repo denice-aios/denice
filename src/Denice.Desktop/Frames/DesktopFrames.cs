@@ -8,6 +8,7 @@ using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.Desktop.Frames;
 
@@ -213,9 +214,9 @@ internal sealed class DesktopFrames
             return;
         }
 
-        ServiceLookup.Get<IDesktopWindow>().BeginDrawing();
+        ServiceLookup.Get<IWindowFrames>().BeginDrawing();
         _drawing = true;
-        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface, OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads));
+        _scene = OrbScene.Create(ServiceLookup.Get<IWindowFrames>().CreateSurface, OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads));
     }
 
     /// <summary>
@@ -246,7 +247,7 @@ internal sealed class DesktopFrames
         _scene?.Dispose();
         _scene = null;
         _drawing = false;
-        ServiceLookup.Get<IDesktopWindow>().EndDrawing();
+        ServiceLookup.Get<IWindowFrames>().EndDrawing();
     }
 
     /// <summary>
@@ -319,7 +320,7 @@ internal sealed class DesktopFrames
 
         if (status is not null)
         {
-            ServiceLookup.Get<IDesktopWindow>().ShowStatus(status);
+            ServiceLookup.Get<IWindowFrames>().ShowStatus(status);
         }
     }
 
@@ -330,13 +331,13 @@ internal sealed class DesktopFrames
     /// that last drew the oldest retiring one.
     /// </summary>
     /// <param name="layer">The frame's layer.</param>
-    /// <param name="buffer">The callback-borrowed GPU buffer.</param>
+    /// <param name="frame">The callback-borrowed GPU buffer.</param>
     /// <param name="format">The Chromium color type.</param>
     /// <param name="width">The frame's pixel width.</param>
     /// <param name="height">The frame's pixel height.</param>
     /// <param name="visible">The frame's visible rectangle, from <see cref="TryVisible"/>.</param>
     /// <exception cref="BrowserFrameException">The window cannot import the frame, or no picture came free in time.</exception>
-    internal void Import(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
+    internal void Import(BrowserLayer layer, Handle frame, CefColorType format, int width, int height, SKRect visible)
     {
         LayerPictures pictures = layer == BrowserLayer.Popup ? _popup : _page;
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -345,7 +346,7 @@ internal sealed class DesktopFrames
         TimeSpan waited = clock.GetElapsedTime(started);
         try
         {
-            ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, picture, in buffer, format, width, height);
+            ServiceLookup.Get<IWindowFrames>().ImportBrowserFrame(layer, picture, frame, format, width, height);
         }
         catch
         {
@@ -439,7 +440,7 @@ internal sealed class DesktopFrames
             layout = NextLayout(scene, seconds);
         }
 
-        IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
+        IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
         bool toScreen = _lastSignaled + 1 - window.CompletedFrames < UnfinishedFramesToSkipScreen;
         long accepted = _recording.AcceptedFrames;
         long dropped = _recording.DroppedFrames;
@@ -481,7 +482,7 @@ internal sealed class DesktopFrames
             layout = NextLayout(scene, seconds);
         }
 
-        IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
+        IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
         window.Present(seconds, in layout, toScreen: true);
         window.SignalFrame(++_lastSignaled);
         lock (_state)
@@ -503,7 +504,7 @@ internal sealed class DesktopFrames
         while (true)
         {
             long? awaited;
-            long completed = ServiceLookup.Get<IDesktopWindow>().CompletedFrames;
+            long completed = ServiceLookup.Get<IWindowFrames>().CompletedFrames;
             lock (_state)
             {
                 if (pictures.TryTakeFree(completed, out int picture))
@@ -517,7 +518,7 @@ internal sealed class DesktopFrames
             // The GPU is at least two frames behind: wait for the oldest retiring picture's frame, holding nothing.
             long frame = awaited ?? throw new InvalidOperationException("Every picture of the layer is in use, and none is retiring.");
             TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
-            while (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frame)
+            while (ServiceLookup.Get<IWindowFrames>().CompletedFrames <= frame)
             {
                 if (clock.GetElapsedTime(started) > timeout)
                 {

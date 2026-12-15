@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -11,42 +10,47 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
 /// One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples, as plain
-/// state. Chromium's render callback is kept as its <see cref="AudioRenderCallback"/> and pulled through
+/// state. Chromium's render callback is kept as the handle the redirection was given and pulled through
 /// <see cref="IAudioToolbox.Render"/> into the stream's pinned channel buffers, so the stream holds no pointers. The mixer
-/// holds it as its <see cref="MixerSource"/> and pulls it through the registered <see cref="RedirectedStreamSource"/>.
+/// holds it through its <see cref="MixerHandle"/> and pulls it through the registered <see cref="RedirectedStreamSource"/>.
 /// </summary>
-internal sealed class RedirectedStream : MixerSource, IDisposable
+internal sealed class RedirectedStream : IDisposable
 {
     private const int MaximumFrames = 4096;
     private const int MaximumChannels = 8;
-    private StrongBox<AudioRenderCallback>? _callback;
+    private Handle? _callback;
     private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="RedirectedStream"/> class for a new HAL output unit.</summary>
     /// <param name="unit">The real unit.</param>
-    internal RedirectedStream(nint unit)
+    internal RedirectedStream(Handle unit)
     {
         Unit = unit;
+        MixerHandle = new MacMixerStream(this);
     }
 
     /// <summary>Gets the largest frame count one pull may request.</summary>
     internal static int FrameCapacity => MaximumFrames;
 
     /// <summary>Gets the real, never-started HAL output unit Chromium created.</summary>
-    internal nint Unit { get; }
+    internal Handle Unit { get; }
+
+    /// <summary>Gets the stream's one handle in the mixer, which joins and leaves it.</summary>
+    internal MacMixerStream MixerHandle { get; }
 
     /// <summary>
     /// Gets or sets Chromium's render callback, which it passed with kAudioUnitProperty_SetRenderCallback; null until
-    /// Chromium sets one, or after it removes it. It is swapped whole, so the render thread never reads half of one.
+    /// Chromium sets one, or after it removes it. It is one reference, swapped whole, so the render thread never reads half
+    /// of one.
     /// </summary>
-    internal AudioRenderCallback? Callback
+    internal Handle? Callback
     {
-        get => Volatile.Read(ref _callback)?.Value;
-        set => Volatile.Write(ref _callback, value is { } callback ? new StrongBox<AudioRenderCallback>(callback) : null);
+        get => Volatile.Read(ref _callback);
+        set => Volatile.Write(ref _callback, value);
     }
 
     /// <summary>Gets or sets the stream format Chromium set: the device's rate, 1 to 8 non-interleaved float channels.</summary>
-    internal StreamFormat Format { get; set; }
+    internal OutputUnitFormat Format { get; set; }
 
     /// <summary>Gets or sets the channel labels Chromium set with kAudioUnitProperty_AudioChannelLayout, if any.</summary>
     internal uint[] ChannelLabels { get; set; } = [];
@@ -61,7 +65,7 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
     internal StreamState State { get; set; }
 
     /// <summary>Gets or sets the stream's latest registration in the mixer.</summary>
-    internal MixerClaim? Claim { get; set; }
+    internal IMixerClaim? Claim { get; set; }
 
     /// <summary>Gets a value indicating whether the render thread is inside this stream's Chromium callback.</summary>
     internal bool InCallback => Claim?.InCallback ?? false;
@@ -117,24 +121,24 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
     /// cycle. Joining while joined changes nothing.
     /// </summary>
     /// <param name="core">The mixer core.</param>
-    internal void Join(MixerCore core)
+    internal void Join(IMixer core)
     {
         ArgumentNullException.ThrowIfNull(core);
 
-        Claim = core.Register(this);
+        Claim = core.Register(MixerHandle);
         State = StreamState.Registered;
     }
 
     /// <summary>
     /// Leaves the mixer and returns only when the render thread is not inside this stream's Chromium callback and can never
     /// enter it again, keeping Core Audio's promise that no callback runs after a stop returns. Chromium frees the
-    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="MixerCore.Unregister"/>).
+    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="IMixer.Unregister"/>).
     /// </summary>
     /// <param name="core">The mixer core.</param>
-    internal void Leave(MixerCore core)
+    internal void Leave(IMixer core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        core.Unregister(this);
+        core.Unregister(MixerHandle);
         State = StreamState.Unregistered;
     }
 
@@ -149,12 +153,4 @@ internal sealed class RedirectedStream : MixerSource, IDisposable
         // Hands the pull to the audio diagnostics probe; a normal run's does nothing.
         ServiceLookup.Get<ICoreAudioProbe>().OnPull(this, cycle, first[..frames], second[..frames]);
     }
-
-    /// <summary>The input-scope stream format Chromium set.</summary>
-    /// <param name="SampleRate">The sample rate.</param>
-    /// <param name="Flags">The format flags.</param>
-    /// <param name="ChannelsPerFrame">The channel count.</param>
-    /// <param name="BitsPerChannel">The bits per sample.</param>
-    [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct StreamFormat(double SampleRate, uint Flags, uint ChannelsPerFrame, uint BitsPerChannel);
 }

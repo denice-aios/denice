@@ -8,8 +8,8 @@ using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -20,6 +20,7 @@ using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -106,7 +107,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowRendersDistinctFramebuffersAndPresents()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height);
         graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), SceneFit.FollowsWindow);
         using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's particle sprite.")))
         using (SKBitmap first = DrawFrame(graphics, scene, 0))
@@ -437,7 +438,7 @@ public sealed partial class DesktopGpuTests
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
 
         // No page audio is involved: the browser mixer plays a device-free output and no redirection is installed.
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height);
         var importer = LinuxSharedFrame.Create(graphics);
         ServiceLookup.Get<IConsole>().WriteLine(importer.IsSurfaceless ? "Import context: surfaceless." : "Import context: on a 1x1 pbuffer.");
         var stats = new ImportStats();
@@ -448,7 +449,7 @@ public sealed partial class DesktopGpuTests
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), SceneDrawing.Width, SceneDrawing.Height);
             FixtureChildProcess.Stage("browser started");
             WaitForImportedColor(graphics, browser, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage("red button imported");
@@ -695,7 +696,7 @@ public sealed partial class DesktopGpuTests
 
     private static IVideoEncoder StartedAt256(IVideoEncoder encoder, string path)
     {
-        encoder.Start(path, new SKSizeI(256, 256));
+        encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
         return encoder;
     }
 
@@ -879,10 +880,16 @@ public sealed partial class DesktopGpuTests
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A native Chromium callback cannot propagate a managed exception; the fixture rethrows it from its pump loop.")]
-        public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+        public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
         {
             if (popup)
             {
+                return;
+            }
+
+            if (!frame.TryValue<DmaBuffer>(out DmaBuffer? buffer))
+            {
+                _stats.Failure ??= new InvalidOperationException("The browser frame is not a Linux DMA-BUF.");
                 return;
             }
 
@@ -892,7 +899,7 @@ public sealed partial class DesktopGpuTests
             if (first)
             {
                 _firstSeen = true;
-                FixtureChildProcess.Stage(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
+                FixtureChildProcess.Stage(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {(int)format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
             }
 
             try
@@ -908,7 +915,7 @@ public sealed partial class DesktopGpuTests
                     _stats.Picture = picture = made;
                 }
 
-                _importer.Copy(in buffer, format, picture);
+                _importer.Copy(buffer, format, picture);
                 if (first)
                 {
                     FixtureChildProcess.Stage("first frame imported");
@@ -917,7 +924,7 @@ public sealed partial class DesktopGpuTests
                 _stats.Imports++;
                 _stats.LastWidth = width;
                 _stats.LastHeight = height;
-                _stats.LastFormat = format;
+                _stats.LastFormat = (int)format;
                 _stats.LastPlanes = buffer.Planes.Length;
                 _stats.LastModifier = buffer.Modifier;
             }

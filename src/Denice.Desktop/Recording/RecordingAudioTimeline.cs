@@ -20,9 +20,6 @@ namespace Denice.Desktop.Recording;
 /// </summary>
 internal sealed class RecordingAudioTimeline
 {
-    /// <summary>The recording's audio sample rate.</summary>
-    internal const int SampleRate = 48000;
-
     private readonly Func<long> _recordingOrigin;
     private long? _origin;
     private long _startSample;
@@ -62,7 +59,7 @@ internal sealed class RecordingAudioTimeline
     /// <param name="frameIndex">The zero-based video frame timestamp.</param>
     /// <param name="fps">The video timestamp rate.</param>
     /// <returns>The first audio sample at that video time.</returns>
-    internal static long FrameSamplePosition(long frameIndex, int fps) => frameIndex * SampleRate / fps;
+    internal static long FrameSamplePosition(long frameIndex, int fps) => frameIndex * IAudioTrackInput.SampleRate / fps;
 
     /// <summary>Describes one packet the encoder input refused, for the recording failure report.</summary>
     /// <param name="channels">The packet's channel count.</param>
@@ -139,8 +136,8 @@ internal sealed class RecordingAudioTimeline
     internal long SilentThrough(long ptsMilliseconds)
     {
         long position = _origin is { } origin
-            ? _startSample + ((ptsMilliseconds - origin) * SampleRate / 1000)
-            : (TimeSpan.FromMilliseconds(ptsMilliseconds) - OnClockBase(_recordingOrigin())).Ticks * SampleRate / TimeSpan.TicksPerSecond;
+            ? _startSample + ((ptsMilliseconds - origin) * IAudioTrackInput.SampleRate / 1000)
+            : (TimeSpan.FromMilliseconds(ptsMilliseconds) - OnClockBase(_recordingOrigin())).Ticks * IAudioTrackInput.SampleRate / TimeSpan.TicksPerSecond;
         _nextSample = Math.Max(_nextSample, position);
         return _nextSample;
     }

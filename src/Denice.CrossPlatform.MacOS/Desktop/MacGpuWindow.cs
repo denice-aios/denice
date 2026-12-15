@@ -1,10 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -22,28 +23,28 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// thread copies Chromium's IOSurfaces into the layers' pictures on the import queue and waits for that copy only; the
 /// frames thread draws the pictures, presents and copies the recording on the window's draw queue, and signals a shared
 /// event with each frame's number after its work, which <see cref="CompletedFrames"/> reads without waiting. Every GPU,
-/// Metal and window call goes through <see cref="IMetalWindow"/> on this window's <see cref="MetalWindowState"/>, and every
+/// Metal and window call goes through <see cref="IMetalWindow"/> on the window handle it opened, and every
 /// AppKit call through <see cref="IAppKitApplication"/>, each got from the lookup where it is used, so this logic runs
 /// against fakes on any machine. AppKit stays on the main thread: <see cref="Present"/> and the recording's copies run on
 /// the frames thread, each in its own autorelease pool, and touch only Metal, the layer's drawables and Skia, never the
 /// window's geometry or title. The one registered window opens on screen in <see cref="Open"/> and releases everything
 /// native in <see cref="Close"/>, after which it may open again.
 /// </summary>
-internal sealed class MacGpuWindow : IDesktopWindow
+internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainter
 {
     /// <summary>The window's initial content width in points.</summary>
-    internal const int Width = OrbScene.Width;
+    internal const int Width = SceneDrawing.Width;
 
     /// <summary>The window's initial content height in points.</summary>
-    internal const int Height = OrbScene.Height;
+    internal const int Height = SceneDrawing.Height;
 
     private const string Title = "DENICE — Native GPU Prototype";
     private readonly MetalPicture?[] _page = new MetalPicture?[LayerPictures.Count];
     private readonly MetalPicture?[] _popup = new MetalPicture?[LayerPictures.Count];
-    private MetalWindowState? _gpu;
-    private MetalImportState? _import;
-    private MetalSignalState? _signal;
-    private nint _lifetimePool;
+    private Handle? _gpu;
+    private Handle? _import;
+    private Handle? _signal;
+    private Handle? _lifetimePool;
     private IDisposable? _timely;
     private SKSurface? _recording;
     private SKSizeI _recordingSize;
@@ -90,11 +91,11 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public long CompletedFrames => _signal is { } signal ? (long)ServiceLookup.Get<IMetalWindow>().SignaledValue(signal) : 0;
 
-    private MetalWindowState Gpu => _gpu ?? throw NotOpen();
+    private Handle Gpu => _gpu ?? throw NotOpen();
 
-    private MetalImportState Import => _import ?? throw NotOpen();
+    private Handle Import => _import ?? throw NotOpen();
 
-    private MetalSignalState Signal => _signal ?? throw NotOpen();
+    private Handle Signal => _signal ?? throw NotOpen();
 
     /// <inheritdoc />
     public void Open(int width, int height, CallbackFailures graphics)
@@ -111,9 +112,9 @@ internal sealed class MacGpuWindow : IDesktopWindow
         cocoa.Start();
 
         // The window lives in an autorelease pool as long as itself.
-        nint pool = cocoa.CreatePool();
+        Handle pool = cocoa.CreatePool();
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
-        MetalWindowState? opened = null;
+        Handle? opened = null;
         try
         {
             opened = gpu.Open(Title, width, height);
@@ -154,8 +155,11 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _gpu = null;
         _timely?.Dispose();
         _timely = null;
-        ServiceLookup.Get<IAppKitApplication>().ReleasePool(_lifetimePool);
-        _lifetimePool = 0;
+        if (_lifetimePool is { } pool)
+        {
+            ServiceLookup.Get<IAppKitApplication>().ReleasePool(pool);
+            _lifetimePool = null;
+        }
     }
 
     /// <inheritdoc />
@@ -181,7 +185,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public void PumpEvents(SceneFit fit)
     {
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
-        while (cocoa.NextEvent() is var evt && evt != 0)
+        while (cocoa.NextEvent() is { } evt)
         {
             HandleEvent(evt, ServiceLookup.Get<IPlatformBrowser>(), fit);
             cocoa.SendEvent(evt);
@@ -194,23 +198,23 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public SKSurface CreateSurface(int width, int height) => ServiceLookup.Get<IMetalWindow>().CreateSurface(Gpu, width, height);
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, Handle frame, CefColorType format, int width, int height)
     {
-        if (buffer.IsNativePixmap || buffer.SharedTexture == 0)
+        if (frame is null)
         {
             throw new BrowserFrameException("The macOS compositor requires a borrowed IOSurface.");
         }
 
-        SKColorType colorType = (CefColorType)format switch
+        SKColorType colorType = format switch
         {
             CefColorType.Bgra8888 => SKColorType.Bgra8888,
             CefColorType.Rgba8888 => SKColorType.Rgba8888,
-            _ => throw new BrowserFrameException($"Unsupported Chromium GPU color format {format}."),
+            _ => throw new BrowserFrameException($"Unsupported Chromium GPU color format {(int)format}."),
         };
 
         // The borrowed IOSurface may be reused as soon as this callback returns: the import queue waits for its copy only.
         MetalPicture target = Picture(layer == BrowserLayer.Popup ? _popup : _page, picture, width, height);
-        ServiceLookup.Get<IMetalWindow>().CopyToPicture(Gpu, Import, buffer.SharedTexture, colorType, target);
+        ServiceLookup.Get<IMetalWindow>().CopyToPicture(Gpu, Import, frame, colorType, target);
     }
 
     /// <inheritdoc />
@@ -218,7 +222,10 @@ internal sealed class MacGpuWindow : IDesktopWindow
     {
         using var pool = new Pool();
         SKSurface presentation = Surface(ref _presentation, ref _presentationSize, layout.PixelSize);
-        Compose(presentation.Canvas, seconds, layout);
+        SKCanvas canvas = presentation.Canvas;
+        canvas.Save();
+        layout.Compose(canvas, seconds, this);
+        canvas.Restore();
         presentation.Flush();
         if (!toScreen)
         {
@@ -229,9 +236,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _ = ServiceLookup.Get<IMetalWindow>().Present(Gpu, window.Width, window.Height, destination =>
         {
             using SKImage presented = presentation.Snapshot();
-            OrbScene.DrawFitted(destination, presented, window.Width, window.Height, new SKSamplingOptions(SKFilterMode.Linear));
+            SceneDrawing.DrawFitted(destination, presented, window.Width, window.Height, new SKSamplingOptions(SKFilterMode.Linear));
         });
     }
+
+    /// <inheritdoc />
+    public void DrawLayer(SKCanvas canvas, SceneLayer layer, PictureSource source, SKRect destination) =>
+        DrawPicture(canvas, layer == SceneLayer.Popup ? _popup : _page, source, destination);
 
     /// <inheritdoc />
     public void SignalFrame(long frame)
@@ -264,7 +275,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
         using (presentation)
         {
             recording = Surface(ref _recording, ref _recordingSize, size);
-            OrbScene.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
+            SceneDrawing.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
         }
 
         if (!recording.ReadPixels(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
@@ -284,14 +295,14 @@ internal sealed class MacGpuWindow : IDesktopWindow
         ArgumentNullException.ThrowIfNull(pixelBuffer);
         using var pool = new Pool();
         using SKImage presentation = SnapshotPresentation();
-        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), size.Width, size.Height, target => OrbScene.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
+        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, pixelBuffer, size.Width, size.Height, target => SceneDrawing.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
     }
 
     /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>
     /// <param name="evt">The Cocoa input event.</param>
     /// <param name="browser">The browser receiving page input.</param>
     /// <param name="fit">How the scene sits in the window.</param>
-    internal void HandleEvent(nint evt, IPlatformBrowser browser, SceneFit fit)
+    internal void HandleEvent(Handle evt, IPlatformBrowser browser, SceneFit fit)
     {
         ArgumentNullException.ThrowIfNull(browser);
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
@@ -322,26 +333,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
 
     private static InvalidOperationException NotOpen() => new("The macOS window is not open.");
 
-    private bool TryPageLocation(nint evt, SceneFit fit, out SKPointI location)
+    private bool TryPageLocation(Handle evt, SceneFit fit, out SKPointI location)
     {
         // Cocoa's origin is the bottom left; its event locations are in points.
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         WindowPoint point = gpu.EventLocation(evt);
         WindowGeometry bounds = gpu.Geometry(Gpu);
         return fit.TryToScene(point.X, bounds.Height - point.Y, bounds.Width, bounds.Height, PointSize, out location);
-    }
-
-    /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
-    private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
-    {
-        canvas.Clear(OrbScene.Ground);
-        canvas.Save();
-        layout.MapScene(canvas);
-        layout.DrawOrb(canvas, seconds);
-        DrawPicture(canvas, _page, layout.PageSource, layout.SceneBounds);
-        DrawPicture(canvas, _popup, layout.PopupSource, layout.PopupDestination);
-
-        canvas.Restore();
     }
 
     private SKImage SnapshotPresentation() =>
@@ -432,7 +430,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <summary>One loop iteration's autorelease pool.</summary>
     private sealed class Pool : IDisposable
     {
-        private readonly nint _pool = ServiceLookup.Get<IAppKitApplication>().CreatePool();
+        private readonly Handle _pool = ServiceLookup.Get<IAppKitApplication>().CreatePool();
 
         public void Dispose() => ServiceLookup.Get<IAppKitApplication>().ReleasePool(_pool);
     }

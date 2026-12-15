@@ -165,18 +165,16 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
         return new Ok<SettingsVersion>(version);
     }
 
-    /// <summary>Describes a version as one phrase: <c>version 1 (saved 2026-11-17 09:30:00 UTC; updates.channel: stable)</c>.</summary>
-    /// <param name="version">The version.</param>
-    /// <returns>The phrase.</returns>
-    internal static string Describe(SettingsVersion version)
+    // Makes a version with its one-line description: version 1 (saved 2026-11-17 09:30:00 UTC; updates.channel: stable).
+    private static SettingsVersion Version(int number, DateTimeOffset? when, IReadOnlyDictionary<string, string> values)
     {
-        string saved = version.Saved is { } when
-            ? "saved " + when.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
+        string saved = when is { } at
+            ? "saved " + at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)
             : "the original";
-        string settings = version.Values.Count == 0
+        string settings = values.Count == 0
             ? "every default"
-            : string.Join(", ", SavedSettings().Where(setting => version.Values.ContainsKey(setting.Name)).Select(setting => $"{setting.Name}: {version.Values[setting.Name]}"));
-        return $"version {version.Number} ({saved}; {settings})";
+            : string.Join(", ", SavedSettings().Where(setting => values.ContainsKey(setting.Name)).Select(setting => $"{setting.Name}: {values[setting.Name]}"));
+        return new SettingsVersion(number, when, values, $"version {number} ({saved}; {settings})");
     }
 
     private static string CannotSave(string problem) => $"Denice cannot save settings: {problem}";
@@ -194,7 +192,7 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
         folder.WriteTextAtomically(BrokenFileName, brokenText);
         folder.WriteTextAtomically(FileName, lastKnownGood.Text);
         ServiceLookup.Get<IConsole>().ErrorWriteLine(
-            $"The settings file was broken: {broken.Message} Denice restored settings {Describe(lastKnownGood.Version)}; the broken file is kept at {path + ".broken"}.");
+            $"The settings file was broken: {broken.Message} Denice restored settings {lastKnownGood.Version.Description}; the broken file is kept at {path + ".broken"}.");
         return lastKnownGood.Version.Values;
     }
 
@@ -219,11 +217,11 @@ internal sealed class SettingsFileProvider : IVersionedSettingsProvider
                 continue;
             }
 
-            versions.Add(new SettingsCandidate(new SettingsVersion(versions.Count + 1, entry.Saved, set), text));
+            versions.Add(new SettingsCandidate(Version(versions.Count + 1, entry.Saved, set), text));
         }
 
         IReadOnlyDictionary<string, string> none = new Dictionary<string, string>(StringComparer.Ordinal);
-        versions.Add(new SettingsCandidate(new SettingsVersion(Original, null, none), SettingsYaml.Format(none, saved)));
+        versions.Add(new SettingsCandidate(Version(Original, null, none), SettingsYaml.Format(none, saved)));
         return versions;
     }
 

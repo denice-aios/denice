@@ -177,7 +177,7 @@ internal sealed class Program
         var command = new Command(LoaderProtocol.BrowserCommand, "Open the DENICE desktop.");
         foreach (Setting setting in CommandLineSettings())
         {
-            command.Options.Add(new Option<string>(CommandLineSettingsProvider.OptionName(setting)) { Description = setting.Description });
+            command.Options.Add(new Option<string>(ServiceLookup.Get<ICommandLineSettings>().OptionName(setting)) { Description = setting.Description });
         }
 
         command.SetAction(_ => RunGui(started));
@@ -186,7 +186,7 @@ internal sealed class Program
 
     // Every setting accepted on the command line, as the catalog lists them: each is one option, --<setting name>.
     private static IEnumerable<Setting> CommandLineSettings() =>
-        ServiceLookup.Get<ISettingsCatalog>().All.Where(CommandLineSettingsProvider.Takes);
+        ServiceLookup.Get<ISettingsCatalog>().All.Where(setting => setting.CommandLine);
 
     /// <summary>
     /// Gives the command-line provider the settings options the command line set (<see cref="ICommandLineSettings"/>), before
@@ -205,7 +205,7 @@ internal sealed class Program
         var values = new Dictionary<Setting, string>();
         foreach (Setting setting in CommandLineSettings())
         {
-            string option = CommandLineSettingsProvider.OptionName(setting);
+            string option = ServiceLookup.Get<ICommandLineSettings>().OptionName(setting);
             if (parsed.GetResult(option) is OptionResult { Implicit: false } && parsed.GetValue<string>(option) is { } text)
             {
                 values[setting] = text;
@@ -398,7 +398,7 @@ internal sealed class Program
             ServiceLookup.Get<IConsole>().WriteLine($"Settings history{Named(provider)}, newest first (restore one with: denice settings restore <number>):");
             foreach (SettingsVersion version in ServiceLookup.Get<ISettings>().Versions(provider))
             {
-                ServiceLookup.Get<IConsole>().WriteLine(SettingsFileProvider.Describe(version));
+                ServiceLookup.Get<IConsole>().WriteLine(version.Description);
             }
 
             return 0;
@@ -415,7 +415,7 @@ internal sealed class Program
         restore.SetAction(parse => WithHistory(provider => ServiceLookup.Get<ISettings>().Restore(provider, parse.GetValue(restoreNumber)).Match(
             version =>
             {
-                ServiceLookup.Get<IConsole>().WriteLine($"Restored settings {SettingsFileProvider.Describe(version)}{Named(provider)}.");
+                ServiceLookup.Get<IConsole>().WriteLine($"Restored settings {version.Description}{Named(provider)}.");
                 return 0;
             },
             Refuse)));
@@ -428,7 +428,7 @@ internal sealed class Program
     {
         if (ServiceLookup.Get<ISettingsCatalog>().Find(name) is not { } setting)
         {
-            return Refuse(SettingsYaml.UnknownNameProblem(name, ServiceLookup.Get<ISettingsCatalog>().All) + ".");
+            return Refuse(ServiceLookup.Get<ISettingsCatalog>().UnknownNameProblem(name) + ".");
         }
 
         return write(setting).Match(

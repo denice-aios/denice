@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
@@ -11,11 +12,12 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The redirected PulseAudio playback stream state machine, driven through what answers the replacement functions
-/// libcef.so's redirected dlsym hands out, in the order Chromium calls them. The PulseAudio owner's replacements only
-/// translate arguments; here a fake owner side records every call through Chromium's callbacks and its mainloop's time
-/// events, so no PulseAudio library or server is involved. Each test installs the redirection on its own test layer, over a
-/// real loaded image whose slots are never written (<see cref="ImagePatcherProbe"/>).
+/// The redirected PulseAudio playback stream state machine, driven through the redirection's bookkeeping
+/// (<see cref="PulseEngineRedirection"/>) that the replacement functions libcef.so's redirected dlsym hands out ask, in the
+/// order Chromium calls them, with the Linux library's <see cref="PulseRedirection"/> answering. The PulseAudio owner's
+/// replacements only translate arguments; here a fake records every call through Chromium's callbacks and its mainloop's
+/// time events, so no PulseAudio library or server is involved. The install itself patches a real loaded image whose slots
+/// are never written (<see cref="ImagePatcherProbe"/>).
 /// </summary>
 public sealed class PulseRedirectionTests
 {
@@ -26,28 +28,52 @@ public sealed class PulseRedirectionTests
     private static readonly PulseCallback StateCallback = new(0x51, 0);
     private static readonly PulseCallback WriteCallback = new(0x52, 0);
     private readonly MixerCore _core = new();
-    private readonly FakePulseHost _host = new();
+    private readonly FakeEngineCalls _host = new();
     private readonly PulseRedirection _redirection = new();
-    private ImagePatcherProbe? _patcher;
+    private readonly PulseEngineRedirection _engine;
     private nint _nextStream = 0x1000;
     private int _rampIndex;
 
     /// <summary>Initializes a new instance of the <see cref="PulseRedirectionTests"/> class with fresh fakes.</summary>
-    public PulseRedirectionTests() =>
-        _host.Requested = (stream, bytes) => Assert.Equal(0, _redirection.Write(stream, Ramp(bytes / 8), 0, 0));
+    public PulseRedirectionTests()
+    {
+        _engine = new PulseEngineRedirection("/libcef.so", FakeEngineCalls.Replacements, _redirection, PulseRedirection.Pacing);
+        _host.Requested = (stream, bytes) => Assert.Equal(0, _redirection.Write(Stream(stream), Ramp(bytes / 8), 0, 0));
+    }
 
     [Fact]
     public void Resolve_HandsOutReplacementsOnlyForRedirectedNamesTheRealLibraryProvides()
     {
         using TestLayer t = Install();
-        Assert.Equal(0x1234, _redirection.Resolve("pa_context_connect", 0x1234));
-        Assert.Equal(0x1234, _redirection.Resolve(null, 0x1234));
-        Assert.Equal(0, _redirection.Resolve("pa_stream_new", 0));
-        Assert.Equal(_host.Replacements["pa_stream_write"], _redirection.Resolve("pa_stream_write", 0x4321));
-        Assert.Equal(0x4321, _redirection.Real("pa_stream_write"));
-        Assert.Throws<InvalidOperationException>(() => _redirection.Real("pa_never_looked_up"));
-        Assert.Same(_redirection, _host.Installed);
-        Assert.Same(_redirection, _patcher!.LookupTarget);
+        Assert.Equal(0x1234, _engine.Resolve("pa_context_connect", 0x1234));
+        Assert.Equal(0x1234, _engine.Resolve(null, 0x1234));
+        Assert.Equal(0, _engine.Resolve("pa_stream_new", 0));
+        Assert.Equal(FakeEngineCalls.Replacements["pa_stream_write"], _engine.Resolve("pa_stream_write", 0x4321));
+        Assert.Equal(0x4321, _engine.Real("pa_stream_write"));
+        Assert.Throws<InvalidOperationException>(() => _engine.Real("pa_never_looked_up"));
+        Assert.Same(_redirection, _engine.Target);
+    }
+
+    [Fact]
+    public void Install_HandsTheImagesDlsymToTheRedirectionAndTheImageToTheAlsaOwner()
+    {
+        using TestLayer t = Install();
+        ImagePatcherProbe? patcher = null;
+        var alsa = new FakeAlsaOwner();
+        t.Wrap<IImagePatcher>(real => patcher = new ImagePatcherProbe(real));
+        t.Use<IAlsaRedirectionHost>(alsa);
+        var target = new AlsaRedirection();
+
+        PatchedImage image = PulseAudio.Patch(ElfJumpSlots.Find("/libSystem.Native.so"), _engine, target);
+
+        Assert.Same(_engine, patcher!.LookupTarget);
+        Assert.Same(target, alsa.Target);
+        Assert.EndsWith("/libSystem.Native.so", alsa.Image!.Path, StringComparison.Ordinal);
+        Assert.Equal(alsa.Image.Path, image.Path);
+        Assert.Equal(image.JumpSlotCount, image.ImportNames.Count);
+        Assert.StartsWith("load bias 0x", image.Layout, StringComparison.Ordinal);
+        Assert.Empty(image.PatchNotes);
+        Assert.Empty(patcher.ReplacedSlots);
     }
 
     [Fact]
@@ -55,33 +81,35 @@ public sealed class PulseRedirectionTests
     {
         using TestLayer t = Install();
         nint stream = NewStream(Context, PulsePlaybackStream.Float32, MixerCore.SampleRate, 2);
-        Assert.False(_redirection.TakeCallback(stream, StateCallback, write: false));
-        Assert.False(_redirection.TakeCallback(stream, WriteCallback, write: true));
+        Assert.False(_engine.TakeCallback(stream, StateCallback, write: false));
+        Assert.False(_engine.TakeCallback(stream, WriteCallback, write: true));
 
-        Assert.Equal(0, _redirection.ConnectPlayback(stream, "denice_explicit", null, StartCorked));
+        Assert.Equal(0, _engine.ConnectPlayback(stream, "denice_explicit", null, StartCorked));
 
         Assert.Equal(1, _redirection.OpenStreams);
         Assert.Equal(1, _core.RegisteredSources);
         Assert.Equal([stream], _host.Cleared);
         Assert.Equal([StateCallback], _host.Notified);
-        Assert.True(_redirection.Holds(stream));
-        Assert.Equal(2, _redirection.State(stream));
-        Assert.Equal(uint.MaxValue, _redirection.DeviceIndex(stream));
-        Assert.Equal(FrameRequest * 8, _redirection.RequestBytes(stream));
+        Assert.Equal(Stream(stream), _engine.Taken(stream));
+        Assert.True(_engine.TakeCallback(stream, WriteCallback, write: true), "a taken stream keeps Chromium's callbacks");
+        Assert.Equal(2, _redirection.State(Stream(stream)));
+        Assert.Equal(uint.MaxValue, _redirection.DeviceIndex(Stream(stream)));
+        Assert.Equal(FrameRequest * 8, _redirection.RequestBytes(Stream(stream)));
         TimerEvent timer = Assert.Single(_host.Timers);
         nint userdata = timer.Userdata;
         Assert.Equal(Api, timer.MainloopApi);
 
         // Corked: a write request asks Chromium for nothing and the mix takes nothing.
-        Assert.Equal(2500UL, _redirection.TimerFired(FakePulseHost.TimeEvent, userdata));
+        Assert.Equal(2500UL, _engine.TimerFired(FakeEngineCalls.TimeEvent, userdata));
         Assert.Equal(0, _rampIndex);
+        Assert.Equal(0UL, _engine.TimerFired(FakeEngineCalls.TimeEvent + 1, userdata));
 
-        _redirection.Cork(stream, corked: false);
+        _redirection.Cork(Stream(stream), corked: false);
 
         // Uncorked: requests are delivered until the stream holds twice its prebuffer (four 480-frame requests).
-        Assert.Equal(2500UL, _redirection.TimerFired(FakePulseHost.TimeEvent, userdata));
+        Assert.Equal(2500UL, _engine.TimerFired(FakeEngineCalls.TimeEvent, userdata));
         Assert.Equal(4 * FrameRequest, _rampIndex);
-        Assert.Equal(((4 * FrameRequest) + 240) * 1_000_000UL / MixerCore.SampleRate, _redirection.LatencyMicroseconds(stream));
+        Assert.Equal(((4 * FrameRequest) + 240) * 1_000_000UL / MixerCore.SampleRate, _redirection.LatencyMicroseconds(Stream(stream)));
 
         float[] left = new float[240];
         float[] right = new float[240];
@@ -90,17 +118,17 @@ public sealed class PulseRedirectionTests
         Assert.Equal(RampSample(100), left[100]);
         Assert.Equal(-RampSample(239), right[239]);
 
-        _redirection.Flush(stream);
-        Assert.Equal(240 * 1_000_000UL / MixerCore.SampleRate, _redirection.LatencyMicroseconds(stream));
+        _redirection.Flush(Stream(stream));
+        Assert.Equal(240 * 1_000_000UL / MixerCore.SampleRate, _redirection.LatencyMicroseconds(Stream(stream)));
 
-        _redirection.Disconnect(stream);
+        Assert.True(_engine.Disconnect(stream));
         Assert.Equal(1, _host.TimersFreed);
         Assert.Equal(0, _core.RegisteredSources);
-        Assert.Equal(4, _redirection.State(stream));
+        Assert.Equal(4, _redirection.State(Stream(stream)));
 
-        _redirection.Release(stream);
+        _engine.Release(stream);
         Assert.Equal(0, _redirection.OpenStreams);
-        Assert.False(_redirection.Holds(stream));
+        Assert.Null(_engine.Taken(stream));
         Assert.Null(_core.Failure);
     }
 
@@ -110,18 +138,18 @@ public sealed class PulseRedirectionTests
         using TestLayer t = Install();
         nint stream = NewStream(Context, PulsePlaybackStream.Signed16, 44_100, 1);
         var attributes = new PulseBufferAttributes { MaximumLength = uint.MaxValue, TargetLength = 8820, Prebuffer = uint.MaxValue, MinimumRequest = 1764, FragmentSize = uint.MaxValue };
-        Assert.Equal(0, _redirection.ConnectPlayback(stream, null, attributes, 0));
-        Assert.Equal(1764, _redirection.RequestBytes(stream));
+        Assert.Equal(0, _engine.ConnectPlayback(stream, null, attributes, 0));
+        Assert.Equal(1764, _redirection.RequestBytes(Stream(stream)));
 
         // Four of Chromium's 882-frame (20 ms) requests: more than the stream's 1920-frame prebuffer at the mixer rate.
         short[] request = new short[882];
         Array.Fill(request, (short)16384);
         for (int round = 0; round < 4; round++)
         {
-            Assert.Equal(0, _redirection.Write(stream, MemoryMarshal.AsBytes(request.AsSpan()), 0, 0));
+            Assert.Equal(0, _redirection.Write(Stream(stream), MemoryMarshal.AsBytes(request.AsSpan()), 0, 0));
         }
 
-        long pending = ((long)_redirection.LatencyMicroseconds(stream) * MixerCore.SampleRate / 1_000_000) - 240;
+        long pending = ((long)_redirection.LatencyMicroseconds(Stream(stream)) * MixerCore.SampleRate / 1_000_000) - 240;
         Assert.InRange(pending, 3830, 3845);
         float[] left = new float[256];
         float[] right = new float[256];
@@ -131,7 +159,7 @@ public sealed class PulseRedirectionTests
         _core.RenderCycle(left, right, 0);
         Assert.Equal(0.5f, left[100], 3);
         Assert.Equal(left[100], right[100]);
-        _redirection.Release(stream);
+        _engine.Release(stream);
         Assert.Equal(0, _core.RegisteredSources);
     }
 
@@ -141,10 +169,10 @@ public sealed class PulseRedirectionTests
         using TestLayer t = Install();
         nint stream = NewStream(Context, 7, MixerCore.SampleRate, 2);
 
-        Assert.Equal(0, _redirection.ConnectPlayback(stream, null, null, 0));
+        Assert.Equal(0, _engine.ConnectPlayback(stream, null, null, 0));
 
         Assert.Contains("sample format 7", _core.Failure, StringComparison.Ordinal);
-        _redirection.Release(stream);
+        _engine.Release(stream);
     }
 
     [Fact]
@@ -153,13 +181,13 @@ public sealed class PulseRedirectionTests
         using TestLayer t = Install();
         nint stream = NewStream(0x7777, PulsePlaybackStream.Float32, MixerCore.SampleRate, 2);
 
-        Assert.Equal(0, _redirection.ConnectPlayback(stream, null, null, 0));
+        Assert.Equal(0, _engine.ConnectPlayback(stream, null, null, 0));
 
         Assert.Contains("mainloop API is unknown", _core.Failure, StringComparison.Ordinal);
         Assert.Empty(_host.Timers);
-        _redirection.Disconnect(stream);
+        Assert.True(_engine.Disconnect(stream));
         Assert.Equal(0, _host.TimersFreed);
-        _redirection.Release(stream);
+        _engine.Release(stream);
     }
 
     [Fact]
@@ -167,16 +195,18 @@ public sealed class PulseRedirectionTests
     {
         using TestLayer t = Install();
         nint record = NewStream(Context, PulsePlaybackStream.Float32, MixerCore.SampleRate, 1);
-        _redirection.RecordConnecting(record, null);
-        Assert.False(_redirection.Holds(record));
+        _engine.RecordConnecting(record, null);
+        Assert.Null(_engine.Taken(record));
 
         // A callback on a stream that is no longer pending, or was never seen, still reaches the real stream.
-        Assert.False(_redirection.TakeCallback(record, StateCallback, write: false));
+        Assert.False(_engine.TakeCallback(record, StateCallback, write: false));
+        Assert.False(_engine.TakeCallback(0x5555, StateCallback, write: false));
 
-        // A stream DENICE never saw created, or a record stream, is connected by the real library.
-        Assert.Null(_redirection.ConnectPlayback(0x5555, null, null, 0));
-        Assert.Null(_redirection.ConnectPlayback(record, null, null, 0));
-        _redirection.Release(record);
+        // A stream DENICE never saw created, or a record stream, is connected and disconnected by the real library.
+        Assert.Null(_engine.ConnectPlayback(0x5555, null, null, 0));
+        Assert.Null(_engine.ConnectPlayback(record, null, null, 0));
+        Assert.False(_engine.Disconnect(record));
+        _engine.Release(record);
         Assert.Equal(0, _redirection.OpenStreams);
         Assert.Empty(_host.Cleared);
     }
@@ -215,29 +245,29 @@ public sealed class PulseRedirectionTests
 
     private static float RampSample(int index) => index * 1e-4f;
 
-    // The test's layer: the fake owner side and mixer core, and the real image patcher wrapped so nothing is patched; then
-    // the redirection is installed over this process's libSystem.Native.so, libcef.so's lookups are resolved for every
-    // redirected name, and Chromium's context is created.
+    // The stream's handle as the redirection hands it to the target: equal for the same stream.
+    private static PulseEngineStream Stream(nint stream) => new(stream);
+
+    // The test's layer: the fake calls through Chromium's functions and the mixer core; then libcef.so's lookups are
+    // resolved for every redirected name, and Chromium's context is created.
     private TestLayer Install()
     {
         TestLayer t = TestLookup.Begin(Unfaked.Production);
-        t.Use<IPulseRedirectionHost>(_host);
+        t.Use<IPulseEngineCalls>(_host);
         t.Use(_core);
-        t.Wrap<IImagePatcher>(real => _patcher = new ImagePatcherProbe(real));
-        _redirection.Install(ElfJumpSlots.Find("/libSystem.Native.so"));
-        foreach (string name in FakePulseHost.Names)
+        foreach (string name in FakeEngineCalls.Names)
         {
-            Assert.Equal(_host.Replacements[name], _redirection.Resolve(name, 0x9000));
+            Assert.Equal(FakeEngineCalls.Replacements[name], _engine.Resolve(name, 0x9000));
         }
 
-        _redirection.ContextCreated(Context, Api, "c");
+        _engine.ContextCreated(Context, Api, "c");
         return t;
     }
 
     private nint NewStream(nint context, int format, int rate, byte channels)
     {
         nint stream = _nextStream++;
-        _redirection.StreamCreated(stream, context, "s", new PulseSampleSpec { Format = format, Rate = (uint)rate, Channels = channels });
+        _engine.StreamCreated(stream, context, "s", new PulseSampleSpec { Format = format, Rate = (uint)rate, Channels = channels });
         return stream;
     }
 
@@ -261,8 +291,8 @@ public sealed class PulseRedirectionTests
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct TimerEvent(nint MainloopApi, nint Userdata);
 
-    /// <summary>The PulseAudio owner's redirection side: records each call through Chromium's functions.</summary>
-    private sealed class FakePulseHost : IPulseRedirectionHost
+    /// <summary>The PulseAudio owner's calls through Chromium's functions: records each one.</summary>
+    private sealed class FakeEngineCalls : IPulseEngineCalls
     {
         internal const nint TimeEvent = 0xE000;
 
@@ -275,10 +305,8 @@ public sealed class PulseRedirectionTests
             "pa_operation_get_state", "pa_operation_unref", "pa_operation_cancel",
         ];
 
-        internal Dictionary<string, nint> Replacements { get; } =
-            Names.Select((name, index) => (name, index)).ToDictionary(pair => pair.name, pair => (nint)(0x100 + pair.index), StringComparer.Ordinal);
-
-        internal IPulseRedirectionTarget? Installed { get; private set; }
+        internal static readonly FrozenDictionary<string, nint> Replacements =
+            Names.Select((name, index) => (name, index)).ToFrozenDictionary(pair => pair.name, pair => (nint)(0x100 + pair.index), StringComparer.Ordinal);
 
         internal Action<nint, int> Requested { get; set; } = (_, _) => { };
 
@@ -289,12 +317,6 @@ public sealed class PulseRedirectionTests
         internal List<TimerEvent> Timers { get; } = [];
 
         internal int TimersFreed { get; private set; }
-
-        public IReadOnlyDictionary<string, nint> Redirect(IPulseRedirectionTarget target)
-        {
-            Installed = target;
-            return Replacements;
-        }
 
         public void ClearRealCallbacks(nint stream, nint setStateCallback, nint setWriteCallback)
         {
@@ -318,5 +340,20 @@ public sealed class PulseRedirectionTests
         }
 
         public void FreeTimer(nint api, nint timeEvent) => TimersFreed++;
+    }
+
+    /// <summary>The ALSA owner the install hands the image to.</summary>
+    private sealed class FakeAlsaOwner : IAlsaRedirectionHost
+    {
+        internal ElfJumpSlots? Image { get; private set; }
+
+        internal IAlsaRedirectionTarget? Target { get; private set; }
+
+        public IReadOnlyCollection<string> Redirect(ElfJumpSlots image, IAlsaRedirectionTarget target)
+        {
+            Image = image;
+            Target = target;
+            return [];
+        }
     }
 }

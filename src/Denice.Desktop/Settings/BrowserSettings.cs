@@ -11,7 +11,7 @@ namespace Denice.Desktop.Settings;
 /// borrowed browser GPU frame copy may stay pending. Registered in the desktop's Registration.Register and read through
 /// <see cref="ISettings"/> at use.
 /// </summary>
-internal static class BrowserSettings
+public static class BrowserSettings
 {
     private const string ProfileName = "browser.profile";
     private const string ProfileAllowed = "1 to 64 letters, digits, underscores, or hyphens";
@@ -24,6 +24,22 @@ internal static class BrowserSettings
 
     private static readonly string GpuCopyTimeoutAllowed =
         $"a whole number of seconds from 1 to {MaxGpuCopyTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}";
+
+    /// <summary>
+    /// Gets how long a borrowed browser GPU frame copy may stay pending before the browser compositor ends the process: read
+    /// at each copy.
+    /// </summary>
+    public static Setting<TimeSpan> GpuCopyTimeout { get; } = new(
+        GpuCopyTimeoutName,
+        "How long the Windows browser compositor waits for one GPU frame copy before ending the process.",
+        TimeSpan.FromSeconds(10),
+        text => Setting.TryParseWhole(text, out int seconds) && seconds is >= 1 and <= MaxGpuCopyTimeoutSeconds
+            ? new Ok<TimeSpan>(TimeSpan.FromSeconds(seconds))
+            : Setting.Refuse<TimeSpan>(GpuCopyTimeoutName, text, GpuCopyTimeoutAllowed),
+        value => Setting.FormatWhole((int)value.TotalSeconds),
+        SettingTakesEffect.Immediately,
+        saved: true,
+        commandLine: false);
 
     /// <summary>Gets the local browser cache profile: its folder under the user data folder's <c>Browser</c> folder.</summary>
     internal static Setting<string> Profile { get; } = new(
@@ -48,22 +64,6 @@ internal static class BrowserSettings
             : Setting.Refuse<int>(DebugPortName, text, DebugPortAllowed),
         Setting.FormatWhole,
         SettingTakesEffect.NextStart,
-        saved: true,
-        commandLine: false);
-
-    /// <summary>
-    /// Gets how long a borrowed browser GPU frame copy may stay pending before the browser compositor ends the process: read
-    /// at each copy.
-    /// </summary>
-    internal static Setting<TimeSpan> GpuCopyTimeout { get; } = new(
-        GpuCopyTimeoutName,
-        "How long the Windows browser compositor waits for one GPU frame copy before ending the process.",
-        TimeSpan.FromSeconds(10),
-        text => Setting.TryParseWhole(text, out int seconds) && seconds is >= 1 and <= MaxGpuCopyTimeoutSeconds
-            ? new Ok<TimeSpan>(TimeSpan.FromSeconds(seconds))
-            : Setting.Refuse<TimeSpan>(GpuCopyTimeoutName, text, GpuCopyTimeoutAllowed),
-        value => Setting.FormatWhole((int)value.TotalSeconds),
-        SettingTakesEffect.Immediately,
         saved: true,
         commandLine: false);
 

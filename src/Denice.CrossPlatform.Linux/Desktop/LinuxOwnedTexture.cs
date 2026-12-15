@@ -2,7 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;

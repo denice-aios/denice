@@ -109,7 +109,7 @@ public class DesktopRunOneDoorAnalyzerTests
 
     [Theory]
     [InlineData("Denice.CrossPlatform.Tests")]
-    [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
+    [InlineData("Denice.CrossPlatform.MacOS.Native")]
     public async Task AnAssemblyThatIsNotAPerOsLibrary_IsNotGated(string assembly)
     {
         Assert.Empty(await RunAsync(assembly, Composition("DesktopFixture", "Denice.Desktop.DesktopRun.Restart()")));

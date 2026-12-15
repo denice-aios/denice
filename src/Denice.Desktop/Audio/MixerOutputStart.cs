@@ -3,12 +3,12 @@
 namespace Denice.Desktop.Audio;
 
 /// <summary>The start wait every <see cref="IMixerOutput"/> shares: return after the first render cycle, or fail after three seconds.</summary>
-internal static class MixerOutputStart
+public static class MixerOutputStart
 {
     /// <summary>Waits until the output's cycle count is above zero.</summary>
     /// <param name="cycles">Reads the output's completed cycles.</param>
     /// <param name="clock">The injected clock that bounds the wait.</param>
-    internal static void WaitForFirstCycle(Func<long> cycles, TimeProvider clock)
+    public static void WaitForFirstCycle(Func<long> cycles, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(cycles);
         ArgumentNullException.ThrowIfNull(clock);

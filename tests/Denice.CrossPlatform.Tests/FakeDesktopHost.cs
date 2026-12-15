@@ -56,6 +56,7 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(Console.Console)
             .Use(TestRunClock.Create(clock))
             .Use<IDesktopWindow>(Window)
+            .Use<IWindowFrames>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
             .Use(Script.Browser())
@@ -65,6 +66,7 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(ThreadsOnlyMachine.Create(new MachineFact<int>(4)))
             .Shared(_ => new MotionPreference())
             .Shared(_ => new MixerCore())
+            .Shared<IMixer>(l => l.Get<MixerCore>())
             .Shared(_ => new BrowserMixer())
             .Shared<IRunControl>(_ => new RunControl())
             .Use(Desktop)
@@ -215,13 +217,13 @@ internal sealed class FakeDesktopHost : IDisposable
 
         public void Start(IApplicationSession application, TimeProvider clock) => events.Add("speech start");
 
-        public void Stop() => events.Add("speech stop");
+        public void Shutdown() => events.Add("speech stop");
     }
 
     /// <summary>Records the mixer output's start and stop in the event log; a scripted failure fails the start.</summary>
     private sealed class LoggedOutput(FakeDesktopHost host) : IMixerOutput
     {
-        public void Start(IMixerRender render, TimeProvider clock)
+        public void Open(IMixerRender render, TimeProvider clock)
         {
             host.Events.Add("audio start");
             if (host.AudioFailure is { } failure)
@@ -230,7 +232,7 @@ internal sealed class FakeDesktopHost : IDisposable
             }
         }
 
-        public void Stop() => host.Events.Add("audio release");
+        public void Close() => host.Events.Add("audio release");
 
         public void Dispose()
         {

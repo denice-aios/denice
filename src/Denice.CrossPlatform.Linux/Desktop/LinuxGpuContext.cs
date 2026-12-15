@@ -2,10 +2,10 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Native;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
@@ -22,7 +22,7 @@ internal sealed class LinuxGpuContext : IDisposable
     /// <summary>The renderer names of software rasterizers, which the desktop refuses (matched case-insensitively).</summary>
     internal static readonly IReadOnlyList<string> SoftwareRenderers = ["llvmpipe", "softpipe", "Software Rasterizer", "SwiftShader"];
 
-    private readonly nint _connection;
+    private readonly Handle _connection;
     private readonly int _width;
     private readonly int _height;
     private LinuxWindow? _window;
@@ -30,7 +30,7 @@ internal sealed class LinuxGpuContext : IDisposable
     private bool _surfaceCreated;
     private bool _disposed;
 
-    private LinuxGpuContext(nint connection, int width, int height)
+    private LinuxGpuContext(Handle connection, int width, int height)
     {
         _connection = connection;
         _width = width;
@@ -68,7 +68,7 @@ internal sealed class LinuxGpuContext : IDisposable
 
         IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
         egl.ReleaseSkia();
-        if (egl.Display != 0)
+        if (egl.Display is not null)
         {
             CleanupFailed |= !egl.ReleaseCurrent();
             if (_surfaceCreated)
@@ -86,10 +86,7 @@ internal sealed class LinuxGpuContext : IDisposable
 
         _window?.Dispose();
         _window = null;
-        if (_connection != 0)
-        {
-            _ = ServiceLookup.Get<IX11Display>().CloseDisplay(_connection);
-        }
+        ServiceLookup.Get<IX11Window>().CloseDisplay(_connection);
 
         _disposed = true;
     }
@@ -97,31 +94,28 @@ internal sealed class LinuxGpuContext : IDisposable
     /// <summary>Creates a GLES3 window using the current graphical session.</summary>
     /// <param name="width">The initial client width.</param>
     /// <param name="height">The initial client height.</param>
-    /// <param name="failures">The run's graphics recorder, which the startup X error handler reports its failures through.</param>
     /// <returns>The graphics owner.</returns>
-    internal static LinuxGpuContext Create(int width, int height, CallbackFailures failures)
+    internal static LinuxGpuContext Create(int width, int height)
     {
-        ArgumentNullException.ThrowIfNull(failures);
-        nint connection = ServiceLookup.Get<IX11Display>().OpenDefaultDisplay();
-        if (connection == 0)
-        {
-            throw new InvalidOperationException("DENICE requires a usable X11 graphical session.");
-        }
-
+        IX11Window x11 = ServiceLookup.Get<IX11Window>();
+        Handle connection = x11.OpenDisplay() ?? throw new InvalidOperationException("DENICE requires a usable X11 graphical session.");
         var result = new LinuxGpuContext(connection, width, height);
 
-        // The desktop must construct graphics before calling browser.Start,
-        // which initializes CEF and its own Xlib clients.
-        IX11StartupErrors errors = ServiceLookup.Get<IX11StartupErrors>();
-        errors.Begin(connection, failures);
+        // The desktop must construct graphics before calling browser.Start, which initializes CEF and its own Xlib
+        // clients: X11's protocol errors during start-up are captured on this connection and reported here.
+        x11.BeginErrorCapture(connection);
         try
         {
             result.Start();
-            errors.Complete();
+            int error = x11.CompleteErrorCapture();
+            if (error != 0)
+            {
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"X11 rejected desktop startup with protocol error {error}."));
+            }
         }
         finally
         {
-            errors.End();
+            x11.EndErrorCapture();
         }
 
         return result;
@@ -168,7 +162,7 @@ internal sealed class LinuxGpuContext : IDisposable
     /// </summary>
     internal void BindForRelease()
     {
-        if (!_disposed && ServiceLookup.Get<IEglGraphics>().Display != 0 && _contextCreated && _surfaceCreated)
+        if (!_disposed && ServiceLookup.Get<IEglGraphics>().Display is not null && _contextCreated && _surfaceCreated)
         {
             CleanupFailed |= !ServiceLookup.Get<IEglGraphics>().MakeCurrent();
         }

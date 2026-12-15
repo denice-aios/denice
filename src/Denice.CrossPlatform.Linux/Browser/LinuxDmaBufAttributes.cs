@@ -15,19 +15,16 @@ internal static class LinuxDmaBufAttributes
     /// <param name="width">The coded width.</param>
     /// <param name="height">The coded height.</param>
     /// <returns>The EGL image import attribute list.</returns>
-    internal static int[] Create(scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    internal static int[] Create(DmaBuffer buffer, CefColorType format, int width, int height)
     {
-        if (!buffer.IsNativePixmap || buffer.Planes.Length > 4)
-        {
-            throw new ArgumentException("A Linux native pixmap with one to four planes is required.", nameof(buffer));
-        }
+        ArgumentNullException.ThrowIfNull(buffer);
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
         // The DRM fourcc describes word significance rather than byte order.
         // Both supported architectures use little-endian component ordering.
-        int fourcc = (CefColorType)format switch
+        int fourcc = format switch
         {
             CefColorType.Rgba8888 => 0x34324241,
             CefColorType.Bgra8888 => 0x34325241,
@@ -36,7 +33,7 @@ internal static class LinuxDmaBufAttributes
         var result = new List<int>(7 + (buffer.Planes.Length * 10)) { 0x3057, width, 0x3056, height, 0x3271, fourcc };
         for (int index = 0; index < buffer.Planes.Length; index++)
         {
-            BrowserGpuPlane plane = buffer.Planes[index];
+            DmaBufferPlane plane = buffer.Planes[index];
             if (plane.FileDescriptor < 0 || plane.Stride == 0 || plane.Stride > int.MaxValue
                 || plane.Offset > int.MaxValue || plane.Size == 0)
             {

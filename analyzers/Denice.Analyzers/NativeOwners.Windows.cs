@@ -53,8 +53,8 @@ internal static partial class NativeOwners
     /// <summary>The advanced Windows services library, whose registry reads the system-information owner makes.</summary>
     internal const string Advapi32 = "advapi32.dll";
 
-    private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Desktop";
-    private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
+    private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareNamespace + ".Desktop";
+    private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareNamespace + ".Recording";
     private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
 
     // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows is enforced like every assembly: every
@@ -113,17 +113,15 @@ internal static partial class NativeOwners
                 "GetLogicalProcessorInformationEx"),
             NativeOwnerEntry.Family(Advapi32, platformSystem, "RegGetValueW"),
             NativeOwnerEntry.Family(Kernel32Dll, processExits, "OpenProcess", "WaitForSingleObject", "GetExitCodeProcess", "CloseHandle"))
-            .AddRange(WindowsHardwareEntries());
+            .AddRange(WindowsHardwareEntries(inWindowsNative));
     }
 
-    // Denice.CrossPlatform.Windows.Hardware's rows (built in a method for the same reason as WindowsEntries).
-    private static ImmutableArray<NativeOwnerEntry> WindowsHardwareEntries()
+    // Denice.CrossPlatform.Windows.Native's hardware rows (built in a method for the same reason as WindowsEntries): the
+    // GPU, graphics and video-encode owners (DN0104's Windows library).
+    private static ImmutableArray<NativeOwnerEntry> WindowsHardwareEntries(Func<Compilation, bool> inWindowsNative)
     {
-        Func<Compilation, bool> inWindowsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsHardwareName);
-
-        // Denice.CrossPlatform.Windows.Hardware: the GPU, graphics and video-encode owners (DN0104's Windows library).
-        OwnerRow Desktop(string name) => OwnerRow.Of(HardwareDesktopNamespace, name, inWindowsHardware);
-        OwnerRow Recording(string name) => OwnerRow.Of(HardwareRecordingNamespace, name, inWindowsHardware);
+        OwnerRow Desktop(string name) => OwnerRow.Of(HardwareDesktopNamespace, name, inWindowsNative);
+        OwnerRow Recording(string name) => OwnerRow.Of(HardwareRecordingNamespace, name, inWindowsNative);
         OwnerRow graphicsAdapters = Desktop("IGraphicsAdapters");
         OwnerRow sinkWriter = Recording("ISinkWriter");
 
