@@ -3,11 +3,10 @@
   <!-- Strong-naming + signed/unsigned selection + the InternalsVisibleTo transform (decisions 20/21/35). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/signing.props" />
 
-  <!-- Build version (decisions 15-17/25). MAJOR.MINOR from one config file; Day/Time/Combined/hash come in from
-       CI (-p:Denice* globals), or from the generated file (written by the pre-solution target on a solution
-       build, or by the per-project fallback on a lone/test build). -->
+  <!-- Build version (decisions 15-17). MAJOR.MINOR from one config file; the height, hash and assembled version come in
+       from CI, packaging and eng/devsetup.sh (-p:Denice* globals), or are computed for a plain local build by the stamp
+       target (Directory.Build.targets, eng/version.compute.targets). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.props" />
-  <Import Project="$(MSBuildThisFileDirectory)eng/obj/version.g.props" Condition="Exists('$(MSBuildThisFileDirectory)eng/obj/version.g.props')" />
 
   <PropertyGroup Label="Target framework and language">
     <TargetFramework>net10.0</TargetFramework>
@@ -84,7 +83,7 @@
     <AssemblyTitle>Denice</AssemblyTitle>
     <Copyright>Copyright © 2026 Denice.ai</Copyright>
     <!-- The NuGet package version. NuGet resolves it outside the stamp target, so set PackageVersion at
-         evaluation time from the id (args or the generated file). Using PackageVersion, not Version, keeps it
+         evaluation time from the supplied version (args). Using PackageVersion, not Version, keeps it
          off AssemblyVersion derivation — so the unstamped analyzer project isn't given an out-of-range version. -->
     <PackageVersion Condition="'$(DeniceTag)' != ''">$(DeniceTag)</PackageVersion>
   </PropertyGroup>

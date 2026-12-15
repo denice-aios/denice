@@ -154,7 +154,7 @@ vite.config.ts.timestamp-*
 # Denice signing: locally generated dev keys (decision 20 — generated on demand, never committed).
 eng/signing/local/
 
-# Denice build version: generated once per build by the pre-solution target (decision 25).
+# Build outputs under eng/ (the patched CefGlue package, native media, the binary categories file).
 eng/obj/
 
 # Private working area: notes, drafts, and handoffs that never belong in the repository.

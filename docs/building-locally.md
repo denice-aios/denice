@@ -25,11 +25,14 @@ The versions come from the same files CI installs from: `global.json` (.NET), `r
 
 ## A local build stays on its own version
 
-`run` builds into `.private/local/<rid>/` (ignored by git) with the version channel `local`, e.g. `0.1.109300000-local`.
-A local build:
+`run` builds into `.private/local/<rid>/` (ignored by git) with the version channel `local`, e.g.
+`0.2.10041-local+abc1234`. The third number is the commit's height (the commits since `eng/version.props` set 0.2) plus
+10000, so a local build outranks every release of its minor; the same commit always gets the same version, and
+`+abc1234.dirty` marks a build of uncommitted changes. A local build:
 
 - keeps its versions beside its own app, in `.private/local/<rid>/versions/`, on every platform. It never uses your
   installed Denice's folder (on macOS, `~/Library/Application Support/Denice`);
-- never checks for or installs updates, so it is never replaced while you debug it.
+- never checks for or installs updates, so it is never replaced while you debug it;
+- replaces its own version folder when you build the same version again, and stops if Denice is still running from it.
 
 Settings stay shared with your installed Denice: both read the same `settings.yaml`.
