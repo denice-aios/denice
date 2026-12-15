@@ -244,6 +244,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.build_sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0             # the fixture build's version height is counted over the history
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - uses: ./.github/actions/install-pinned-rust

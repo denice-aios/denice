@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0             # the test build's version height is counted over the history
       - name: Install the .NET SDK from global.json
         shell: pwsh
         run: |
@@ -61,6 +62,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0             # the test build's version height is counted over the history
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       # The proof containers build the browser helper with this pinned Rust and Zig, mounted read-only (run-pass.sh).
