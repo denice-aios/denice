@@ -18,6 +18,8 @@
 #   9. A shallow clone fails instead of counting a wrong height.
 #  10. A supplied DENICE_HEIGHT and DENICE_HASH (a CI job's number) give the same number on another channel, also in a
 #      shallow clone.
+#  11. Without git, a local build is stamped +local, and in CI both the script and the MSBuild mirror
+#      (eng/version.compute.targets) refuse to; the MSBuild check runs where the .NET SDK is installed.
 # Runs in the CI version job before the run's own number is made.
 set -euo pipefail
 
@@ -156,3 +158,25 @@ out="$(DENICE_HEIGHT=37 DENICE_HASH=abcdef0 GITHUB_OUTPUT='' "$work/shallow/eng/
 expect version "0.4.37-internal+abcdef0" "$out" "a supplied number in a shallow clone"
 expect patch 10037 "$(DENICE_HEIGHT=37 DENICE_HASH=abcdef0 compute local)" "a supplied number on a local build"
 ok "a supplied number keeps its height and hash on another channel: $(value version "$out")"
+
+# 11. No git: +local only outside CI.
+nogit="$work/nogit"
+mkdir -p "$nogit/eng"
+cp "$here/compute-build-id.sh" "$here/version.props" "$here/version.compute.targets" "$nogit/eng/"
+export GIT_CEILING_DIRECTORIES="$work"
+out="$(env -u CI GITHUB_OUTPUT='' "$nogit/eng/compute-build-id.sh" local)"
+expect version "$(value tag "$out")+local" "$out" "a local build without git"
+if CI=true GITHUB_OUTPUT='' "$nogit/eng/compute-build-id.sh" local > /dev/null 2>&1; then fail "the script stamped +local in CI"; fi
+if command -v dotnet > /dev/null; then
+  printf '<Project>\n  <Import Project="eng/version.props" />\n  <Import Project="eng/version.compute.targets" />\n  <Target Name="Show" DependsOnTargets="DeniceResolveVersion">\n    <Message Importance="high" Text="version=$(DeniceVersion)" />\n  </Target>\n</Project>\n' \
+    > "$nogit/probe.proj"
+  out="$(cd "$nogit" && env -u CI -u GITHUB_OUTPUT dotnet msbuild probe.proj -t:Show -nologo -v:m)" || fail "the MSBuild mirror failed without git outside CI: $out"
+  grep -q "version=$(value tag "$(env -u CI GITHUB_OUTPUT='' "$nogit/eng/compute-build-id.sh" local)")+local" <<< "$out" \
+    || fail "the MSBuild mirror without git is not the script's +local version: $out"
+  if out="$(cd "$nogit" && CI=true dotnet msbuild probe.proj -t:Show -nologo -v:m)"; then fail "the MSBuild mirror stamped +local in CI: $out"; fi
+  grep -q "stamped +local" <<< "$out" || fail "the MSBuild mirror failed in CI without saying why: $out"
+  ok "without git a local build is +local; in CI the script and the MSBuild mirror refuse it"
+else
+  ok "without git a local build is +local; in CI the script refuses it (the MSBuild mirror was not checked: no .NET SDK)"
+fi
+unset GIT_CEILING_DIRECTORIES

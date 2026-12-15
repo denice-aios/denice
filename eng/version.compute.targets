@@ -40,6 +40,9 @@
       <_AgHasGit Condition="'$(_AgGitRc)' == '0' and '$(_AgHash)' != ''">true</_AgHasGit>
       <_AgHash Condition="'$(_AgHasGit)' != 'true'">local</_AgHash>
     </PropertyGroup>
+    <!-- A local build with no git may carry the placeholder; a CI build may not (the same rule as eng/compute-build-id.sh). -->
+    <Error Condition="'$(_AgHasGit)' != 'true' and ('$(CI)' != '' or '$(GITHUB_OUTPUT)' != '')"
+           Text="git rev-parse failed in CI, so this build would be stamped +local. Check out the repository with git, or supply the version (eng/compute-build-id.sh)." />
 
     <Exec Command="git rev-parse --is-shallow-repository" WorkingDirectory="$(_AgRepoRoot)" ConsoleToMSBuild="true"
           EchoOff="true" StandardOutputImportance="low" Condition="'$(_AgHasGit)' == 'true'">
