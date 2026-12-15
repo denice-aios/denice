@@ -2170,6 +2170,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - uses: ./.github/actions/install-pinned-dotnet
       - name: The release check refuses a release its own channel's users would not get, naming both versions
         run: eng/release-check/test-release-check.sh
@@ -2270,6 +2272,8 @@ jobs:
       CHANNEL: ${{ needs.version.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - name: Install cosign (for verify-blob)
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
         with:
