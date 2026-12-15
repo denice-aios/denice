@@ -132,6 +132,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pinned probe's version is the commit's git height (.github/actions/ci-proof-plan), counted over the history.
+          fetch-depth: 0
       - id: plan
         uses: ./.github/actions/ci-proof-plan
         with:
@@ -483,12 +485,13 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
-        # fast, dev or main already builds on its release channel and is tested as built.
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
         shell: bash
         run: |
           case "${DENICE_CHANNEL:-}" in
             fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/${{ matrix.rid }}" >> "$GITHUB_ENV" ;;
-            *) env -u DENICE_HEIGHT -u DENICE_PATCH -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
                  eng/build-install-layout.sh ${{ matrix.rid }} "$RUNNER_TEMP/install-test-layout" fast
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
@@ -1436,12 +1439,13 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
-        # fast, dev or main already builds on its release channel and is tested as built.
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
         shell: bash
         run: |
           case "${DENICE_CHANNEL:-}" in
             fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/linux-arm64" >> "$GITHUB_ENV" ;;
-            *) env -u DENICE_HEIGHT -u DENICE_PATCH -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
                  eng/build-install-layout.sh linux-arm64 "$RUNNER_TEMP/install-test-layout" fast
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac

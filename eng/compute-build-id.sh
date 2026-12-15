@@ -22,12 +22,16 @@
 #   commit        the commit whose height and short SHA make the version (default HEAD, which reads eng/version.props
 #                 from the working tree): the pull request head, merge group head or push commit, never GitHub's
 #                 temporary merge commit.
-#   release-tag   a release tag that points at the commit (e.g. 0.2.41-internal).
+#   release-tag   a release tag that points at the commit (e.g. 0.2.41-internal). A release numbered by the earlier clock
+#                 scheme (e.g. 0.1.109154872-internal) keeps its number as it is; it sorts below every 0.2 version.
 # The number, in this order (.github/actions/ci-version-file finds the release and the file):
-#   1. release-tag given: MAJOR.MINOR and the height from the tag without its channel indicator, the hash from commit;
+#   1. release-tag given: MAJOR.MINOR and the number from the tag without its channel indicator, the hash from commit;
 #      the version file is written from them. A promotion pins the released commit, so it keeps the release's number.
-#   2. version-file exists: read from it, nothing computed (Tim: "WE ARE ONLY GOING TO embed what's in the file.").
-#   3. otherwise the first run for this commit: computed as below and, given a version-file, written to it.
+#   2. version-file exists and holds a height: read from it, nothing computed (Tim: "WE ARE ONLY GOING TO embed what's in
+#      the file."). A file of the earlier clock scheme (day, time, combined; no height) counts as missing.
+#   3. DENICE_HEIGHT and DENICE_HASH set: the number a CI job was given by the `version` job, with eng/version.props'
+#      MAJOR.MINOR, so a job's step can build the same number on another channel without the history.
+#   4. otherwise the first run for this commit: computed as below and, given a version-file, written to it.
 # Either way the channel is this run's own ("THE channel indicator CAN GET CHANGED on later builds").
 # If $GITHUB_OUTPUT is set, the values are also appended there for use as job outputs.
 set -euo pipefail
@@ -74,26 +78,32 @@ compute_height() {
 if [ -n "$RELEASE_TAG" ]; then
   # The release's number: the tag without its channel indicator.
   if [[ ! $RELEASE_TAG =~ ^([0-9]+\.[0-9]+)\.([0-9]+)(-.+)?$ ]]; then
-    fail "release tag '$RELEASE_TAG' is not MAJOR.MINOR.HEIGHT[-channel]"
+    fail "release tag '$RELEASE_TAG' is not MAJOR.MINOR.<number>[-channel]"
   fi
   MAJOR_MINOR="${BASH_REMATCH[1]}"
   HEIGHT="${BASH_REMATCH[2]}"
   HASH=$(git_repo rev-parse --short=7 "$COMMIT")
   WRITE_FILE=true
-elif [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
+elif [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ] && jq -e 'has("height")' "$VERSION_FILE" > /dev/null; then
   # The commit's number, exactly as its first run made it.
-  jq -e 'has("height")' "$VERSION_FILE" > /dev/null \
-    || fail "$VERSION_FILE holds no height: $(jq -c . "$VERSION_FILE")"
   MAJOR_MINOR=$(jq -er '.major_minor | select(test("^[0-9]+\\.[0-9]+$"))' "$VERSION_FILE")
   HEIGHT=$(jq -er '.height | select(type == "number" and . >= 0 and floor == .)' "$VERSION_FILE")
   HASH=$(jq -er '.hash | select(test("^[0-9a-f]{7,}$"))' "$VERSION_FILE")
 else
+  if [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
+    echo "compute-build-id: $VERSION_FILE holds no height (the earlier clock scheme), so the commit's height is computed" >&2
+  fi
   ELEMENT="$(major_minor_element)"
   [ -n "$ELEMENT" ] || fail "could not read <DeniceMajorMinor> from eng/version.props"
   MAJOR_MINOR="${ELEMENT#<DeniceMajorMinor>}"
   MAJOR_MINOR="${MAJOR_MINOR%</DeniceMajorMinor>}"
   [[ $MAJOR_MINOR =~ ^[0-9]+\.[0-9]+$ ]] || fail "<DeniceMajorMinor> in eng/version.props is '$MAJOR_MINOR', not MAJOR.MINOR"
-  if HASH=$(git_repo rev-parse --short=7 "$COMMIT" 2>/dev/null); then
+  if [ -n "${DENICE_HEIGHT:-}" ] && [ -n "${DENICE_HASH:-}" ]; then
+    [[ $DENICE_HEIGHT =~ ^[0-9]+$ ]] || fail "DENICE_HEIGHT '$DENICE_HEIGHT' is not a number"
+    [[ $DENICE_HASH =~ ^[0-9a-f]{7,}$ ]] || fail "DENICE_HASH '$DENICE_HASH' is not a short git hash"
+    HEIGHT="$DENICE_HEIGHT"
+    HASH="$DENICE_HASH"
+  elif HASH=$(git_repo rev-parse --short=7 "$COMMIT" 2>/dev/null); then
     HEIGHT="$(compute_height "$ELEMENT")"
   else
     # A local build with no git may carry the placeholder; a CI build stamping a release as +local may not.
@@ -101,11 +111,10 @@ else
     HASH=local
     HEIGHT=0
   fi
+  if [ "$HEIGHT" -ge "$LOCAL_OFFSET" ]; then
+    fail "height $HEIGHT of $MAJOR_MINOR has reached $LOCAL_OFFSET, so a local build would no longer outrank it: bump the minor version in eng/version.props"
+  fi
   [ -z "$VERSION_FILE" ] || WRITE_FILE=true
-fi
-
-if [ "$HEIGHT" -ge "$LOCAL_OFFSET" ]; then
-  fail "height $HEIGHT of $MAJOR_MINOR has reached $LOCAL_OFFSET, so a local build would no longer outrank it: bump the minor version in eng/version.props"
 fi
 if [ "$WRITE_FILE" = true ]; then
   # The commit's version file: the number only, never the channel.

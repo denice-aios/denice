@@ -12,7 +12,8 @@
 #   [channel]  passed to eng/compute-build-id.sh when the build id is not supplied (dev | pr-<n> | empty)
 # The ONE version stamps both halves identically (compute-version-once): CI supplies the `version` job's outputs as
 # DENICE_HEIGHT, DENICE_PATCH, DENICE_HASH, DENICE_CHANNEL, DENICE_TAG, DENICE_VERSION; when they are not all set, this
-# script runs eng/compute-build-id.sh once itself. .NET gets them as the -p:Denice* globals, Rust as DENICE_VERSION.
+# script runs eng/compute-build-id.sh once itself, which keeps a supplied DENICE_HEIGHT and DENICE_HASH (another channel for
+# the same number). .NET gets them as the -p:Denice* globals, Rust as DENICE_VERSION.
 # The version folder is emptied before it is written, since the same commit builds the same version again (a local
 # build of uncommitted changes, too); the build stops if a Denice program is running from that folder.
 # Environment: DOTNET (default: dotnet), CARGO (default: cargo), DENICE_DOTNET_ARGS (extra args for dotnet publish,

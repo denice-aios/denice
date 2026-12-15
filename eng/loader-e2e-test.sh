@@ -17,19 +17,19 @@ case "$RID" in osx-*) LOADER="Denice.app"; PROGRAM="Denice.app/Contents/MacOS/de
 
 fail() { echo "loader-e2e: FAIL: $*" >&2; exit 1; }
 pass() { echo "loader-e2e: ok: $*"; }
-# The commit's height and hash: the job's version when CI supplies it, otherwise computed. A is built at that height and
-# B at the next one, so B is genuinely newer than A (the same commit always computes the same version).
-if [ -n "${DENICE_HEIGHT:-}" ] && [ -n "${DENICE_HASH:-}" ] && [ -n "${DENICE_TAG:-}" ]; then
-  HEIGHT="$DENICE_HEIGHT"; HASH="$DENICE_HASH"; TAG="$DENICE_TAG"
-else
+# The commit's height and hash: the job's (DENICE_HEIGHT, DENICE_HASH from the CI version job), otherwise computed. A is
+# built at that height and B at the next one, so B is genuinely newer than A (the same commit always computes the same
+# version); eng/compute-build-id.sh makes each version from its height and hash on the dev channel.
+if [ -z "${DENICE_HEIGHT:-}" ] || [ -z "${DENICE_HASH:-}" ]; then
   id="$(GITHUB_OUTPUT='' "$REPO_ROOT/eng/compute-build-id.sh" dev)"
-  HEIGHT="$(sed -n 's/^height=//p' <<< "$id")"; HASH="$(sed -n 's/^hash=//p' <<< "$id")"; TAG="$(sed -n 's/^tag=//p' <<< "$id")"
+  DENICE_HEIGHT="$(sed -n 's/^height=//p' <<< "$id")"; DENICE_HASH="$(sed -n 's/^hash=//p' <<< "$id")"
 fi
-MAJOR_MINOR="${TAG%%-*}"; MAJOR_MINOR="${MAJOR_MINOR%.*}"
+HEIGHT="$DENICE_HEIGHT"; HASH="$DENICE_HASH"
+unset DENICE_HEIGHT DENICE_PATCH DENICE_HASH DENICE_CHANNEL DENICE_TAG DENICE_VERSION
 build() { # build <out> <height>  -> prints the version it built
-  local out="$1" tag="$MAJOR_MINOR.$2-pre-release"
-  DENICE_HEIGHT="$2" DENICE_PATCH="$2" DENICE_HASH="$HASH" DENICE_CHANNEL=dev DENICE_TAG="$tag" DENICE_VERSION="$tag+$HASH" \
-    "$REPO_ROOT/eng/build-install-layout.sh" "$RID" "$out" > "$out.log" 2>&1 || { cat "$out.log" >&2; fail "build of $out"; }
+  local out="$1"
+  DENICE_HEIGHT="$2" DENICE_HASH="$HASH" "$REPO_ROOT/eng/build-install-layout.sh" "$RID" "$out" dev > "$out.log" 2>&1 \
+    || { cat "$out.log" >&2; fail "build of $out"; }
   sed -n 's/^version=//p' "$out.log" | tail -1
 }
 semver_of_run() { sed -n 's/^SemVer: //p' <<< "$1" | tr -d '\r'; }
