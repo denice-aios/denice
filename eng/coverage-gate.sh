@@ -28,7 +28,7 @@
 #                                      NOT COUNTED: the gate prints its name and coverable line count and leaves it out.
 #                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners, and
 #                                      the EGL/GLES, CUDA and GStreamer owners merged from the Linux hardware assembly) at
-#                                      a locked 50% floor (issue #103) on linux-x64 ONLY when the same-target, same-tree T4
+#                                      75% (raised from the locked 50% floor of issue #103) on linux-x64 ONLY when the same-target, same-tree T4
 #                                      GPU run's hardware coverage is merged (--hardware): its calls need the display,
 #                                      audio server and GPU only the GPU run has. A linux-x64 gate without it, and every
 #                                      linux-arm64 gate (no GPU runner), report it as NOT COUNTED.
@@ -142,7 +142,9 @@ case "$TARGET" in
   # exercised there, so Windows.Native is NOT COUNTED on win-arm64, the same rule as Linux.Native on linux-arm64. It is
   # still counted at 75% on win-x64 (approved by Tim, 2026-12-14).
   win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=$MIN; HARDWARE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
-  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_FLOORS="Denice.CrossPlatform.Linux.Native=50"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
+  # Linux.Native on linux-x64 back at 75% (issue #103): CI measured 79.65% (2086/2619, run 49438223850) with the GPU
+  # run's coverage merged; every assembly measuring over 75% is held at 75% (approved by Tim, 2026-12-14).
+  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
