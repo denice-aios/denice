@@ -1175,12 +1175,20 @@ public sealed class WindowsBrowserAudioTests
         return t;
     }
 
-    // Starts the output on its own thread, waits while time stands still until the output reaches the state under test,
-    // then moves the clock four seconds, past the start's three; returns the start's timeout message.
+    // Starts the output on its own thread, waits while time stands still until the output reaches the state under test
+    // and the start's wait has begun, then moves the clock four seconds, past the start's three; returns the start's
+    // timeout message. The wait has begun once it puts its first 1 ms poll on the clock (no other wait here is 1 ms): the
+    // output's thread can reach the state under test before Open takes the wait's starting time, and a clock moved
+    // before that never passes the wait's three seconds.
     private async Task<string> TimedOutStartAsync(WasapiMixerOutput output, IMixerRender render, Func<bool> reached, string notReached)
     {
         Task open = DedicatedThread.Run(() => output.Open(render, _clock));
         WaitUntil(reached, notReached);
+        while (await _clock.Waits.ReadAsync().ConfigureAwait(true) != TimeSpan.FromMilliseconds(1))
+        {
+            // A wait of the fake device or of this test's polls.
+        }
+
         _clock.Time.Advance(TimeSpan.FromSeconds(4));
         return (await Assert.ThrowsAsync<InvalidOperationException>(() => open).ConfigureAwait(true)).Message;
     }
