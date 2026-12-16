@@ -182,11 +182,22 @@ internal sealed class FrameThread : IFrameRunner
         Frames.EndDrawing();
     }
 
+    /// <summary>
+    /// Runs the posted and invoked work; while rendering, the frames count each piece's time toward the interval before
+    /// their next frame, so a frame the work held back shows it in the statistics.
+    /// </summary>
     private void RunWork()
     {
         while (_work.TryDequeue(out Action? work))
         {
+            bool rendering = _rendering;
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            long started = clock.GetTimestamp();
             work();
+            if (rendering)
+            {
+                Frames.PostedWorkRan(clock.GetElapsedTime(started));
+            }
         }
     }
 }
