@@ -48,7 +48,7 @@ public sealed class BootAssetsTests
         using JsonDocument file = BootAssets.ReadJson(BootAssets.Mark);
         float[] fileOrder = file.RootElement.GetProperty("points").EnumerateArray().Select(point => (float)((point[1].GetDouble() - 500) / 499)).ToArray();
         Enumerable.Range(0, first.Count).Select(index => first[index].X).Should().NotEqual(fileOrder, "the points are shuffled so every part of the mark draws from every part of the core");
-        Enumerable.Range(0, first.Count).Select(index => first[index].X).Should().BeEquivalentTo(fileOrder, "the shuffle keeps every point");
+        Enumerable.Range(0, first.Count).Select(index => first[index].X).Order().Should().Equal(fileOrder.Order(), "the shuffle keeps every point");
     }
 
     [Theory]
