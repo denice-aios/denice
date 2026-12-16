@@ -318,17 +318,28 @@ public sealed class AudioProofAnalysisTests
     }
 
     [Fact]
-    public void CaptureErrors_AreTeardownOnlyAfterTheCloseWithAContiguousCapture()
+    public void CaptureErrors_AreTeardownOnlyAfterTheCloseWithNoPacketAfterTheError()
     {
-        long[] pts = [100, 121, 142, 164];
+        Assert.Equal(AudioProofScore.NoCaptureError, AudioProofScore.ClassifyCaptureErrors([], [], 4, 4));
+        Assert.Equal(AudioProofScore.TeardownAfterCompleteCapture, AudioProofScore.ClassifyCaptureErrors([true], [4], 4, 4));
+        Assert.StartsWith("unexplained: error 0 arrived before the close", AudioProofScore.ClassifyCaptureErrors([false], [4], 4, 4), StringComparison.Ordinal);
+        Assert.StartsWith("unexplained: 1 packets arrived after error 0", AudioProofScore.ClassifyCaptureErrors([true], [3], 4, 4), StringComparison.Ordinal);
+        Assert.StartsWith("unexplained: an error arrived and the close", AudioProofScore.ClassifyCaptureErrors([true], [4], null, 4), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CaptureErrors_APacketStillInFlightWhenTheCloseIsRequestedIsTeardown()
+    {
+        // Issue #245: CEF delivered packet 161 between the close request (at 160) and the stream's teardown error.
+        Assert.Equal(AudioProofScore.TeardownAfterCompleteCapture, AudioProofScore.ClassifyCaptureErrors([true], [161], 160, 161));
+    }
+
+    [Fact]
+    public void CaptureGaps_NameEachPacketThatDoesNotFollowThePreviousOne()
+    {
         int[] frames = [1024, 1024, 1024, 1024];
-        Assert.Equal(AudioProofScore.NoCaptureError, AudioProofScore.ClassifyCaptureErrors([], [], 4, pts, frames, 48000));
-        Assert.Equal(AudioProofScore.TeardownAfterCompleteCapture, AudioProofScore.ClassifyCaptureErrors([true], [4], 4, pts, frames, 48000));
-        Assert.StartsWith("unexplained: error 0 arrived before the close", AudioProofScore.ClassifyCaptureErrors([false], [4], 4, pts, frames, 48000), StringComparison.Ordinal);
-        Assert.StartsWith("unexplained: 1 packets arrived after the close", AudioProofScore.ClassifyCaptureErrors([true], [4], 3, pts, frames, 48000), StringComparison.Ordinal);
-        Assert.StartsWith("unexplained: 1 packets arrived after error 0", AudioProofScore.ClassifyCaptureErrors([true], [3], 4, pts, frames, 48000), StringComparison.Ordinal);
-        Assert.StartsWith("unexplained: an error arrived and the close", AudioProofScore.ClassifyCaptureErrors([true], [4], null, pts, frames, 48000), StringComparison.Ordinal);
-        Assert.StartsWith("unexplained: packet 2 starts", AudioProofScore.ClassifyCaptureErrors([true], [4], 4, [100, 121, 150, 171], frames, 48000), StringComparison.Ordinal);
+        Assert.Empty(AudioProofScore.FindCaptureGaps([100, 121, 142, 164], frames, 48000));
+        Assert.Equal("packet 2 starts 29 ms after the previous one, which lasted 21.3 ms", Assert.Single(AudioProofScore.FindCaptureGaps([100, 121, 150, 171], frames, 48000)));
     }
 
     [Fact]
