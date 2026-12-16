@@ -5,7 +5,7 @@ name: CI
 #
 # Version id: one leading `version` job computes it once (compute-version-once) and passes it to every OS job
 # and the release job as -p:Denice* args / outputs, so all jobs stamp the identical id. dev => -pre-release,
-# main => none. The number (MAJOR.MINOR, Day, Time, combined, hash) is made once per commit and kept as its version file
+# main => none. The number (MAJOR.MINOR, the git height, hash) is made once per commit and kept as its version file
 # (version-<commit SHA>), carried through merges and promotions; every later run of the commit reads it and adds only its
 # own channel (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH
 # -> THAT file is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds.";
@@ -132,6 +132,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pinned probe's version is the commit's git height (.github/actions/ci-proof-plan), counted over the history.
+          fetch-depth: 0
       - id: plan
         uses: ./.github/actions/ci-proof-plan
         with:
@@ -177,9 +179,8 @@ jobs:
       contents: read
       actions: read              # version file lookup and download across runs
     outputs:
-      day: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).day || steps.id.outputs.day }}
-      time: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).time || steps.id.outputs.time }}
-      combined: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).combined || steps.id.outputs.combined }}
+      height: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).height || steps.id.outputs.height }}
+      patch: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).patch || steps.id.outputs.patch }}
       hash: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).hash || steps.id.outputs.hash }}
       channel: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).channel || steps.id.outputs.channel }}
       # The single assembled version string (compute-build-id.sh is its sole owner): `tag` = MSBuild Version /
@@ -208,7 +209,7 @@ jobs:
           fi
           echo "ship=$ship" >> "$GITHUB_OUTPUT"
           echo "ships a release: $ship"
-      - name: Test the version file (a second run of a commit keeps its number and changes only the channel)
+      - name: Test the version (the height; a second run of a commit keeps its number and changes only the channel)
         if: needs.plan.outputs.mode != 'probe' || needs.plan.outputs.version_tests == 'true'
         run: eng/test-compute-build-id.sh
       - id: id
@@ -264,13 +265,12 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filter || matrix.filter }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
       # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
-      DENICE_DAY: ${{ needs.version.outputs.day }}
-      DENICE_TIME: ${{ needs.version.outputs.time }}
-      DENICE_COMBINED: ${{ needs.version.outputs.combined }}
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
       DENICE_HASH: ${{ needs.version.outputs.hash }}
       DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
       DENICE_TAG: ${{ needs.version.outputs.tag }}
@@ -485,12 +485,13 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
-        # fast, dev or main already builds on its release channel and is tested as built.
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
         shell: bash
         run: |
           case "${DENICE_CHANNEL:-}" in
             fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/${{ matrix.rid }}" >> "$GITHUB_ENV" ;;
-            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
                  eng/build-install-layout.sh ${{ matrix.rid }} "$RUNNER_TEMP/install-test-layout" fast
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
@@ -770,13 +771,12 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
       # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
-      DENICE_DAY: ${{ needs.version.outputs.day }}
-      DENICE_TIME: ${{ needs.version.outputs.time }}
-      DENICE_COMBINED: ${{ needs.version.outputs.combined }}
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
       DENICE_HASH: ${{ needs.version.outputs.hash }}
       DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
       DENICE_TAG: ${{ needs.version.outputs.tag }}
@@ -1278,13 +1278,12 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
       # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
-      DENICE_DAY: ${{ needs.version.outputs.day }}
-      DENICE_TIME: ${{ needs.version.outputs.time }}
-      DENICE_COMBINED: ${{ needs.version.outputs.combined }}
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
       DENICE_HASH: ${{ needs.version.outputs.hash }}
       DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
       DENICE_TAG: ${{ needs.version.outputs.tag }}
@@ -1440,12 +1439,13 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
-        # fast, dev or main already builds on its release channel and is tested as built.
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
         shell: bash
         run: |
           case "${DENICE_CHANNEL:-}" in
             fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/linux-arm64" >> "$GITHUB_ENV" ;;
-            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
                  eng/build-install-layout.sh linux-arm64 "$RUNNER_TEMP/install-test-layout" fast
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
@@ -1545,7 +1545,7 @@ jobs:
       TESTS_PROVEN: 'false'
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('target-tests/{0}', matrix.rid)]['target-tests'].scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('target-tests/{0}', matrix.rid)]['target-tests'].scope.filter || matrix.filter }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
@@ -2170,6 +2170,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - uses: ./.github/actions/install-pinned-dotnet
       - name: The release check refuses a release its own channel's users would not get, naming both versions
         run: eng/release-check/test-release-check.sh
@@ -2270,6 +2272,8 @@ jobs:
       CHANNEL: ${{ needs.version.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - name: Install cosign (for verify-blob)
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
         with:
@@ -2423,7 +2427,7 @@ jobs:
         run: |
           set -euo pipefail
           # VERSION/tag is consumed from the single owner (the `version` job's `tag` output) — already
-          # MM.combined[-pre-release] with NO +hash (decision release-fields). Only the release-kind labels are
+          # MM.height[-pre-release] with NO +hash (decision release-fields). Only the release-kind labels are
           # derived from the channel here; the version string itself is never re-assembled.
           if [ "$CHANNEL" = "dev" ]; then
             PRERELEASE="--prerelease"; KIND="dev preview"; CHANNEL_LINE="dev preview (pre-release)"

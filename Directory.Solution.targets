@@ -1,6 +1,6 @@
 <Project>
 
-  <!-- MAJOR.MINOR (for the log line) + the shared build-id resolution. -->
+  <!-- MAJOR.MINOR + the version computation (for the log line). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.props" />
   <Import Project="$(MSBuildThisFileDirectory)eng/version.compute.targets" />
   <!-- The patched CefGlue package, before restore (eng/cefglue/README.md). -->
@@ -8,23 +8,19 @@
   <!-- The binary categories file, written once before any project of the solution compiles. -->
   <Import Project="$(MSBuildThisFileDirectory)eng/binary-categories.targets" />
 
-  <!--
-    Pre-solution build target (decision 25). Runs ONCE, before any project in the solution builds/rebuilds/
-    publishes/packs. Unless CI supplied the id via -p:DeniceDay, it computes a FRESH id and writes
-    eng/obj/version.g.props, which every project then reads — so a solution build (including a clean Rebuild)
-    mints a new id and all projects share it.
-  -->
+  <!-- Reports the version a solution build with no version supplied stamps (eng/version.compute.targets); every project
+       computes the same one. -->
   <Target Name="DeniceComputeVersion"
           BeforeTargets="Build;Rebuild;Publish;Pack"
-          Condition="'$(DeniceDay)' == ''"
-          DependsOnTargets="DeniceComputeAndWriteVersion">
-    <Message Importance="high" Text="Denice build id computed: $(DeniceMajorMinor).$(DeniceCombined)+$(DeniceHash) (Day=$(DeniceDay) Time=$(DeniceTime))" />
+          Condition="'$(DeniceHeight)' == ''"
+          DependsOnTargets="DeniceComputeCore">
+    <Message Importance="high" Text="Denice version: $(_AgVersion) (height $(_AgHeight))" />
   </Target>
 
   <!-- Pre-solution binary categories (eng/binary-categories.targets). Restore has already run (it is its own phase of
        `dotnet build`), and no project has compiled yet, so every compilation of this build reads the one file. -->
   <Target Name="DeniceSolutionBinaryCategories"
           BeforeTargets="Build;Rebuild;Publish;Pack"
-          DependsOnTargets="DeniceWriteBinaryCategories" />
+          DependsOnTargets="DeniceWriteBinaryCategoriesOnce" />
 
 </Project>
