@@ -10,8 +10,9 @@ namespace Denice.Desktop.Frames;
 /// The desktop run's frame and recording counters, and the one sentence that reports them on every OS; once ready has
 /// reached the boot show, a sentence gives when, and when its jitter starts, on the frame clock. After a run with
 /// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, the frames
-/// rendered, captured, dropped and kept off the screen, the main thread's milliseconds importing browser frames and waiting for a free picture, and the milliseconds of browser audio that reached the recording), and the recording's drop trace follows, one line per run of dropped frames, so a
-/// video that froze or a page that painted rarely shows when and where its frames stopped.
+/// rendered, captured, dropped and kept off the screen, the main thread's milliseconds importing browser frames and waiting for a free picture, and the milliseconds of browser audio that reached the recording), a third gives the
+/// frames thread's longest intervals between two rendered frames and where each one's time went, and the recording's drop trace follows, one line per run of dropped frames, so a
+/// video that froze or a page that painted rarely shows when and where its frames stopped, and which part of the frames thread held a frame back.
 /// </summary>
 internal sealed class FrameStatistics
 {
@@ -26,8 +27,12 @@ internal sealed class FrameStatistics
     private const int ImportMilliseconds = 8;
     private const int ImportWaitMilliseconds = 9;
     private const int Counters = 10;
+
+    /// <summary>How many of the longest intervals between rendered frames the report keeps.</summary>
+    private const int LongestIntervalsKept = 5;
     private readonly Lock _seconds = new();
     private readonly List<long[]> _perSecond = [];
+    private readonly List<(double Milliseconds, string Line)> _longest = [];
 
     private FrameStatistics()
     {
@@ -90,6 +95,7 @@ internal sealed class FrameStatistics
         lock (_seconds)
         {
             _perSecond.Clear();
+            _longest.Clear();
         }
     }
 
@@ -143,6 +149,37 @@ internal sealed class FrameStatistics
     /// <param name="milliseconds">How far the end of the silence moved.</param>
     internal void SilenceMarkedAt(TimeSpan at, long milliseconds) => Count(at, SilenceMarked, milliseconds);
 
+    /// <summary>
+    /// Keeps the interval from one rendered frame's start to the next one's on the frames thread when it is among the
+    /// <see cref="LongestIntervalsKept"/> longest, with where its time went: the earlier frame's layout, present and
+    /// recording, then the frames thread's posted work and the rest of its wait for the next frame. The page's frames are asked
+    /// for once per rendered frame, so an interval this long is also a pause in the page's own animation frames (#250).
+    /// </summary>
+    /// <param name="from">The earlier frame's time on the run's frame clock.</param>
+    /// <param name="to">The later frame's time on the run's frame clock.</param>
+    /// <param name="earlier">How long the earlier frame's parts took on the frames thread.</param>
+    /// <param name="work">The milliseconds of posted work the frames thread ran between the two frames.</param>
+    /// <param name="waiting">The rest of the time between the earlier frame's end and the later frame's start, in milliseconds: the frames thread's sleeps and wake-ups, and the slots it found already rendered.</param>
+    internal void FrameInterval(TimeSpan from, TimeSpan to, FrameTiming earlier, double work, double waiting)
+    {
+        double milliseconds = earlier.LayoutMilliseconds + earlier.PresentMilliseconds + earlier.RecordMilliseconds + work + waiting;
+        lock (_seconds)
+        {
+            if (_longest.Count == LongestIntervalsKept && milliseconds <= _longest[^1].Milliseconds)
+            {
+                return;
+            }
+
+            string line = string.Create(CultureInfo.InvariantCulture, $"{from.TotalSeconds:F3}-{to.TotalSeconds:F3} s {milliseconds:F0} ms = {earlier.LayoutMilliseconds:F0} + {earlier.PresentMilliseconds:F0} {(earlier.ToScreen ? "to screen" : "off screen")} + {earlier.RecordMilliseconds:F0} + {work:F0} + {waiting:F0}");
+            int at = _longest.FindIndex(kept => kept.Milliseconds < milliseconds);
+            _longest.Insert(at < 0 ? _longest.Count : at, (milliseconds, line));
+            if (_longest.Count > LongestIntervalsKept)
+            {
+                _longest.RemoveAt(_longest.Count - 1);
+            }
+        }
+    }
+
     /// <summary>Keeps when ready reached the boot show and when its jitter starts, on the run's frame clock.</summary>
     /// <param name="ready">The frame clock's seconds when ready reached the show.</param>
     /// <param name="jitter">The frame clock's seconds the jitter starts at.</param>
@@ -166,8 +203,14 @@ internal sealed class FrameStatistics
             ? string.Create(CultureInfo.InvariantCulture, $" Boot show: ready at {ready:F3} s, jitter at {jitter:F3} s of the frame clock.")
             : string.Empty;
         string perSecond;
+        string longest;
         lock (_seconds)
         {
+            longest = _longest.Count == 0
+                ? string.Empty
+                : " Longest intervals between rendered frames on the frames thread (frame clock seconds, milliseconds = the earlier frame's layout + present + recording and signal, then posted work + waiting for the next frame): "
+                    + string.Join("; ", _longest.Select(kept => kept.Line))
+                    + ".";
             perSecond = _perSecond.Count == 0
                 ? string.Empty
                 : " Each second (browser frames asked/imported; frames rendered/captured/dropped/screen skipped; main-thread import ms/waiting for a picture ms; audio arrived/silence marked): "
@@ -175,7 +218,7 @@ internal sealed class FrameStatistics
                     + ".";
         }
 
-        return totals + show + perSecond + string.Concat(DropTrace.Select(line => "\nRecording " + line));
+        return totals + show + perSecond + longest + string.Concat(DropTrace.Select(line => "\nRecording " + line));
     }
 
     private void Count(TimeSpan at, int counter, long count)
@@ -196,4 +239,11 @@ internal sealed class FrameStatistics
             _perSecond[second][counter] += count;
         }
     }
+
+    /// <summary>How long one rendered frame's parts took on the frames thread, in milliseconds.</summary>
+    /// <param name="LayoutMilliseconds">Laying out the frame, the wait for the frames' lock included.</param>
+    /// <param name="PresentMilliseconds">Drawing and presenting it.</param>
+    /// <param name="ToScreen">Whether it went to the screen, or the screen was skipped while the GPU was behind.</param>
+    /// <param name="RecordMilliseconds">Submitting it to the recording and signalling it.</param>
+    internal readonly record struct FrameTiming(double LayoutMilliseconds, double PresentMilliseconds, bool ToScreen, double RecordMilliseconds);
 }

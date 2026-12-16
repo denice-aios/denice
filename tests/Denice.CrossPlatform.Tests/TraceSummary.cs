@@ -8,11 +8,16 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// Summarizes a Chromium trace read through the debugging port (Tracing.dataCollected events): where the browser's
 /// threads spent their time, and how many of the frames the host asked for reached each step of Chromium's frame
-/// pipeline, so a fixture log shows what held up the page's frames and where frames were lost.
+/// pipeline, so a fixture log shows what held up the page's frames and where frames were lost. The longest thread tasks
+/// are named with the code that posted them, so a long stall on a thread such as the GPU process's main thread says what
+/// ran (#250: a 387 ms CrGpuMain task held a frame of the display's slide).
 /// </summary>
 internal static class TraceSummary
 {
     private const double Microseconds = 1000;
+
+    /// <summary>How many of the longest thread tasks are listed with the code that posted them.</summary>
+    private const int LongestTasks = 10;
 
     private static readonly (string Thread, string Name, string Label)[] Milestones =
     [
@@ -31,8 +36,9 @@ internal static class TraceSummary
 
     private static readonly string[] FrameWords = ["frame", "commit", "activat", "draw", "submit", "swap", "present", "paint", "capture", "vsync", "deadline"];
 
-    /// <summary>Gets the summary lines: the slices with the most total time, the longest single slices, then the frame
-    /// pipeline (each frame step's count, typical gap and typical length, and the frame reporter's outcomes).</summary>
+    /// <summary>Gets the summary lines: the slices with the most total time, the longest single slices, the longest thread
+    /// tasks with the code that posted them, then the frame pipeline (each frame step's count, typical gap and typical
+    /// length, and the frame reporter's outcomes).</summary>
     /// <param name="events">The protocol events the session read.</param>
     /// <param name="count">How many lines of the time and longest kinds.</param>
     /// <returns>The lines.</returns>
@@ -65,6 +71,11 @@ internal static class TraceSummary
         foreach (Span span in complete.OrderByDescending(span => span.Milliseconds!.Value).Take(count))
         {
             yield return string.Create(CultureInfo.InvariantCulture, $"trace longest: at {(span.Start - origin) / Microseconds:F0} ms {span.Thread} {span.Name}: {span.Milliseconds!.Value:F0} ms");
+        }
+
+        foreach (Span span in complete.Where(span => span.PostedFrom is not null).OrderByDescending(span => span.Milliseconds!.Value).Take(LongestTasks))
+        {
+            yield return string.Create(CultureInfo.InvariantCulture, $"trace longest task: at {(span.Start - origin) / Microseconds:F0} ms {span.Thread} {span.Name} posted from {span.PostedFrom}: {span.Milliseconds!.Value:F0} ms");
         }
 
         foreach (string line in FrameLines(spans, slices).Concat(TimelineLines(spans, origin)))
@@ -140,10 +151,10 @@ internal static class TraceSummary
             switch (Phase(slice))
             {
                 case "X":
-                    yield return new Span(thread(slice), name, start, slice["dur"] is null ? null : (double)slice["dur"]! / Microseconds);
+                    yield return new Span(thread(slice), name, start, slice["dur"] is null ? null : (double)slice["dur"]! / Microseconds, PostingCode(slice));
                     break;
                 case "i" or "I" or "n":
-                    yield return new Span(thread(slice), name, start, null);
+                    yield return new Span(thread(slice), name, start, null, null);
                     break;
                 case "B" or "b":
                     Open(open, Key(slice)).Push(slice);
@@ -152,7 +163,7 @@ internal static class TraceSummary
                     if (open.TryGetValue(Key(slice), out Stack<JsonNode>? begun) && begun.TryPop(out JsonNode? begin))
                     {
                         double from = (double)begin["ts"]!;
-                        yield return new Span(thread(begin), (string?)begin["name"] ?? name, from, (start - from) / Microseconds);
+                        yield return new Span(thread(begin), (string?)begin["name"] ?? name, from, (start - from) / Microseconds, PostingCode(begin));
                     }
 
                     break;
@@ -190,6 +201,11 @@ internal static class TraceSummary
         return sorted[sorted.Length / 2];
     }
 
+    /// <summary>Gets the code that posted a thread task, as Chromium's toplevel task slices carry it, or null.</summary>
+    private static string? PostingCode(JsonNode slice) => (string?)slice["args"]?["src_func"] is { } function
+        ? (string?)slice["args"]?["src_file"] + " " + function
+        : null;
+
     private static string Phase(JsonNode slice) => (string?)slice["ph"] ?? string.Empty;
 
     private static string ThreadId(JsonNode slice) => string.Create(CultureInfo.InvariantCulture, $"{(long?)slice["pid"]}:{(long?)slice["tid"]}");
@@ -198,5 +214,5 @@ internal static class TraceSummary
     /// draws, submissions, swaps, presentations, paints and captures.</summary>
     private static bool FrameStep(string name) => FrameWords.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase));
 
-    private sealed record Span(string Thread, string Name, double Start, double? Milliseconds);
+    private sealed record Span(string Thread, string Name, double Start, double? Milliseconds, string? PostedFrom);
 }

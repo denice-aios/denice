@@ -529,7 +529,7 @@ public sealed class DesktopRunTests : IDisposable
         host.Encoder.Captured.Should().Equal(0, 1, 2);
         host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 captured frames into the video at 1024x768; dropped 0 while the encoder was busy.")
             .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped/screen skipped; main-thread import ms/waiting for a picture ms; audio arrived/silence marked): 0s ")
-            .And.EndWith(" 3/3/0/0 0ms/0ms 0ms/0ms.", "the run's three frames all fall in its first second, each captured and none skipped on screen, no import or picture wait, and no browser audio or silence mark arrives");
+            .And.Contain(" 3/3/0/0 0ms/0ms 0ms/0ms.", "the run's three frames all fall in its first second, each captured and none skipped on screen, no import or picture wait, and no browser audio or silence mark arrives");
     }
 
     [Fact]
@@ -611,6 +611,25 @@ public sealed class DesktopRunTests : IDisposable
         statistics.ShowReadySeconds.Should().BeNull();
         statistics.ShowJitterSeconds.Should().BeNull();
         statistics.Describe(null).Should().NotContain("Boot show");
+    }
+
+    [Fact]
+    public void StatisticsKeepTheFiveLongestIntervalsBetweenFramesWithWhereTheirTimeWentUntilReset()
+    {
+        FrameStatistics statistics = FrameStatistics.Create();
+        for (int frame = 0; frame < 7; frame++)
+        {
+            statistics.FrameInterval(TimeSpan.FromSeconds(frame), TimeSpan.FromSeconds(frame + 0.5), new FrameStatistics.FrameTiming(1, 10 * frame, frame % 2 == 0, 2), work: 3, waiting: 4);
+        }
+
+        statistics.Describe(null).Should().EndWith(
+            " Longest intervals between rendered frames on the frames thread (frame clock seconds, milliseconds = the earlier frame's layout + present + recording and signal, then posted work + waiting for the next frame): "
+                + "6.000-6.500 s 70 ms = 1 + 60 to screen + 2 + 3 + 4; 5.000-5.500 s 60 ms = 1 + 50 off screen + 2 + 3 + 4; 4.000-4.500 s 50 ms = 1 + 40 to screen + 2 + 3 + 4; "
+                + "3.000-3.500 s 40 ms = 1 + 30 off screen + 2 + 3 + 4; 2.000-2.500 s 30 ms = 1 + 20 to screen + 2 + 3 + 4.",
+            "the five longest are kept, longest first, each with the earlier frame's parts and the time after it");
+
+        statistics.Reset();
+        statistics.Describe(null).Should().NotContain("Longest intervals");
     }
 
     [Fact]
