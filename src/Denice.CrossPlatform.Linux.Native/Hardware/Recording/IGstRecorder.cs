@@ -63,9 +63,12 @@ public interface IGstRecorder
     /// <exception cref="InvalidOperationException">The recording failed; the inner exception says how.</exception>
     void ThrowIfFailed(IGstRecording recording);
 
-    /// <summary>Waits, with no native bound, for the muxer's end of stream, then stops native processing. The caller bounds the wait.</summary>
+    /// <summary>
+    /// Waits, with no native bound, for the muxer's end of stream, then stops native processing and, unless the recording
+    /// failed, edits the finished file so its audio skips the AAC encoder's start delay. The caller bounds the wait.
+    /// </summary>
     /// <param name="recording">The recording.</param>
-    /// <exception cref="InvalidOperationException">The muxer stopped without an end of stream, or the recording failed.</exception>
+    /// <exception cref="InvalidOperationException">The muxer stopped without an end of stream, the recording failed, or the file's audio edit list could not be edited.</exception>
     void WaitForEnd(IGstRecording recording);
 
     /// <summary>
