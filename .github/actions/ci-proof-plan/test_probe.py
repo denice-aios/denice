@@ -14,6 +14,7 @@ import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import edit_gate  # noqa: E402
 import outcome  # noqa: E402
 import plan  # noqa: E402
 from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
@@ -387,6 +388,85 @@ class ProbeOutcome(unittest.TestCase):
         code, result = self.check("success", gpu_passed="false", hardware_selection_empty="false", diagnostics_passed="true")
         self.assertEqual(code, 1)
         self.assertIn("gpu-windows: hardware tests produced no passing result", result["failures"])
+
+
+class EditGate(unittest.TestCase):
+    """edit_gate.py (#241): a description edit's gate mirrors the newest real `gate` of its commit, waits for it, and
+    never passes without one."""
+    MIRROR = "Mirror the real gate"
+    OWN_RUN = 7
+
+    def gate(self, check_id, run_id, status="completed", conclusion="success", mirror=False):
+        steps = [{"name": self.MIRROR, "conclusion": None if mirror and status != "completed" else
+                  conclusion if mirror else "skipped"}, {"name": "Assert", "conclusion": None}]
+        check = {"id": check_id, "status": status, "conclusion": conclusion if status == "completed" else None,
+                 "details_url": f"https://github.com/test/repo/actions/runs/{run_id}/job/{check_id}",
+                 "app": {"slug": "github-actions"}}
+        return check, {"run_id": run_id, "status": status, "steps": steps}
+
+    def decide(self, *gates):
+        return edit_gate.decide([check for check, _ in gates], {check["id"]: job for check, job in gates},
+                                self.OWN_RUN, self.MIRROR)[0]
+
+    def test_mirrors_the_real_gate(self):
+        self.assertEqual(self.decide(self.gate(1, 5)), "pass")
+        self.assertEqual(self.decide(self.gate(1, 5, conclusion="failure")), "fail")
+        self.assertEqual(self.decide(self.gate(1, 5, conclusion="cancelled")), "fail")
+        self.assertEqual(self.decide(self.gate(1, 5, status="in_progress")), "wait")
+
+    def test_never_passes_without_a_real_gate(self):
+        self.assertEqual(self.decide(), "wait")
+        # Its own gate (still running) and another edit's mirror that passed are not the real gate.
+        self.assertEqual(self.decide(self.gate(3, self.OWN_RUN, status="in_progress", mirror=True),
+                                     self.gate(2, 6, mirror=True)), "wait")
+        # A check named gate that is not an Actions job is ignored.
+        check, _ = self.gate(4, 5)
+        self.assertEqual(edit_gate.decide([check], {}, self.OWN_RUN, self.MIRROR)[0], "wait")
+
+    def test_the_newest_real_gate_decides(self):
+        self.assertEqual(self.decide(self.gate(1, 5, conclusion="failure"), self.gate(2, 5)), "pass")
+        self.assertEqual(self.decide(self.gate(1, 5), self.gate(2, 5, status="queued")), "wait")
+        self.assertEqual(self.decide(self.gate(1, 5), self.gate(2, 6, mirror=True, conclusion="failure")), "pass")
+
+    def run_main(self, responses, wait_minutes="3"):
+        """main() against a faked gh that answers each poll in turn and a clock the fake sleep advances."""
+        now = [0.0]
+        polls = iter(responses)
+        jobs = {}
+
+        def fake_run(*args, stdin=None):
+            path = args[-1]
+            if "/check-runs" in path:
+                gates = next(polls)
+                jobs.update({check["id"]: job for check, job in gates})
+                return json.dumps([{"check_runs": [check for check, _ in gates]}])
+            return json.dumps(jobs[int(path.rsplit("/", 1)[1])])
+
+        def fake_sleep(seconds):
+            now[0] += seconds
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "test/repo", "HEAD_SHA": SHA, "GITHUB_RUN_ID": str(self.OWN_RUN),
+            "MIRROR_STEP": self.MIRROR, "WAIT_MINUTES": wait_minutes, "GITHUB_STEP_SUMMARY": f"{directory}/summary",
+        }), patch.object(edit_gate, "run", side_effect=fake_run), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = edit_gate.main(sleep=fake_sleep, clock=lambda: now[0])
+            return code, out.getvalue(), Path(directory, "summary").read_text()
+
+    def test_waits_for_the_real_gate_then_passes(self):
+        own = self.gate(9, self.OWN_RUN, status="in_progress", mirror=True)
+        code, out, summary = self.run_main([[own], [own, self.gate(8, 5, status="in_progress")], [own, self.gate(8, 5)]])
+        self.assertEqual(code, 0, out)
+        self.assertIn("the real gate passed", summary)
+
+    def test_fails_with_the_real_gates_result(self):
+        code, out, _ = self.run_main([[self.gate(8, 5, conclusion="failure")]])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::the real gate concluded failure", out)
+
+    def test_fails_when_the_wait_runs_out(self):
+        code, out, _ = self.run_main([[]] * 3, wait_minutes="2")
+        self.assertEqual(code, 1)
+        self.assertIn("::error::waited 2 minutes and no real gate check exists for this commit yet", out)
 
 
 class ProofLookup(unittest.TestCase):
