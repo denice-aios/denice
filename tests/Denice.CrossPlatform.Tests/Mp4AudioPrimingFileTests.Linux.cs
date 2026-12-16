@@ -48,10 +48,11 @@ public sealed class Mp4AudioPrimingFileTests
         Assert.Equal(content, written);
     }
 
-    // Writes the content to a new recording file in a fresh directory, runs the step on its descriptor, then reads it back.
+    // Writes the content to a new recording file in a fresh directory on the real file system (the descriptor is opened
+    // by the kernel, not the test layer), runs the step on its descriptor, then reads it back.
     private static byte[] InRecordingFile(byte[] content, Action<SafeFileHandle> step)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-mp4-priming-");
         try
         {
