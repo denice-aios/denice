@@ -9,7 +9,8 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// <summary>
 /// Registers the Linux native owners: the X11 display, DENICE's own PulseAudio client and its browser-redirection side,
 /// the ALSA playback PCM and its browser-redirection side, and libc's image family; and the hardware owners: the
-/// EGL/GLES/Skia GPU, the packaged GStreamer runtime and the CUDA driver. The Linux platform services call it.
+/// EGL/GLES/Skia GPU, the packaged GStreamer runtime and the CUDA driver, with the recording's skip of the AAC encoder's
+/// start delay in the finished file. The Linux platform services call it.
 /// </summary>
 public static class Registration
 {
@@ -35,5 +36,6 @@ public static class Registration
         r.Shared<ICudaDriver>(_ => new CudaDriver());
         r.Shared<ICudaCapture>(_ => new CudaCapture());
         r.Shared<IGstRecorder>(_ => new GstRecorder());
+        r.Shared<AudioPrimingSkip>(_ => Mp4AudioPriming.Skip);
     }
 }

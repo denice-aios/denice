@@ -12,6 +12,13 @@ namespace Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 /// </summary>
 internal static class GstAudioBranch
 {
+    /// <summary>
+    /// avenc_aac's start delay in frames: FFmpeg's native AAC encoder puts 1024 frames of priming before the first input
+    /// sample (its initial padding). mp4mux does not skip them, so the finished recording's audio edit list does
+    /// (<see cref="Mp4AudioPriming"/>).
+    /// </summary>
+    internal const int EncoderDelayFrames = 1024;
+
     /// <summary>Gets the branch's elements in link order, from the appsrc to the parser that feeds the muxer.</summary>
     internal static IReadOnlyList<GstElementSpec> Elements { get; } =
     [

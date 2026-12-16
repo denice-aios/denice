@@ -93,6 +93,13 @@ public sealed partial class DesktopGpuTests
 
     private const string ProcessInformationRoot = "/proc";
 
+    /// <summary>
+    /// How far, in samples, the lead ramp's start in the decoded recording may be from where it was handed to the encoder:
+    /// 1 ms. FFmpeg's AAC encoder at 128 kbit/s moves a ramp's start, as <see cref="LossyRampAnalysis"/> finds it, by 0-1
+    /// samples (measured offline at six positions); the encoder's start delay, unskipped, moves it by 1024.
+    /// </summary>
+    private const int PushedOnsetTolerance = 48;
+
     private readonly ITestOutputHelper _output;
 
     /// <summary>Initializes a new instance of the <see cref="DesktopGpuTests"/> class.</summary>
@@ -524,7 +531,8 @@ public sealed partial class DesktopGpuTests
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
         using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         WindowSizeHost? host = null;
-        t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder));
+        var pushed = new PushedAudio();
+        t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder)).Wrap<AudioInputMaker>(maker => recording => pushed.Over(maker(recording)));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
         // The ramps start once the boot show has finished and its sound has played out, and the track is measured from
@@ -573,16 +581,17 @@ public sealed partial class DesktopGpuTests
         Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        AssertRampsAfterTheBootShow(recording, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
+        AssertRampsAfterTheBootShow(recording, audio, pushed, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
     }
 
     /// <summary>
     /// The recorded audio itself, decoded: after the boot show and its sound, the ramps must be complete, in place and
     /// separated by silence. The recording starts at the first frame; the track is measured from the boot show's end there,
-    /// two AAC frames later so the encoder's priming cannot carry the show's last samples past the cut.
+    /// two AAC frames later so the encoder's priming cannot carry the show's last samples past the cut. The lead ramp must
+    /// also start in the decoded track where it was handed to the encoder (<see cref="AssertTheEncoderDelayIsSkipped"/>).
     /// </summary>
-    private static void AssertRampsAfterTheBootShow(string recording, double firstFrameMs, double bootShowOverMs)
+    private static void AssertRampsAfterTheBootShow(string recording, Mp4Track audio, PushedAudio pushed, double firstFrameMs, double bootShowOverMs)
     {
         float[] left = new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), ServiceLookup.Get<TimeProvider>()).DecodeLeftChannel(recording);
         foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
@@ -595,6 +604,25 @@ public sealed partial class DesktopGpuTests
         Assert.InRange(from, 0, left.Length);
         List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left[from..], LeadToAfterSeconds, AfterToTailSeconds);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
+        AssertTheEncoderDelayIsSkipped(audio, left, pushed.Left(), from);
+    }
+
+    /// <summary>
+    /// The recording's sound is not late against its picture by the AAC encoder's start delay: the audio track's edit list
+    /// starts exactly the delay (1024 frames, 21.3 ms) into its media, and the lead ramp starts in the decoded track within
+    /// <see cref="PushedOnsetTolerance"/> samples of the sample position it was handed to the encoder at, which is its
+    /// place against the video's frame times. Without the skip it decodes 1024 samples late.
+    /// </summary>
+    private static void AssertTheEncoderDelayIsSkipped(Mp4Track audio, float[] decoded, float[] handedOver, int from)
+    {
+        Assert.Equal(GstAudioBranch.EncoderDelayFrames / (double)IAudioTrackInput.SampleRate, audio.FirstMediaSeconds, 9);
+        Assert.InRange(from, 0, handedOver.Length);
+        LossyRampAnalysis.Segment recorded = LossyRampAnalysis.Find(decoded[from..])[0];
+        List<LossyRampAnalysis.Segment> encoded = LossyRampAnalysis.Find(handedOver[from..]);
+        Assert.True(encoded.Count > 0, "No ramp was handed to the encoder after the boot show.");
+        int lateBy = recorded.Onset - encoded[0].Onset;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"The lead ramp starts {lateBy} samples ({lateBy / 48.0:F2} ms) after where it was handed to the encoder; the audio edit starts {audio.FirstMediaSeconds * 1000:F2} ms into its media."));
+        Assert.InRange(lateBy, -PushedOnsetTolerance, PushedOnsetTolerance);
     }
 
     /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
@@ -841,6 +869,61 @@ public sealed partial class DesktopGpuTests
 
         graphics.Present();
         return bitmap;
+    }
+
+    /// <summary>
+    /// The recording's audio as it is handed to the encoder: each audio track input made for the recording
+    /// (<see cref="AudioInputMaker"/>) writes the left channel of every block at its sample position here, then passes the
+    /// block on unchanged.
+    /// </summary>
+    private sealed class PushedAudio
+    {
+        private readonly List<float> _left = [];
+
+        /// <summary>Wraps one audio track input.</summary>
+        /// <param name="input">The recording's own input.</param>
+        /// <returns>The input that keeps what it is given.</returns>
+        internal IAudioTrackInput Over(IAudioTrackInput input) => new Tap(this, input);
+
+        /// <summary>Gets the left channel handed over so far, by sample position.</summary>
+        /// <returns>A copy.</returns>
+        internal float[] Left()
+        {
+            lock (_left)
+            {
+                return [.. _left];
+            }
+        }
+
+        private void Keep(float[] interleaved, int frames, long samplePosition)
+        {
+            lock (_left)
+            {
+                int start = checked((int)samplePosition);
+                while (_left.Count < start + frames)
+                {
+                    _left.Add(0);
+                }
+
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    _left[start + frame] = interleaved[frame * IAudioTrackInput.Channels];
+                }
+            }
+        }
+
+        private sealed class Tap(PushedAudio pushed, IAudioTrackInput input) : IAudioTrackInput
+        {
+            public bool IsReady => input.IsReady;
+
+            public void Write(float[] interleaved, int frames, long samplePosition)
+            {
+                pushed.Keep(interleaved, frames, samplePosition);
+                input.Write(interleaved, frames, samplePosition);
+            }
+
+            public void Complete() => input.Complete();
+        }
     }
 
     /// <summary>What the importing frame sink saw.</summary>

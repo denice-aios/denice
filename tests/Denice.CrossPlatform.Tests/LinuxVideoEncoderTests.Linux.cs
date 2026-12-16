@@ -30,6 +30,8 @@ public sealed class LinuxVideoEncoderTests
     private readonly FakeCudaDriver _driver = new();
     private readonly FakeGstMedia _media = new();
     private readonly List<string> _files = [];
+    private readonly List<string> _skips = [];
+    private Exception? _skipFailure;
 
     [Fact]
     public void StartUpBuildsTheVideoAndAudioGraphAndPlaysItOnTheSharedContext()
@@ -310,8 +312,9 @@ public sealed class LinuxVideoEncoderTests
         encoder.Audio.Complete();
         encoder.FinishWriting().Should().BeTrue();
 
-        _media.Calls.Should().ContainInOrder("EndStream compositor-input", "EndStream browser-audio-input", "SetState 1");
+        _media.Calls.Should().ContainInOrder("EndStream compositor-input", "EndStream browser-audio-input", "SetState 1", "Skip audio priming");
         _media.Calls.Count(call => string.Equals(call, "EndStream compositor-input", StringComparison.Ordinal)).Should().Be(1);
+        _skips.Should().Equal("skip 1024 frames at 48000 Hz, file open True, pipeline released True");
         _media.PopTimeouts.Should().Contain(GstRecordingGraph.Unbounded);
         GstRecordingGraph.Unbounded.Should().Be(ulong.MaxValue, "the recording pipeline's thirty-second timeout bounds the wait");
         _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
@@ -319,6 +322,43 @@ public sealed class LinuxVideoEncoderTests
         _driver.Live.Should().ContainSingle("the released frame's storage stays pooled until the encoder closes");
         Action capture = () => CaptureAndSubmit(encoder, 1);
         capture.Should().Throw<RecordingException>().WithMessage("The Linux recording stream has ended.");
+    }
+
+    [Fact]
+    public void AFinishedFileWhoseEncoderDelayCannotBeSkippedFailsFinalizationAndIsStillClosed()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        CaptureAndSubmit(encoder, 0);
+        _media.ReleaseFrames();
+        _media.MessagesOnlyWhenWaiting = true;
+        _media.Post(GstRecordingGraph.EndMessage);
+        encoder.EndVideo();
+        _skipFailure = new InvalidOperationException("The recording's MP4 has no audio track to skip the encoder's start delay in.");
+
+        Action finish = () => encoder.FinishWriting();
+
+        finish.Should().Throw<RecordingException>().WithMessage("The recording's MP4 has no audio track to skip the encoder's start delay in.");
+        layer.File!.IsClosed.Should().BeTrue();
+        _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
+    }
+
+    [Fact]
+    public void AFailedRecordingIsNotEditedAndReportsItsOwnFailure()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        CaptureAndSubmit(encoder, 0);
+        _media.MessagesOnlyWhenWaiting = true;
+        _media.Post(GstRecordingGraph.EndMessage);
+        encoder.EndVideo();
+        ((LinuxCudaContext.DeviceFrame)_media.Frames[0].Frame).RecordReleaseFailure(new InvalidOperationException("release failed"));
+
+        Action finish = () => encoder.FinishWriting();
+
+        finish.Should().Throw<RecordingException>().WithMessage("Linux recording failed.");
+        _skips.Should().BeEmpty();
+        layer.File!.IsClosed.Should().BeTrue();
     }
 
     [Fact]
@@ -375,6 +415,7 @@ public sealed class LinuxVideoEncoderTests
         encoder.Cancel();
 
         _media.Calls.Should().Contain("SetState 1").And.NotContain(call => call.StartsWith("EndStream", StringComparison.Ordinal));
+        _skips.Should().BeEmpty("a cancelled recording has no finished file to edit");
         _media.Released.Should().Contain("pipeline:denice-video-recording");
         layer.File!.IsClosed.Should().BeTrue();
     }
@@ -478,6 +519,15 @@ public sealed class LinuxVideoEncoderTests
             _files.Add(path);
             layer.File = new SafeFileHandle(5, ownsHandle: false);
             return layer.File;
+        });
+        t.Use<AudioPrimingSkip>((file, frames, sampleRate) =>
+        {
+            _skips.Add($"skip {frames} frames at {sampleRate} Hz, file open {!file.IsClosed}, pipeline released {_media.Released.Contains("pipeline:denice-video-recording")}");
+            _media.Calls.Add("Skip audio priming");
+            if (_skipFailure is not null)
+            {
+                throw _skipFailure;
+            }
         });
         t.Use<IVideoEncoder>(layer.Encoder);
         return layer;
