@@ -29,6 +29,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     private int _padding;
     private int _fullPolls;
     private volatile bool _stalled;
+    private volatile bool _holding;
 
     /// <summary>Gets the AUDCLNT_SHAREMODE Initialize received.</summary>
     internal int ShareMode { get; private set; } = -1;
@@ -54,6 +55,15 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
         get => _stalled;
         set => _stalled = value;
     }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether SetEventHandle holds the opening thread until the event it was given is
+    /// signalled: an open that hangs inside the stream's setup until the output's Close wakes it.
+    /// </summary>
+    internal bool HoldsOpenUntilWoken { get; set; }
+
+    /// <summary>Gets a value indicating whether SetEventHandle is holding the opening thread now.</summary>
+    internal bool IsHoldingOpen => _holding;
 
     /// <summary>Gets the GetCurrentPadding calls that found the buffer full.</summary>
     internal int FullPolls => Volatile.Read(ref _fullPolls);
@@ -154,6 +164,13 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     public int SetEventHandle(nint handle)
     {
         _event = BorrowedEvent.Create(handle);
+        if (HoldsOpenUntilWoken && _event is { } wake)
+        {
+            _holding = true;
+            _ = wake.Event.WaitOne();
+            _holding = false;
+        }
+
         return ComNative.Ok;
     }
 
