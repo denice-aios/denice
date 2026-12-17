@@ -54,6 +54,9 @@ case "$mode" in
       exit 3
     fi
     ((status == 0)) || exit "$status"
+    # The last line only: a shell startup file (BASH_ENV) may print before the script does.
+    sum=$(tail -n 1 <<< "$sum")
+    [[ $sum =~ ^[[:xdigit:]]{64}$ ]] || die "the SHA-256 stored for $name is not one: $sum"
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     bash "$REPO_ROOT/eng/download-pinned.sh" "$name" "$sum" "$work/$name" ''

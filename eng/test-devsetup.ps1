@@ -115,7 +115,10 @@ exit 3
     # The link to this machine's Git is removed as a link (never recursed into) before any scratch folder is deleted.
     function Remove-GitLink {
         $link = Join-Path $work 'machine\programs\Git'
-        if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) }
+        if ((Test-Path -LiteralPath $link) -and (Get-Item -LiteralPath $link -Force).LinkType) {
+            cmd /c rmdir "$link"
+            if ($LASTEXITCODE -ne 0) { throw "could not remove the link $link" }
+        }
     }
     # A clean machine for each test: empty user and program folders, only Windows itself on PATH.
     function Reset-Machine {
@@ -242,9 +245,11 @@ New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dot
     Write-Output 'test-devsetup.ps1: PASS'
 } finally {
     $link = Join-Path $work 'machine\programs\Git'
-    if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) }
+    if ((Test-Path -LiteralPath $link) -and (Get-Item -LiteralPath $link -Force).LinkType) { cmd /c rmdir "$link" }
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
-    if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+    # Never recurse through a link to this machine's Git: the scratch folder is left behind if the link is still there.
+    $linked = (Test-Path -LiteralPath $link) -and (Get-Item -LiteralPath $link -Force).LinkType
+    if ((Test-Path $work) -and -not $linked) { Remove-Item -Recurse -Force $work }
 }
 # The last devsetup run above exited 1 on purpose; the test itself passed.
 exit 0

@@ -106,10 +106,24 @@ jobs:
       - uses: ./.github/actions/install-pinned-rust
       - name: Build ${{ matrix.tool }} ${{ matrix.version }} for ${{ matrix.triple }} with the product's pinned toolchain
         shell: bash
+        env:
+          # libgit2 is built into the program, as in the project's own builds: the runner's Homebrew libgit2 is on no
+          # other machine (our first Intel Mac cargo-dylint needed /usr/local/opt/libgit2/lib/libgit2.1.9.dylib).
+          LIBGIT2_NO_PKG_CONFIG: '1'
         run: |
           set -euo pipefail
           cd rust
           cargo install '${{ matrix.tool }}' --version '${{ matrix.version }}' --locked --root "$RUNNER_TEMP/tool"
+      - name: Require that it needs only the operating system's own libraries (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          otool -L "$RUNNER_TEMP/tool/bin/${{ matrix.tool }}" | tee "$RUNNER_TEMP/libraries.txt"
+          if tail -n +2 "$RUNNER_TEMP/libraries.txt" | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            echo '::error::It needs a library outside /usr/lib and /System/Library (above), which other Macs lack.'
+            exit 1
+          fi
       - name: Store it as ${{ matrix.name }}
         shell: bash
         env:

@@ -25,6 +25,10 @@ DESKTOP_TRIPLES=(aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc
   x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
 LINUX_TRIPLES=(x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
 
+# The revision of our own build's recipe (.github/workflows/ci-mirror-tools.yml), in each copy's name: a stored copy is
+# never replaced, so a changed recipe stores under a new name. Revision 1 (Dec 17) linked the Intel Mac runner's Homebrew
+# libgit2 and ran on no other Mac; revision 2 builds libgit2 into the program.
+OUR_BUILD=2
 die() { echo "install-cargo-tool.sh: $*" >&2; exit 2; }
 pin() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$DEV_TOOLS"; }
 
@@ -40,7 +44,7 @@ describe() {
   SHA256=$(pin "$tool-$triple-sha256")
   EXT=tar.gz
   if [[ -z $SHA256 ]]; then
-    COPY="$tool-$VERSION-$triple-denice-built.tar.gz"
+    COPY="$tool-$VERSION-$triple-denice-build$OUR_BUILD.tar.gz"
     ORIGINAL=
     return
   fi
@@ -78,6 +82,9 @@ if [[ -z $SHA256 ]]; then
     die "no build of $tool $VERSION is published for $triple, and ours is not stored yet ($COPY; .github/workflows/ci-mirror-tools.yml stores it after the pin reaches working)"
   fi
   ((status == 0)) || exit "$status"
+  # The last line only: a shell startup file (BASH_ENV) may print before the script does.
+  SHA256=$(tail -n 1 <<< "$SHA256")
+  [[ $SHA256 =~ ^[[:xdigit:]]{64}$ ]] || die "the SHA-256 stored for $COPY is not one: $SHA256"
 fi
 
 work=$(mktemp -d)

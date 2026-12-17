@@ -51,7 +51,7 @@ rules_channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$repo/rust/lints/denice_
 # Only these system programs are on PATH; every developer tool is a stand-in below.
 base="$work/base"
 mkdir -p "$base"
-for tool in bash sh sed awk grep dirname uname sort wc tr head sleep mktemp rm mkdir mv cp cut cat ls chmod tar xz gzip sha256sum shasum find; do
+for tool in bash sh sed awk grep dirname uname sort wc tr head tail sleep mktemp rm mkdir mv cp cut cat ls chmod tar xz gzip sha256sum shasum find; do
   if command -v "$tool" > /dev/null; then ln -s "$(command -v "$tool")" "$base/$tool"; fi
 done
 calls="$work/calls"
@@ -280,7 +280,8 @@ if out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install rust-checks 2>&1)"; then fail
 cp "$work/dylint.tar.gz" "$fakes/mirror/cargo-dylint-$(pin cargo-dylint)-$triple.tar.gz"
 cp "$fixture/eng/dev-tools.json" "$work/dev-tools.json"
 sed -i.bak "/\"cargo-dylint-$triple-sha256\"/d" "$fixture/eng/dev-tools.json"
-ours="cargo-dylint-$(pin cargo-dylint)-$triple-denice-built.tar.gz"
+ours="$(bash "$fixture/eng/install-cargo-tool.sh" --plan | awk -v t=cargo-dylint -v x="$triple" '$1 == t && $2 == x { print $4 }')"
+case "$ours" in *-denice-build*.tar.gz) ;; *) fail "the plan does not name our own cargo-dylint build: $ours" ;; esac
 if out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install rust-checks 2>&1)"; then fail "install passed with no copy of our cargo-dylint stored: $out"; fi
 grep -q "ours is not stored yet ($ours" <<< "$out" || fail "the missing copy of our cargo-dylint is not named: $out"
 cp "$work/dylint.tar.gz" "$fakes/mirror/$ours"
