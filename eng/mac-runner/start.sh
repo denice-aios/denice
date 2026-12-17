@@ -8,8 +8,9 @@ set -euo pipefail
 REPO=denice-aios/denice
 DIR="$HOME/actions-runner-denice"   # the one owned folder; eng/mac-runner/remove.sh deletes only this, and only with the marker
 MARKER_TEXT="denice self-hosted osx-x64 runner (eng/mac-runner/start.sh)"
-VERSION=2.338.2
-SHA=109fff505a34014a7e8d1acb850c33d404811102f572b8fb9788e2fff013cc49   # actions/runner v2.338.2 release notes, osx-x64
+# The runner is pinned in eng/dev-tools.json ("actions-runner", and its SHA-256 from the release notes) and comes through
+# eng/download-pinned.sh: our copy first, then GitHub, kept only when its SHA-256 is the pin.
+repo_root=$(cd "$(dirname "$0")/../.." && pwd -P)
 [ "$(uname -m)" = x86_64 ] || { echo "start.sh: this runner is the native Intel (osx-x64) leg" >&2; exit 1; }
 case "$HOME" in /*) ;; *) echo "start.sh: HOME must be an absolute path" >&2; exit 1 ;; esac
 if [ -e "$DIR" ] || [ -L "$DIR" ]; then
@@ -21,9 +22,8 @@ else
 fi
 cd "$DIR"
 if [ ! -x ./run.sh ]; then
-  curl -fsSLO "https://github.com/actions/runner/releases/download/v$VERSION/actions-runner-osx-x64-$VERSION.tar.gz"
-  echo "$SHA  actions-runner-osx-x64-$VERSION.tar.gz" | shasum -a 256 -c
-  tar xzf "actions-runner-osx-x64-$VERSION.tar.gz"
+  bash "$repo_root/eng/download-pinned.sh" --tool actions-runner-osx-x64 actions-runner.tar.gz
+  tar xzf actions-runner.tar.gz
 fi
 # Jobs must not read the Mac user's shell startup files. BASH_ENV (and ENV for sh) would make every non-interactive
 # bash a job starts source them: run 46280373774 job 141400990740 got "Now using node v22.16.0 (npm v10.9.2)" from the

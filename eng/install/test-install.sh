@@ -16,7 +16,7 @@ INSTALL="$HERE/install.sh"
 FAKE_COSIGN_DIR="$HERE/fake-cosign"
 WRITE_SUMS="$HERE/../write-sha256sums.sh"
 RELEASE_SIGNATURE="$HERE/../../src/Denice.Updates/ReleaseSignature.cs"
-CI_YML="$HERE/../../.github/workflows/ci.yml"
+DEV_TOOLS="$HERE/../../eng/dev-tools.json"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -130,8 +130,13 @@ check "install.sh pins the same three branches for the release list" \
 check "install.sh signs each channel by its own branch (internal: fast, pre-release: dev, stable: main)" \
     test "$(grep -cE "^        (internal\) printf '%sfast\\\$'|pre-release\) printf '%sdev\\\$'|\"\"\) printf '%smain\\\$')" "$INSTALL")" = 3
 check "install.sh's issuer equals ReleaseSignature.GitHubActionsIssuer" test "$SH_ISSUER" = "$CS_ISSUER"
-check "every cosign-release in ci.yml is install.sh's COSIGN_VERSION (v$SH_COSIGN)" \
-    test "$(grep -o "cosign-release: '[^']*'" "$CI_YML" | sort -u)" = "cosign-release: 'v$SH_COSIGN'"
+# CI installs the cosign eng/dev-tools.json pins (.github/actions/install-cosign).
+check "eng/dev-tools.json's cosign (CI's) is install.sh's COSIGN_VERSION ($SH_COSIGN)" \
+    test "$(sed -n 's/^ *"cosign": "\(.*\)",$/\1/p' "$DEV_TOOLS")" = "$SH_COSIGN"
+for c_file in cosign-darwin-arm64 cosign-linux-arm64; do
+    check "eng/dev-tools.json's SHA-256 of $c_file is install.sh's" \
+        test "$(sed -n "s/^ *\"$c_file-sha256\": \"\(.*\)\",$/\1/p" "$DEV_TOOLS")" = "$(sed -n "s/^ *$c_file) *echo \"\([0-9a-f]*\) .*/\1/p" "$INSTALL")"
+done
 check "install.sh pins a SHA-256 for each cosign it may download" \
     test "$(grep -cE '^ +cosign-(darwin|linux)-(arm64|amd64)\) +echo "[0-9a-f]{64} [0-9]+" ;;$' "$INSTALL")" = 4
 

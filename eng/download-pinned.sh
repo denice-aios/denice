@@ -8,6 +8,12 @@
 #
 #   eng/download-pinned.sh <name> <sha256> <destination> <original-url>
 #   eng/download-pinned.sh <name> <sha256> <destination> ''      a file only we have (one CI built): our copy alone
+#   eng/download-pinned.sh --tool <file> <destination>
+#                                        a pinned tool file of eng/dev-tools.json (an installer, cosign, yq, the Mac
+#                                        runner): its SHA-256 is the pin "<file>-sha256", its version the pin of its
+#                                        tool, and our copy's name and its original address come from the table below
+#   eng/download-pinned.sh --tool-plan  one line per pinned tool file: <name of our copy> <sha256> <original url>
+#                                        (.github/workflows/ci-mirror-tools.yml stores the copies ci-mirror lacks)
 #   eng/download-pinned.sh --mirror     prints the base address of our copies (for Cerbero's extra_mirrors)
 #   eng/download-pinned.sh --stored-sha256 <name>
 #                                        prints the SHA-256 our copy of a file only we have was stored with (its
@@ -20,12 +26,71 @@
 # tries both again, four rounds in all. The file appears at <destination> only once its SHA-256 matched.
 #
 # Works with the curl and coreutils of CentOS 7 (the manylinux2014 image eng/build-linux-media.sh builds in): it uses no
-# curl option newer than 7.29. Tests set DENICE_DOWNLOAD_MIRROR (another base address, e.g. file://) and
-# DENICE_DOWNLOAD_PAUSE (the first wait in seconds; 0 for none).
+# curl option newer than 7.29. Tests set DENICE_DOWNLOAD_MIRROR (another base address, e.g. file://),
+# DENICE_DOWNLOAD_PAUSE (the first wait in seconds; 0 for none) and DENICE_DEV_TOOLS (another eng/dev-tools.json).
 set -euo pipefail
 
 mirror=${DENICE_DOWNLOAD_MIRROR:-https://github.com/denice-aios/denice/releases/download/ci-mirror}
 if [[ $# -eq 1 && $1 == --mirror ]]; then echo "$mirror"; exit 0; fi
+dev_tools=${DENICE_DEV_TOOLS:-"$(dirname "${BASH_SOURCE[0]}")/dev-tools.json"}
+pin() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$dev_tools"; }
+
+# <file>: sets TOOL (its version's pin), COPY (the name of our copy) and ORIGINAL (its project's address), or returns 1
+# when <file> is no pinned tool file (the cargo tools and Zig pins have their own installs). Every name of our copy
+# carries the version, so two versions never share a name (a stored copy is never replaced).
+#   dotnet-install  Microsoft's install scripts; the pin is the dotnet/install-scripts commit they were served from.
+#                   Microsoft serves only the newest at its address, so once it changes only our copy matches the pin.
+#   rustup          rustup's installer for macOS and Linux, and rustup-init.exe per Windows triple.
+#   cosign, yq      the project's release files.
+#   actions-runner  GitHub's runner for the development Mac (eng/mac-runner/start.sh), per platform.
+describe_tool() {
+  local file=$1 version triple
+  case "$file" in
+    dotnet-install.sh | dotnet-install.ps1) TOOL=dotnet-install ;;
+    rustup-init.sh | rustup-init-*.exe) TOOL=rustup ;;
+    cosign-*) TOOL=cosign ;;
+    yq_*) TOOL=yq ;;
+    actions-runner-*) TOOL=actions-runner ;;
+    *) return 1 ;;
+  esac
+  version=$(pin "$TOOL")
+  [[ -n $version ]] || { echo "download-pinned: $dev_tools has no \"$TOOL\"" >&2; exit 2; }
+  case "$file" in
+    dotnet-install.*)
+      COPY="dotnet-install-${version:0:12}.${file##*.}"
+      ORIGINAL="https://builds.dotnet.microsoft.com/dotnet/scripts/v1/$file" ;;
+    rustup-init.sh)
+      COPY="rustup-init-$version.sh"
+      ORIGINAL="https://raw.githubusercontent.com/rust-lang/rustup/$version/rustup-init.sh" ;;
+    rustup-init-*.exe)
+      triple=${file#rustup-init-}
+      triple=${triple%.exe}
+      COPY="rustup-init-$version-$triple.exe"
+      ORIGINAL="https://static.rust-lang.org/rustup/archive/$version/$triple/rustup-init.exe" ;;
+    cosign-*)
+      COPY="cosign-$version-${file#cosign-}"
+      ORIGINAL="https://github.com/sigstore/cosign/releases/download/v$version/$file" ;;
+    yq_*)
+      COPY="yq-$version-${file#yq_}"
+      ORIGINAL="https://github.com/mikefarah/yq/releases/download/v$version/$file" ;;
+    actions-runner-*)
+      COPY="$file-$version.tar.gz"
+      ORIGINAL="https://github.com/actions/runner/releases/download/v$version/$COPY" ;;
+  esac
+}
+if [[ $# -eq 1 && $1 == --tool-plan ]]; then
+  sed -n 's/^[[:space:]]*"\([^"]*\)-sha256"[[:space:]]*:[[:space:]]*"\([[:xdigit:]]\{64\}\)".*/\1 \2/p' "$dev_tools" |
+    while read -r file sha256; do
+      if describe_tool "$file"; then echo "$COPY $sha256 $ORIGINAL"; fi
+    done
+  exit 0
+fi
+if [[ $# -eq 3 && $1 == --tool ]]; then
+  describe_tool "$2" || { echo "download-pinned: $2 is not a pinned tool file" >&2; exit 2; }
+  sha256=$(pin "$2-sha256")
+  [[ -n $sha256 ]] || { echo "download-pinned: $dev_tools has no \"$2-sha256\"" >&2; exit 2; }
+  set -- "$COPY" "$sha256" "$3" "$ORIGINAL"
+fi
 pause=${DENICE_DOWNLOAD_PAUSE:-10}
 rounds=4
 
@@ -50,13 +115,15 @@ if [[ $# -eq 2 && $1 == --stored-sha256 ]]; then
   done
   exit 1
 fi
-[[ $# -eq 4 ]] || { echo 'usage: download-pinned.sh <name> <sha256> <destination> <original-url> | --mirror | --stored-sha256 <name>' >&2; exit 2; }
+[[ $# -eq 4 ]] || { echo 'usage: download-pinned.sh <name> <sha256> <destination> <original-url> | --tool <file> <destination> | --tool-plan | --mirror | --stored-sha256 <name>' >&2; exit 2; }
 name=$1 sha256=$2 destination=$3 original=$4
 addresses=("$mirror/$name")
 if [[ -n $original ]]; then addresses+=("$original"); fi
 
+# From standard input: given a file name with a backslash (a Windows path such as Git Bash's $RUNNER_TEMP), sha256sum
+# starts its line with "\".
 file_sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+  if command -v sha256sum >/dev/null; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi
 }
 
 partial="$destination.download"

@@ -248,12 +248,14 @@ jobs:
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - uses: ./.github/actions/install-pinned-rust
+      - name: Download the pinned dotnet-install.ps1 (eng/dev-tools.json; our copy first)
+        shell: bash
+        run: bash eng/download-pinned.sh --tool dotnet-install.ps1 "$RUNNER_TEMP/dotnet-install.ps1"
       - name: Build offline win-x64 fixture payload on ordinary runner
         run: |
           New-Item -ItemType Directory -Force fixture-payload, evidence | Out-Null
           Copy-Item global.json fixture-payload/global.json
           $sdk = Join-Path $PWD 'fixture-payload/dotnet'
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/dotnet-install.ps1" -JSonFile "$PWD/global.json" -Architecture x64 -InstallDir $sdk 2>&1 | Tee-Object evidence/windows-fixture-sdk-install.txt
           if ($LASTEXITCODE -ne 0) { throw 'Pinned SDK installation failed.' }
           $installed = & "$sdk/dotnet.exe" --version
@@ -599,7 +601,7 @@ jobs:
           [[ $(git rev-parse HEAD) == "$EXPECTED_FIXTURE_COMMIT" ]]
           bash eng/build-linux-media.sh --rid linux-x64 --output "$PWD/native-media" --verify-output 2>&1 | tee evidence/linux-media-verification.txt
           cp global.json fixture-payload/global.json
-          curl --fail --location https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash eng/download-pinned.sh --tool dotnet-install.sh "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --architecture x64 --install-dir "$PWD/fixture-payload/dotnet"
           fixture-payload/dotnet/dotnet publish tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r linux-x64 --self-contained true -p:DeniceDesktopGpuTests=true -p:DeniceLinuxMediaRoot="$PWD/native-media" -m:1 -o fixture-payload/tests -bl:evidence/linux-fixture-build.binlog 2>&1 | tee evidence/linux-fixture-build.txt
           printf 'fixture_commit=%s\nrid=linux-x64\nsdk=%s\nmedia_build_run_id=%s\nmedia_commit=%s\ncheck=isolated-hardware-fixtures\n' "$EXPECTED_FIXTURE_COMMIT" "$(fixture-payload/dotnet/dotnet --version)" "$MEDIA_BUILD_RUN_ID" "$EXPECTED_FIXTURE_COMMIT" > fixture-payload/fixture-source.txt

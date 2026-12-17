@@ -152,13 +152,20 @@ else
   done < <(find /usr/share/doc /usr/share/licenses /opt/rh /opt/_internal -type f \( -name COPYING.RUNTIME -o -name COPYING3 -o -name COPYING3.LIB -o -path '*/libstdc++*/copyright' -o -path '*/libgcc*/copyright' -o -path '*/gcc-*/copyright' \) -print0 2>/dev/null || true)
 fi
 [[ -d "$notices" && -n $(find "$notices" -type f -print -quit) ]] || die 'Compiler runtime notices are missing; supply --toolchain-notices DIR.'
-# fetch <name> <name of our copy> <original url> <sha256>: our copy first, then the original (eng/download-pinned.sh).
-fetch() {
-  local name=$1 copy=$2 url=$3 checksum=$4 archive="$work/downloads/$1"
+# download <file> <name of our copy> <original url> <sha256>: $work/downloads/<file>, our copy first, then the original
+# (eng/download-pinned.sh), checked again when it was there already.
+download() {
+  local archive="$work/downloads/$1"
   if [[ ! -f "$archive" ]]; then
-    bash "$root/eng/download-pinned.sh" "$copy" "$checksum" "$archive" "$url"
+    bash "$root/eng/download-pinned.sh" "$2" "$4" "$archive" "$3"
   fi
-  echo "$checksum  $archive" | sha256sum --check >&2
+  echo "$4  $archive" | sha256sum --check >&2
+}
+# fetch <name> <name of our copy> <original url> <sha256>: downloads and extracts a source.
+fetch() {
+  local name=$1 copy=$2 url=$3 checksum=$4
+  download "$name" "$copy" "$url" "$checksum"
+  local archive="$work/downloads/$name"
   if [[ ! -d "$build/src/$name" ]]; then
     mkdir -p "$build/src"
     local extracted
@@ -181,7 +188,19 @@ use_ccache = False
 # When a source's own host fails, Cerbero also tries our copies (eng/download-pinned.sh), each named as its URL's file.
 extra_mirrors = ['$(bash "$root/eng/download-pinned.sh" --mirror)']
 CBC
+# Cerbero's Python packages, pinned: its build-tools venv upgrades to pip 26.2.2 and setuptools 80.10.2, and Meson's
+# install builds with setuptools and wheel. Pip installs only these wheels, each SHA-256 checked, and reads no package
+# index.
+mkdir -p "$work/downloads/wheels"
+for wheel in \
+  'pip-26.2.2-py3-none-any.whl fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f' \
+  'setuptools-80.10.2-py3-none-any.whl 95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173 94/b8/f1f62a5e3c0ad2ff1d189590bfa4c46b4f3b6e49cef6f26c6ee4e575394d' \
+  'wheel-0.45.1-py3-none-any.whl 708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248 0b/2c/87f3254fd8ffd29e4c02732eee68a83a1d3c346ae39bc6822dcbcb697f2b'; do
+  read -r file checksum path <<< "$wheel"
+  download "wheels/$file" "$file" "https://files.pythonhosted.org/packages/$path/$file" "$checksum"
+done
 (
+  export PIP_NO_INDEX=1 PIP_FIND_LINKS="$work/downloads/wheels"
   cd "$build/src/cerbero"
   ./cerbero-uninstalled -c "$build/media.cbc" bootstrap --system=no --toolchains=no
   ./cerbero-uninstalled -c "$build/media.cbc" build glib orc zlib bzip2

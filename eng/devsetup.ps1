@@ -275,17 +275,29 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "devsetup.ps1: $Program $($Arguments -join ' ') exited $LASTEXITCODE" }
 }
 
+# Runs one of the repository's bash scripts under Git Bash, as on macOS and Linux; forward slashes, which Git Bash reads
+# as Windows paths.
+function Invoke-GitBashScript([string]$Script, [string[]]$Arguments) {
+    $bash = Get-GitBash
+    if (-not $bash) { throw "devsetup.ps1: $Script runs under Git Bash (Git for Windows); install it first" }
+    Invoke-Checked $bash (@((Join-Path $RepoRoot $Script).Replace('\', '/')) + @($Arguments | ForEach-Object { $_.Replace('\', '/') }))
+}
+
+# A pinned installer of eng/dev-tools.json, through eng/download-pinned.sh (our copy first, SHA-256 checked).
+function Get-PinnedTool([string]$File, [string]$Work) {
+    $path = Join-Path $Work $File
+    Invoke-GitBashScript 'eng/download-pinned.sh' @('--tool', $File, $path) | Out-Host   # the path is this function's only output
+    $path
+}
+
 function Install-Requirement([string]$Id, [string]$Work) {
     switch ($Id) {
         'dotnet' {
-            $installer = Join-Path $Work 'dotnet-install.ps1'
-            Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $installer
+            $installer = Get-PinnedTool 'dotnet-install.ps1' $Work
             & $installer -JsonFile (Join-Path $RepoRoot 'global.json')
         }
         'rustup' {
-            $init = Join-Path $Work 'rustup-init.exe'
-            $machine = if ($Arch -eq 'arm64') { 'aarch64' } else { 'x86_64' }
-            Invoke-WebRequest "https://win.rustup.rs/$machine" -OutFile $init
+            $init = Get-PinnedTool "rustup-init-$Triple.exe" $Work
             Invoke-Checked $init @('-y', '--no-modify-path', '--default-toolchain', 'none')
         }
         { $_ -in 'rust', 'rules' } {
@@ -296,10 +308,8 @@ function Install-Requirement([string]$Id, [string]$Work) {
         }
         default {
             # The same install as on macOS and Linux (eng/install-cargo-tool.sh: the pinned prebuilt program, SHA-256
-            # checked), under Git Bash; forward slashes, which Git Bash reads as Windows paths.
-            $bash = Get-GitBash
-            if (-not $bash) { throw 'devsetup.ps1: the cargo tools install under Git Bash (Git for Windows); install it first' }
-            Invoke-Checked $bash @((Join-Path $RepoRoot 'eng/install-cargo-tool.sh').Replace('\', '/'), $Id, $Triple, $CargoHome.Replace('\', '/'))
+            # checked).
+            Invoke-GitBashScript 'eng/install-cargo-tool.sh' @($Id, $Triple, $CargoHome)
         }
     }
 }
