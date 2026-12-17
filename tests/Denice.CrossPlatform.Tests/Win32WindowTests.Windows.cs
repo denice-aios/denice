@@ -107,7 +107,11 @@ public sealed class Win32WindowTests
                     new WindowEvent(WindowEventKind.PointerPressed, 14, 24, PointerButton.Middle, true, 0, 0, null),
                     new WindowEvent(WindowEventKind.PointerLeft, 0, 0, PointerButton.None, false, 0, 0, null),
                 ];
-            Assert.Equal(expected, Drain(win32, window));
+
+            // Windows also posts a mouse move by itself when any window opens, closes or moves under the cursor, and other
+            // tests open real windows in parallel; only the one move this test sent, at (10, 20), is compared.
+            WindowEvent[] decoded = Drain(win32, window).Where(next => next.Kind != WindowEventKind.PointerMoved || (next.X, next.Y) == (10, 20)).ToArray();
+            Assert.Equal(expected, decoded);
         }
         finally
         {
