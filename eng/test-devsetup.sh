@@ -46,7 +46,7 @@ rules_channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$repo/rust/lints/denice_
 # Only these system programs are on PATH; every developer tool is a stand-in below.
 base="$work/base"
 mkdir -p "$base"
-for tool in bash sh sed awk grep dirname uname sort wc tr mktemp rm mkdir mv cp cut cat ls chmod tar xz sha256sum; do
+for tool in bash sh sed awk grep dirname uname sort wc tr head sleep mktemp rm mkdir mv cp cut cat ls chmod tar xz sha256sum; do
   if command -v "$tool" > /dev/null; then ln -s "$(command -v "$tool")" "$base/$tool"; fi
 done
 calls="$work/calls"
