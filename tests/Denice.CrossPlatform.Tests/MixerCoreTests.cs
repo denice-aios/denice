@@ -255,21 +255,28 @@ public sealed class MixerCoreTests
         Assert.Equal(FakeMixerOutput.CycleFrames, core.LastCycleFrames);
     }
 
-    [Fact]
-    public async Task WaitForFirstCycle_FailsAfterThreeSecondsWithoutACycle()
+    [Theory]
+    [InlineData(false, "The audio output produced no render callback within three seconds.")]
+    [InlineData(true, "The audio output produced no render callback within three seconds: the stream never opened.")]
+    public async Task WaitForFirstCycle_FailsAfterThreeSecondsWithoutACycle(bool withCause, string expected)
     {
-        // Time moves only by each pause the wait asks for, so its three seconds pass on the fake clock alone.
+        // Time moves only by each pause the wait asks for, so its three seconds pass on the fake clock alone. An output
+        // that gives its own cause has it appended to the message.
         var time = new FakeTimeProvider();
         var pauses = Channel.CreateUnbounded<TimeSpan>();
         TimeProvider clock = ObservedClock.Create(time, pauses.Writer);
         long before = clock.GetTimestamp();
-        Task wait = DedicatedThread.Run(() => MixerOutputStart.WaitForFirstCycle(() => 0, clock));
+        Action start = withCause
+            ? () => MixerOutputStart.WaitForFirstCycle(() => 0, clock, () => "the stream never opened.")
+            : () => MixerOutputStart.WaitForFirstCycle(() => 0, clock);
+        Task wait = DedicatedThread.Run(start);
         while (await ObservedClock.NextTimerAsync(pauses.Reader, wait).ConfigureAwait(true) is { } pause)
         {
             time.Advance(pause);
         }
 
-        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => wait).ConfigureAwait(true);
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => wait).ConfigureAwait(true);
+        Assert.Equal(expected, failure.Message);
         Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromSeconds(3));
     }
 

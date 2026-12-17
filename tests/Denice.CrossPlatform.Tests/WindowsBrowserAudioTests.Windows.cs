@@ -2,7 +2,9 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -877,6 +879,68 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public async Task AStartThatTimesOutWhileStillOpeningNamesTheStepItWasIn()
+    {
+        using TestLayer t = Begin();
+
+        // The stream's setup hangs until the output's Close wakes it, after the wait has given up.
+        using var client = new FakeAudioClient(_clock) { HoldsOpenUntilWoken = true };
+        var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(Maker(() => enumerator));
+        using var output = new WasapiMixerOutput();
+
+        string message = await TimedOutStartAsync(output, new ConstantRender(0, 0), () => client.IsHoldingOpen, "the output never reached the stream's setup").ConfigureAwait(true);
+
+        Assert.Equal(
+            "The audio output produced no render callback within three seconds: the stream had not opened: opening began 0 ms into the wait and was still opening the stream on the default render endpoint 4000 ms later; reopen attempts: 0 (0 opened); no stream failure recorded.",
+            message);
+    }
+
+    [Fact]
+    public async Task AStartThatTimesOutAfterTheStreamOpenedCountsItsWakesAndFullBuffers()
+    {
+        using TestLayer t = Begin();
+
+        // The device signals its period but never plays, so every wake finds the silence prefilled at the open still queued.
+        using var client = new FakeAudioClient(_clock) { Stalled = true };
+        var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(Maker(() => enumerator));
+        using var output = new WasapiMixerOutput();
+
+        string message = await TimedOutStartAsync(output, new ConstantRender(0, 0), () => client.FullPolls >= 3, "the output never woke to a full device buffer").ConfigureAwait(true);
+
+        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: (?<wakes>\d+) \((?<full>\d+) with the device buffer full\); reopen attempts: 0 \(0 opened\); no stream failure recorded\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Assert.True(account.Success, message);
+        int full = int.Parse(account.Groups["full"].Value, CultureInfo.InvariantCulture);
+        Assert.InRange(full, 3, int.Parse(account.Groups["wakes"].Value, CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task AStartThatTimesOutWhileReopeningGivesTheAttemptsAndTheLastStreamFailure()
+    {
+        using TestLayer t = Begin();
+
+        // The stream fails at its first wake and no default endpoint exists after it, so every reopen fails.
+        using var client = new FakeAudioClient(_clock) { PaddingStatus = DeviceInvalidated };
+        var enumerator = new FakeEnumerator();
+        enumerator.Default = flow =>
+        {
+            enumerator.Default = null;
+            return new FakeEndpoint("{default}", flow, client);
+        };
+        t.Use<DeviceEnumeratorMaker>(Maker(() => enumerator));
+        var render = new ConstantRender(0, 0);
+        using var output = new WasapiMixerOutput();
+
+        string message = await TimedOutStartAsync(output, render, () => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint").ConfigureAwait(true);
+
+        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: 1 \(0 with the device buffer full\); reopen attempts: (?<attempts>\d+) \(0 opened\); last stream failure: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Assert.True(account.Success, message);
+        Assert.True(int.Parse(account.Groups["attempts"].Value, CultureInfo.InvariantCulture) >= 2, message);
+        Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", render.Failures.First?.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheSystemOutputPlaysOrFailsItsStartWithTheEndpointCause()
     {
         using TestLayer t = Begin();
@@ -1109,6 +1173,24 @@ public sealed class WindowsBrowserAudioTests
         TestLayer t = TestLookup.Begin(Unfaked.Production);
         _ = t.Use<TimeProvider>(_clock).Shared(_ => new MixerCore());
         return t;
+    }
+
+    // Starts the output on its own thread, waits while time stands still until the output reaches the state under test
+    // and the start's wait has begun, then moves the clock four seconds, past the start's three; returns the start's
+    // timeout message. The wait has begun once it puts its first 1 ms poll on the clock (no other wait here is 1 ms): the
+    // output's thread can reach the state under test before Open takes the wait's starting time, and a clock moved
+    // before that never passes the wait's three seconds.
+    private async Task<string> TimedOutStartAsync(WasapiMixerOutput output, IMixerRender render, Func<bool> reached, string notReached)
+    {
+        Task open = DedicatedThread.Run(() => output.Open(render, _clock));
+        WaitUntil(reached, notReached);
+        while (await _clock.Waits.ReadAsync().ConfigureAwait(true) != TimeSpan.FromMilliseconds(1))
+        {
+            // A wait of the fake device or of this test's polls.
+        }
+
+        _clock.Time.Advance(TimeSpan.FromSeconds(4));
+        return (await Assert.ThrowsAsync<InvalidOperationException>(() => open).ConfigureAwait(true)).Message;
     }
 
     private void WaitUntil(Func<bool> condition, string failure)

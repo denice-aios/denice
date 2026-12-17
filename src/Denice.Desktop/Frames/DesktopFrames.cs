@@ -59,6 +59,10 @@ internal sealed class DesktopFrames
     private long _lastSignaled = -1;
     private bool _degraded;
 
+    // The frames thread's own: the last rendered frame's time, end and parts, and the posted work run since it.
+    private (double Seconds, long Ended, FrameStatistics.FrameTiming Timing)? _lastFrame;
+    private double _postedWork;
+
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition)
     {
         _recording = recording;
@@ -420,13 +424,17 @@ internal sealed class DesktopFrames
     /// Renders the frame of the current 60 Hz slot, unless that slot was rendered or the window has no visible area, and
     /// submits it to the recording at its slot; the screen is skipped for the slot while
     /// <see cref="UnfinishedFramesToSkipScreen"/> frames are unfinished on the GPU, so a blocked present never costs the
-    /// recording a slot. Nothing here waits for the GPU. Called on the thread that started the frames.
+    /// recording a slot. Nothing here waits for the GPU. Each rendered frame's parts are timed, and the interval since the
+    /// last rendered frame is kept when it is among the longest (<see cref="FrameStatistics.FrameInterval"/>). Called on the
+    /// thread that started the frames.
     /// </summary>
     /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
     internal bool Render()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
         OrbScene scene = _scene ?? throw new InvalidOperationException("The frames are not drawing.");
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long began = clock.GetTimestamp();
         SceneLayout layout;
         long frameIndex;
         double seconds;
@@ -444,13 +452,15 @@ internal sealed class DesktopFrames
         bool toScreen = _lastSignaled + 1 - window.CompletedFrames < UnfinishedFramesToSkipScreen;
         long accepted = _recording.AcceptedFrames;
         long dropped = _recording.DroppedFrames;
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long renderStart = clock.GetTimestamp();
         window.Present(seconds, in layout, toScreen);
-        double rendered = clock.GetElapsedTime(renderStart).TotalMilliseconds;
+        long recordStart = clock.GetTimestamp();
+        double rendered = clock.GetElapsedTime(renderStart, recordStart).TotalMilliseconds;
         _recording.RecordFrame(frameIndex);
         window.SignalFrame(frameIndex);
+        long ended = clock.GetTimestamp();
         _lastSignaled = frameIndex;
+        var timing = new FrameStatistics.FrameTiming(clock.GetElapsedTime(began, renderStart).TotalMilliseconds, rendered, toScreen, clock.GetElapsedTime(recordStart, ended).TotalMilliseconds);
         lock (_state)
         {
             _presented |= toScreen;
@@ -459,8 +469,23 @@ internal sealed class DesktopFrames
             _statistics.FrameRendered(TimeSpan.FromSeconds(seconds), _recording.AcceptedFrames - accepted, _recording.DroppedFrames - dropped, toScreen);
         }
 
+        if (_lastFrame is { } last)
+        {
+            double between = clock.GetElapsedTime(last.Ended, began).TotalMilliseconds;
+            _statistics.FrameInterval(TimeSpan.FromSeconds(last.Seconds), TimeSpan.FromSeconds(seconds), last.Timing, _postedWork, between - _postedWork);
+        }
+
+        _lastFrame = (seconds, ended, timing);
+        _postedWork = 0;
         return true;
     }
+
+    /// <summary>
+    /// Counts posted work the frames thread ran while rendering, toward the interval before its next rendered frame
+    /// (<see cref="FrameStatistics.FrameInterval"/>). Called on the thread that started the frames.
+    /// </summary>
+    /// <param name="took">How long the work ran.</param>
+    internal void PostedWorkRan(TimeSpan took) => _postedWork += took.TotalMilliseconds;
 
     /// <summary>
     /// Draws and presents the latest pictures at the last followed sizes and an orb time of the caller's choosing, outside any frame clock and
