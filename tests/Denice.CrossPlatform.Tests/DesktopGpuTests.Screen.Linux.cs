@@ -51,7 +51,7 @@ public sealed partial class DesktopGpuTests
     private static void RecordScreen(TestLayer t, string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string recording = Path.Combine(output, name + "-linux.mp4");
-        using var speakers = new FakeMixerOutput();
+        using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
