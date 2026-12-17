@@ -72,8 +72,8 @@ internal static class AvSync
     /// <param name="stage">Logs a fixture stage.</param>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stop">Stops the waits when the run ends.</param>
-    /// <returns>The flash's path through Chromium, once a pause after the flash has passed.</returns>
-    internal static async Task<string> FlashWithToneAsync(DevToolsSession session, Func<JsonNode, string, Task> press, Action<string> stage, TimeProvider clock, CancellationToken stop)
+    /// <returns>The flash's path through Chromium, once a pause after the flash has passed, and when its press was sent.</returns>
+    internal static async Task<Flash> FlashWithToneAsync(DevToolsSession session, Func<JsonNode, string, Task> press, Action<string> stage, TimeProvider clock, CancellationToken stop)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(press);
@@ -82,6 +82,7 @@ internal static class AvSync
             ?? throw new InvalidOperationException("The sync layer could not be added.");
         await press(point, "the sync layer, starting the page's audio").ConfigureAwait(false);
         await Task.Delay(Pause, clock, stop).ConfigureAwait(false);
+        long pressed = clock.GetTimestamp();
         IReadOnlyList<JsonNode>? trace = await TraceSummary.RecordAsync(
             session,
             TraceSummary.PressCategories,
@@ -94,7 +95,7 @@ internal static class AvSync
             Step).ConfigureAwait(false);
         if (trace is null)
         {
-            return "flash's path not traced: the run ended before the trace arrived";
+            return new Flash("flash's path not traced: the run ended before the trace arrived.", pressed);
         }
 
         foreach (string line in TraceSummary.PressFrames(trace))
@@ -102,23 +103,23 @@ internal static class AvSync
             stage("flash " + line);
         }
 
-        string path = "flash's " + TraceSummary.PressPath(trace);
+        string path = "flash's " + TraceSummary.PressPath(trace) + ".";
         stage(path);
-        return path;
+        return new Flash(path, pressed);
     }
 
     /// <summary>
     /// Checks the recording's tone starts within the limits of its flash's first frame, and logs the offset: the limits are
     /// enforced only without coverage (<see cref="CoverageRun"/>). The log and a failure also give both ends of the flash and
-    /// the tone, and the flash's path through Chromium: the tone and the flash last the same 0.3 s, so a flash whose end is in
+    /// the tone, the flash's path through Chromium and the host's frame loop after its press: the tone and the flash last the same 0.3 s, so a flash whose end is in
     /// sync while its start is not had its first frames held on the way to the recording, and a flash out by as much at
     /// both ends is the whole picture shifted against the sound.
     /// </summary>
     /// <param name="decoder">The OS's recording decoder.</param>
     /// <param name="recording">The recorded MP4.</param>
-    /// <param name="flashPath">The flash's path through Chromium (<see cref="FlashWithToneAsync"/>).</param>
+    /// <param name="flashEvidence">The flash's path through Chromium (<see cref="FlashWithToneAsync"/>) and the host's frame loop after its press.</param>
     /// <param name="log">Writes the measurement.</param>
-    internal static void AssertInSync(IRecordingDecoder decoder, string recording, string flashPath, Action<string> log)
+    internal static void AssertInSync(IRecordingDecoder decoder, string recording, string flashEvidence, Action<string> log)
     {
         ArgumentNullException.ThrowIfNull(decoder);
         ArgumentNullException.ThrowIfNull(log);
@@ -129,11 +130,11 @@ internal static class AvSync
         double offsetMs = (tone - flash) * 1000;
         double endOffsetMs = (toneEnd - flashEnd) * 1000;
         string ends = string.Create(CultureInfo.InvariantCulture, $"the flash shows for {(flashEnd - flash) * 1000:F0} ms to {flashEnd:F3} s and the tone for {(toneEnd - tone) * 1000:F0} ms to {toneEnd:F3} s, so the tone ends {endOffsetMs:F1} ms after the flash");
-        log(string.Create(CultureInfo.InvariantCulture, $"A/V sync: flash's first frame at {flash:F3} s, tone starts at {tone:F3} s: sound {(offsetMs >= 0 ? "after" : "before")} picture by {Math.Abs(offsetMs):F1} ms; {ends}. The {flashPath}"));
+        log(string.Create(CultureInfo.InvariantCulture, $"A/V sync: flash's first frame at {flash:F3} s, tone starts at {tone:F3} s: sound {(offsetMs >= 0 ? "after" : "before")} picture by {Math.Abs(offsetMs):F1} ms; {ends}. The {flashEvidence}"));
         CoverageRun.RealTimeLimit(
             () => Assert.True(
                 InLimits(offsetMs),
-                string.Create(CultureInfo.InvariantCulture, $"Sound and picture are out of sync: the tone starts {offsetMs:F1} ms after the flash; allowed {-AudioLeadLimitMs} to {AudioLagLimitMs} ms. {Cause(offsetMs, endOffsetMs)}: {ends}. The {flashPath}")),
+                string.Create(CultureInfo.InvariantCulture, $"Sound and picture are out of sync: the tone starts {offsetMs:F1} ms after the flash; allowed {-AudioLeadLimitMs} to {AudioLagLimitMs} ms. {Cause(offsetMs, endOffsetMs)}: {ends}. The {flashEvidence}")),
             log,
             "A/V sync");
     }
@@ -314,6 +315,12 @@ internal static class AvSync
 
         return sum / (16 * 9) >= WhiteLuma;
     }
+
+    /// <summary>The flash a run showed (<see cref="FlashWithToneAsync"/>).</summary>
+    /// <param name="Path">The flash's path through Chromium, or why it was not traced.</param>
+    /// <param name="PressedAt">When the flash's press was sent, a timestamp of the run's clock.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct Flash(string Path, long PressedAt);
 
     /// <summary>Where the tone is in the recording.</summary>
     /// <param name="Start">The tone's start, in seconds from the recording's start.</param>

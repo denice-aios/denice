@@ -11,6 +11,7 @@ using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using SkiaSharp;
 using Xilium.CefGlue;
 using Xunit;
@@ -630,6 +631,35 @@ public sealed class DesktopRunTests : IDisposable
 
         statistics.Reset();
         statistics.Describe(null).Should().NotContain("Longest intervals");
+    }
+
+    [Fact]
+    public void TheTimelineNamesEachStallOfTheFrameLoopAfterAMomentAndListsItsSteps()
+    {
+        var clock = new FakeTimeProvider();
+        long At(double milliseconds) => (long)(milliseconds * clock.TimestampFrequency / 1000);
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.FrameTimed(0.983, At(990), new FrameStatistics.FrameTiming(1, 2, false, 1), work: 0, waiting: 0);
+        statistics.FrameTimed(1.000, At(995), new FrameStatistics.FrameTiming(1, 5, false, 2), work: 0, waiting: 1);
+        statistics.BrowserFrameAsked(TimeSpan.FromSeconds(1.004), At(1004));
+        statistics.BrowserFrameImported(TimeSpan.FromSeconds(1.010), TimeSpan.FromMilliseconds(4), TimeSpan.Zero, At(1010));
+        statistics.FrameTimed(1.017, At(1012), new FrameStatistics.FrameTiming(0, 300, true, 2), work: 0, waiting: 9);
+        statistics.BrowserFrameAsked(TimeSpan.FromSeconds(1.314), At(1314));
+        statistics.BrowserFrameImported(TimeSpan.FromSeconds(1.330), TimeSpan.FromMilliseconds(3), TimeSpan.Zero, At(1330));
+        statistics.FrameTimed(1.333, At(1400), new FrameStatistics.FrameTiming(0, 2, true, 70), work: 55, waiting: 30);
+        statistics.BrowserFrameAsked(TimeSpan.FromSeconds(1.6), At(1600));
+        statistics.FrameTimed(2.000, At(2000), new FrameStatistics.FrameTiming(0, 2, true, 1), work: 0, waiting: 400);
+
+        statistics.Timeline(At(1000), TimeSpan.FromMilliseconds(500), clock).Should().Be(
+            "Host frame loop for 500 ms from here, stalls of 50 ms or more: +4 310 ms with no frame request sent to Chromium; +10 320 ms with no browser frame imported; "
+                + "+12 300 ms in present to screen of frame 1.017 s; +314 286 ms with no frame request sent to Chromium; +315 55 ms in posted work on the frames thread before frame 1.333 s; "
+                + "+402 70 ms in recording of frame 1.333 s. Its steps (ms from here; frame: its frame-clock time, layout/present/recording ms; request: a frame request sent to Chromium; "
+                + "import: a browser frame imported, ms on the main thread): -5 frame 1.000 s 1/5 off screen/2, +4 request, +10 import 4, +12 frame 1.017 s 0/300 to screen/2, +314 request, "
+                + "+330 import 3, +400 frame 1.333 s 0/2 to screen/70.",
+            "a frame that ended before the moment and one whose wait began after the window are left out, and a gap reaching into the window is a stall");
+
+        statistics.Reset();
+        statistics.Timeline(At(1000), TimeSpan.FromMilliseconds(500), clock).Should().Contain("stalls of 50 ms or more: none.").And.EndWith("on the main thread): none.");
     }
 
     [Fact]
