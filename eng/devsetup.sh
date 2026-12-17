@@ -315,8 +315,8 @@ install_zig() {
   local version name
   version="$(pin zig)"
   name="zig-$ZIG_ARCH-linux-$version"
-  download "https://ziglang.org/download/$version/$name.tar.xz" "$WORK/zig.tar.xz"
-  echo "$(pin "zig-$ZIG_ARCH-linux-sha256")  $WORK/zig.tar.xz" | sha256sum -c -
+  bash "$REPO_ROOT/eng/download-pinned.sh" "$name.tar.xz" "$(pin "zig-$ZIG_ARCH-linux-sha256")" "$WORK/zig.tar.xz" \
+    "https://ziglang.org/download/$version/$name.tar.xz"
   tar -xJf "$WORK/zig.tar.xz" -C "$WORK"
   mkdir -p "$ZIG_HOME"
   rm -rf "${ZIG_HOME:?}/$version"

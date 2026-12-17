@@ -645,11 +645,6 @@ jobs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection != 'empty' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
       hardware_selection_empty: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection == 'empty' }}
-    env:
-      # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
-      # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --run.record GPU case's AAC to check its audio
-      # content (DENICE's bundled FFmpeg has no decoders). The product payload is unchanged.
-      LINUX_GPU_TOOL_PACKAGES: pulseaudio pulseaudio-utils gdb ffmpeg
     steps:
       # The job also runs when linux-fixtures was skipped, which is right only when fixtures were not requested.
       - name: Require the fixture build when hardware fixtures were requested
@@ -751,6 +746,22 @@ jobs:
           set -euo pipefail
           mkdir -p diagnostics-layout
           tar -xf diagnostics-download/diagnostics-layout-linux-x64.tar -C diagnostics-layout
+      # The test tools (PulseAudio null sink, gdb for native crash backtraces, ffmpeg to decode the --run.record case's AAC)
+      # are on the VM's disk, put there once by eng/setup-linux-gpu-vm.sh, which also turned off automatic updates: a job
+      # installs none of them (PR #246 run 49857624999: unattended-upgrades held the apt lock right after boot).
+      - name: Require the test tools eng/setup-linux-gpu-vm.sh puts on the VM
+        run: |
+          set -euo pipefail
+          missing=()
+          while IFS= read -r package; do
+            line=$(dpkg-query -W -f='${Package} ${Version} ${db:Status-Status}' "$package" 2>/dev/null || echo "$package not-installed")
+            echo "$line" | tee -a evidence/test-tools.txt
+            [[ $line == *' installed' ]] || missing+=("$package")
+          done < <(bash eng/setup-linux-gpu-vm.sh --list)
+          if ((${#missing[@]})); then
+            echo "::error title=Linux GPU VM not set up::$RUNNER_NAME lacks ${missing[*]}. Set the VM up once with eng/setup-linux-gpu-vm.sh (az vm run-command invoke --command-id RunShellScript --scripts @eng/setup-linux-gpu-vm.sh); see that script."
+            exit 1
+          fi
       # The job's packages come from the Actions cache (eng/install-linux-cef-libraries.sh, DENICE_APT_DEB_CACHE): Azure
       # mirror stalls failed PR #139's GPU runs twice. The key is the Ubuntu release, the package list and the image's
       # installed packages, so a list or image change downloads once more and saves a new entry.
@@ -760,9 +771,8 @@ jobs:
           set -euo pipefail
           . /etc/os-release
           list=$(bash eng/install-linux-cef-libraries.sh --list | sha256sum | cut -c1-16)
-          tools=$(printf '%s' "$LINUX_GPU_TOOL_PACKAGES" | sha256sum | cut -c1-16)
           image=$(dpkg-query -W -f='${Package}:${Architecture}=${Version}\n' | sort | sha256sum | cut -c1-16)
-          echo "key=linux-gpu-debs-ubuntu$VERSION_ID-$list-$tools-$image" | tee -a "$GITHUB_OUTPUT"
+          echo "key=linux-gpu-debs-ubuntu$VERSION_ID-$list-$image" | tee -a "$GITHUB_OUTPUT"
           echo "DENICE_APT_DEB_CACHE=$RUNNER_TEMP/apt-debs" >> "$GITHUB_ENV"
       - name: Restore the cached .debs
         id: debs
@@ -770,11 +780,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-debs
           key: ${{ steps.debs-key.outputs.key }}
-      - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need and the job's tools, then require every CEF dependency to resolve
+      - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need, then require every CEF dependency to resolve
         run: |
           set -euo pipefail
-          read -r -a tools <<< "$LINUX_GPU_TOOL_PACKAGES"
-          bash eng/install-linux-cef-libraries.sh "${tools[@]}" 2>&1 | tee evidence/apt-desktop-prerequisites.txt
+          bash eng/install-linux-cef-libraries.sh 2>&1 | tee evidence/apt-desktop-prerequisites.txt
           shopt -s nullglob globstar
           : > evidence/cef-ldd.txt
           for root in payload diagnostics-layout; do
@@ -858,7 +867,7 @@ jobs:
         # "not in executable format".
         if: inputs.linux_check == 'hardware-fixtures'
         run: |
-          # gdb and ffmpeg are installed with the CEF libraries (LINUX_GPU_TOOL_PACKAGES).
+          # gdb and ffmpeg are on the VM (eng/setup-linux-gpu-vm.sh; checked above).
           ffmpeg -hide_banner -version | head -1 | tee evidence/ffmpeg-version.txt
           mkdir -p "$RUNNER_TEMP/cores" && chmod 1777 "$RUNNER_TEMP/cores"
           sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p.%E" | tee evidence/core-pattern.txt

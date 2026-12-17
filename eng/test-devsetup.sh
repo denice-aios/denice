@@ -25,7 +25,7 @@ case "$(uname -m)" in x86_64 | amd64) rid="$os-x64"; zig_arch=x86_64 ;; *) rid="
 # The scratch repository: devsetup and the real pin files, with a stand-in for the layout build.
 fixture="$work/repo"
 mkdir -p "$fixture/eng" "$fixture/rust/lints/denice_rules"
-cp "$repo/eng/devsetup.sh" "$repo/eng/install-linux-cef-libraries.sh" "$repo/eng/dev-tools.json" "$fixture/eng/"
+cp "$repo/eng/devsetup.sh" "$repo/eng/download-pinned.sh" "$repo/eng/install-linux-cef-libraries.sh" "$repo/eng/dev-tools.json" "$fixture/eng/"
 cp "$repo/global.json" "$fixture/"
 cp "$repo/rust/rust-toolchain.toml" "$fixture/rust/"
 cp "$repo/rust/lints/denice_rules/rust-toolchain.toml" "$fixture/rust/lints/denice_rules/"
@@ -97,6 +97,7 @@ system_tools() {
 downloads() {
   stub "$tools/curl" 'url= out=
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac; done
+echo "$url" >> "$CALLS/curl"
 case "$url" in
   https://dot.net/v1/dotnet-install.sh) cp "$FAKES/dotnet-install.sh" "$out" ;;
   https://sh.rustup.rs) cp "$FAKES/rustup-init.sh" "$out" ;;
@@ -275,15 +276,19 @@ if [ "$os" = linux ]; then
   everything
   rm -rf "$HOME/.local/share/denice-dev"
   downloads
-  out="$(devsetup install zig)" || fail "a verified Zig was not installed: $out"
+  out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install zig)" || fail "a verified Zig was not installed: $out"
   line 'Zig' "$out" | grep -q "ok .*$HOME/.local/share/denice-dev/zig/$(pin zig)" || fail "Zig is not in its folder: $out"
+  zig_file="zig-$zig_arch-linux-$(pin zig).tar.xz"
+  [ "$(grep -F "$zig_file" "$calls/curl" | head -2 | tr '\n' ' ')" = \
+    "https://github.com/denice-aios/denice/releases/download/ci-mirror/$zig_file https://ziglang.org/download/$(pin zig)/$zig_file " ] \
+    || fail "Zig is not asked of our copy first, then ziglang.org: $(cat "$calls/curl")"
   rm -rf "$HOME/.local/share/denice-dev"
   cp "$fixture/eng/dev-tools.json" "$work/dev-tools.json"
   cp "$repo/eng/dev-tools.json" "$fixture/eng/dev-tools.json"
-  if out="$(devsetup install zig 2>&1)"; then fail "a Zig download that does not match its SHA-256 was installed: $out"; fi
+  if out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install zig 2>&1)"; then fail "a Zig download that does not match its SHA-256 was installed: $out"; fi
   [ ! -e "$HOME/.local/share/denice-dev/zig/$(pin zig)" ] || fail "the unverified Zig was unpacked"
   cp "$work/dev-tools.json" "$fixture/eng/dev-tools.json"
-  ok "Zig is installed only when its download matches eng/dev-tools.json's SHA-256"
+  ok "Zig comes from our copy, else ziglang.org, and is installed only when it matches eng/dev-tools.json's SHA-256"
 
   # 11. The CEF libraries: each package of eng/install-linux-cef-libraries.sh --list is asked of dpkg.
   fresh
