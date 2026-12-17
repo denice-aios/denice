@@ -59,18 +59,28 @@ public sealed partial class AudioRedirectionProofTests
             _ = AudioProofDriver.Run(browser, core, string.Empty, text => Stage(directory, text), only: ReferenceCases, evidence: evidence);
         }
 
-        string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
-        var facts = new JsonObject { ["capture"] = "CefAudioHandler", ["redirection"] = "not installed", ["captureErrors"] = errors };
+        string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.Packets.Count);
+        string[] gaps = AudioProofScore.FindCaptureGaps(evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
+        var facts = new JsonObject
+        {
+            ["capture"] = "CefAudioHandler",
+            ["redirection"] = "not installed",
+            ["captureErrors"] = errors,
+            ["captureGaps"] = new JsonArray([.. gaps.Select(gap => JsonValue.Create(gap))]),
+        };
         JsonObject report = AudioProofReport.WriteReference(directory, evidence, facts);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("concurrent"), "The media-element case must run.");
         Assert.Equal(0, AudioProofLog.Installed().Counter("DENICE IAudioClient activations"));
+        Assert.True(evidence.Log.Packets.Count > 0, "CEF's capture must hold the media element's audio.");
         Assert.Equal(new MixerHarness.AudioFormat(2, MixerCore.SampleRate), evidence.Log.Format);
         Assert.True(errors is AudioProofScore.NoCaptureError or AudioProofScore.TeardownAfterCompleteCapture, $"{errors}: {string.Join("; ", evidence.Log.Errors)}");
 
-        // Completeness is recorded as evidence: CEF's loopback resamples every source (snooper_node.cc), so its capture is
-        // not bit-exact; the media row is judged against Chromium's fade model in the redirected pass.
+        // Completeness and gaps are recorded as evidence: CEF's loopback resamples every source (snooper_node.cc), so its
+        // capture is not bit-exact, and a gap is Chromium's own playback dropping audio with no redirection installed (issue
+        // #245), never a redirection problem; the media row is judged against Chromium's fade model in the redirected pass.
         _output.WriteLine("reference complete: " + report["reference"]!.ToJsonString());
+        _output.WriteLine("reference capture gaps: " + (gaps.Length == 0 ? "none" : string.Join("; ", gaps)));
     }
 
     /// <summary>The reference pass installs no redirection: Chromium plays to CEF's own audio capture.</summary>

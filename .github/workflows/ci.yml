@@ -1999,8 +1999,9 @@ jobs:
   gpu-linux:
     # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
     needs: [version, linux-media, plan, linux-start, linux, restore]
-    # The plan runs it on every stage unless a passing linux-x64 GPU proof of the same source exists.
-    if: ${{ !cancelled() && needs.linux-start.result == 'success' && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    # linux-start holds the run condition (the plan runs it on every stage unless a passing linux-x64 GPU proof of the
+    # same source exists, and only once everything it needs has succeeded); it runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.linux-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2027,7 +2028,8 @@ jobs:
     # windows (or restore, when windows is proven) provides the win-x64 layout its diagnostics run launches; both skip on
     # a workflow_dispatch, whose proof run has no build run and so no diagnostics run.
     needs: [plan, windows-start, windows, restore]
-    if: ${{ !cancelled() && needs.windows-start.result == 'success' && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    # windows-start holds the run condition; this job runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.windows-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2104,11 +2106,15 @@ jobs:
   # backstop does. All call gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the
   # AZURE_* secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
   # (gpu-first-proof.yml) starts and stops the VMs the same way.
+  # Each <os>-start needs every job its gpu-<os> job needs and holds that job's whole run condition, so the VM boots only
+  # once the GPU job can run, and a rerun of any of those jobs ("re-run failed jobs" on GitHub's page or eng/ci-rerun.py)
+  # reruns the start, the GPU job and the stop after it. Started earlier, beside the build, a failed build's attempt let
+  # its stop deallocate the VM, and the rerun of the failed build alone queued its GPU job for a VM that was off (#218).
   windows-start:
-    needs: [version, plan]
+    needs: [version, plan, windows, restore]
     # When the plan holds gpu-windows (fast, dev, main, or a CI line), it runs it (and so boots the VM) only without a
     # passing win-x64 GPU proof of the same source.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
@@ -2133,10 +2139,10 @@ jobs:
       command: deallocate
 
   linux-start:
-    needs: [version, plan]
+    needs: [version, linux-media, plan, linux, restore]
     # On every stage the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
     # of the same source.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
