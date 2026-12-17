@@ -120,8 +120,10 @@ name=$1 sha256=$2 destination=$3 original=$4
 addresses=("$mirror/$name")
 if [[ -n $original ]]; then addresses+=("$original"); fi
 
+# From standard input: given a file name with a backslash (a Windows path such as Git Bash's $RUNNER_TEMP), sha256sum
+# starts its line with "\".
 file_sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+  if command -v sha256sum >/dev/null; then sha256sum < "$1" | cut -d' ' -f1; else shasum -a 256 < "$1" | cut -d' ' -f1; fi
 }
 
 partial="$destination.download"
