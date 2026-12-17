@@ -298,14 +298,15 @@ admin_command() {
 
 # ---- Installing (no administrator rights, default places only) ----------------------------------------------------
 
-download() { curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2"; }
+# The installers are pinned in eng/dev-tools.json and come through eng/download-pinned.sh: our copy first, SHA-256 checked.
+download_tool() { bash "$REPO_ROOT/eng/download-pinned.sh" --tool "$1" "$WORK/$1"; }
 
 install_dotnet() {
-  download https://dot.net/v1/dotnet-install.sh "$WORK/dotnet-install.sh"
+  download_tool dotnet-install.sh
   bash "$WORK/dotnet-install.sh" --jsonfile "$REPO_ROOT/global.json"
 }
 install_rustup() {
-  download https://sh.rustup.rs "$WORK/rustup-init.sh"
+  download_tool rustup-init.sh
   sh "$WORK/rustup-init.sh" -y --no-modify-path --default-toolchain none
 }
 install_toolchain() { find_rustup && ( cd "$(dirname "$1")" && "$CARGO_BIN/rustup" toolchain install ); }

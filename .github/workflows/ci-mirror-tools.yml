@@ -1,7 +1,8 @@
 # Keeps our copy of every pinned cargo tool in the ci-mirror release (Tim, Dec 17: "Cargo tools ... installed as pinned
 # prebuilt programs, hash-checked, mirrored in ci-mirror. For a tool with no published prebuilt build for some OS/CPU,
-# a job builds it once at the pinned version and stores our copy in ci-mirror."). eng/install-cargo-tool.sh --plan
-# lists each tool and triple:
+# a job builds it once at the pinned version and stores our copy in ci-mirror."), and of every other pinned tool file
+# of eng/dev-tools.json (the .NET and rustup installers, cosign, yq, the Mac runner; eng/download-pinned.sh --tool-plan),
+# copied as a pinned cargo tool is. eng/install-cargo-tool.sh --plan lists each cargo tool and triple:
 #   - pinned (the project publishes a build): the project's archive, checked against its eng/dev-tools.json pin, is
 #     copied to ci-mirror once, so a failing project host never fails an install;
 #   - ours (no build published): it is built once on that triple's own runner at the pinned version and stored.
@@ -16,6 +17,7 @@ on:
     paths: &paths
       - eng/dev-tools.json
       - eng/install-cargo-tool.sh
+      - eng/download-pinned.sh
       - eng/ci-mirror-store.sh
       - .github/workflows/ci-mirror-tools.yml
   pull_request:
@@ -57,15 +59,20 @@ jobs:
             esac
           }
           copy='[]' build='[]'
+          stored() { grep -qxF "$1.sha256" "$RUNNER_TEMP/stored"; }
+          add_copy() { copy=$(jq -c --arg n "$1" --arg s "$2" --arg o "$3" '. + [{name: $n, sha256: $s, original: $o}]' <<< "$copy"); }
           while read -r tool triple version name sha256 original; do
-            if grep -qxF "$name.sha256" "$RUNNER_TEMP/stored"; then continue; fi
+            if stored "$name"; then continue; fi
             if [ "$sha256" = ours ]; then
               build=$(jq -c --arg t "$tool" --arg x "$triple" --arg v "$version" --arg n "$name" --arg r "$(runner "$triple")" \
                 '. + [{tool: $t, triple: $x, version: $v, name: $n, runner: $r}]' <<< "$build")
             else
-              copy=$(jq -c --arg n "$name" --arg s "$sha256" --arg o "$original" '. + [{name: $n, sha256: $s, original: $o}]' <<< "$copy")
+              add_copy "$name" "$sha256" "$original"
             fi
           done < <(bash eng/install-cargo-tool.sh --plan)
+          while read -r name sha256 original; do
+            if ! stored "$name"; then add_copy "$name" "$sha256" "$original"; fi
+          done < <(bash eng/download-pinned.sh --tool-plan)
           echo "copy=$copy" | tee -a "$GITHUB_OUTPUT"
           echo "build=$build" | tee -a "$GITHUB_OUTPUT"
 

@@ -5,7 +5,8 @@
 #   1. check finds .NET and rustup where their installers put them by default, even off PATH, reads the pins from
 #      global.json, both rust-toolchain.toml files and eng/dev-tools.json, and names each gap and the steps it blocks.
 #   2. Git for Windows, Python and the C++ build tools are checked only, with the exact winget command printed.
-#   3. install adds only what is missing: .NET through dotnet-install.ps1 with only -JsonFile (its default folder), the
+#   3. install adds only what is missing: .NET through the pinned dotnet-install.ps1 (our copy, through
+#      eng/download-pinned.sh under Git Bash) with only -JsonFile (its default folder), the
 #      toolchains, and the cargo tools as their prebuilt programs (eng/install-cargo-tool.sh under this machine's Git
 #      Bash, from a scratch copy of our mirror), each checked against its pin; a second install skips everything; in
 #      GitHub Actions it publishes PATH.
@@ -65,6 +66,20 @@ try {
             $pinText = $pinText -replace "(?m)^(  `"$([regex]::Escape($tool))`": `"[^`"]*`",)", "`$1`n  `"$key`": `"$sum`","
         }
     }
+    # The stand-in dotnet-install.ps1 as our copy (named as eng/download-pinned.sh --tool-plan names it), with the
+    # fixture's pin set to its SHA-256. It runs inside devsetup.ps1, so the paths it needs are written into it.
+    $dotnetTemplateForTest = Join-Path $work 'dotnet-template\dotnet.ps1'
+    $plan = & (Join-Path $realGit 'bin\bash.exe') (Join-Path $repo 'eng/download-pinned.sh').Replace('\', '/') --tool-plan
+    if ($LASTEXITCODE -ne 0) { Fail 'eng/download-pinned.sh --tool-plan failed' }
+    $installerCopy = ($plan | Where-Object { $_ -like '* https://*/dotnet-install.ps1' } | Select-Object -First 1) -split ' ' | Select-Object -First 1
+    if (-not $installerCopy) { Fail "no dotnet-install.ps1 in the pinned tool files: $plan" }
+    Set-Content -LiteralPath (Join-Path $mirror $installerCopy) @"
+Add-Content (Join-Path `$env:DEVSETUP_TEST_CALLS 'installers') "dotnet-install.ps1 `$(`$args -join ' ')"
+Copy-Item '$dotnetTemplateForTest' (New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet'))
+New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet\sdk\$dotnetPin') | Out-Null
+"@
+    $sum = (Get-FileHash -Algorithm SHA256 (Join-Path $mirror $installerCopy)).Hash.ToLowerInvariant()
+    $pinText = $pinText -replace '"dotnet-install\.ps1-sha256": "[^"]*"', "`"dotnet-install.ps1-sha256`": `"$sum`""
     Set-Content -LiteralPath $fixturePins -Value $pinText -NoNewline
     $env:DENICE_DOWNLOAD_PAUSE = '0'
 
@@ -199,17 +214,6 @@ exit 3
     # mirror replaced by the scratch one.
     New-Item -ItemType Junction -Path (Join-Path $env:ProgramFiles 'Git') -Target $realGit | Out-Null
     $env:DENICE_DOWNLOAD_MIRROR = 'file:///' + $mirror.FullName.Replace('\', '/')
-    # The stand-in runs inside devsetup.ps1, whose own variables (e.g. its $work) hide this script's: it reads only
-    # this uniquely named one.
-    $dotnetTemplateForTest = Join-Path $work 'dotnet-template\dotnet.ps1'
-    function Invoke-WebRequest([string]$Uri, [string]$OutFile) {
-        if ($Uri -ne 'https://dot.net/v1/dotnet-install.ps1') { throw "unexpected download $Uri" }
-        Set-Content -LiteralPath $OutFile @"
-Add-Content (Join-Path `$env:DEVSETUP_TEST_CALLS 'installers') "dotnet-install.ps1 `$(`$args -join ' ')"
-Copy-Item '$dotnetTemplateForTest' (New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet'))
-New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet\sdk\$dotnetPin') | Out-Null
-"@
-    }
     New-Dotnet (Join-Path $work 'dotnet-template') $dotnetPin
     $result = Invoke-Devsetup install
     $installers = Get-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'installers')
@@ -234,7 +238,6 @@ New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dot
     if ($result.Output -notmatch 'devsetup: rustup already installed, skipped') { Fail "the second install did not skip rustup: $($result.Output)" }
     if ((Get-Content $env:GITHUB_PATH) -notcontains (Join-Path $env:USERPROFILE '.cargo\bin')) { Fail "`$GITHUB_PATH does not get .cargo\bin: $(Get-Content $env:GITHUB_PATH)" }
     if ($result.Output -match '\.NET SDK') { Fail "install rust reported .NET: $($result.Output)" }
-    Remove-Item Function:Invoke-WebRequest
     Ok 'a second install skips everything; install rust handles only Rust and puts .cargo\bin on $GITHUB_PATH'
 
     # 5. run is refused while the real app cannot be built.

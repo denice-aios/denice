@@ -27,5 +27,18 @@
   "yq_darwin_amd64-sha256": "71813c67f87766a532a072d9ef9c24dd5615f6b7d2e49b2a56cd26cf3de021e1",
   "yq_linux_arm64-sha256": "9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813",
   "yq_linux_amd64-sha256": "0c2b24e645b57d8e7c0566d18643a6d4f5580feeea3878127354a46f2a1e4598",
-  "yq_windows_amd64.exe-sha256": "d9219f7ea2f0d9b72d8dc16c2a61eb2b30599dc19ee71c41c4f5691dbf3e7c9a"
+  "yq_windows_amd64.exe-sha256": "d9219f7ea2f0d9b72d8dc16c2a61eb2b30599dc19ee71c41c4f5691dbf3e7c9a",
+  "dotnet-install": "ee83f9c42135205be4e0503bd472b6f99c9b7d51",
+  "dotnet-install.sh-sha256": "082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e",
+  "dotnet-install.ps1-sha256": "e8b873e18a81e5c4cd8ab69d84dac8fead291d50b3c44633cd7fddad709a13d6",
+  "rustup": "1.29.4",
+  "rustup-init.sh-sha256": "ebecdaf415e016c8f33721c5f8fddcd6bfb50e35a571113ff581baa9de4283a1",
+  "rustup-init-x86_64-pc-windows-msvc.exe-sha256": "0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b",
+  "rustup-init-aarch64-pc-windows-msvc.exe-sha256": "0d1c9c7694cc96d5d578fbc014b0dad3ee9672759a8647e2db36198ba9fa8297",
+  "cosign": "3.1.3",
+  "cosign-darwin-arm64-sha256": "5cf948c2f4dfe59687bdd0b8523709067383e03982cc543475c8a7dc70e92a76",
+  "cosign-linux-arm64-sha256": "c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a",
+  "cosign-windows-amd64.exe-sha256": "9fe59be0eca1271873ce019061335eb1ac419b7059202e797828467ddabe33be",
+  "actions-runner": "2.338.2",
+  "actions-runner-osx-x64-sha256": "109fff505a34014a7e8d1acb850c33d404811102f572b8fb9788e2fff013cc49"
 }

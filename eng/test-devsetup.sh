@@ -10,8 +10,9 @@
 #   5. run builds the real app (eng/build-install-layout.sh <rid> .private/local/<rid> local) and starts its loader.
 #   6. Linux: Zig is checked against its SHA-256 before it is installed; the CEF libraries are checked against
 #      eng/install-linux-cef-libraries.sh's own list.
-#   7. The cargo tools are their prebuilt programs (eng/install-cargo-tool.sh), from our copy first, each kept only when
-#      it matches its SHA-256: the eng/dev-tools.json pin, or for a tool only we build, the SHA-256 stored beside it.
+#   7. The installers (dotnet-install.sh, rustup-init.sh) and the cargo tools (their prebuilt programs,
+#      eng/install-cargo-tool.sh) come from our copy first, each kept only when it matches its SHA-256: the
+#      eng/dev-tools.json pin, or for a tool only we build, the SHA-256 stored beside it.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -95,15 +96,13 @@ system_tools() {
   stub "$tools/xcode-select" '[ "$1" = -p ] && echo /Library/Developer/CommandLineTools'
   stub "$tools/dpkg-query" 'echo installed'
 }
-# The downloads: Microsoft's dotnet-install.sh, rustup-init, Zig and our copies of the cargo tools (the files in
-# $FAKES/mirror; a missing one is HTTP 404), each recording its address.
+# The downloads: Zig, and our copies of the installers and the cargo tools (the files in $FAKES/mirror; a missing one
+# is HTTP 404), each recording its address.
 downloads() {
   stub "$tools/curl" 'url= out= write=
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -w) write=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac; done
 echo "$url" >> "$CALLS/curl"
 case "$url" in
-  https://dot.net/v1/dotnet-install.sh) cp "$FAKES/dotnet-install.sh" "$out" ;;
-  https://sh.rustup.rs) cp "$FAKES/rustup-init.sh" "$out" ;;
   https://ziglang.org/*) cp "$FAKES/zig.tar.xz" "$out" ;;
   "$MIRROR"/*)
     file="$FAKES/mirror/${url##*/}"
@@ -159,6 +158,22 @@ for tool in $cargo_tools; do
   fi
   grep -q "\"$tool-$triple-sha256\": \"$sum\"" "$fixture/eng/dev-tools.json" || fail "the fixture's $tool pin was not set"
 done
+# The installers as our copies (named as eng/download-pinned.sh --tool-plan names them), with the fixture's pins set to
+# their SHA-256.
+installer_copies=""
+while read -r copy _ original; do
+  case "$original" in
+    */dotnet-install.sh) file=dotnet-install.sh ;;
+    */rustup-init.sh) file=rustup-init.sh ;;
+    *) continue ;;
+  esac
+  cp "$fakes/$file" "$fakes/mirror/$copy"
+  sum="$(sha256 "$fakes/mirror/$copy")"
+  sed -i.bak "s/\"$file-sha256\": \"[^\"]*\"/\"$file-sha256\": \"$sum\"/" "$fixture/eng/dev-tools.json"
+  grep -q "\"$file-sha256\": \"$sum\"" "$fixture/eng/dev-tools.json" || fail "the fixture's $file pin was not set"
+  installer_copies="$installer_copies $copy"
+done < <(bash "$fixture/eng/download-pinned.sh" --tool-plan)
+[ "$(wc -w <<< "$installer_copies")" -eq 2 ] || fail "--tool-plan does not name both installers: $installer_copies"
 
 # A clean machine for each test: an empty home, no tools, no records.
 fresh() {
@@ -254,6 +269,9 @@ grep -qx "rustup-init -y --no-modify-path --default-toolchain none" "$calls/inst
 [ "$(cat "$calls/rustup")" = "toolchain install $product_channel in $fixture/rust
 toolchain install $rules_channel in $fixture/rust/lints/denice_rules" ] || fail "the toolchains are installed as $(cat "$calls/rustup")"
 [ ! -e "$calls/cargo" ] || fail "a cargo tool was compiled: $(cat "$calls/cargo")"
+for copy in $installer_copies; do
+  grep -qx "$mirror/$copy" "$calls/curl" || fail "$copy is not downloaded from our copy: $(cat "$calls/curl")"
+done
 for tool in $cargo_tools; do
   ext=tar.gz
   if [ "$tool" = cargo-zigbuild ]; then ext=tar.xz; fi
@@ -265,7 +283,7 @@ if ls -A "$HOME" | grep -qE '^\.(profile|bashrc|bash_profile|bash_login|zshrc|zs
   fail "install wrote a profile: $(ls -A "$HOME")"
 fi
 out="$(devsetup check)" || fail "check failed after install: $out"
-ok "install adds .NET, rustup, both toolchains and the cargo tools (prebuilt, our copy) at their pins, with no profile edits"
+ok "install adds .NET and rustup (pinned installers, our copy), both toolchains and the cargo tools (prebuilt, our copy) at their pins, with no profile edits"
 
 # 5b. A cargo tool whose archive does not match its pin is refused; one with no pin (only we build it) is checked
 # against the SHA-256 stored beside our copy, and is reported plainly when no copy is stored.
