@@ -106,8 +106,8 @@ internal static class ScreenSlice
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
-        var flashed = new StrongBox<bool>();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flashed, stop.Token));
+        var flash = new StrongBox<string?>();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
@@ -115,8 +115,8 @@ internal static class ScreenSlice
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSlice(states);
-        Assert.True(flashed.Value, "The run ended before the page flashed with the tone for the sync check.");
-        return BootSeenIn(states[0], timeline) with { FlashedWithTone = true };
+        Assert.True(flash.Value is not null, "The run ended before the page flashed with the tone for the sync check.");
+        return BootSeenIn(states[0], timeline) with { FlashPath = flash.Value };
     }
 
     /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
@@ -248,9 +248,9 @@ internal static class ScreenSlice
     internal static void AssertRecordedInSync(string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
     {
         AssertRecorded(recording, recordingError, statistics, seen, decoder);
-        if (seen.FlashedWithTone)
+        if (seen.FlashPath is { } flashPath)
         {
-            AvSync.AssertInSync(decoder, recording, ServiceLookup.Get<IConsole>().WriteLine);
+            AvSync.AssertInSync(decoder, recording, flashPath, ServiceLookup.Get<IConsole>().WriteLine);
         }
     }
 
@@ -313,7 +313,7 @@ internal static class ScreenSlice
     /// the run's end stops it.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<bool> flashed, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<string?> flash, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -331,8 +331,7 @@ internal static class ScreenSlice
                     try
                     {
                         await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
-                        await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), clock, stop).ConfigureAwait(false);
-                        flashed.Value = true;
+                        flash.Value = await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), stage, clock, stop).ConfigureAwait(false);
                     }
                     catch (WebSocketException)
                     {
@@ -376,24 +375,20 @@ internal static class ScreenSlice
 
         // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
         // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
-        // that hands a frame to the host.
-        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames", ["transferMode"] = "ReportEvents" };
-        _ = await session.SendAsync("Tracing.start", categories, Step).ConfigureAwait(false);
-        states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
-        states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
-        try
-        {
-            _ = await session.SendAsync("Tracing.end", [], Step).ConfigureAwait(false);
-            await session.WaitForEventAsync("Tracing.tracingComplete", Step).ConfigureAwait(false);
-            foreach (string line in TraceSummary.Lines(session.Events, 25))
+        // that hands a frame to the host. A run that ends before the trace arrives keeps the three states.
+        IReadOnlyList<JsonNode>? trace = await TraceSummary.RecordAsync(
+            session,
+            TraceSummary.Categories,
+            async () =>
             {
-                stage(line);
-            }
-        }
-        catch (Exception error) when (error is WebSocketException or OperationCanceledException)
+                states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
+                states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
+            },
+            stage,
+            Step).ConfigureAwait(false);
+        foreach (string line in TraceSummary.Lines(trace ?? [], 25))
         {
-            // The run ended before the trace arrived; the three states are already kept.
-            stage("trace not collected: " + error.Message);
+            stage(line);
         }
     }
 
