@@ -1376,8 +1376,8 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         run: |
           # The runner image's package index can name a binutils build the archive has removed (404); refresh it first.
-          sudo apt-get update -q
-          sudo apt-get install -y -q binutils-x86-64-linux-gnu
+          eng/apt-get.sh update -q
+          eng/apt-get.sh install -y -q binutils-x86-64-linux-gnu
           eng/check-glibc.sh layouts/linux-arm64 linux-arm64
           if [ -d layouts/linux-x64 ]; then
             OBJDUMP=x86_64-linux-gnu-objdump eng/check-glibc.sh layouts/linux-x64 linux-x64
