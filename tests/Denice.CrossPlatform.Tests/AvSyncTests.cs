@@ -7,7 +7,8 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The sync check's measurements (<see cref="AvSync"/>) on made-up recordings: the tone's start found among other sound,
-/// the flash's first frame found to the millisecond, and no tone or no flash failing the check.
+/// the tone's start taken at its onset when a pause interrupts it, the flash's first frame found to the
+/// millisecond, a tone too late, too early or interrupted failing the check, and no tone or no flash failing the check.
 /// </summary>
 public sealed class AvSyncTests
 {
@@ -32,6 +33,56 @@ public sealed class AvSyncTests
         Write(left, 2.0, 2.4, 440, 0.8);
 
         AvSync.ToneSeconds(left).End.Should().BeApproximately(1.8, 0.004, "the 3 kHz tone stops at 1.8 s; the 440 Hz sound after it is not the tone");
+    }
+
+    [Fact]
+    public void AToneThatPlaysThroughIsInSyncWithItsFlash()
+    {
+        float[] left = new float[AvSync.SampleRate * 3];
+        Write(left, 1.5, 1.8, AvSync.ToneHz, 0.5);
+
+        AvSync.ToneSpan tone = AvSync.ToneSeconds(left);
+
+        tone.Gaps.Should().BeEmpty("the tone plays without a break");
+        AvSync.SyncFailure(tone, 1.52, 1.82).Should().BeNull("the tone starts 20 ms before the flash, within the limits");
+    }
+
+    [Fact]
+    public void AnInterruptedToneStartsAtItsOnsetAndFailsAsInterrupted()
+    {
+        // Run 50181769441, second pass (macOS arm64): the tone played 180 ms, stopped for 63 ms while the whole process
+        // stalled, then played the rest; its loudest part was after the gap, and the check reported it 207 ms late.
+        float[] left = new float[AvSync.SampleRate * 3];
+        Write(left, 1.5, 1.68, AvSync.ToneHz, 0.4);
+        Write(left, 1.74, 1.86, AvSync.ToneHz, 0.5);
+
+        AvSync.ToneSpan tone = AvSync.ToneSeconds(left);
+
+        tone.Start.Should().BeApproximately(1.5, 0.004, "the tone starts at its first loud window, not where its loudest part starts");
+        tone.End.Should().BeApproximately(1.86, 0.004);
+        tone.Gaps.Should().ContainSingle();
+        tone.Gaps[0].Start.Should().BeApproximately(1.68, 0.004);
+        tone.Gaps[0].End.Should().BeApproximately(1.74, 0.004);
+        AvSync.SyncFailure(tone, 1.536, 1.836).Should().StartWith("A/V sync not measured: tone interrupted: 1680–1740 ms (60 ms of silence, 180 ms after the tone's start)")
+            .And.NotContain("out of sync");
+    }
+
+    [Fact]
+    public void AToneTooLateIsOutOfSync()
+    {
+        float[] left = new float[AvSync.SampleRate * 3];
+        Write(left, 1.5, 1.8, AvSync.ToneHz, 0.5);
+
+        AvSync.SyncFailure(AvSync.ToneSeconds(left), 1.35, 1.65).Should().StartWith("Sound and picture are out of sync: the tone starts 150.0 ms after the flash; allowed -65 to 125 ms.");
+    }
+
+    [Fact]
+    public void AToneTooEarlyIsOutOfSync()
+    {
+        float[] left = new float[AvSync.SampleRate * 3];
+        Write(left, 1.5, 1.8, AvSync.ToneHz, 0.5);
+
+        AvSync.SyncFailure(AvSync.ToneSeconds(left), 1.6, 1.9).Should().StartWith("Sound and picture are out of sync: the tone starts -100.0 ms after the flash; allowed -65 to 125 ms.");
     }
 
     [Fact]
