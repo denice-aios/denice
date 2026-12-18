@@ -166,10 +166,9 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
     {
         // Denice.CrossPlatform.Linux's registrations could not all be read (a build that restored only some projects), so
         // what linux-x64 registers is not known; the other OSes are still checked.
-        string partial = Yaml.Replace(
-            "located: []\n    locatedImplementations: []\n    runsOn: [linux-x64]",
-            "located: []\n    locatedImplementations: []\n    runsOn: [linux-x64]\n    locatedComplete: false",
-            StringComparison.Ordinal);
+        // Only Denice.CrossPlatform.Linux runs on linux-x64 alone; the parser reads lines split on '\n', whatever the
+        // file's line endings.
+        string partial = Yaml.Replace("runsOn: [linux-x64]", "runsOn: [linux-x64]\n    locatedComplete: false", StringComparison.Ordinal);
         Assert.NotEqual(Yaml, partial);
         ImmutableArray<AdditionalText> categories = ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, partial));
 
