@@ -25,9 +25,8 @@ public sealed class StartupTimeline : IStartupTimeline
     private bool _failed;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="StartupTimeline"/> class, sets the run's clock to count from the same
-    /// zero (a run's output lines count from its start's zero, as its startup lines do), and writes its <c>main</c> line at
-    /// zero. Made only in the assembly's Register method, by the <see cref="StartupTimelineMaker"/> it registers.
+    /// Initializes a new instance of the <see cref="StartupTimeline"/> class and writes its <c>main</c> line at zero. Made
+    /// only in the assembly's Register method, by the <see cref="StartupTimelineMaker"/> it registers.
     /// </summary>
     /// <param name="zero">The clock timestamp the start counts from: when .NET's <c>Main</c> ran.</param>
     /// <param name="write">Writes one line of run output.</param>
@@ -36,7 +35,6 @@ public sealed class StartupTimeline : IStartupTimeline
     {
         ArgumentNullException.ThrowIfNull(write);
         ArgumentNullException.ThrowIfNull(showFinished);
-        ServiceLookup.Get<RunClock>().CountFrom(zero);
         _zero = zero;
         _write = write;
         _showFinished = showFinished;
