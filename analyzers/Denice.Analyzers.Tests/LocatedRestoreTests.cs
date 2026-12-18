@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -24,7 +25,7 @@ public class LocatedRestoreTests
     [Fact]
     public void AProjectAlreadyRestored_IsNeverRestored()
     {
-        var restored = new HashSet<string> { LocatedRestore.AssetsFile(Windows), LocatedRestore.AssetsFile(Desktop) };
+        var restored = new HashSet<string>(StringComparer.Ordinal) { LocatedRestore.AssetsFile(Windows), LocatedRestore.AssetsFile(Desktop) };
 
         IReadOnlyList<string> unrestored = LocatedRestore.Unrestored([Windows, Linux, Desktop], restored.Contains);
 
@@ -36,7 +37,7 @@ public class LocatedRestoreTests
     {
         IReadOnlyList<string> unrestored = LocatedRestore.Unrestored([Windows, Linux, Desktop], _ => false);
 
-        Assert.Equal(new[] { Windows, Linux, Desktop }.OrderBy(project => project, System.StringComparer.Ordinal), unrestored);
+        Assert.Equal(new[] { Windows, Linux, Desktop }.OrderBy(project => project, StringComparer.Ordinal), unrestored);
     }
 
     [Fact]
