@@ -10,7 +10,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The screen fixtures' Chromium trace summary (<see cref="TraceSummary"/>): a long thread task is named with the code
 /// that posted it, so the log of a run whose page frames stalled says what the stalled thread ran (#250); and a press's
 /// frame is followed from its pointerdown to the paint handed to the host, so a flash that reaches the recording late says
-/// which step held it (#195).
+/// which step held it (#195); and a GPU-process stall of #250 is named by a line of its own, which is the screen test's
+/// Unstable signature for that cause.
 /// </summary>
 public sealed class TraceSummaryTests
 {
@@ -60,6 +61,64 @@ public sealed class TraceSummaryTests
         TraceSummary.PressPath([PressTrace(withPress: false)]).Should().StartWith("press path: the trace has no pointerdown");
         TraceSummary.PressFrames([PressTrace(withPress: false)]).Should().BeEmpty();
     }
+
+    [Fact]
+    public void AGpuProcessMainThreadTaskOverlappingADawnWorkerTaskIsAStall()
+    {
+        string[] lines = [.. TraceSummary.GpuProcessStalls([StallTrace(taskMilliseconds: 387, dawnStartMilliseconds: 100)], "the slides")];
+
+        lines.Should().Equal("GPU-process stall: CrGpuMain task 387 ms alongside a Dawn worker task during the slides (at 1 ms, posted from gpu/ipc/service/gpu_channel.cc ExecuteDeferredRequest)");
+        lines[0].Should().StartWith(TraceSummary.GpuProcessStall, "the line's fixed start is the screen test's Unstable signature");
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(450)]
+    public void TheStallsBoundsAreStalls(int taskMilliseconds) =>
+        TraceSummary.GpuProcessStalls([StallTrace(taskMilliseconds, dawnStartMilliseconds: 100)], "the slides").Should().ContainSingle();
+
+    [Theory]
+    [InlineData(199)]
+    [InlineData(451)]
+    public void ATaskOutsideTheStallsRangeIsNotAStall(int taskMilliseconds) =>
+        TraceSummary.GpuProcessStalls([StallTrace(taskMilliseconds, dawnStartMilliseconds: 100)], "the slides").Should().BeEmpty();
+
+    [Fact]
+    public void ATaskWithNoDawnWorkerTaskOverlappingItIsNotAStall() =>
+        TraceSummary.GpuProcessStalls([StallTrace(taskMilliseconds: 387, dawnStartMilliseconds: 500)], "the slides").Should().BeEmpty();
+
+    [Fact]
+    public void ATraceWithoutAStallHasNoStallLine()
+    {
+        JsonNode quiet = JsonNode.Parse("""
+            { "method": "Tracing.dataCollected", "params": { "value": [
+              { "ph": "M", "name": "thread_name", "pid": 1, "tid": 2, "args": { "name": "CrGpuMain" } },
+              { "ph": "X", "name": "ThreadControllerImpl::RunTask", "pid": 1, "tid": 2, "ts": 1000, "dur": 4000, "args": { "src_file": "a.cc", "src_func": "F" } }
+            ] } }
+            """)!;
+
+        TraceSummary.GpuProcessStalls([quiet], "the slides").Should().BeEmpty();
+        TraceSummary.GpuProcessStalls([], "the slides").Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A trace of the slides: a CrGpuMain task posted from the GPU channel at 1 ms, and a 20 ms Dawn worker task in the GPU
+    /// process's thread pool, each starting when given (the times are the trace's, in milliseconds).
+    /// </summary>
+    private static JsonNode StallTrace(int taskMilliseconds, int dawnStartMilliseconds) => JsonNode.Parse($$"""
+        {
+          "method": "Tracing.dataCollected",
+          "params": {
+            "value": [
+              { "ph": "M", "name": "thread_name", "pid": 1, "tid": 2, "args": { "name": "CrGpuMain" } },
+              { "ph": "M", "name": "thread_name", "pid": 1, "tid": 3, "args": { "name": "ThreadPoolForegroundWorker" } },
+              { "ph": "X", "name": "Frame", "pid": 1, "tid": 3, "ts": 0, "dur": 1 },
+              { "ph": "X", "name": "ThreadControllerImpl::RunTask", "pid": 1, "tid": 2, "ts": 1000, "dur": {{taskMilliseconds * 1000}}, "args": { "src_file": "gpu/ipc/service/gpu_channel.cc", "src_func": "ExecuteDeferredRequest" } },
+              { "ph": "X", "name": "DawnPlatformImpl::RunWorkerTask", "pid": 1, "tid": 3, "ts": {{dawnStartMilliseconds * 1000}}, "dur": 20000 }
+            ]
+          }
+        }
+        """)!;
 
     /// <summary>
     /// A press's trace: a pointerdown at 10 ms, then its frame's steps, each after a step of an earlier frame the path must

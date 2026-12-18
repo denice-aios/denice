@@ -415,7 +415,7 @@ internal static class ScreenSlice
             },
             stage,
             Step).ConfigureAwait(false);
-        foreach (string line in TraceSummary.Lines(trace ?? [], 25))
+        foreach (string line in TraceSummary.Lines(trace ?? [], 25).Concat(TraceSummary.GpuProcessStalls(trace ?? [], "the Golden Right and None slides")))
         {
             stage(line);
         }

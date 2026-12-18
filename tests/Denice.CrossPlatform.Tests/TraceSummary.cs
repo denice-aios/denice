@@ -26,7 +26,19 @@ internal static class TraceSummary
     /// </summary>
     internal const string PressCategories = Categories + ",devtools.timeline";
 
+    /// <summary>
+    /// The fixed start of the line <see cref="GpuProcessStalls"/> writes for each Chromium GPU-process stall it finds (#250):
+    /// the Unstable signature of the screen fixtures' failure from that cause.
+    /// </summary>
+    internal const string GpuProcessStall = "GPU-process stall: CrGpuMain task";
+
     private const double Microseconds = 1000;
+
+    /// <summary>The shortest GPU-process main-thread task that is a #250 stall, in milliseconds.</summary>
+    private const double StallShortest = 200;
+
+    /// <summary>The longest GPU-process main-thread task that is a #250 stall, in milliseconds.</summary>
+    private const double StallLongest = 450;
 
     /// <summary>How long after a press its frames are listed (<see cref="PressFrames"/>), in milliseconds.</summary>
     private const double PressWindowMilliseconds = 400;
@@ -69,6 +81,28 @@ internal static class TraceSummary
     ];
 
     private static readonly string[] FrameWords = ["frame", "commit", "activat", "draw", "submit", "swap", "present", "paint", "capture", "vsync", "deadline"];
+
+    /// <summary>
+    /// Gets one line, starting with <see cref="GpuProcessStall"/>, for each stall of Chromium's GPU process that held the
+    /// page's frames in #250: a task on the GPU process's main thread (CrGpuMain) of <see cref="StallShortest"/> to
+    /// <see cref="StallLongest"/> ms that overlaps a Dawn worker task.
+    /// </summary>
+    /// <param name="events">The protocol events the session read.</param>
+    /// <param name="during">What the trace covers, for the line.</param>
+    /// <returns>The lines; none when the trace has no such stall.</returns>
+    internal static IEnumerable<string> GpuProcessStalls(IEnumerable<JsonNode> events, string during)
+    {
+        Span[] spans = Read(events).Timed;
+        Span[] dawn = [.. spans.Where(span => span.Milliseconds is not null && span.Thread.StartsWith("ThreadPoolForegroundWorker", StringComparison.Ordinal) && string.Equals(span.Name, "DawnPlatformImpl::RunWorkerTask", StringComparison.Ordinal))];
+        double origin = spans.Length == 0 ? 0 : spans.Min(span => span.Start);
+        return spans
+            .Where(span => span.PostedFrom is not null && string.Equals(span.Thread, "CrGpuMain", StringComparison.Ordinal)
+                && span.Milliseconds is >= StallShortest and <= StallLongest
+                && dawn.Any(worker => worker.Start < End(span) && span.Start < End(worker)))
+            .OrderBy(span => span.Start)
+            .Select(span => string.Create(CultureInfo.InvariantCulture, $"{GpuProcessStall} {span.Milliseconds:F0} ms alongside a Dawn worker task during {during} (at {(span.Start - origin) / Microseconds:F0} ms, posted from {span.PostedFrom})"))
+            .ToList();
+    }
 
     /// <summary>Gets the summary lines: the slices with the most total time, the longest single slices, the longest thread
     /// tasks with the code that posted them, then the frame pipeline (each frame step's count, typical gap and typical
@@ -322,6 +356,8 @@ internal static class TraceSummary
     private static string Key(JsonNode slice) => Phase(slice) is "B" or "E"
         ? "thread " + ThreadId(slice)
         : string.Create(CultureInfo.InvariantCulture, $"async {(string?)slice["cat"]} {(slice["id"] ?? slice["id2"])?.ToJsonString()} {(string?)slice["name"]}");
+
+    private static double End(Span span) => span.Start + (span.Milliseconds!.Value * Microseconds);
 
     private static double Median(double[] values)
     {

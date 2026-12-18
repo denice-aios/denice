@@ -2,6 +2,7 @@
 """Fixture tests for eng/rerun-unstable-tests.py: which failures are rerun, and when the step passes. No dotnet runs: a
 stand-in prints the test assembly's unstable-test listing, and a stand-in rerun writes the rerun's TRX report."""
 import contextlib
+import html
 import importlib.util
 import io
 import json
@@ -34,9 +35,12 @@ FAKE_DOTNET = textwrap.dedent("""\
 FAKE_RERUN = textwrap.dedent("""\
     import json, os, sys
     from pathlib import Path
-    test = sys.argv[1].removeprefix("FullyQualifiedName=")
+    import re
+    kind, _, value = sys.argv[1].partition("=")
+    test = re.sub(r"\\\\(.)", r"\\1", value)  # a DisplayName filter's escapes undone
     outcome = json.loads(os.environ["FAKE_RERUNS"]).get(test, "Failed")
     names = [test] + json.loads(os.environ.get("FAKE_EXTRA", "[]"))
+    method = lambda name: name.split("(", 1)[0]
     if outcome == "Hang":
         import time; time.sleep(30)
     fixtures = os.environ.get("FAKE_FIXTURE_OUTPUT")
@@ -44,8 +48,9 @@ FAKE_RERUN = textwrap.dedent("""\
         Path(fixtures).mkdir(parents=True, exist_ok=True)
         (Path(fixtures) / "rerun.txt").write_text(test)
     if outcome != "None":
-        units = "".join(f'<UnitTest id="{i}"><TestMethod className="{n.rsplit(".", 1)[0]}" name="{n.rsplit(".", 1)[1]}" codeBase="x" /></UnitTest>' for i, n in enumerate(names))
-        results = "".join(f'<UnitTestResult testId="{i}" testName="{n}" outcome="{outcome}" />' for i, n in enumerate(names))
+        units = "".join(f'<UnitTest id="{i}"><TestMethod className="{method(n).rsplit(".", 1)[0]}" name="{method(n).rsplit(".", 1)[1]}" codeBase="x" /></UnitTest>' for i, n in enumerate(names))
+        import html
+        results = "".join(f'<UnitTestResult testId="{i}" testName="{html.escape(n)}" outcome="{outcome}" />' for i, n in enumerate(names))
         Path(sys.argv[2], "rerun.trx").write_text(f'<TestRun xmlns="%s"><TestDefinitions>{units}</TestDefinitions><Results>{results}</Results></TestRun>')
     sys.exit(0 if outcome == "Passed" else 1)
     """) % NS
@@ -53,9 +58,9 @@ FAKE_RERUN = textwrap.dedent("""\
 
 def trx(results, summary="Failed", counters=""):
     """A TRX report: results is [(test, outcome, output)]."""
-    units = "".join(f'<UnitTest id="u{i}"><TestMethod className="{name.rsplit(".", 1)[0]}" name="{name.rsplit(".", 1)[1]}" codeBase="{{assembly}}" /></UnitTest>'
+    units = "".join(f'<UnitTest id="u{i}"><TestMethod className="{name.split("(")[0].rsplit(".", 1)[0]}" name="{name.split("(")[0].rsplit(".", 1)[1]}" codeBase="{{assembly}}" /></UnitTest>'
                     for i, (name, _, _) in enumerate(results))
-    rows = "".join(f'<UnitTestResult testId="u{i}" testName="{name}" outcome="{outcome}"><Output><StdOut>{output}</StdOut>'
+    rows = "".join(f'<UnitTestResult testId="u{i}" testName="{html.escape(name)}" outcome="{outcome}"><Output><StdOut>{output}</StdOut>'
                    f'<ErrorInfo><Message>{output.splitlines()[0] if output else ""}</Message></ErrorInfo></Output></UnitTestResult>'
                    for i, (name, outcome, output) in enumerate(results))
     return (f'<TestRun xmlns="{NS}"><TestDefinitions>{units}</TestDefinitions><Results>{rows}</Results>'
@@ -182,6 +187,19 @@ class RerunTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(report["failures"][0]["cause"], "gpu-stall")
         self.assertEqual(len([f for f in report["failures"] if "rerun" in f]), 1)
+
+    def test_one_case_of_a_theory_is_rerun_alone_by_its_display_name(self):
+        theory = "Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent"
+        case = theory + '(scenario: "screen")'
+        self.flag((theory, "#250", "GPU-process stall: CrGpuMain task"))
+        self.first_run([(case, "Failed", "Column 1 jumped\nGPU-process stall: CrGpuMain task 387 ms alongside a Dawn worker task"),
+                        (theory + '(scenario: "desktop")', "Passed", "")])
+        code, report, _ = self.run_step(reruns={case: "Passed"})
+        self.assertEqual(code, 0)
+        self.assertIn('DisplayName=' + theory + '\\(scenario: "screen"\\)', report["failures"][0]["rerun"]["argv"])
+        self.assertIn("ran other tests too", self.run_step(reruns={case: "Passed"}, extra=[theory + '(scenario: "desktop")'])[1]["failures"][0]["rerun"]["detail"])
+        self.first_run([(case, "Failed", "Column 1 jumped from 766 to 402 in 2 frames between.")])
+        self.assertEqual(self.run_step(reruns={case: "Passed"})[0], 1, "a bare column jump never qualifies")
 
     def test_a_failed_run_without_a_failed_test_fails(self):
         self.first_run([(ORB, "Passed", "")], summary="Completed")

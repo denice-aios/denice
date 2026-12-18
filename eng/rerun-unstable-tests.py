@@ -22,7 +22,8 @@ one test's filter and a fresh results directory. The run's reports are read from
 TestResults/<DENICE_COVERAGE_TARGET>/, where Directory.Build.props puts each project's.
 
 Otherwise the rerun command is given after `--`, with these placeholders filled in for each rerun:
-  {filter}   the VSTest filter that selects the one test (FullyQualifiedName=<class>.<method>)
+  {filter}   the VSTest filter that selects the one test: FullyQualifiedName=<class>.<method>, or for one case of a
+             theory, DisplayName=<the case's name>
   {results}  a fresh results directory for the rerun; its TRX is read from there
   {project}  the test project (.csproj) the test assembly was built from
   {assembly} the test assembly that ran the test
@@ -179,10 +180,17 @@ def kill(process):
     process.wait()
 
 
+def test_filter(failure):
+    """The VSTest filter that selects the failed test alone: its full name, or a theory case's own display name."""
+    if failure["test"] == failure["full_name"]:
+        return "FullyQualifiedName=" + failure["full_name"]
+    return "DisplayName=" + re.sub(r"([\\()&|=!~])", r"\\\1", failure["test"])
+
+
 def rerun(failure, command, results, timeout, cwd):
     """Runs the one failed test again, alone, in a fresh process; its outcome from its own TRX report."""
     results.mkdir(parents=True)
-    values = {"{filter}": "FullyQualifiedName=" + failure["full_name"], "{results}": str(results.resolve()),
+    values = {"{filter}": test_filter(failure), "{results}": str(results.resolve()),
               "{assembly}": failure["assembly"], "{project}": failure.get("project") or ""}
     argv = []
     for argument in command:
@@ -210,17 +218,19 @@ def rerun(failure, command, results, timeout, cwd):
         for result in root.iter(NS + "UnitTestResult"):
             method = methods.get(result.get("testId"))
             name = method.get("className") + "." + method.get("name") if method is not None else result.get("testName")
-            rows.append((name, result.get("outcome"), text_of(result.find(f"{NS}Output/{NS}ErrorInfo/{NS}Message"))))
-    mine = [row for row in rows if row[0] == failure["full_name"]]
-    others = [row for row in rows if row[0] != failure["full_name"]]
-    if exit_code == 0 and mine and not others and all(outcome == "Passed" for _, outcome, _ in mine):
+            rows.append((name, result.get("testName"), result.get("outcome"), text_of(result.find(f"{NS}Output/{NS}ErrorInfo/{NS}Message"))))
+    # A theory case is rerun alone by its display name: its result must be that case's.
+    case = failure["test"] if failure["test"] != failure["full_name"] else None
+    mine = [row for row in rows if row[0] == failure["full_name"] and (case is None or row[1] == case)]
+    others = [row for row in rows if row not in mine]
+    if exit_code == 0 and mine and not others and all(outcome == "Passed" for _, _, outcome, _ in mine):
         return {"outcome": "Passed", "detail": f"{len(mine)} result(s) passed", "seconds": seconds, "argv": argv}
     if not mine:
         detail = f"exited {exit_code} with no result for the test"
     elif others:
         detail = f"exited {exit_code} and ran other tests too: {', '.join(sorted({row[0] for row in others}))[:EXCERPT]}"
     else:
-        detail = f"exited {exit_code}: " + "; ".join(f"{outcome} {message}".strip() for _, outcome, message in mine if outcome != "Passed")[:EXCERPT]
+        detail = f"exited {exit_code}: " + "; ".join(f"{outcome} {message}".strip() for _, _, outcome, message in mine if outcome != "Passed")[:EXCERPT]
     return {"outcome": "Failed", "detail": detail, "seconds": seconds, "argv": argv}
 
 

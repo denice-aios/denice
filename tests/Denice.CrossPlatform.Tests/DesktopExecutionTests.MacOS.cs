@@ -55,6 +55,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// </summary>
     private const string HostedRunnerRealTimeAudio = "hosted runner misses real-time audio cycles https://github.com/denice-aios/denice/issues/81";
 
+    /// <summary>
+    /// Why the screen scenario's slide can jump (#250): a task of 200 to 450 ms on Chromium's GPU-process main thread
+    /// alongside a Dawn worker task holds the page's frames during the slides. The scenario's trace summary writes a
+    /// <see cref="TraceSummary.GpuProcessStall"/> line when it sees one, so only that failure carries the signature; a
+    /// column jump without it is read on its own.
+    /// </summary>
+    private const string ChromiumGpuProcessStall = "Chromium GPU-process main-thread task alongside a Dawn worker task during the slides";
+
     /// <summary>The skip reason of the audio fixtures until they run on real Mac hardware (#81).</summary>
     private const string NeedsRealMacHardware = "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)";
 
@@ -107,6 +115,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData(ScreenSlice.Scenario)]
     [InlineData(DiagnosticsSlice.Scenario)]
     [InlineData(SecondBrowserScenario.Name)]
+    [Unstable(ChromiumGpuProcessStall, "#250", TraceSummary.GpuProcessStall)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
         using TestLayer layer = TestLookup.BeginReal();

@@ -349,6 +349,16 @@ jobs:
           $usr = Join-Path $root 'usr\bin'
           if (-not (Test-Path -LiteralPath (Join-Path $usr 'file.exe') -PathType Leaf)) { throw "Git for Windows has no $usr\file.exe." }
           $bin, $usr | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # A failed fixture run is decided by eng/rerun-unstable-tests.py, which needs Python on this runner: fail here, early
+      # and by name, when it has none (the Windows Store's python.exe alias is not one: --version fails).
+      - name: Require Python for the unstable-test reruns
+        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
+        run: |
+          $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $python) { throw 'No python on this runner: eng/rerun-unstable-tests.py, which reruns the fixtures'' Unstable failures, needs it.' }
+          $version = & $python.Source --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "python at $($python.Source) does not run ($version): eng/rerun-unstable-tests.py needs it." }
+          "Python for the unstable-test reruns: $($python.Source), $version"
       - name: Record application and test source identities
         shell: bash
         env:
