@@ -25,7 +25,7 @@
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
 # A run that fails keeps what Denice and Chromium wrote in the throwaway user's home: every chromium.log,
-# last-update-check.txt and settings.yaml* there is copied into <out-dir> as home-<its path under the home, / as _>, and
+# last-update-check.txt, settings.yaml* and crash dump (*.dmp) there is copied into <out-dir> as home-<its path under the home, / as _>, and
 # the .txt names each one. Denice's own output, the loader's included (the version runs as its child on the same
 # output), is the .log in full.
 # On macOS a run that fails also keeps the crash reports macOS wrote during it: every report ReportCrash adds to the
@@ -38,9 +38,15 @@
 # managed threads are listed with dotnet-stack (pinned in .config/dotnet-tools.json, restored before the launch; given
 # 10 s) into stall-managed-<s>s.txt. A passing start prints that line about 4 to 8 s after the launch. The files are kept
 # whether the run passes or not, and the .txt names each one.
+# On macOS a run whose teardown hangs keeps its stacks the same way: at each of DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES seconds
+# after the run's "diagnostics run state=" line at which Denice is still running, the versioned entry is sampled into
+# teardown-sample-<s>s.txt and teardown-managed-<s>s.txt. Chromium's own teardown watchdog ends a browser whose teardown
+# takes over 30 s with exit code 2 ("Teardown watchdog expired", chrome/browser/shutdown_watchdog_mac.cc; once in run
+# 50405506177), so both marks are before it. A crash dump Chromium writes in the home (*.dmp) is kept as a home file.
 # Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
 # DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
-# "12 18"; empty for none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
+# "12 18"; empty for none), DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES (seconds after the run ended, default "10 20"; empty for
+# none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
 # and the step fails when it cannot).
 set -euo pipefail
 
@@ -54,6 +60,7 @@ TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
 CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
 STALL_SAMPLES="${DENICE_DIAGNOSTICS_STALL_SAMPLES-12 18}"
+TEARDOWN_SAMPLES="${DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES-10 20}"
 COMMIT="${GITHUB_SHA:-}"
 [ -n "$COMMIT" ] || COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
@@ -88,7 +95,8 @@ RECORDING_SIZE=1920x1080
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
 LOG="$OUT/diagnostics-$OS.log"
-rm -f "$VIDEO" "$RESULT" "$LOG" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt
+rm -f "$VIDEO" "$RESULT" "$LOG" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt "$OUT"/teardown-sample-*s.txt \
+  "$OUT"/teardown-managed-*s.txt
 
 # A throwaway user: Denice's settings and versions never touch the runner's own. On macOS the loader finds versions in
 # ~/Library/Application Support/Denice/versions (pkg-494745156d56 macos-versions); elsewhere beside itself.
@@ -142,34 +150,31 @@ stop_denice() {
   signal_group KILL
 }
 
-# The stall stacks (macOS). dotnet-stack is restored before the launch, so the restore never runs beside Denice; when it
-# cannot be restored, the native stacks are still taken and the reason is written to the run output.
+# The stall and teardown stacks (macOS). dotnet-stack is restored before the launch, so the restore never runs beside
+# Denice; when it cannot be restored, the native stacks are still taken and the reason is written to the run output.
 stall_marks=()
+teardown_marks=()
 stall_note=""
-if [ "$OS" = macos ] && [ -n "$STALL_SAMPLES" ]; then
+if [ "$OS" = macos ] && [ -n "$STALL_SAMPLES$TEARDOWN_SAMPLES" ]; then
   read -r -a stall_marks <<< "$STALL_SAMPLES"
+  read -r -a teardown_marks <<< "$TEARDOWN_SAMPLES"
   restore_output="$(cd "$REPO_ROOT" && dotnet tool restore --tool-manifest .config/dotnet-tools.json 2>&1)" \
-    || stall_note="run-diagnostics: dotnet-stack could not be restored, so a stall keeps only native stacks: $restore_output"
+    || stall_note="run-diagnostics: dotnet-stack could not be restored, so a stall or hung teardown keeps only native stacks: $restore_output"
 fi
 
-# Samples the versioned entry when the start has no interface line by the next stall mark (see the header).
-next_stall=0
-sample_stall() {
-  [ "$next_stall" -lt "${#stall_marks[@]}" ] || return 0
-  local mark="${stall_marks[$next_stall]}"
-  [ $(( $(date +%s) - started )) -ge "$mark" ] || return 0
-  next_stall=$(( next_stall + 1 ))
-  ! grep -q '^DENICE interface:' "$LOG" || return 0
-  local entry
+# Samples the versioned entry's native stacks for 2 s, and lists its managed ones, into <kind>-sample-<mark>s.txt and
+# <kind>-managed-<mark>s.txt.
+take_stacks() {
+  local kind="$1" mark="$2" entry
   entry="$(pgrep -P "$pid" | head -1 || true)"
   [ -n "$entry" ] || return 0
   local stack=""
   if [ -z "$stall_note" ]; then
-    (cd "$REPO_ROOT" && dotnet tool run dotnet-stack report -p "$entry") > "$OUT/stall-managed-${mark}s.txt" 2>&1 &
+    (cd "$REPO_ROOT" && dotnet tool run dotnet-stack report -p "$entry") > "$OUT/$kind-managed-${mark}s.txt" 2>&1 &
     stack=$!
   fi
-  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/stall-sample-${mark}s.txt" > /dev/null 2>&1 \
-    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at ${mark} s" >> "$LOG"
+  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/$kind-sample-${mark}s.txt" > /dev/null 2>&1 \
+    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at the $kind mark ${mark} s" >> "$LOG"
   if [ -n "$stack" ]; then
     # dotnet-stack keeps waiting on a process that has ended.
     local waited=0
@@ -179,6 +184,32 @@ sample_stall() {
     done
     kill "$stack" 2> /dev/null || true
   fi
+}
+
+# Takes the stacks when the start has no interface line by the next stall mark (see the header).
+next_stall=0
+sample_stall() {
+  [ "$next_stall" -lt "${#stall_marks[@]}" ] || return 0
+  local mark="${stall_marks[$next_stall]}"
+  [ $(( $(date +%s) - started )) -ge "$mark" ] || return 0
+  next_stall=$(( next_stall + 1 ))
+  ! grep -q '^DENICE interface:' "$LOG" || return 0
+  take_stacks stall "$mark"
+}
+
+# Takes the stacks when Denice is still running at the next teardown mark after the run ended (see the header).
+next_teardown=0
+ended=""
+sample_teardown() {
+  [ "$next_teardown" -lt "${#teardown_marks[@]}" ] || return 0
+  if [ -z "$ended" ]; then
+    grep -q '^diagnostics run state=' "$LOG" || return 0
+    ended="$(date +%s)"
+  fi
+  local mark="${teardown_marks[$next_teardown]}"
+  [ $(( $(date +%s) - ended )) -ge "$mark" ] || return 0
+  next_teardown=$(( next_teardown + 1 ))
+  take_stacks teardown "$mark"
 }
 
 # The recording's size is a Setting of the throwaway user, set through the loader like any user would.
@@ -203,6 +234,7 @@ pid=$!
 [ -z "$stall_note" ] || echo "$stall_note" >> "$LOG"
 while kill -0 "$pid" 2> /dev/null; do
   sample_stall
+  sample_teardown
   if [ $(( $(date +%s) - started )) -ge "$TIMEOUT" ]; then
     killed="Denice did not end within $TIMEOUT seconds; the run stopped Denice and every process it started"
     echo "run-diagnostics: $killed" >> "$LOG"
@@ -244,7 +276,7 @@ if [ ${#problems[@]} -gt 0 ]; then
     copy="home-$(printf '%s' "${written#"$HOME_DIR"/}" | tr '/' '_')"
     cp "$written" "$OUT/$copy"
     home_files+=("$copy")
-  done <<< "$(find "$HOME_DIR" -type f \( -name chromium.log -o -name last-update-check.txt -o -name 'settings.yaml*' \) | sort)"
+  done <<< "$(find "$HOME_DIR" -type f \( -name chromium.log -o -name last-update-check.txt -o -name 'settings.yaml*' -o -name '*.dmp' \) | sort)"
   [ ${#home_files[@]} -gt 0 ] || echo "run-diagnostics: Denice wrote no chromium.log, last-update-check.txt or settings.yaml in its home" >> "$LOG"
 fi
 
@@ -281,8 +313,10 @@ fi
   awk '/^(Renderer: |Recording drop )/' "$LOG"
   [ ${#home_files[@]} -eq 0 ] || printf 'home file: %s\n' "${home_files[@]}"
   [ ${#crash_reports[@]} -eq 0 ] || printf 'crash report: %s\n' "${crash_reports[@]}"
-  for stall in "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt; do
-    [ ! -f "$stall" ] || echo "stall stacks: $(basename "$stall")"
+  for kind in stall teardown; do
+    for stacks in "$OUT/$kind"-sample-*s.txt "$OUT/$kind"-managed-*s.txt; do
+      [ ! -f "$stacks" ] || echo "$kind stacks: $(basename "$stacks")"
+    done
   done
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"
