@@ -100,7 +100,16 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             _browserStarted = true;
             _viewport = frames.Scene;
             ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height);
-            RunFrames(window, frames, frameThread, application, startup);
+            // While the frames play, the OS is told their timing matters (on macOS: no App Nap, no timer coalescing).
+            ServiceLookup.Get<IConsole>().WriteLine("latency-critical activity: " + ServiceLookup.Get<ILatencyCriticalActivity>().Begin());
+            try
+            {
+                RunFrames(window, frames, frameThread, application, startup);
+            }
+            finally
+            {
+                ServiceLookup.Get<ILatencyCriticalActivity>().End();
+            }
             StopFrames(frameThread, application);
             completed = true;
         }

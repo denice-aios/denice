@@ -52,8 +52,10 @@ public static class PlatformServices
         // The OS's Reduce Motion setting and its change notification, which the orb follows.
         r.Shared<IReduceMotionSetting>(_ => new MacReduceMotion());
 
-        // The frames thread's priority: the level macOS gives user-interactive work.
+        // The frames thread's priority, the level macOS gives user-interactive work, and the latency-critical activity that
+        // keeps macOS from napping the process while its frames play.
         r.Shared<IDisplayThreadPriority>(_ => new MacDisplayThreadPriority());
+        r.Shared<ILatencyCriticalActivity>(_ => new MacLatencyCriticalActivity());
 
         // The browser audio: Chromium's HAL output units and page speech redirected into the mixer, which plays on the
         // default output device on the Core Audio cycle every redirected stream reads. A normal run's audio diagnostics

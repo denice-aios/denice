@@ -14,9 +14,6 @@ internal static partial class NativeOwners
     /// <summary>The shared desktop core's browser namespace, where the OS owners' shared interfaces are declared.</summary>
     internal const string DesktopBrowserNamespace = CrossPlatformBoundary.DesktopName + ".Browser";
 
-    /// <summary>The shared desktop core's frames namespace, where the frames thread's per-OS priority is declared.</summary>
-    internal const string DesktopFramesNamespace = CrossPlatformBoundary.DesktopName + ".Frames";
-
     /// <summary>
     /// The OS's exit signal for a process Denice watches (Chromium's graphics process), declared in the shared desktop core
     /// and owned in each OS's implementation library: kqueue on macOS, pidfd on Linux, the process handle on Windows.

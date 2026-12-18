@@ -41,6 +41,7 @@ public static class Registration
         r.Shared<IProcessExits>(_ => new LinuxProcessExits());
         r.Shared<IReduceMotionSetting>(_ => new LinuxReduceMotion());
         r.Shared<IDisplayThreadPriority>(_ => new LinuxDisplayThreadPriority());
+        r.Shared<ILatencyCriticalActivity>(_ => new LinuxLatencyCriticalActivity());
         r.Shared<IBrowserAudioRedirection>(_ => new LinuxBrowserAudioRedirection());
         r.Shared<IPulseRedirection>(_ => new PulseRedirection());
         r.Shared<IAlsaRedirection>(_ => new AlsaRedirection());
