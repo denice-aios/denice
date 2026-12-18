@@ -38,7 +38,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     public void Initialize(string? graphicsAnnounce)
     {
         _graphics.Announce = graphicsAnnounce;
-        string cachePath = BrowserSettings.CachePath();
+        string cachePath = ServiceLookup.Get<IBrowserCachePath>().CachePath();
         int debugPort = ServiceLookup.Get<ISettings>().Read(BrowserSettings.DebugPort);
         var settings = new CefSettings
         {

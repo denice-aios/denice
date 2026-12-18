@@ -2,14 +2,13 @@
 
 using System.Globalization;
 using Denice.Abstractions.Contracts;
-using Denice.Composition;
 
 namespace Denice.Desktop.Settings;
 
 /// <summary>
 /// The embedded browser's settings: its local cache profile, its optional localhost debugging port, and how long a
 /// borrowed browser GPU frame copy may stay pending. Registered in the desktop's Registration.Register and read through
-/// <see cref="ISettings"/> at use.
+/// <see cref="ISettings"/> at use; the cache profile's folder is the registered <see cref="IBrowserCachePath"/>'s.
 /// </summary>
 public static class BrowserSettings
 {
@@ -66,12 +65,4 @@ public static class BrowserSettings
         SettingTakesEffect.NextStart,
         saved: true,
         commandLine: false);
-
-    /// <summary>
-    /// Gets the selected browser profile's folder: the user data folder's <c>Browser</c> folder, then the profile
-    /// (<see cref="Profile"/>). Read at each use.
-    /// </summary>
-    /// <returns>The browser cache folder's absolute path.</returns>
-    internal static string CachePath() =>
-        Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", ServiceLookup.Get<ISettings>().Read(Profile));
 }
