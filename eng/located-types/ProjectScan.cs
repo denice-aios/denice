@@ -18,7 +18,8 @@ namespace Denice.LocatedTypes;
 /// and files) and reads every registration in their registration files (<see cref="LocatedRegistrations.IsRegistrationFile"/>:
 /// <c>Registration.cs</c> and <c>PlatformServices.cs</c>; a registration anywhere else is not read) with
 /// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. A project with no source file, or whose registrar does not
-/// resolve (one not restored), gives an unresolved fact that it could not be read, never an empty list. The
+/// resolve (one not restored), and a call in a registration file that does not bind, give an unresolved fact that it could
+/// not be read, never a shorter list. The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
 /// their intermediate files apart from every real build's. A project with no registration call in its registration files
 /// is never compiled.
@@ -27,6 +28,9 @@ internal static partial class ProjectScan
 {
     /// <summary>The configuration the pass evaluates the projects in.</summary>
     internal const string Configuration = "DeniceLocated";
+
+    /// <summary>The kind of the fact naming a type a registration locates.</summary>
+    internal const string Located = "located";
 
     /// <summary>The kind of the fact that a project was loaded for an OS.</summary>
     internal const string Load = "load";
@@ -122,11 +126,15 @@ internal static partial class ProjectScan
         foreach (SyntaxTree tree in trees)
         {
             SemanticModel model = compilation.GetSemanticModel(tree);
+            foreach ((Location unbound, CandidateReason reason) in LocatedRegistrations.Unbound(tree, model, cancellationToken))
+            {
+                facts.Add(new Fact(assembly, SiteOf(unbound), Located, $"{rid}: the call does not bind ({reason}), so what it registers is unknown", Resolved: false));
+            }
+
             foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
             {
-                FileLinePositionSpan span = registration.Site.GetLineSpan();
-                string site = $"{System.IO.Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
-                Fact located = Named(assembly, site, "located", registration.Located);
+                string site = SiteOf(registration.Site);
+                Fact located = Named(assembly, site, Located, registration.Located);
                 facts.Add(located);
                 if (registration.Implementation is { } made)
                 {
@@ -140,6 +148,13 @@ internal static partial class ProjectScan
         }
 
         return facts;
+    }
+
+    // A registration call's file, relative to the repository root, and line.
+    private static string SiteOf(Location location)
+    {
+        FileLinePositionSpan span = location.GetLineSpan();
+        return $"{System.IO.Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
     }
 
     // The fact that the project's registrations could not be read for the OS, and why: what it locates is unknown, not none.

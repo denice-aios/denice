@@ -96,6 +96,26 @@ internal static class LocatedRegistrations
     }
 
     /// <summary>
+    /// Finds every candidate call in <paramref name="tree"/> that does not bind to a method, such as a registration whose
+    /// factory names a type the compilation cannot see. Whether such a call is a registration, and what it would locate,
+    /// is unknown, so the project's registrations cannot all be read.
+    /// </summary>
+    /// <param name="tree">The syntax tree to read.</param>
+    /// <param name="model">The semantic model of the tree.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>Each such call's location and why it does not bind, in source order.</returns>
+    internal static IEnumerable<(Location Site, CandidateReason Reason)> Unbound(SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    {
+        foreach (SyntaxNode node in tree.GetRoot(cancellationToken).DescendantNodes())
+        {
+            if (IsCandidate(node) && model.GetSymbolInfo(node, cancellationToken) is { Symbol: null } info)
+            {
+                yield return (node.GetLocation(), info.CandidateReason);
+            }
+        }
+    }
+
+    /// <summary>
     /// Reads one candidate call: what it locates, and the class its factory (or, for <c>Add</c>, its item) makes with
     /// <c>new</c>, if it does. A call that is not <c>Denice.Composition.Registrar</c>'s <c>Shared</c>, <c>Each</c> or
     /// <c>Add</c> gives <see langword="null"/>.

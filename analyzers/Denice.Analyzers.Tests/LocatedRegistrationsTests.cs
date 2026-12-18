@@ -160,6 +160,31 @@ public class LocatedRegistrationsTests
         Assert.Empty(await ReadSourceAsync(source));
     }
 
+    [Fact]
+    public async Task ARegistrationWhoseFactoryNamesATypeTheCompilationCannotSee_DoesNotBind_AndIsNotRead()
+    {
+        // A build that cannot see the class (a project it could not read) binds no method for the call, so what it
+        // registers is unknown: it is not read as a registration, and it is reported as unbound.
+        string source = ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Missing()); r.Shared<Foo>(_ => new Foo());");
+        Compilation compilation = await AnalyzerRunner.CompileAsync(source, ServiceRuleSources.DeniceAssembly, "CS0246");
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+        SemanticModel model = compilation.GetSemanticModel(tree);
+
+        (Location site, CandidateReason reason) = Assert.Single(LocatedRegistrations.Unbound(tree, model, CancellationToken.None));
+        Assert.Contains("new Missing()", (await tree.GetTextAsync()).ToString(site.SourceSpan), System.StringComparison.Ordinal);
+        Assert.NotEqual(CandidateReason.None, reason);
+        Assert.Equal("App.Foo", Name(Assert.Single(LocatedRegistrations.In(tree, model, CancellationToken.None)).Located));
+    }
+
+    [Fact]
+    public async Task EveryCallThatBinds_IsNotUnbound()
+    {
+        Compilation compilation = await AnalyzerRunner.CompileAsync(ServiceRuleSources.Registration("r.Shared<IFoo>(_ => new Foo()); r.Add<IFoo>(new Foo());"), ServiceRuleSources.DeniceAssembly);
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+
+        Assert.Empty(LocatedRegistrations.Unbound(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
+    }
+
     private static string? Name(ITypeSymbol type) => LocatedRegistrations.NameOf(type, out _);
 
     private static Task<IReadOnlyList<LocatedRegistration>> ReadAsync(string body) => ReadSourceAsync(ServiceRuleSources.Registration(body));
