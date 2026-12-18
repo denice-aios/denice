@@ -39,6 +39,16 @@ internal static class NativeTypes
                 || Has(definition, KnownNamespaces.SystemRuntimeInteropServicesMarshalling, "GeneratedComInterfaceAttribute"));
     }
 
+    /// <summary>Gets a value indicating whether a type is declared with <c>[StructLayout(LayoutKind.Sequential)]</c> or
+    /// <c>[StructLayout(LayoutKind.Explicit)]</c>, a byte-for-byte native struct; <c>LayoutKind.Auto</c> is managed.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    internal static bool HasNativeLayout(INamedTypeSymbol type) =>
+        type.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "StructLayoutAttribute")
+            && attribute.ConstructorArguments.Length == 1
+            && attribute.ConstructorArguments[0].Value is { } kind
+            && Convert.ToInt32(kind, CultureInfo.InvariantCulture) != (int)LayoutKind.Auto);
+
     private static bool Contains(ITypeSymbol type, HashSet<ITypeSymbol> visited)
     {
         if (!visited.Add(type))
@@ -71,13 +81,6 @@ internal static class NativeTypes
             _ => false,
         };
     }
-
-    // [StructLayout(LayoutKind.Sequential)] or [StructLayout(LayoutKind.Explicit)]; LayoutKind.Auto is managed.
-    private static bool HasNativeLayout(INamedTypeSymbol type) =>
-        type.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "StructLayoutAttribute")
-            && attribute.ConstructorArguments.Length == 1
-            && attribute.ConstructorArguments[0].Value is { } kind
-            && Convert.ToInt32(kind, CultureInfo.InvariantCulture) != (int)LayoutKind.Auto);
 
     private static bool Has(INamedTypeSymbol type, string containingNamespace, string name) =>
         type.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, containingNamespace, name));

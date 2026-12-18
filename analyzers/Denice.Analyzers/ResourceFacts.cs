@@ -29,6 +29,7 @@ internal sealed class ResourceFacts
     private readonly NativeThings _natives;
     private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<PendingWrite>> _writes = new();
     private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<string>> _releases = new();
+    private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<ISymbol>> _releasedIn = new();
     private readonly MethodOutputs _outputs = new();
     private readonly Lazy<Dictionary<StoredSlot, StoredWrite[]>> _resolved;
     private readonly ConcurrentDictionary<INamedTypeSymbol, TypeFieldOwnership> _ownership = new(SymbolEqualityComparer.Default);
@@ -97,6 +98,20 @@ internal sealed class ResourceFacts
             .Select(holder => new ResourceType(holder.Key, holder.Value.Distinct(StringComparer.Ordinal).OrderBy(reason => reason, StringComparer.Ordinal).ToArray(), _types.IsDisposable(holder.Key)))
             .ToArray();
     }
+
+    /// <summary>
+    /// Returns every slot of every type that may hold a native thing, with where each value written to it came from (the
+    /// native-value confinement rule, DN0113, reads the raw ones). Call at the compilation's end.
+    /// </summary>
+    /// <returns>The slots and their writes.</returns>
+    public IReadOnlyDictionary<StoredSlot, StoredWrite[]> Slots() => _resolved.Value;
+
+    /// <summary>Returns the methods that release what a slot holds (a call named close, free, release, destroy... given
+    /// the slot's value, or made on it). Call at the compilation's end.</summary>
+    /// <param name="slot">The slot.</param>
+    /// <returns>The methods the releasing calls are made in.</returns>
+    public IEnumerable<ISymbol> ReleasedIn(StoredSlot slot) =>
+        _releasedIn.TryGetValue(slot, out ConcurrentQueue<ISymbol>? methods) ? methods : Enumerable.Empty<ISymbol>();
 
     /// <summary>
     /// Returns every slot of a class that keeps a native thing it neither owns nor was handed, as far as the rule can tell:
@@ -400,6 +415,7 @@ internal sealed class ResourceFacts
         foreach (StoredSlot slot in given.Length > 1 && named.Length > 0 ? named : given)
         {
             _releases.GetOrAdd(slot, _ => new ConcurrentQueue<string>()).Enqueue(release);
+            _releasedIn.GetOrAdd(slot, _ => new ConcurrentQueue<ISymbol>()).Enqueue(context.ContainingSymbol);
         }
     }
 

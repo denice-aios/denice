@@ -61,6 +61,13 @@ internal sealed class NativeThings
         _ => false,
     };
 
+    /// <summary>Returns whether a type is or carries a raw native value (<see cref="IsRaw"/>): through an array element, a
+    /// pointer target, a generic argument (a tuple's element), or an instance field of a struct. A delegate's signature does
+    /// not count. The native-value confinement rule (DN0113) reads every declaration with it.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool CarriesRaw(ITypeSymbol type) => CarriesRaw(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
     /// <summary>
     /// Returns whether a call creates a native thing in native code: a P/Invoke (<c>extern</c>, <c>[DllImport]</c> or
     /// <c>[LibraryImport]</c>), or one of .NET's own native allocators (<c>Marshal.AllocHGlobal</c>,
@@ -131,6 +138,24 @@ internal sealed class NativeThings
         }
 
         return false;
+    }
+
+    private static bool CarriesRaw(ITypeSymbol type, HashSet<ITypeSymbol> visited)
+    {
+        if (!visited.Add(type))
+        {
+            return false;
+        }
+
+        return IsRaw(type) || type switch
+        {
+            IArrayTypeSymbol array => CarriesRaw(array.ElementType, visited),
+            INamedTypeSymbol { TypeKind: TypeKind.Delegate } => false,
+            INamedTypeSymbol named => named.TypeArguments.Any(argument => CarriesRaw(argument, visited))
+                || (named.TypeKind == TypeKind.Struct && named.SpecialType == SpecialType.None
+                    && named.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic && CarriesRaw(field.Type, visited))),
+            _ => false,
+        };
     }
 
     private bool Carries(ITypeSymbol type, Func<INamedTypeSymbol, bool>? extra, HashSet<ITypeSymbol> visited)

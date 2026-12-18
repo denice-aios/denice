@@ -38,8 +38,10 @@ internal static class DisposeOwnedObjectsRunner
     /// Compiles <paramref name="source"/> with the ownership attributes, failing the test on any compiler error.
     /// </summary>
     /// <param name="source">The C# source.</param>
+    /// <param name="assemblyName">The assembly name, for a rule that turns on it.</param>
+    /// <param name="allowUnsafe">Whether unsafe code (pointers) is allowed, as <c>AllowUnsafeBlocks</c> does.</param>
     /// <returns>The compilation.</returns>
-    internal static async Task<Compilation> CompileAsync(string source)
+    internal static async Task<Compilation> CompileAsync(string source, string assemblyName = "OwnershipUnderTest", bool allowUnsafe = false)
     {
         ImmutableArray<MetadataReference> references = await ReferenceAssemblies.Net.Net90
             .ResolveAsync(LanguageNames.CSharp, CancellationToken.None)
@@ -49,10 +51,10 @@ internal static class DisposeOwnedObjectsRunner
             .OrderBy(path => path, StringComparer.Ordinal)
             .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path));
         CSharpCompilation compilation = CSharpCompilation.Create(
-            "OwnershipUnderTest",
+            assemblyName,
             new[] { CSharpSyntaxTree.ParseText(source), CSharpSyntaxTree.ParseText("global using System;") }.Concat(attributes),
             references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable)
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable, allowUnsafe: allowUnsafe)
                 .WithSpecificDiagnosticOptions(Ca2000.Concat(Ca2213AndCa1001)
                     .Append(DisposeOwnedObjectsAnalyzer.DiagnosticId)
                     .Append(DisposeOwnedFieldsAnalyzer.DiagnosticId)
@@ -68,6 +70,14 @@ internal static class DisposeOwnedObjectsRunner
     /// <returns>The diagnostics.</returns>
     internal static async Task<ImmutableArray<Diagnostic>> RunAsync(DiagnosticAnalyzer analyzer, string source) =>
         await RunAsync(ImmutableArray.Create(analyzer), await CompileAsync(source).ConfigureAwait(false), string.Empty).ConfigureAwait(false);
+
+    /// <summary>Runs one of our analyzers over a compilation with the given additional files and returns what it reports.</summary>
+    /// <param name="analyzer">The analyzer.</param>
+    /// <param name="compilation">The compilation, from <see cref="CompileAsync"/>.</param>
+    /// <param name="additionalFiles">The additional files, as a build hands a project's AdditionalFiles items.</param>
+    /// <returns>The diagnostics.</returns>
+    internal static Task<ImmutableArray<Diagnostic>> RunAsync(DiagnosticAnalyzer analyzer, Compilation compilation, ImmutableArray<AdditionalText> additionalFiles) =>
+        RunAsync(ImmutableArray.Create(analyzer), compilation, string.Empty, additionalFiles);
 
     /// <summary>Runs CA2000 and DN0109 over the source and returns each one's reports, in the form <see cref="Key"/> gives.</summary>
     /// <param name="source">The C# source.</param>
@@ -113,9 +123,10 @@ internal static class DisposeOwnedObjectsRunner
         return diagnostics.Where(diagnostic => ids.Contains(diagnostic.Id, StringComparer.Ordinal)).Select(Key).OrderBy(key => key, StringComparer.Ordinal).ToArray();
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> RunAsync(ImmutableArray<DiagnosticAnalyzer> analyzers, Compilation compilation, string options)
+    private static async Task<ImmutableArray<Diagnostic>> RunAsync(
+        ImmutableArray<DiagnosticAnalyzer> analyzers, Compilation compilation, string options, ImmutableArray<AdditionalText> additionalFiles = default)
     {
-        var analyzerOptions = new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, new OptionsProvider(options));
+        var analyzerOptions = new AnalyzerOptions(additionalFiles.IsDefault ? ImmutableArray<AdditionalText>.Empty : additionalFiles, new OptionsProvider(options));
         CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
             analyzers,
             new CompilationWithAnalyzersOptions(analyzerOptions, onAnalyzerException: null, concurrentAnalysis: false, logAnalyzerExecutionTime: false));
