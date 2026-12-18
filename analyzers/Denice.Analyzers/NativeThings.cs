@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// What the Resource rule (DN0111) and the borrow rule (DN0112) call a native thing, in one compilation: a native handle,
+/// What the Resource rule (DN0114) and the borrow rule (DN0115) call a native thing, in one compilation: a native handle,
 /// pointer or <c>nint</c> (<c>nint</c>, <c>nuint</c>, a pointer, a function pointer), a <c>SafeHandle</c> or
 /// <c>CriticalHandle</c>, Denice's own <c>Handle</c> (<c>Denice.Abstractions.Contracts.Handle</c>), a COM object (a COM
 /// interface, as DN0108 reads one, or a <c>ComWrappers</c>), or a native library's object (a class from Vortice,
@@ -18,6 +18,17 @@ namespace Denice.Analyzers;
 internal sealed class NativeThings
 {
     private static readonly string[] LibraryNamespaces = { "Vortice", "SharpGen", "SkiaSharp", "Xilium.CefGlue" };
+
+    // .NET's own calls that allocate native memory or load a native library and return its raw address or handle.
+    private static readonly (string Type, string[] Names)[] NativeAllocators =
+    {
+        ("System.Runtime.InteropServices.Marshal", new[] { "AllocHGlobal", "AllocCoTaskMem", "ReAllocHGlobal", "ReAllocCoTaskMem", "StringToHGlobalAnsi", "StringToHGlobalUni", "StringToHGlobalAuto", "StringToCoTaskMemAnsi", "StringToCoTaskMemUni", "StringToCoTaskMemAuto", "StringToCoTaskMemUTF8" }),
+        ("System.Runtime.InteropServices.NativeMemory", new[] { "Alloc", "AllocZeroed", "AlignedAlloc", "Realloc", "AlignedRealloc" }),
+        ("System.Runtime.InteropServices.NativeLibrary", new[] { "Load", "TryLoad" }),
+    };
+
+    // The words a call that ends a native thing is named with (close, free, release...).
+    private static readonly string[] ReleaseWords = { "dispose", "close", "release", "free", "destroy", "delete", "unref", "unload", "disconnect", "terminate", "unregister" };
 
     private readonly INamedTypeSymbol? _safeHandle;
     private readonly INamedTypeSymbol? _criticalHandle;
@@ -36,6 +47,38 @@ internal sealed class NativeThings
     /// <param name="compilation">The compilation.</param>
     /// <returns>The reading.</returns>
     public static NativeThings Of(Compilation compilation) => new(compilation);
+
+    /// <summary>Returns whether a type is a raw native value: <c>nint</c>, <c>nuint</c>, a pointer or a function pointer
+    /// (or a nullable <c>nint</c> or <c>nuint</c>).</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsRaw(ITypeSymbol? type) => type switch
+    {
+        IPointerTypeSymbol or IFunctionPointerTypeSymbol => true,
+        INamedTypeSymbol named when named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T => IsRaw(named.TypeArguments[0]),
+        INamedTypeSymbol named => named.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr,
+        _ => false,
+    };
+
+    /// <summary>
+    /// Returns whether a call creates a native thing in native code: a P/Invoke (<c>extern</c>, <c>[DllImport]</c> or
+    /// <c>[LibraryImport]</c>), or one of .NET's own native allocators (<c>Marshal.AllocHGlobal</c>,
+    /// <c>NativeMemory.Alloc</c>, <c>NativeLibrary.Load</c> and their kin).
+    /// </summary>
+    /// <param name="method">The called method.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool IsNativeCreation(IMethodSymbol method) =>
+        method.IsExtern
+        || method.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "DllImportAttribute")
+            || WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "LibraryImportAttribute"))
+        || NativeAllocators.Any(allocator => string.Equals(method.ContainingType?.ToDisplayString(), allocator.Type, StringComparison.Ordinal)
+            && allocator.Names.Contains(method.Name, StringComparer.Ordinal));
+
+    /// <summary>Returns whether a call's name says it ends a native thing (close, free, release, destroy, unref...).</summary>
+    /// <param name="method">The called method.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool IsRelease(IMethodSymbol method) =>
+        ReleaseWords.Any(word => method.Name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
 
     /// <summary>
     /// Returns whether a type is itself the box around one raw native handle: a <c>SafeHandle</c>, a

@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// Where a value stored in a field came from, as the Resource rule (DN0111) and the borrow rule (DN0112) read it: the
+/// Where a value stored in a field came from, as the Resource rule (DN0114) and the borrow rule (DN0115) read it: the
 /// holder made it (a creation, a call, a native call, or an <c>out</c> argument a call filled), the holder was given it
 /// through an <c>[Owned]</c> parameter, or it was handed in (an unmarked or <c>[Borrowed]</c> parameter, a member of
 /// another object, or a write made by another type).
@@ -50,6 +50,11 @@ internal sealed class ValueOrigin
         string marked = mark == OwnershipMark.Borrowed ? "[Borrowed] parameter '" : "parameter '";
         return new(ValueOriginKind.Handed, marked + parameter.Name + "'", parameter);
     }
+
+    /// <summary>Returns the origin of a raw native value from a call the rule cannot follow.</summary>
+    /// <param name="detail">Why it cannot be followed.</param>
+    /// <returns>The origin.</returns>
+    public static ValueOrigin Undecidable(string detail) => new(ValueOriginKind.Undecidable, detail, null);
 
     /// <summary>Returns the origin of a value handed in some other way than a parameter.</summary>
     /// <param name="detail">Where it came from.</param>

@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// DN0112 (borrow rule, report only): a native thing (<see cref="NativeThings"/>) or a Resource (DN0111) that a class does
+/// DN0115 (borrow rule, report only): a native thing (<see cref="NativeThings"/>) or a Resource (DN0114) that a class does
 /// not own may be used only inside a method; a class that keeps one it was handed in a field (a declared field, an
 /// auto-property, a positional record property, or a captured primary-constructor parameter) is reported, unless the
 /// field is marked <c>[Borrowed]</c>. Handed means an unmarked or <c>[Borrowed]</c> parameter, a member read from another
@@ -22,7 +22,7 @@ public sealed class BorrowedNativeFieldAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// The diagnostic identifier reported by this analyzer.
     /// </summary>
-    public const string DiagnosticId = "DN0112";
+    public const string DiagnosticId = "DN0115";
 
     private const string Category = "Denice.Reliability";
 

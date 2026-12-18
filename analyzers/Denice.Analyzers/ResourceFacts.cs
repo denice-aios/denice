@@ -10,21 +10,27 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The facts the Resource rule (DN0111) and the borrow rule (DN0112) share, gathered over one compilation: every value a
+/// The facts the Resource rule (DN0114) and the borrow rule (DN0115) share, gathered over one compilation: every value a
 /// class stores in a field (<see cref="StoredSlot"/>) with where it came from (<see cref="ValueOrigins"/>), and DN0110's
 /// own decision (<see cref="TypeFieldOwnership"/>) of which disposable fields each class owns. A disposable class owns a
 /// disposable native thing it keeps (a SafeHandle, COM wrapper, Vortice, Skia or CefGlue object) when DN0110 owns the
 /// field. Otherwise (a class that is not disposable, which DN0110 reads only as CA1001 does, or a native thing that is not
 /// disposable: <c>nint</c>, a pointer, a Denice <c>Handle</c>, a COM interface, a collection of native things) a class
-/// owns what it made (a creation, a call, an <c>out</c> argument) or was given through an <c>[Owned]</c> parameter. The
-/// facts are complete at the compilation's end.
+/// owns what it made (a creation, a call, an <c>out</c> argument) or was given through an <c>[Owned]</c> parameter; a raw
+/// native value (<c>nint</c>, <c>nuint</c>, a pointer) only from a native creation, followed through calls as
+/// <see cref="ValueOrigins"/> reads it. It also finds, for each slot, the calls that release what it holds (a call named
+/// close, free, release, destroy... given the slot's value, or made on it). Writes are read for their origins at the
+/// compilation's end, once every method's outputs are known.
 /// </summary>
 internal sealed class ResourceFacts
 {
     private readonly Compilation _compilation;
     private readonly DisposalTypes _types;
     private readonly NativeThings _natives;
-    private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<StoredWrite>> _writes = new();
+    private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<PendingWrite>> _writes = new();
+    private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<string>> _releases = new();
+    private readonly MethodOutputs _outputs = new();
+    private readonly Lazy<Dictionary<StoredSlot, StoredWrite[]>> _resolved;
     private readonly ConcurrentDictionary<INamedTypeSymbol, TypeFieldOwnership> _ownership = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _holders = new(SymbolEqualityComparer.Default);
 
@@ -33,6 +39,7 @@ internal sealed class ResourceFacts
         _compilation = compilation;
         _types = types;
         _natives = NativeThings.Of(compilation);
+        _resolved = new Lazy<Dictionary<StoredSlot, StoredWrite[]>>(Resolve);
     }
 
     /// <summary>Starts gathering the facts of a compilation and registers what they read.</summary>
@@ -56,8 +63,16 @@ internal sealed class ResourceFacts
             OperationKind.Argument,
             OperationKind.Invocation,
             OperationKind.ParameterReference);
+        context.RegisterOperationAction(facts.OnRelease, OperationKind.Invocation);
+        context.RegisterOperationAction(operation => facts._outputs.OnOperation(operation.Operation, operation.ContainingSymbol), MethodOutputs.Kinds);
         return facts;
     }
+
+    /// <summary>Returns how the reports name a slot: its name and type.</summary>
+    /// <param name="slot">The slot.</param>
+    /// <returns>The name.</returns>
+    public static string Describe(StoredSlot slot) =>
+        "'" + slot.Name + "' of type '" + slot.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) + "'";
 
     /// <summary>Returns every class the Resource rule makes a Resource, with what it owns. Call at the compilation's end.</summary>
     /// <returns>The Resources.</returns>
@@ -69,11 +84,11 @@ internal sealed class ResourceFacts
             owned[holder] = _natives.OwnsItsHandle(holder) ? new List<string> { "the handle it boxes (a SafeHandle or CriticalHandle)" } : new List<string>();
         }
 
-        foreach (KeyValuePair<StoredSlot, ConcurrentQueue<StoredWrite>> slot in _writes.Where(slot => !slot.Key.IsStatic && _natives.Carries(slot.Key.Type)))
+        foreach (KeyValuePair<StoredSlot, StoredWrite[]> slot in InstanceNativeSlots())
         {
             if (owned.TryGetValue(slot.Key.Holder, out List<string>? reasons) && OwnedBy(slot.Key, slot.Value) is { } reason)
             {
-                reasons.Add("'" + slot.Key.Name + "' (" + reason + ")");
+                reasons.Add(Describe(slot.Key) + " (" + reason + "; " + ReleaseOf(slot.Key) + ")");
             }
         }
 
@@ -81,6 +96,23 @@ internal sealed class ResourceFacts
             .Where(holder => holder.Value.Count > 0)
             .Select(holder => new ResourceType(holder.Key, holder.Value.Distinct(StringComparer.Ordinal).ToArray(), _types.IsDisposable(holder.Key)))
             .ToArray();
+    }
+
+    /// <summary>
+    /// Returns every slot of a class that keeps a native thing it neither owns nor was handed, as far as the rule can tell:
+    /// a raw native value from a call it cannot follow. Call at the compilation's end.
+    /// </summary>
+    /// <returns>The slots, named as the reports name them, each with why it cannot be decided.</returns>
+    public IEnumerable<KeyValuePair<StoredSlot, string[]>> Undecided()
+    {
+        foreach (KeyValuePair<StoredSlot, StoredWrite[]> slot in InstanceNativeSlots())
+        {
+            string[] why = DetailsOf(slot.Value, ValueOriginKind.Undecidable, null);
+            if (why.Length > 0 && OwnedBy(slot.Key, slot.Value) is null)
+            {
+                yield return new KeyValuePair<StoredSlot, string[]>(slot.Key, why);
+            }
+        }
     }
 
     /// <summary>
@@ -93,7 +125,7 @@ internal sealed class ResourceFacts
     {
         var resourceSet = new HashSet<INamedTypeSymbol>(resources.Select(resource => resource.Type), SymbolEqualityComparer.Default);
         Func<INamedTypeSymbol, bool> resourceTypes = resourceSet.Contains;
-        foreach (KeyValuePair<StoredSlot, ConcurrentQueue<StoredWrite>> slot in _writes)
+        foreach (KeyValuePair<StoredSlot, StoredWrite[]> slot in _resolved.Value)
         {
             if (!_holders.ContainsKey(slot.Key.Holder) || _natives.OwnsItsHandle(slot.Key.Holder) || !_natives.Carries(slot.Key.Type, resourceTypes)
                 || _types.MarkOf(slot.Key.Marked) == OwnershipMark.Borrowed || _types.MarkOf(slot.Key.Symbol) == OwnershipMark.Borrowed)
@@ -101,12 +133,7 @@ internal sealed class ResourceFacts
                 continue;
             }
 
-            string[] handed = slot.Value
-                .Where(write => write.Origin.Kind == ValueOriginKind.Handed && Counts(write, resourceTypes))
-                .Select(write => write.Origin.Detail)
-                .Distinct(StringComparer.Ordinal)
-                .OrderBy(detail => detail, StringComparer.Ordinal)
-                .ToArray();
+            string[] handed = DetailsOf(slot.Value, ValueOriginKind.Handed, resourceTypes);
             if (handed.Length > 0)
             {
                 yield return new KeyValuePair<StoredSlot, string[]>(slot.Key, handed);
@@ -152,6 +179,40 @@ internal sealed class ResourceFacts
         && containing is IMethodSymbol method
         && !SymbolEqualityComparer.Default.Equals(method, reference.Parameter.ContainingSymbol);
 
+    // The slot a released value was read from: the field itself, its value (handle.Value), what Interlocked.Exchange took
+    // out of it, or a local the method read it into.
+    private static StoredSlot? ReleasedSlotOf(IOperation value, HashSet<ILocalSymbol> visited)
+    {
+        switch (value)
+        {
+            case IConversionOperation conversion:
+                return ReleasedSlotOf(conversion.Operand, visited);
+            case IFieldReferenceOperation or IPropertyReferenceOperation { Arguments.IsEmpty: true } when SlotOf(value) is { } slot:
+                return slot;
+            case IPropertyReferenceOperation { Instance: { } instance }:
+                return ReleasedSlotOf(instance, visited);
+            case IInvocationOperation { TargetMethod.Name: "Exchange" or "CompareExchange" } exchange when exchange.Arguments.Length > 0:
+                return ReleasedSlotOf(exchange.Arguments[0].Value, visited);
+            case ILocalReferenceOperation local when visited.Add(local.Local):
+                return RootOf(local).DescendantsAndSelf().OfType<IVariableDeclaratorOperation>()
+                    .Where(declarator => SymbolEqualityComparer.Default.Equals(declarator.Symbol, local.Local) && declarator.Initializer is not null)
+                    .Select(declarator => ReleasedSlotOf(declarator.Initializer!.Value, visited))
+                    .FirstOrDefault(slot => slot is not null);
+            default:
+                return null;
+        }
+    }
+
+    private static IOperation RootOf(IOperation operation)
+    {
+        while (operation.Parent is { } parent)
+        {
+            operation = parent;
+        }
+
+        return operation;
+    }
+
     // A call that puts its arguments into the collection it is called on: CA2000's collection add, or a queue's, stack's
     // or list's Enqueue, Push or Insert.
     private bool IsPut(IMethodSymbol method) =>
@@ -181,9 +242,38 @@ internal sealed class ResourceFacts
         return writes.FirstOrDefault(write => write.Origin.IsOwned && Counts(write, null))?.Origin.Detail;
     }
 
+    private string[] DetailsOf(IEnumerable<StoredWrite> writes, ValueOriginKind kind, Func<INamedTypeSymbol, bool>? resourceTypes) =>
+        writes
+            .Where(write => write.Origin.Kind == kind && Counts(write, resourceTypes))
+            .Select(write => write.Origin.Detail)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(detail => detail, StringComparer.Ordinal)
+            .ToArray();
+
+    private IEnumerable<KeyValuePair<StoredSlot, StoredWrite[]>> InstanceNativeSlots() =>
+        _resolved.Value.Where(slot => !slot.Key.IsStatic && _holders.ContainsKey(slot.Key.Holder) && _natives.Carries(slot.Key.Type));
+
+    private string ReleaseOf(StoredSlot slot) =>
+        _releases.TryGetValue(slot, out ConcurrentQueue<string>? releases)
+            ? "released by " + string.Join(", ", releases.Distinct(StringComparer.Ordinal).OrderBy(release => release, StringComparer.Ordinal))
+            : "no release found";
+
+    // Reads every pending write for its origins, once, at the compilation's end; a value another class wrote into the
+    // holder's field was handed in, whatever that class made it from.
+    private Dictionary<StoredSlot, StoredWrite[]> Resolve() =>
+        _writes.ToDictionary(
+            slot => slot.Key,
+            slot => slot.Value.SelectMany(write => (write.Origin is { } known ? new[] { known } : ValueOrigins.Of(write.Value!, _types, _natives, _outputs, slot.Key.Holder))
+                .Select(origin => new StoredWrite(write.Writer is null ? origin : ValueOrigin.Handed("a write in " + write.Writer), write.ValueType))).ToArray());
+
     private void OnType(SymbolStartAnalysisContext context)
     {
         var type = (INamedTypeSymbol)context.Symbol;
+        if (WellKnownType.IsDeclaredInCompilation(type, _compilation))
+        {
+            _outputs.AddType(type);
+        }
+
         if (type.TypeKind != TypeKind.Class || !WellKnownType.IsDeclaredInCompilation(type, _compilation)
             || (_natives.IsHandleBox(type) && !_natives.OwnsItsHandle(type)))
         {
@@ -209,7 +299,7 @@ internal sealed class ResourceFacts
         {
             if (StoredSlot.PositionalParameterOf(property) is { } parameter && StoredSlot.Of(property) is { } slot)
             {
-                Add(slot, ValueOrigin.From(parameter, _types.MarkOf(parameter)), parameter.Type);
+                Add(slot, new PendingWrite(null, ValueOrigin.From(parameter, _types.MarkOf(parameter)), parameter.Type, null));
             }
         }
     }
@@ -251,7 +341,7 @@ internal sealed class ResourceFacts
 
                 break;
             case IParameterReferenceOperation reference when IsCapture(reference, context.ContainingSymbol):
-                Add(StoredSlot.Captured(reference.Parameter), ValueOrigin.From(reference.Parameter, _types.MarkOf(reference.Parameter)), reference.Parameter.Type);
+                Add(StoredSlot.Captured(reference.Parameter), new PendingWrite(null, ValueOrigin.From(reference.Parameter, _types.MarkOf(reference.Parameter)), reference.Parameter.Type, null));
                 break;
         }
     }
@@ -260,43 +350,50 @@ internal sealed class ResourceFacts
     // 'value' argument, or, with none, what the call fills.
     private void StoreArgument(OperationAnalysisContext context, StoredSlot slot, IArgumentOperation argument)
     {
-        if (argument.Parent is not IInvocationOperation call)
-        {
-            return;
-        }
-
-        if (argument.Parameter?.RefKind == RefKind.Ref && call.Arguments.FirstOrDefault(other => string.Equals(other.Parameter?.Name, "value", StringComparison.Ordinal)) is { } value)
+        if (argument.Parameter?.RefKind == RefKind.Ref && argument.Parent is IInvocationOperation call
+            && call.Arguments.FirstOrDefault(other => string.Equals(other.Parameter?.Name, "value", StringComparison.Ordinal)) is { } value)
         {
             Store(context, slot, value.Value, null);
             return;
         }
 
-        Store(slot, ValueOrigin.Created("out argument of " + ValueOrigins.MakerOf(call)), null, context.ContainingSymbol);
+        Store(context, slot, argument, null);
     }
 
     private void Store(OperationAnalysisContext context, StoredSlot? slot, IOperation value, ITypeSymbol? valueType)
     {
-        if (slot is null)
+        if (slot is not null)
+        {
+            string? writer = IsInside(context.ContainingSymbol, slot.Holder) ? null : context.ContainingSymbol.ContainingType?.Name ?? context.ContainingSymbol.Name;
+            Add(slot, new PendingWrite(value, null, valueType, writer));
+        }
+    }
+
+    // Kept only for a slot that may hold a native thing or a Resource: any class of this compilation may turn out to be one.
+    private void Add(StoredSlot slot, PendingWrite write)
+    {
+        if (_natives.Carries(slot.Type, IsSourceClass))
+        {
+            _writes.GetOrAdd(slot, _ => new ConcurrentQueue<PendingWrite>()).Enqueue(write);
+        }
+    }
+
+    // A call named close, free, release, destroy... that is given a slot's value, or is made on it, releases the slot.
+    private void OnRelease(OperationAnalysisContext context)
+    {
+        var call = (IInvocationOperation)context.Operation;
+        if (!NativeThings.IsRelease(call.TargetMethod))
         {
             return;
         }
 
-        foreach (ValueOrigin origin in ValueOrigins.Of(value, _types, _natives, slot.Holder))
+        string release = call.TargetMethod.Name + " in " + context.ContainingSymbol.Name;
+        foreach (IOperation released in call.Arguments.Select(argument => argument.Value).Append(call.Instance).OfType<IOperation>())
         {
-            Store(slot, origin, valueType, context.ContainingSymbol);
-        }
-    }
-
-    // A value another type writes into the holder's field was handed in, whatever that type made it from.
-    private void Store(StoredSlot slot, ValueOrigin origin, ITypeSymbol? valueType, ISymbol containing) =>
-        Add(slot, IsInside(containing, slot.Holder) ? origin : ValueOrigin.Handed("a write in " + (containing.ContainingType?.Name ?? containing.Name)), valueType);
-
-    // Kept only for a slot that may hold a native thing or a Resource: any class of this compilation may turn out to be one.
-    private void Add(StoredSlot slot, ValueOrigin origin, ITypeSymbol? valueType)
-    {
-        if (_natives.Carries(slot.Type, IsSourceClass))
-        {
-            _writes.GetOrAdd(slot, _ => new ConcurrentQueue<StoredWrite>()).Enqueue(new StoredWrite(origin, valueType));
+            if (ReleasedSlotOf(released, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default)) is { } slot)
+            {
+                _releases.GetOrAdd(slot, _ => new ConcurrentQueue<string>()).Enqueue(release);
+            }
         }
     }
 

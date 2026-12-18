@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -8,13 +9,16 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// DN0111 (Resource rule, report only): a class is a Resource when it owns a native thing (<see cref="NativeThings"/>): it
+/// DN0114 (Resource rule, report only): a class is a Resource when it owns a native thing (<see cref="NativeThings"/>): it
 /// made it, or got it through an <c>[Owned]</c> parameter; a <c>SafeHandle</c> or <c>CriticalHandle</c> owns the handle
 /// it boxes. A Resource must be <see cref="IDisposable"/> and release what it owns. For a disposable native thing in a
 /// disposable class the ownership is DN0110's own decision (<see cref="TypeFieldOwnership"/>), and DN0110 checks that it
 /// is released; this rule adds the native things that are not disposable (<c>nint</c>, pointers, Denice <c>Handle</c>s,
 /// COM interfaces) and the classes that are not disposable (see <see cref="ResourceFacts"/>). It
-/// reports each class the rule makes a Resource, naming what it owns, and each Resource that is not disposable. Its
+/// reports each class the rule makes a Resource, naming what it owns and the release it found for each (or that it found
+/// none), each Resource that is not disposable, and each raw native value whose owner it cannot decide (a call it cannot
+/// follow), with why. A raw native value (<c>nint</c>, <c>nuint</c>, a pointer) is owned only when it comes from a native
+/// creation (a P/Invoke, a native function pointer call, or .NET's native allocators), followed through calls. Its
 /// default severity is Info, so it reports without failing the build.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -23,7 +27,7 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// The diagnostic identifier reported by this analyzer.
     /// </summary>
-    public const string DiagnosticId = "DN0111";
+    public const string DiagnosticId = "DN0114";
 
     private const string Category = "Denice.Reliability";
     private const string Title = "A class that owns a native thing is a Resource";
@@ -49,7 +53,17 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
         description: Description,
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
-    private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(IsResourceRule, NotDisposableRule);
+    private static readonly DiagnosticDescriptor UndecidedRule = new(
+        DiagnosticId,
+        Title,
+        "'{0}' keeps {1}, and whether it owns it cannot be decided: {2}",
+        Category,
+        DiagnosticSeverity.Info,
+        isEnabledByDefault: true,
+        description: Description,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(IsResourceRule, NotDisposableRule, UndecidedRule);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
@@ -85,6 +99,16 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(NotDisposableRule, where, name, owned));
             }
+        }
+
+        foreach (KeyValuePair<StoredSlot, string[]> slot in facts.Undecided())
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                UndecidedRule,
+                slot.Key.Location,
+                slot.Key.Holder.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                ResourceFacts.Describe(slot.Key),
+                string.Join(", ", slot.Value)));
         }
     }
 }

@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The native declarations the Resource rule (DN0111) and borrow rule (DN0112) tests share, and the one runner both use:
+/// The native declarations the Resource rule (DN0114) and borrow rule (DN0115) tests share, and the one runner both use:
 /// it compiles a fixture with the real <c>[Owned]</c> and <c>[Borrowed]</c> attributes, as the DN0109 and DN0110 tests do,
 /// and returns only the asked rule's reports, each as its message.
 /// </summary>
@@ -56,6 +56,18 @@ internal static class ResourceRuleSources
                 Native.Close(handle);
                 return true;
             }
+        }
+
+        internal static class Wrapper
+        {
+            internal static nint Open() => Native.Open();
+
+            internal static void OpenInto(out nint handle) => Native.OpenInto(out handle);
+        }
+
+        internal interface IOpener
+        {
+            nint Open();
         }
 
         internal sealed record Device(nint Value) : Handle<nint>(Value);

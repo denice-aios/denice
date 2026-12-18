@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// One place a type keeps a value past a method, as the Resource rule (DN0111) and the borrow rule (DN0112) read it: a
+/// One place a type keeps a value past a method, as the Resource rule (DN0114) and the borrow rule (DN0115) read it: a
 /// declared field, the field behind an auto-property or a positional record property, or a primary-constructor parameter
 /// a member captures.
 /// </summary>

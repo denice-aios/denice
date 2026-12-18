@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis;
 
 namespace Denice.Analyzers;
 
-/// <summary>A class the Resource rule (DN0111) makes a Resource: what it owns, and whether it is disposable.</summary>
+/// <summary>A class the Resource rule (DN0114) makes a Resource: what it owns, and whether it is disposable.</summary>
 internal sealed class ResourceType
 {
     /// <summary>Initializes a new instance of the <see cref="ResourceType"/> class.</summary>
