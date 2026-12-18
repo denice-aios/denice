@@ -3,7 +3,9 @@
   <!-- The Windows native-owner assembly (core-layering design §2/§3, the owner table: "user32, shcore → IWin32Window →
        Windows.Native"). It holds ONLY the native owners the per-OS Windows assembly reaches the operating system
        through: the Win32 window and message loop with the process DPI awareness (IWin32Window), the COM runtime, the
-       loaded-module patcher and the wave-out replacements; and, under Hardware/ (namespace
+       loaded-module patcher, the wave-out replacements, the kernel file calls (IKernelFiles), the Authenticode check
+       (IAuthenticode), the system-information reads (ISystemInformation) and the exit signal of a watched process
+       (WindowsProcessExits, the shared desktop core's IProcessExits); and, under Hardware/ (namespace
        Denice.CrossPlatform.Windows.Native.Hardware), the thin owned adapters for the GPU, graphics and video-encode native
        calls: DXGI adapter enumeration, the Direct3D 11 device with its textures, completion queries and video processor,
        ANGLE's EGL/GLES (av_libglesv2), the Skia GL context, and the Media Foundation sink writer. Each owner is internal
@@ -47,6 +49,8 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+    <!-- The shared desktop core's IProcessExits, which WindowsProcessExits implements. -->
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -308,8 +308,9 @@ jobs:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    # 30: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit.
-    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 30 }}
+    # 40: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit, after the
+    # wait of at most 600 s until the VM is idle.
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 40 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
@@ -437,6 +438,17 @@ jobs:
           . ./eng/windows/read-sandbox-result.ps1
           Assert-DeniceFixturePayload -PayloadDirectory payload -ExpectedCommit $env:EXPECTED_FIXTURE_COMMIT
           Copy-Item payload/fixture-source.txt, payload/payload-sha256.json evidence/
+      # The VM's first session after hours deallocated ran everything about twice as slowly (runs 50132251711 and
+      # 49857654931), most likely while Windows caught up on the maintenance it missed while off. The fixtures measure
+      # real time, so they wait, within a maximum, until the machine is idle (eng/windows/host-load.ps1); the boot time,
+      # Defender's status and every sample waited on go into the evidence.
+      - name: Wait until the Windows GPU VM is idle
+        if: inputs.target != 'windows-sandbox'
+        run: |
+          . ./eng/windows/host-load.ps1
+          Save-DeniceHostState -OutputDirectory evidence -Label 'Before the wait'
+          $waited = Wait-DeniceHostIdle -OutputDirectory evidence -MaximumSeconds 600
+          Save-DeniceHostState -OutputDirectory evidence -Label "After the wait ($waited s)"
       - name: Execute isolated Windows hardware fixtures
         id: fixtures
         if: needs.windows-fixtures.result == 'success' && inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox' && (vars.DENICE_WINDOWS_DRIVER_MODEL_DIAGNOSTIC != 'true' || steps.drivermodel.outputs.hardware == 'true')

@@ -6,7 +6,7 @@
     <DeniceSkiaVersion>4.157.0</DeniceSkiaVersion>
     <DeniceWorkspaceRoslynVersion>5.0.0</DeniceWorkspaceRoslynVersion>
     <!-- xunit and xunit.extensibility.core (Denice.TestHelpers' UnstableAttribute) are one release: one version. -->
-    <DeniceXunitVersion>2.7.0</DeniceXunitVersion>
+    <DeniceXunitVersion>2.9.3</DeniceXunitVersion>
   </PropertyGroup>
 
   <ItemGroup Label="Embedded Chromium">
