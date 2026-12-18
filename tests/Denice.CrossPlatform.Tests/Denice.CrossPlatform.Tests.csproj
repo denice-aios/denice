@@ -100,6 +100,7 @@
     <Compile Remove="MacSystemFactsTests.MacOS.cs" />
     <Compile Remove="MacRecordingDecoder.MacOS.cs" />
     <Compile Remove="MacReduceMotionTests.MacOS.cs" />
+    <Compile Remove="MacDisplayThreadPriorityTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -178,6 +179,7 @@
     <Compile Remove="SmbiosTableTests.Windows.cs" />
     <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
     <Compile Remove="WindowsReduceMotionTests.Windows.cs" />
+    <Compile Remove="WindowsDisplayThreadPriorityTests.Windows.cs" />
     <Compile Remove="NativeReleaseKeeperTests.Windows.cs" />
     <Compile Remove="KeptCallback.Windows.cs" />
     <Compile Remove="FakeReleaseFailures.Windows.cs" />
@@ -247,6 +249,7 @@
     <Compile Remove="ImagePatcherProbe.Linux.cs" />
     <Compile Remove="FakeXSettingsDisplay.Linux.cs" />
     <Compile Remove="LinuxReduceMotionTests.Linux.cs" />
+    <Compile Remove="LinuxDisplayThreadPriorityTests.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux libraries' pure pieces (the native library's ELF reader behind the browser-audio redirection, the ALSA output's pacing, the

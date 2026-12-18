@@ -59,6 +59,9 @@ internal sealed class DesktopFrames
     private long _lastSignaled = -1;
     private bool _degraded;
 
+    // The main thread's own: the last frame-clock slot a frame request was sent to Chromium in.
+    private long _lastRequested = -1;
+
     // The frames thread's own: the last rendered frame's time, end and parts, and the posted work run since it.
     private (double Seconds, long Ended, FrameStatistics.FrameTiming Timing)? _lastFrame;
     private double _postedWork;
@@ -374,13 +377,36 @@ internal sealed class DesktopFrames
         }
     }
 
-    /// <summary>Counts a browser frame asked for (a begin-frame sent to Chromium) on the run's frame clock.</summary>
-    internal void BrowserFrameAsked()
+    /// <summary>
+    /// Takes the frame request to Chromium (a begin-frame) of the current 60 Hz slot of the run's frame clock, on the main
+    /// thread's own ticks: once per slot, whether or not the frames thread has drawn that slot, so a slow present or
+    /// recording on the frames thread never holds back the page's frames. No request is taken before the frame clock starts
+    /// or while the window has no visible area, when no frame is drawn either. A request taken is counted on the frame
+    /// clock.
+    /// </summary>
+    /// <returns><see langword="true"/> when the caller is to send the slot's frame request.</returns>
+    internal bool TakeBrowserFrameRequest()
     {
-        if (_frames is { } frames)
+        if (_frames is not { } frames)
         {
-            _statistics.BrowserFrameAsked(frames.Elapsed, ServiceLookup.Get<TimeProvider>().GetTimestamp());
+            return false;
         }
+
+        lock (_state)
+        {
+            if (_window.Width <= 0 || _window.Height <= 0)
+            {
+                return false;
+            }
+        }
+
+        if (!frames.TryNextSlot(ref _lastRequested, out _, out double seconds))
+        {
+            return false;
+        }
+
+        _statistics.BrowserFrameAsked(TimeSpan.FromSeconds(seconds), ServiceLookup.Get<TimeProvider>().GetTimestamp());
+        return true;
     }
 
     /// <summary>Counts browser audio that reached the recording's thread, on the run's frame clock.</summary>

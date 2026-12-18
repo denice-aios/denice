@@ -15,7 +15,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The frames thread on every OS: it renders the first frame before returning from its start and keeps rendering every
 /// 60 Hz slot while the main thread is busy (as while the browser starts); the recording's work runs on it, waited for or
 /// not; its failures reach the main thread; it binds the window's draw context for as long as it runs; it keeps drawing
-/// and recording every slot while an import is slow or the screen blocks; and it stops on request.
+/// and recording every slot while an import is slow or the screen blocks; it raises itself to the OS's display level, and
+/// work and its close wake its wait; and it stops on request.
 /// </summary>
 public sealed class FrameThreadTests : IDisposable
 {
@@ -35,19 +36,15 @@ public sealed class FrameThreadTests : IDisposable
         using var thread = new FrameThread();
         thread.Open(frames);
         thread.StartFrames(encoders: null);
-        thread.TakeRendered().Should().BeTrue("the first frame is rendered before the start returns");
-        host.Window.Presented.Should().NotBeEmpty();
+        Drawn(host.Window).Should().Be(1, "the first frame is rendered before the start returns");
 
         // The main thread is busy and does not tick, as while the browser starts.
-        SpinWait.SpinUntil(thread.TakeRendered, Patience).Should().BeTrue("the frames thread renders on its own");
+        SpinWait.SpinUntil(() => Drawn(host.Window) > 1, Patience).Should().BeTrue("the frames thread renders on its own");
 
         thread.StopRendering();
-        int presented = host.Window.Presented.Count;
-        presented.Should().BeGreaterThan(1);
+        int presented = Drawn(host.Window);
         thread.Invoke(() => { });
-        host.Window.Presented.Should().HaveCount(presented, "no frame is rendered after rendering stops");
-        thread.TakeRendered();
-        thread.TakeRendered().Should().BeFalse();
+        Drawn(host.Window).Should().Be(presented, "no frame is rendered after rendering stops");
         host.Window.Drawing.Should().BeTrue("the draw context stays bound to the frames thread while it is open");
         thread.Close();
         host.Window.Drawing.Should().BeFalse("the frames thread releases the draw context when it ends");
@@ -164,7 +161,46 @@ public sealed class FrameThreadTests : IDisposable
         thread.Open(frames);
         FluentActions.Invoking(() => thread.StartFrames(() => throw new RecordingException("refused")))
             .Should().Throw<RecordingException>().WithMessage("refused");
-        thread.TakeRendered().Should().BeFalse("nothing is rendered after a failed start");
+        thread.Invoke(() => { });
+        Drawn(host.Window).Should().Be(0, "nothing is rendered after a failed start");
+    }
+
+    [Fact]
+    public void TheFramesThreadRaisesItselfToTheOsDisplayLevelAndSaysSo()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        Thread? framesThread = null;
+        thread.Invoke(() => framesThread = Thread.CurrentThread);
+        thread.Close();
+
+        framesThread.Should().NotBeNull();
+        host.Priority.Threads.Should().Equal([framesThread!], "the frames thread raises itself once, before its first frame");
+        host.Console.Output.Should().Contain("frames thread scheduling: " + RecordedThreadPriority.Raised);
+    }
+
+    [Fact]
+    public void WorkAndCloseWakeTheFramesThreadsWait()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.ThreadWait.UntilWoken = true;
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+
+        // Every wait lasts until it is woken: only the work handed to the thread, and its close, end one.
+        int ran = 0;
+        thread.Post(() => Interlocked.Increment(ref ran));
+        SpinWait.SpinUntil(() => Volatile.Read(ref ran) == 1, Patience).Should().BeTrue("posted work wakes the thread");
+        thread.Post(() => Interlocked.Increment(ref ran));
+        SpinWait.SpinUntil(() => Volatile.Read(ref ran) == 2, Patience).Should().BeTrue("each piece of work wakes it again");
+        thread.Invoke(() => Interlocked.Increment(ref ran));
+        ran.Should().Be(3, "invoked work wakes the thread and is waited for");
+
+        Task closed = Task.Run(thread.Close);
+        SpinWait.SpinUntil(() => closed.IsCompleted, Patience).Should().BeTrue("closing wakes the thread so it can end");
     }
 
     [Fact]

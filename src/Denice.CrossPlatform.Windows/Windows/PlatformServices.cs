@@ -52,6 +52,7 @@ public static class PlatformServices
         r.Shared<IProcessExits>(_ => new WindowsProcessExits());
         r.Shared<WindowsReduceMotion>(_ => new WindowsReduceMotion());
         r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
+        r.Shared<IDisplayThreadPriority>(_ => new WindowsDisplayThreadPriority());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
         // The desktop: the window, and the encoder with its Media Foundation session.
