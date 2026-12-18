@@ -39,7 +39,8 @@ internal sealed class ProcessActivity : IProcessActivity, IDisposable
         try
         {
             nint processInfo = runtime.Call(runtime.Class("NSProcessInfo"), "processInfo");
-            nint activity = runtime.Send(processInfo, runtime.Selector("beginActivityWithOptions:reason:"), (nint)LatencyCriticalUserInitiated, runtime.NewString(reason));
+            long options = LatencyCriticalUserInitiated;
+            nint activity = runtime.Send(processInfo, runtime.Selector("beginActivityWithOptions:reason:"), (nint)options, runtime.NewString(reason));
             if (activity == 0)
             {
                 return false;
@@ -56,20 +57,19 @@ internal sealed class ProcessActivity : IProcessActivity, IDisposable
     }
 
     /// <inheritdoc />
-    public void End()
-    {
-        if (_activity is not { } activity)
-        {
-            return;
-        }
-
-        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint processInfo = runtime.Call(runtime.Class("NSProcessInfo"), "processInfo");
-        _ = runtime.Send(processInfo, runtime.Selector("endActivity:"), activity, 0);
-        activity.Dispose();
-        _activity = null;
-    }
+    public void Finish() => Dispose();
 
     /// <inheritdoc />
-    public void Dispose() => End();
+    public void Dispose()
+    {
+        if (_activity is { } activity)
+        {
+            IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+            nint processInfo = runtime.Call(runtime.Class("NSProcessInfo"), "processInfo");
+            _ = runtime.Send(processInfo, runtime.Selector("endActivity:"), activity, 0);
+        }
+
+        _activity?.Dispose();
+        _activity = null;
+    }
 }

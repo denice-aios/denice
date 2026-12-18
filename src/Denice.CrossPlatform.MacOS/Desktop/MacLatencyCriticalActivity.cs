@@ -28,5 +28,5 @@ internal sealed class MacLatencyCriticalActivity : ILatencyCriticalActivity
             : "none: NSProcessInfo began no activity";
 
     /// <inheritdoc />
-    public void End() => ServiceLookup.Get<IProcessActivity>().End();
+    public void Finish() => ServiceLookup.Get<IProcessActivity>().Finish();
 }

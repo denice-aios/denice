@@ -23,7 +23,7 @@ public sealed class MacLatencyCriticalActivityTests
 
         activity.Begin().Should().Be("NSProcessInfo activity, latency-critical and user-initiated");
         activity.Begin().Should().Be("NSProcessInfo activity, latency-critical and user-initiated", "a second begin keeps the one under way");
-        activity.End();
-        activity.End();
+        activity.Finish();
+        activity.Finish();
     }
 }

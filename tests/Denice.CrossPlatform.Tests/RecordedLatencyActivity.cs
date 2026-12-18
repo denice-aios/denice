@@ -18,5 +18,5 @@ internal sealed class RecordedLatencyActivity(List<string> events) : ILatencyCri
     }
 
     /// <inheritdoc />
-    public void End() => events.Add("latency activity end");
+    public void Finish() => events.Add("latency activity end");
 }

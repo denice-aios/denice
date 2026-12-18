@@ -23,7 +23,7 @@ internal sealed class LinuxLatencyCriticalActivity : ILatencyCriticalActivity
     public string Begin() => "none: Linux has no App Nap";
 
     /// <inheritdoc />
-    public void End()
+    public void Finish()
     {
         // Nothing was begun.
     }

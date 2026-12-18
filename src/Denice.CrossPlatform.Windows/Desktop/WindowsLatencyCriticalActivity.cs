@@ -23,7 +23,7 @@ internal sealed class WindowsLatencyCriticalActivity : ILatencyCriticalActivity
     public string Begin() => "none: Windows has no App Nap";
 
     /// <inheritdoc />
-    public void End()
+    public void Finish()
     {
         // Nothing was begun.
     }

@@ -15,5 +15,5 @@ public interface ILatencyCriticalActivity
     string Begin();
 
     /// <summary>Ends the activity, if one is under way.</summary>
-    void End();
+    void Finish();
 }

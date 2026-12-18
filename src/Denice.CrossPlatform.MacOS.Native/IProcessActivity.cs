@@ -19,5 +19,5 @@ public interface IProcessActivity
     bool BeginLatencyCritical(string reason);
 
     /// <summary>Ends the activity (<c>endActivity:</c>), if one is under way.</summary>
-    void End();
+    void Finish();
 }
