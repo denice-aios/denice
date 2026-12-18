@@ -121,12 +121,13 @@ internal sealed class DisposalTypes
     /// <returns><see langword="true"/> when it is.</returns>
     public bool IsTransferType(ITypeSymbol type) => type is INamedTypeSymbol named && _transferTypes.Contains(named);
 
-    /// <summary>Returns the mark on a parameter: <c>[Owned]</c>, <c>[Borrowed]</c>, or none.</summary>
-    /// <param name="parameter">The parameter.</param>
+    /// <summary>Returns the mark on a parameter (or, for the borrow rule, on a field or property): <c>[Owned]</c>,
+    /// <c>[Borrowed]</c>, or none.</summary>
+    /// <param name="symbol">The parameter, field or property.</param>
     /// <returns>The mark.</returns>
-    public OwnershipMark MarkOf(IParameterSymbol parameter)
+    public OwnershipMark MarkOf(ISymbol symbol)
     {
-        foreach (INamedTypeSymbol? attribute in parameter.GetAttributes().Select(attribute => attribute.AttributeClass))
+        foreach (INamedTypeSymbol? attribute in symbol.GetAttributes().Select(attribute => attribute.AttributeClass))
         {
             if (_owned is not null && SymbolEqualityComparer.Default.Equals(attribute, _owned))
             {
