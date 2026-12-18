@@ -64,7 +64,7 @@ internal sealed class LinuxAlsaOutput
         _writer = new Thread(() => Run(render, clock)) { IsBackground = true, Name = "DENICE ALSA mixer output" };
         _writer.Start();
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
-        AudioTrace.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
+        ServiceLookup.Get<IAudioTrace>().Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
     }
 
     /// <summary>Stops the writer thread and closes the device; does nothing when it is not open.</summary>
@@ -81,7 +81,7 @@ internal sealed class LinuxAlsaOutput
         _ = ServiceLookup.Get<IAlsaPcm>().Drop(pcm);
         _ = ServiceLookup.Get<IAlsaPcm>().Close(pcm);
         _pcm = null;
-        AudioTrace.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
+        ServiceLookup.Get<IAudioTrace>().Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
     }
 
     private void Run(IMixerRender render, TimeProvider clock)

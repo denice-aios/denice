@@ -78,6 +78,9 @@ internal sealed class MixerCore : IMixer
     internal int LastCycleFrames { get; private set; }
 
     /// <inheritdoc />
+    public bool RecordFailure(CallbackSite site, Exception failure) => Failures.Record(site, failure);
+
+    /// <inheritdoc />
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds) =>
         RenderCycle(left, right, hostNanoseconds, hostNanoseconds, hostNanoseconds);
 

@@ -118,7 +118,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
             {
                 _ = hook.Notify(SpeechEvent.Cancelled, synthesizer, cancelled);
                 hook.ReleaseUtterance(cancelled);
-                AudioTrace.Note("speech stopped");
+                ServiceLookup.Get<IAudioTrace>().Note("speech stopped");
             }
 
             return true;
@@ -265,10 +265,10 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         _installed = true;
         target.MainThreadTick = Tick;
         int replaced = ServiceLookup.Get<ISpeechSynthesizerHook>().Install(this);
-        AudioTrace.Note($"replaced {replaced} AVSpeechSynthesizer method entries");
+        ServiceLookup.Get<IAudioTrace>().Note($"replaced {replaced} AVSpeechSynthesizer method entries");
     }
 
-    private static void Mark(string point) => AudioTrace.Note($"timing {point} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()}");
+    private static void Mark(string point) => ServiceLookup.Get<IAudioTrace>().Note($"timing {point} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()}");
 
     private string Describe()
     {
@@ -326,7 +326,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         else if (_utterance is not null)
         {
             _finishTarget = _utteranceBase + _utteranceFrames;
-            AudioTrace.Note($"rendered {_sourceFrames} speech frames at {_sourceRate} Hz into {_utteranceFrames} mixer frames");
+            ServiceLookup.Get<IAudioTrace>().Note($"rendered {_sourceFrames} speech frames at {_sourceRate} Hz into {_utteranceFrames} mixer frames");
         }
 
         if (_finishTarget < 0 && _pending.TryDequeue(out var next))
@@ -361,7 +361,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         int late = ServiceLookup.Get<ISpeechSynthesizerHook>().ReapplyReplacements();
         if (late > 0)
         {
-            AudioTrace.Note($"re-applied {late} AVSpeechSynthesizer entries after a late category");
+            ServiceLookup.Get<IAudioTrace>().Note($"re-applied {late} AVSpeechSynthesizer entries after a late category");
         }
 
         // Deliver Chromium's delegate events once the mixer has played up to them.

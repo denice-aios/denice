@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// <summary>
 /// The Windows browser-audio redirection's client probe (core-layering design §7): what the audio redirection proof
 /// (Denice.CrossPlatform.Windows.Proof) observes of each redirected WASAPI client, beyond the trace every OS reports
-/// through <see cref="AudioTrace"/>. Production registers <see cref="WindowsRedirectionProbe"/>, which observes nothing; a
+/// through <see cref="IAudioTrace"/>. Production registers <see cref="WindowsRedirectionProbe"/>, which observes nothing; a
 /// proof run swaps its own in through the lookup. Each client is named by its queue, the client's own plain state, so the
 /// probe keeps whatever it observes of a client against that queue. (The proof's import diagnostics and virtual endpoint
 /// are the native library's import probe.)

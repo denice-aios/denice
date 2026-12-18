@@ -70,7 +70,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 _unitsTracked++;
             }
 
-            AudioTrace.Note($"tracked CEF HAL output unit {unit}");
+            ServiceLookup.Get<IAudioTrace>().Note($"tracked CEF HAL output unit {unit}");
         }
         catch (Exception error) when (Record(error))
         {
@@ -116,7 +116,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             if (Tracked(unit) is { } stream)
             {
                 stream.ChannelLabels = labels;
-                AudioTrace.Note($"unit {unit} channel labels [{string.Join(", ", labels)}]");
+                ServiceLookup.Get<IAudioTrace>().Note($"unit {unit} channel labels [{string.Join(", ", labels)}]");
             }
         }
         catch (Exception error) when (Record(error))
@@ -149,7 +149,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 Join(stream);
             }
 
-            AudioTrace.Note($"unit {unit} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
+            ServiceLookup.Get<IAudioTrace>().Note($"unit {unit} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
         }
         catch (Exception error) when (Record(error))
         {
@@ -165,7 +165,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             if (Tracked(unit) is { } stream)
             {
                 stream.Device = device;
-                AudioTrace.Note($"unit {unit} device {device}");
+                ServiceLookup.Get<IAudioTrace>().Note($"unit {unit} device {device}");
             }
         }
         catch (Exception error) when (Record(error))
@@ -198,7 +198,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                     _startsRedirected++;
                 }
 
-                AudioTrace.Note($"redirected start of unit {unit} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
+                ServiceLookup.Get<IAudioTrace>().Note($"redirected start of unit {unit} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
                 return true;
             }
         }
@@ -234,7 +234,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             Timed("stop-before-unregister", unit, stream);
             Leave(stream);
             Timed("stop-after-unregister", unit, stream);
-            AudioTrace.Note($"redirected stop of unit {unit}");
+            ServiceLookup.Get<IAudioTrace>().Note($"redirected stop of unit {unit}");
             return true;
         }
         catch (Exception error) when (Record(error))
@@ -289,7 +289,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         foreach (ReboundImport import in ServiceLookup.Get<IAudioToolbox>().RedirectOutputUnits(CefImageSuffix, this))
         {
             _replacedSlots++;
-            AudioTrace.Note($"replaced {import.Symbol} {import.Detail}");
+            ServiceLookup.Get<IAudioTrace>().Note($"replaced {import.Symbol} {import.Detail}");
         }
     }
 
@@ -338,7 +338,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             Refuse($"A browser audio stream's channel layout is not understood ({layout}); its first two channels are played as left and right.");
         }
 
-        AudioTrace.Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
+        ServiceLookup.Get<IAudioTrace>().Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
     }
 
     private RedirectedStream? Tracked(Handle unit)

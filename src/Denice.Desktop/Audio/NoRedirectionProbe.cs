@@ -4,7 +4,7 @@ using Denice.Abstractions.Contracts;
 
 namespace Denice.Desktop.Audio;
 
-/// <summary>The probe of a normal run: off, so every <see cref="AudioTrace"/> call returns at once and formats nothing.</summary>
+/// <summary>The probe of a normal run: off, so every <see cref="IAudioTrace"/> call returns at once and formats nothing.</summary>
 internal sealed class NoRedirectionProbe : IRedirectionProbe
 {
     /// <summary>

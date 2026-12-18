@@ -55,29 +55,29 @@ internal sealed class PulseRedirection : IPulseRedirection
     /// <inheritdoc />
     public void SymbolLookedUp(string? name, bool redirected)
     {
-        AudioTrace.Count("dlsym lookups by libcef");
+        ServiceLookup.Get<IAudioTrace>().Count("dlsym lookups by libcef");
         if (name is not null && (name.StartsWith("pa_", StringComparison.Ordinal) || name.StartsWith("spd_", StringComparison.Ordinal) || name.StartsWith("snd_", StringComparison.Ordinal)))
         {
-            AudioTrace.Count($"dlsym {name[..name.IndexOf('_', StringComparison.Ordinal)]}_* lookups");
+            ServiceLookup.Get<IAudioTrace>().Count($"dlsym {name[..name.IndexOf('_', StringComparison.Ordinal)]}_* lookups");
         }
 
         if (redirected)
         {
-            AudioTrace.Count("dlsym pa_* lookups redirected");
-            AudioTrace.Note($"dlsym {name} redirected");
+            ServiceLookup.Get<IAudioTrace>().Count("dlsym pa_* lookups redirected");
+            ServiceLookup.Get<IAudioTrace>().Note($"dlsym {name} redirected");
         }
     }
 
     /// <inheritdoc />
-    public void ContextCreated(Handle context, string? name) => AudioTrace.Note($"pa_context_new {name} -> {context}");
+    public void ContextCreated(Handle context, string? name) => ServiceLookup.Get<IAudioTrace>().Note($"pa_context_new {name} -> {context}");
 
     /// <inheritdoc />
-    public void ServerInfoRequested() => AudioTrace.Count("pa_context_get_server_info");
+    public void ServerInfoRequested() => ServiceLookup.Get<IAudioTrace>().Count("pa_context_get_server_info");
 
     /// <inheritdoc />
     public uint ServerInfoArrived(uint serverRate, byte channels, string? defaultSink)
     {
-        AudioTrace.Note($"pa_context_get_server_info: server rate {serverRate} reported to Chromium as {IMixer.SampleRate}, channels {channels}, default sink {defaultSink}");
+        ServiceLookup.Get<IAudioTrace>().Note($"pa_context_get_server_info: server rate {serverRate} reported to Chromium as {IMixer.SampleRate}, channels {channels}, default sink {defaultSink}");
         return IMixer.SampleRate;
     }
 
@@ -90,7 +90,7 @@ internal sealed class PulseRedirection : IPulseRedirection
             _pending[stream] = pending;
         }
 
-        AudioTrace.Note($"pa_stream_new {name} -> {stream} format {pending.Format} rate {pending.Rate} channels {pending.Channels}");
+        ServiceLookup.Get<IAudioTrace>().Note($"pa_stream_new {name} -> {stream} format {pending.Format} rate {pending.Rate} channels {pending.Channels}");
     }
 
     /// <inheritdoc />
@@ -103,15 +103,15 @@ internal sealed class PulseRedirection : IPulseRedirection
             {
                 if (!_pending.Remove(stream, out pending))
                 {
-                    AudioTrace.Count("real playback connects");
-                    AudioTrace.Note($"UNREDIRECTED pa_stream_connect_playback {stream}");
+                    ServiceLookup.Get<IAudioTrace>().Count("real playback connects");
+                    ServiceLookup.Get<IAudioTrace>().Note($"UNREDIRECTED pa_stream_connect_playback {stream}");
                     return null;
                 }
             }
 
             return Redirect(stream, pending, device, buffer, flags);
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -1;
@@ -126,8 +126,8 @@ internal sealed class PulseRedirection : IPulseRedirection
             _ = _pending.Remove(stream);
         }
 
-        AudioTrace.Count("record connects forwarded");
-        AudioTrace.Note($"pa_stream_connect_record {stream} device={device ?? "(default)"} forwarded to the real library");
+        ServiceLookup.Get<IAudioTrace>().Count("record connects forwarded");
+        ServiceLookup.Get<IAudioTrace>().Note($"pa_stream_connect_record {stream} device={device ?? "(default)"} forwarded to the real library");
     }
 
     /// <inheritdoc />
@@ -143,7 +143,7 @@ internal sealed class PulseRedirection : IPulseRedirection
         {
             return Held(stream).NextRequestBytes();
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
@@ -157,13 +157,13 @@ internal sealed class PulseRedirection : IPulseRedirection
         {
             if (offset != 0 || seek != 0)
             {
-                AudioTrace.Count("writes with a seek");
+                ServiceLookup.Get<IAudioTrace>().Count("writes with a seek");
             }
 
             Held(stream).Write(data);
             return 0;
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -1;
@@ -175,28 +175,28 @@ internal sealed class PulseRedirection : IPulseRedirection
     {
         PulsePlaybackStream playback = Held(stream);
         playback.Corked = corked;
-        AudioTrace.Note($"pa_stream_cork {stream} {(corked ? 1 : 0)} (queued {playback.Ring.Pending} frames)");
+        ServiceLookup.Get<IAudioTrace>().Note($"pa_stream_cork {stream} {(corked ? 1 : 0)} (queued {playback.Ring.Pending} frames)");
     }
 
     /// <inheritdoc />
     public void Flush(Handle stream)
     {
         PulsePlaybackStream playback = Held(stream);
-        AudioTrace.Note($"pa_stream_flush {stream} discards {playback.Ring.Pending} queued frames");
+        ServiceLookup.Get<IAudioTrace>().Note($"pa_stream_flush {stream} discards {playback.Ring.Pending} queued frames");
         playback.Ring.RequestFlush();
     }
 
     /// <inheritdoc />
     public ulong LatencyMicroseconds(Handle stream)
     {
-        AudioTrace.Count("pa_stream_get_latency (redirected)");
+        ServiceLookup.Get<IAudioTrace>().Count("pa_stream_get_latency (redirected)");
         return Held(stream).LatencyMicroseconds;
     }
 
     /// <inheritdoc />
     public uint DeviceIndex(Handle stream)
     {
-        AudioTrace.Count("pa_stream_get_device_index (redirected)");
+        ServiceLookup.Get<IAudioTrace>().Count("pa_stream_get_device_index (redirected)");
         return InvalidIndex;
     }
 
@@ -208,10 +208,10 @@ internal sealed class PulseRedirection : IPulseRedirection
             PulsePlaybackStream playback = Held(stream);
             ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
             playback.State = StreamTerminated;
-            AudioTrace.Note($"pa_stream_disconnect {stream}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
-            AudioTrace.Count("redirected playback disconnects");
+            ServiceLookup.Get<IAudioTrace>().Note($"pa_stream_disconnect {stream}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
+            ServiceLookup.Get<IAudioTrace>().Count("redirected playback disconnects");
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
@@ -234,14 +234,14 @@ internal sealed class PulseRedirection : IPulseRedirection
                 ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
             }
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
     }
 
     /// <inheritdoc />
-    public bool Failed(Exception failure) => RedirectionFailures.RecordOwner(failure);
+    public bool Failed(Exception failure) => ServiceLookup.Get<IRedirectionFailures>().RecordOwner(failure);
 
     private PulsePlaybackStream? Find(Handle stream)
     {
@@ -268,7 +268,7 @@ internal sealed class PulseRedirection : IPulseRedirection
         };
         if (pending.Format is not (PulsePlaybackStream.Float32 or PulsePlaybackStream.Signed16))
         {
-            RedirectionFailures.Report($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
+            ServiceLookup.Get<IRedirectionFailures>().Report($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
         }
 
         lock (_gate)
@@ -277,8 +277,8 @@ internal sealed class PulseRedirection : IPulseRedirection
         }
 
         _ = ServiceLookup.Get<IMixer>().Register(playback.MixerHandle);
-        AudioTrace.Count("redirected playback connects");
-        AudioTrace.Note($"redirected pa_stream_connect_playback {stream} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes");
+        ServiceLookup.Get<IAudioTrace>().Count("redirected playback connects");
+        ServiceLookup.Get<IAudioTrace>().Note($"redirected pa_stream_connect_playback {stream} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes");
         return 0;
     }
 

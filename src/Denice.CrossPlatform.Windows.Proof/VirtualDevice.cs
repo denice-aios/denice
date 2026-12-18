@@ -39,7 +39,7 @@ internal sealed partial class VirtualDevice(ICefAudioSink sink) : IMMDevice, IMM
             return ComNative.Ok;
         }
 
-        AudioTrace.Note($"IMMDevice.Activate {iid} on {VirtualEndpointEnumerator.VirtualId} -> E_NOINTERFACE (virtual)");
+        ServiceLookup.Get<IAudioTrace>().Note($"IMMDevice.Activate {iid} on {VirtualEndpointEnumerator.VirtualId} -> E_NOINTERFACE (virtual)");
         return ComNative.NoInterface;
     }
 

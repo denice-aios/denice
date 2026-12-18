@@ -109,7 +109,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
         if (_module != uint.MaxValue)
         {
             Unload(_module);
-            AudioTrace.Note($"unloaded speech sink {Sink} (module {_module})");
+            ServiceLookup.Get<IAudioTrace>().Note($"unloaded speech sink {Sink} (module {_module})");
             _module = uint.MaxValue;
         }
 
@@ -122,7 +122,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
     internal static void UseSpeechAddress(string socketPath)
     {
         ServiceLookup.Get<IPulseAudio>().SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath);
-        AudioTrace.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
+        ServiceLookup.Get<IAudioTrace>().Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
     }
 
     /// <summary>
@@ -173,7 +173,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
         foreach (uint stale in _modules)
         {
             Unload(stale);
-            AudioTrace.Note($"unloaded stale speech sink module {stale}");
+            ServiceLookup.Get<IAudioTrace>().Note($"unloaded stale speech sink module {stale}");
         }
     }
 
@@ -188,7 +188,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
             throw new InvalidOperationException("The speech sink did not load.");
         }
 
-        AudioTrace.Note($"loaded speech sink {Sink} (module {_module})");
+        ServiceLookup.Get<IAudioTrace>().Note($"loaded speech sink {Sink} (module {_module})");
     }
 
     private void Unload(uint module)
@@ -223,7 +223,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
             }
         });
         Connection.WaitUntil(() => ServiceLookup.Get<IPulseAudio>().StreamGetState(_stream) == PulseNative.StreamReady, ServiceLookup.Get<TimeProvider>(), "the speech monitor stream");
-        AudioTrace.Note($"recording {Sink}.monitor into the mixer");
+        ServiceLookup.Get<IAudioTrace>().Note($"recording {Sink}.monitor into the mixer");
     }
 
     private void Queue(ReadOnlySpan<float> samples)

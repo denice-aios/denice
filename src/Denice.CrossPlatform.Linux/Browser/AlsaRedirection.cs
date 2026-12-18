@@ -51,16 +51,16 @@ internal sealed class AlsaRedirection : IAlsaRedirection
             _streams[pcm] = playback;
         }
 
-        AudioTrace.OwnHandle(pcm);
-        AudioTrace.Call(pcm, "open", $"{device},playback,mode={mode}");
-        AudioTrace.Count("redirected ALSA playback opens");
-        AudioTrace.Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle {pcm}");
+        ServiceLookup.Get<IAudioTrace>().OwnHandle(pcm);
+        ServiceLookup.Get<IAudioTrace>().RecordCall(pcm, "open", $"{device},playback,mode={mode}");
+        ServiceLookup.Get<IAudioTrace>().Count("redirected ALSA playback opens");
+        ServiceLookup.Get<IAudioTrace>().Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle {pcm}");
     }
 
     /// <inheritdoc />
     public void CaptureOpened(string device, int mode, int result, Handle? pcm)
     {
-        AudioTrace.Note($"snd_pcm_open {device} capture mode={mode} -> {result} (real libasound)");
+        ServiceLookup.Get<IAudioTrace>().Note($"snd_pcm_open {device} capture mode={mode} -> {result} (real libasound)");
         if (pcm is not null)
         {
             Trace(pcm, "open", $"{device},capture");
@@ -81,12 +81,12 @@ internal sealed class AlsaRedirection : IAlsaRedirection
 
         if (!stream.Configure(requested.Format, requested.Access, requested.Channels, requested.Rate, requested.LatencyMicroseconds))
         {
-            RedirectionFailures.Report($"A redirected ALSA stream asked for format {requested.Format}, access {requested.Access}, {requested.Channels} channels at {requested.Rate} Hz, which DENICE does not convert.");
+            ServiceLookup.Get<IRedirectionFailures>().Report($"A redirected ALSA stream asked for format {requested.Format}, access {requested.Access}, {requested.Channels} channels at {requested.Rate} Hz, which DENICE does not convert.");
             return Invalid;
         }
 
         _ = ServiceLookup.Get<IMixer>().Register(stream.MixerHandle);
-        AudioTrace.Note($"redirected ALSA stream {pcm}: buffer {stream.BufferFrames} frames");
+        ServiceLookup.Get<IAudioTrace>().Note($"redirected ALSA stream {pcm}: buffer {stream.BufferFrames} frames");
         return 0;
     }
 
@@ -138,10 +138,10 @@ internal sealed class AlsaRedirection : IAlsaRedirection
             }
 
             ServiceLookup.Get<IMixer>().Unregister(stream.MixerHandle);
-            AudioTrace.Note($"closed redirected ALSA stream {pcm}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
+            ServiceLookup.Get<IAudioTrace>().Note($"closed redirected ALSA stream {pcm}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
@@ -163,10 +163,10 @@ internal sealed class AlsaRedirection : IAlsaRedirection
         {
             AlsaPlaybackStream stream = Find(pcm) ?? throw new InvalidOperationException($"DENICE holds no ALSA handle {pcm}.");
             long taken = stream.Write(interleaved, frames);
-            AudioTrace.Count("alsa frames redirected", taken);
+            ServiceLookup.Get<IAudioTrace>().Count("alsa frames redirected", taken);
             return taken > 0 ? taken : Again;
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return Invalid;
@@ -202,28 +202,28 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     {
         // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE pcm it is refused, not emulated.
         Trace(pcm, callName + " refused");
-        RedirectionFailures.Report($"Chromium called {callName} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
+        ServiceLookup.Get<IRedirectionFailures>().Report($"Chromium called {callName} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
         return Invalid;
     }
 
     /// <inheritdoc />
-    public bool Failed(Exception failure) => RedirectionFailures.RecordOwner(failure);
+    public bool Failed(Exception failure) => ServiceLookup.Get<IRedirectionFailures>().RecordOwner(failure);
 
     // Traces one call on a pcm, only when the probe is on.
     private static void Trace(Handle pcm, string call, string? detail = null)
     {
-        if (AudioTrace.IsOn)
+        if (ServiceLookup.Get<IAudioTrace>().IsOn)
         {
-            AudioTrace.Call(pcm, call, detail);
+            ServiceLookup.Get<IAudioTrace>().RecordCall(pcm, call, detail);
         }
     }
 
     // Traces one call on a pcm with its arguments, which are formatted only when the probe is on.
     private static void Trace(Handle pcm, string call, ref TraceText detail)
     {
-        if (AudioTrace.IsOn)
+        if (ServiceLookup.Get<IAudioTrace>().IsOn)
         {
-            AudioTrace.Call(pcm, call, ref detail);
+            ServiceLookup.Get<IAudioTrace>().RecordCall(pcm, call, ref detail);
         }
     }
 
