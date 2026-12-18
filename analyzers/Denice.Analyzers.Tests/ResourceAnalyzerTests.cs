@@ -48,7 +48,7 @@ public class ResourceAnalyzerTests
     {
         const string code = "class C { Handle _device; void Start() { Devices.Open(out var made); _device ??= made; } }";
 
-        Assert.Contains("'C' is a Resource: it owns '_device' of type 'Handle' (native call to Open through Devices.Open; no release found)", await RunAsync(code));
+        Assert.Contains("'C' is a Resource: it owns '_device' of type 'Handle' (out argument of call to Open; no release found)", await RunAsync(code));
     }
 
     [Fact]
@@ -151,8 +151,8 @@ public class ResourceAnalyzerTests
 
         Assert.Collection(
             await RunAsync(code),
-            message => Assert.Equal("'C' is a Resource: it owns '_device' of type 'Handle' (native call to Open through Devices.Open; no release found)", message),
-            message => Assert.Equal("Resource 'C' is not IDisposable: make it IDisposable and release '_device' of type 'Handle' (native call to Open through Devices.Open; no release found)", message));
+            message => Assert.Equal("'C' is a Resource: it owns '_device' of type 'Handle' (out argument of call to Open; no release found)", message),
+            message => Assert.Equal("Resource 'C' is not IDisposable: make it IDisposable and release '_device' of type 'Handle' (out argument of call to Open; no release found)", message));
     }
 
     [Theory]

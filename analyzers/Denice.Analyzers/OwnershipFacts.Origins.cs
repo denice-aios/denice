@@ -12,8 +12,7 @@ namespace Denice.Analyzers;
 /// made by the holder: a creation, a call (a factory, an <c>await</c>) or an <c>out</c> argument a call fills; a parameter
 /// is handed in unless it is <c>[Owned]</c>; a member of another object, or a static member of another type, is handed
 /// in; the holder's own members, constants and zero add nothing. A collection, array or tuple the body made holds what the
-/// body puts in it. A raw native value (<c>nint</c>, <c>nuint</c>, a pointer), or a Denice <c>Handle</c> record that boxes
-/// one, is made only by a native creation
+/// body puts in it. A raw native value (<c>nint</c>, <c>nuint</c>, a pointer) is made only by a native creation
 /// (<see cref="NativeThings.IsNativeCreation"/>); from any other call it is followed into what the callee returns or
 /// leaves in the <c>out</c> parameter, and into the implementations of an interface, abstract or virtual method, up to
 /// <see cref="MaxDepth"/> calls deep; a call that cannot be followed (an implementation outside this compilation, a
@@ -209,8 +208,7 @@ internal sealed partial class OwnershipFacts
             return new[] { ValueOrigin.Created(maker is null ? made : through + maker.Name, maker) };
         }
 
-        ITypeSymbol handedBack = output?.Type ?? (call as IInvocationOperation)?.TargetMethod.ReturnType ?? call.Type!;
-        if (call is not IInvocationOperation invocation || (!followAll && !NativeThings.IsRaw(handedBack) && !_natives.IsValueBox(handedBack)))
+        if (call is not IInvocationOperation invocation || (!followAll && !NativeThings.IsRaw(output?.Type ?? invocation.TargetMethod.ReturnType)))
         {
             return new[] { ValueOrigin.Created(made) };
         }
