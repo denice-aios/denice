@@ -268,14 +268,17 @@ internal sealed partial class OwnershipFacts
 
     // A slot whose value a release call is given: a field or property the value was read from, whatever object it was
     // read on (a local holding it, handle.Value, Interlocked.Exchange's previous value all read it).
+    // An element of an array or collection is released out of the slot that holds the array or collection.
     private static IEnumerable<StoredSlot> SlotsReleasedBy(PointsTo value) =>
         value.Locations
-            .Select(location => (location.MemberKey as FlowEntity)?.Symbol)
-            .Select(symbol => symbol switch
+            .Select(location => location.MemberKey as FlowEntity)
+            .OfType<FlowEntity>()
+            .SelectMany(entity => entity.Symbol switch
             {
-                IFieldSymbol field => StoredSlot.Of(field),
-                IPropertySymbol property => StoredSlot.Of(property),
-                _ => null,
+                IFieldSymbol field => new[] { StoredSlot.Of(field) },
+                IPropertySymbol { IsIndexer: false } property => new[] { StoredSlot.Of(property) },
+                null or IPropertySymbol => SlotsReleasedBy(entity.InstanceLocation),
+                _ => Enumerable.Empty<StoredSlot?>(),
             })
             .OfType<StoredSlot>()
             .Distinct();
@@ -437,6 +440,14 @@ internal sealed partial class OwnershipFacts
     {
         switch (operation)
         {
+            case ISimpleAssignmentOperation { Target: IFlowCaptureReferenceOperation captured } assignment:
+                // `field ??= value` assigns through a captured reference to the field.
+                foreach (IOperation target in body.ValueOf(captured).Captures)
+                {
+                    Store(body, SlotOf(target), assignment.Value, IsDirect(target) ? null : assignment.Value.Type);
+                }
+
+                break;
             case ISimpleAssignmentOperation assignment:
                 Store(body, SlotOf(assignment.Target), assignment.Value, IsDirect(assignment.Target) ? null : assignment.Value.Type);
                 if (assignment.Target is IPropertyReferenceOperation { Arguments.IsEmpty: false } indexer)
