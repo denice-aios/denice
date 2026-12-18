@@ -28,13 +28,19 @@
 
   <ItemGroup>
     <PackageReference Include="CefGlue.Next.Core" />
-    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
     <!-- Skia already brings the Windows and macOS native packages transitively. -->
     <PackageReference Include="SkiaSharp" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
-    <PackageReference Include="Avalonia.Angle.Windows.Natives" GeneratePathProperty="true" Condition="'$(DeniceDesktopPlatform)' == 'win'" />
     <!-- The Vortice Direct3D 11 and Media Foundation bindings are referenced by Denice.CrossPlatform.Windows.Native,
          the one assembly allowed to use them (DN0104). -->
+  </ItemGroup>
+
+  <!-- The native payload packages. The located-types pass (eng/located-types) restores a project the build did not restore,
+       and loads every project, with DeniceRestoreReferencesOnly: reading registrations needs only reference assemblies,
+       and these are most of a cold restore's download (the CEF runtimes alone are about 500 MB each). -->
+  <ItemGroup Condition="'$(DeniceRestoreReferencesOnly)' != 'true'">
+    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
+    <PackageReference Include="Avalonia.Angle.Windows.Natives" GeneratePathProperty="true" Condition="'$(DeniceDesktopPlatform)' == 'win'" />
   </ItemGroup>
 
   <ItemGroup>

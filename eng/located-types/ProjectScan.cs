@@ -21,7 +21,8 @@ namespace Denice.LocatedTypes;
 /// resolve (one not restored), and a call in a registration file that does not bind, give an unresolved fact that it could
 /// not be read, never a shorter list. The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
-/// their intermediate files apart from every real build's. A project with no registration call in its registration files
+/// their intermediate files apart from every real build's, and with references only (<see cref="LocatedRestore.ReferencesOnlyProperty"/>),
+/// as <see cref="ReferenceRestore"/> restores a project the build did not. A project with no registration call in its registration files
 /// is never compiled.
 /// </summary>
 internal static partial class ProjectScan
@@ -51,6 +52,7 @@ internal static partial class ProjectScan
         {
             ["Configuration"] = Configuration,
             ["DenicePlatformRid"] = rid,
+            [LocatedRestore.ReferencesOnlyProperty] = "true",
         };
 
         var facts = new ConcurrentBag<Fact>();
