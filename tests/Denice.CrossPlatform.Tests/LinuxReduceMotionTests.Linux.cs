@@ -66,6 +66,18 @@ public sealed class LinuxReduceMotionTests
     }
 
     [Fact]
+    public void EndingTheLayerClosesTheWatchsConnectionThroughThatLayersDisplay()
+    {
+        _x11.StartManager(Manager, Settings(1));
+        TestLayer layer = Begin();
+        Assert.False(ServiceLookup.Get<IReduceMotionSetting>().Read());
+
+        layer.Dispose();
+
+        Assert.Equal([FakeXSettingsDisplay.Connection], _x11.Closed);
+    }
+
+    [Fact]
     public void ADisplayThatDoesNotOpenIsRefusedWithTheReason()
     {
         _x11.Opens = false;

@@ -262,11 +262,12 @@ internal sealed class Layer : Registrar
 
     /// <summary>
     /// Ends the layer: it takes no more registrations, and every disposable service it built and kept is disposed, newest
-    /// first. Ending it twice does nothing.
+    /// first, while the layer still answers what it kept, so a service's Dispose gets the same services it was built with
+    /// (a service first built during that disposal is disposed after it). Only then does the layer forget what it kept.
+    /// Ending it twice does nothing.
     /// </summary>
     internal void End()
     {
-        IDisposable[] toDispose;
         lock (Gate)
         {
             if (disposed)
@@ -276,15 +277,20 @@ internal sealed class Layer : Registrar
 
             disposed = true;
             locked = true;
-            toDispose = [.. owned];
-            owned.Clear();
-            kept.Clear();
-            _ = Interlocked.Increment(ref changes);
         }
 
-        for (int index = toDispose.Length - 1; index >= 0; index--)
+        while (TakeOwned() is { Length: > 0 } toDispose)
         {
-            toDispose[index].Dispose();
+            for (int index = toDispose.Length - 1; index >= 0; index--)
+            {
+                toDispose[index].Dispose();
+            }
+        }
+
+        lock (Gate)
+        {
+            kept.Clear();
+            _ = Interlocked.Increment(ref changes);
         }
     }
 
@@ -306,6 +312,16 @@ internal sealed class Layer : Registrar
 
             added.Add(item);
             _ = Interlocked.Increment(ref changes);
+        }
+    }
+
+    private IDisposable[] TakeOwned()
+    {
+        lock (Gate)
+        {
+            IDisposable[] taken = [.. owned];
+            owned.Clear();
+            return taken;
         }
     }
 

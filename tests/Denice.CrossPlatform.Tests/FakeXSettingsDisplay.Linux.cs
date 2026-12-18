@@ -43,8 +43,15 @@ internal sealed class FakeXSettingsDisplay : IX11Display
     /// <inheritdoc />
     public nint OpenDefaultDisplay() => Opens ? Connection : 0;
 
+    /// <summary>Gets the connections closed, in order.</summary>
+    internal List<nint> Closed { get; } = [];
+
     /// <inheritdoc />
-    public int CloseDisplay(nint display) => 0;
+    public int CloseDisplay(nint display)
+    {
+        Closed.Add(display);
+        return 0;
+    }
 
     /// <inheritdoc />
     public nuint RootWindow(nint display, int screen) => screen == 0 ? Root : throw new ArgumentOutOfRangeException(nameof(screen));

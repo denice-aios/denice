@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Composition;
@@ -12,8 +13,9 @@ namespace Denice.Tests.Composition;
 /// <summary>
 /// The test layers a test puts on top of production (Tim: fall-through "explicit", fake on top of the real service
 /// "use-wrap"), and the fast Get: what a test fakes is answered first; what it does not fake falls through to production or
-/// fails by name, as the test chose; a layer flows with the test's work and nowhere else; ending it puts the layer below
-/// back and disposes what it built; and a shared service already answered comes back with nothing allocated, yet a new
+/// fails by name, as the test chose; a layer flows with the test's work and nowhere else; ending it disposes what it built,
+/// newest first, while it is still current (so a Dispose gets the layer's own services), then puts the layer below back;
+/// and a shared service already answered comes back with nothing allocated, yet a new
 /// registration is seen on the next Get. Each test drives its own lookup instance.
 /// </summary>
 public sealed class TestLayerTests
@@ -25,6 +27,10 @@ public sealed class TestLayerTests
     }
 
     private interface IAnsweredElsewhere
+    {
+    }
+
+    private interface ILate
     {
     }
 
@@ -349,6 +355,60 @@ public sealed class TestLayerTests
         Assert.Same(real, lookup.Fast<IConsumer>());
     }
 
+    [Fact]
+    public void AServiceTheLayerDisposes_GetsTheLayersOwnServicesWhileItIsDisposed()
+    {
+        StartProduction();
+        Layer test = lookup.Begin(fallsThrough: true);
+        test.Use<IDep>(new Dep("fake"));
+        string? seen = null;
+        test.Shared<IMeasured>(_ => new SeesOnDispose(() => seen = lookup.Fast<IDep>().Name));
+        _ = lookup.Fast<IMeasured>();
+
+        lookup.End(test);
+
+        Assert.Equal("fake", seen);
+    }
+
+    [Fact]
+    public void EndingALayer_DisposesNewestFirst_AndAServiceFirstBuiltWhileItEndsIsDisposedToo()
+    {
+        StartProduction();
+        Layer test = lookup.Begin(fallsThrough: true);
+        var order = new List<string>();
+        test.Shared<IDep>(_ => new Dep("fake"));
+        test.Shared<IMeasured>(_ => new SeesOnDispose(() => order.Add("first")));
+        test.Shared<IAnsweredElsewhere>(_ => new DisposedAs(() => order.Add("second, then builds the late one"), () => lookup.Fast<ILate>()));
+        test.Shared<ILate>(_ => new Late(() => order.Add("late")));
+        _ = lookup.Fast<IMeasured>();
+        _ = lookup.Fast<IAnsweredElsewhere>();
+
+        lookup.End(test);
+
+        Assert.Equal(["second, then builds the late one", "first", "late"], order);
+        Assert.Equal("real", lookup.Fast<IDep>().Name);
+    }
+
+    [Fact]
+    public void EndingALayerInsideAnother_DisposesItWhileItIsCurrent_ThenTheOuterLayerIsCurrentAgain()
+    {
+        StartProduction();
+        Layer outer = lookup.Begin(fallsThrough: true);
+        outer.Use<IDep>(new Dep("outer"));
+        Layer inner = lookup.Begin(fallsThrough: true);
+        inner.Use<IDep>(new Dep("inner"));
+        string? seen = null;
+        inner.Shared<IMeasured>(_ => new SeesOnDispose(() => seen = lookup.Fast<IDep>().Name));
+        _ = lookup.Fast<IMeasured>();
+
+        lookup.End(inner);
+
+        Assert.Equal("inner", seen);
+        Assert.Equal("outer", lookup.Fast<IDep>().Name);
+        lookup.End(outer);
+        Assert.Equal("real", lookup.Fast<IDep>().Name);
+    }
+
     private string InOwnLayer(string name)
     {
         Layer layer = lookup.Begin(fallsThrough: true);
@@ -371,5 +431,24 @@ public sealed class TestLayerTests
 
     private sealed class AnsweredElsewhere : IAnsweredElsewhere
     {
+    }
+
+    private sealed class SeesOnDispose(Action onDispose) : IMeasured, IDisposable
+    {
+        public void Dispose() => onDispose();
+    }
+
+    private sealed class DisposedAs(Action onDispose, Func<ILate> buildLate) : IAnsweredElsewhere, IDisposable
+    {
+        public void Dispose()
+        {
+            onDispose();
+            _ = buildLate();
+        }
+    }
+
+    private sealed class Late(Action onDispose) : ILate, IDisposable
+    {
+        public void Dispose() => onDispose();
     }
 }
