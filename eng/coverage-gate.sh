@@ -32,8 +32,9 @@
 #                                      GPU run's hardware coverage is merged (--hardware): its calls need the display,
 #                                      audio server and GPU only the GPU run has. A linux-x64 gate without it, and every
 #                                      linux-arm64 gate (no GPU runner), report it as NOT COUNTED.
-#   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
-#                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
+#   the shared POSIX implementation    Denice.CrossPlatform.Posix and its native owner assembly Denice.CrossPlatform.Posix.Native
+#                                      (the libc file calls), each at 75% on the four POSIX targets (osx-*, linux-*), from
+#                                      the ordinary reports (core-layering design, step 13). Windows builds neither.
 #   the central service lookup         Denice.Composition at 75% on its own, on every target, from the ordinary reports
 #                                      (Tim, 2026-12-01: "Require 75% for the lookup"; "Keep the existing shared-library
 #                                      minimum as well."). It is not part of the aggregate, which stays as it was.
@@ -116,9 +117,9 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$TARGET" ] && [ -n "$REPORT_ARG" ] || usage
 
-# The shared POSIX implementation the macOS and Linux libraries both reference — gated at $MIN on the four POSIX targets
-# only (Windows does not build it).
-POSIX_SHARED=Denice.CrossPlatform.Posix
+# The shared POSIX implementation the macOS and Linux libraries both reference, and its native owner assembly — each
+# gated on its own at $MIN on the four POSIX targets only (Windows builds neither). A space-separated list.
+POSIX_SHARED="Denice.CrossPlatform.Posix Denice.CrossPlatform.Posix.Native"
 
 # The central service lookup: gated on its own at $MIN on every target (not pooled into the aggregate).
 LOOKUP=Denice.Composition
@@ -188,9 +189,10 @@ RUNSETTINGS="$REPO_ROOT/.runsettings"
 "$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" "$POSIX_SHARED" "$LOOKUP" <<'PY'
 import re, sys
 
-runsettings_path, aggregate_joined, hardware_joined, posix_shared, lookup = sys.argv[1:6]
+runsettings_path, aggregate_joined, hardware_joined, posix_joined, lookup = sys.argv[1:6]
 aggregate = set(aggregate_joined.split())
 hardware_gated = set(hardware_joined.split())
+posix_shared = set(posix_joined.split())
 
 text = open(runsettings_path).read()
 match = re.search(r"<Include>(.*?)</Include>", text, re.DOTALL)
@@ -200,9 +202,9 @@ if not match:
 
 # Each instrumented assembly appears as `[Name]*`.
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
-hardware = {name for name in included if name.endswith((".Hardware", ".Native"))}
+hardware = {name for name in included if name.endswith((".Hardware", ".Native"))} - posix_shared
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
-everything_else = included - per_os - hardware - {posix_shared, lookup}
+everything_else = included - per_os - hardware - posix_shared - {lookup}
 
 if hardware != hardware_gated:
     sys.stderr.write(
@@ -215,10 +217,11 @@ if lookup not in included:
         "::error::counted-set consistency: the central service lookup %s is gated on every target but is not in the "
         ".runsettings Include set (it would be gated but never measured).\n" % lookup)
     sys.exit(1)
-if posix_shared not in included:
+if not posix_shared <= included:
     sys.stderr.write(
-        "::error::counted-set consistency: the shared POSIX implementation %s is gated on the POSIX targets but is not "
-        "in the .runsettings Include set (it would be gated but never measured).\n" % posix_shared)
+        "::error::counted-set consistency: the shared POSIX assemblies %s are gated on the POSIX targets but %s are not "
+        "in the .runsettings Include set (they would be gated but never measured).\n"
+        % (sorted(posix_shared), sorted(posix_shared - included)))
     sys.exit(1)
 
 if everything_else != aggregate:
@@ -230,7 +233,7 @@ if everything_else != aggregate:
 
 sys.stderr.write(
     "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s; POSIX == %s; lookup == %s).\n"
-    % (sorted(aggregate), sorted(per_os), sorted(hardware), posix_shared, lookup))
+    % (sorted(aggregate), sorted(per_os), sorted(hardware), sorted(posix_shared), lookup))
 PY
 
 WORK="$(mktemp -d)"
@@ -502,9 +505,9 @@ def gate_own(name):
     else:
         gate(name, ordinary, [name], min_pct)
 
-# The shared POSIX implementation, on the POSIX targets, from the ordinary reports.
-if posix:
-    gate_own(posix)
+# The shared POSIX implementation and its native owner assembly, on the POSIX targets, from the ordinary reports.
+for name in posix.split():
+    gate_own(name)
 
 # The central service lookup, on every target, from the ordinary reports.
 gate_own(lookup)
