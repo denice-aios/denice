@@ -27,9 +27,14 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     private const int Size = 560;
     private const double Frame = 1.0 / OrbOpening.FramesPerSecond;
 
-    // The Degraded check's timed passes of each part, taken in turn: a runner's other work slows some passes, so each part's
-    // fastest pass is its cost.
-    private const int Passes = 5;
+    // The most a Degraded frame may cost against an idle one (89b84d25).
+    private const double DegradedLimit = 1.25;
+
+    // The Degraded check's pairs: idle's frames then Degraded's, timed back to back, so a slow spell on the runner lands on
+    // both halves of a pair alike; the median of the pairs' Degraded/idle ratios is the check's ratio, which a few spoilt
+    // pairs cannot move. Odd, so the median is one pair's. The coverage pass, which does not enforce the ratio and runs the
+    // code many times slower, times one pair: it runs every line the fifteen do.
+    private static readonly int Pairs = CoverageRun.Instrumented ? 1 : 15;
 
     // Each part: when it starts and ends (from the show's start, Ready at its start) and whether a part is Down.
     private static Part[] Parts =>
@@ -65,27 +70,26 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     {
         // Degraded must hold 60 frames a second: its frame is built in no more than a quarter more time than idle's, which a
         // Release build on the Mac takes well inside 16.7 ms (relative, as runners differ); enforced in the pass without coverage.
-        // Idle and Degraded are timed in turn, Passes times each, and each part's fastest pass is compared: a slow spell on
-        // the runner then slows both parts' passes alike instead of one part's only.
+        // Idle and Degraded are timed back to back in each of Pairs pairs, and the median pair's Degraded/idle ratio is
+        // compared: a slow spell on the runner slows both halves of a pair alike, and a pair it splits sits in a tail the
+        // median does not reach.
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         using var idleScene = new Played(Parts[1], reduced: false);
         using var degradedScene = new Played(Parts[2], reduced: false);
-        Built? idle = null;
-        Built? degraded = null;
-        for (int pass = 0; pass < Passes; pass++)
+        var pairs = new List<Pair>(Pairs);
+        for (int pair = 0; pair < Pairs; pair++)
         {
-            Built idlePass = idleScene.Build();
-            Built degradedPass = degradedScene.Build();
-            output.WriteLine($"Pass {pass + 1}: idle {idlePass.Milliseconds:0.00} ms a frame built, Degraded {degradedPass.Milliseconds:0.00} ms.");
-            idle = idle is { } fastestIdle && fastestIdle.Milliseconds <= idlePass.Milliseconds ? fastestIdle : idlePass;
-            degraded = degraded is { } fastestDegraded && fastestDegraded.Milliseconds <= degradedPass.Milliseconds ? fastestDegraded : degradedPass;
+            var timed = new Pair(idleScene.Build(), degradedScene.Build());
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Pair {pair + 1}: idle {timed.Idle.Milliseconds:0.00} ms a frame built, Degraded {timed.Degraded.Milliseconds:0.00} ms; ratio {timed.Ratio:0.000}."));
+            pairs.Add(timed);
         }
 
-        output.WriteLine($"Fastest passes: idle {idle!.Milliseconds:0.00} ms a frame built; Degraded {degraded!.Milliseconds:0.00} ms; limit {idle.Milliseconds * 1.25:0.00} ms.");
-        output.WriteLine($"Idle by stage: {idle.Stages}.");
-        output.WriteLine($"Degraded by stage: {degraded.Stages}.");
-        CoverageRun.RealTimeLimit(() => degraded.Milliseconds.Should().BeLessThan(idle.Milliseconds * 1.25, "cutting the lines at the slices costs little"), output.WriteLine, "Degraded's cost");
-        degraded.Vertices.Should().BeLessThan(idle.Vertices * 6 / 5, "a jerk leaves out what does not show, as idle does");
+        Pair median = pairs.OrderBy(timed => timed.Ratio).ElementAt(Pairs / 2);
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Ratios: median {median.Ratio:0.000}, lowest {pairs.Min(timed => timed.Ratio):0.000}, highest {pairs.Max(timed => timed.Ratio):0.000}; limit {DegradedLimit:0.000}."));
+        output.WriteLine($"Median pair, idle by stage: {median.Idle.Stages}.");
+        output.WriteLine($"Median pair, Degraded by stage: {median.Degraded.Stages}.");
+        CoverageRun.RealTimeLimit(() => median.Ratio.Should().BeLessThan(DegradedLimit, "cutting the lines at the slices costs little"), output.WriteLine, "Degraded's cost");
+        median.Degraded.Vertices.Should().BeLessThan(median.Idle.Vertices * 6 / 5, "a jerk leaves out what does not show, as idle does");
     }
 
     private static Measured Measure(Part part, bool reduced)
@@ -103,6 +107,12 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     // One timed pass of a part's frames built: the milliseconds a frame, the vertices a frame on average and at most, and the
     // milliseconds by stage.
     private sealed record Built(double Milliseconds, long Vertices, long MostVertices, string Stages);
+
+    // One pair of the Degraded check: idle's frames built, then Degraded's, back to back.
+    private sealed record Pair(Built Idle, Built Degraded)
+    {
+        internal double Ratio => Degraded.Milliseconds / Idle.Milliseconds;
+    }
 
     // A part's frames played in a scene of their own, once untimed when made (so the timed frames run the fully compiled
     // code), then timed as often as asked.
