@@ -11,16 +11,12 @@ internal static partial class NativeOwners
     internal const string PosixLibC = "libc";
 
     // libc file calls (design §2: "Security; libc file calls | IPlatformFileSystem"): the shared PosixFileSystem in
-    // Denice.CrossPlatform.Posix owns the rename/open/flock family it declares as its own private LibraryImports. The
-    // native owner table is enforced in every assembly, so every native use in the Posix assembly must
-    // resolve to this row.
+    // Denice.CrossPlatform.Posix makes them through their owner, ILibcFiles in Denice.CrossPlatform.Posix.Native (no native
+    // code outside a *.Native assembly), the one class that declares and calls libc's rename, open and flock.
     private static ImmutableArray<NativeOwnerEntry> PosixEntries() => ImmutableArray.Create(
         NativeOwnerEntry.Family(
             PosixLibC,
-            OwnerRow.Of(
-                ContractInterfaces.PlatformFileSystem[0].Namespace,
-                ContractInterfaces.PlatformFileSystem[0].Name,
-                OwnerClass.InAssembly(CrossPlatformBoundary.PosixName)),
+            OwnerRow.Of(CrossPlatformBoundary.PosixNativeName, "ILibcFiles", OwnerClass.InAssembly(CrossPlatformBoundary.PosixNativeName)),
             "rename",
             "open",
             "flock"));

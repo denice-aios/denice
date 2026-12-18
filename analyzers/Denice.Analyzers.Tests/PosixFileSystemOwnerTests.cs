@@ -11,17 +11,53 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The shared POSIX file system's owners under DN0101 (core-layering design, step 13), run with the production native
-/// owner table. In the enforced <c>Denice.CrossPlatform.Posix</c> assembly the table's libc row lets only the class
-/// implementing <c>IPlatformFileSystem</c> declare and call <c>rename</c>/<c>open</c>/<c>flock</c>. In the macOS library
+/// owner table. The table's libc row lets only the class implementing <c>ILibcFiles</c>, in
+/// <c>Denice.CrossPlatform.Posix.Native</c>, declare and call <c>rename</c>/<c>open</c>/<c>flock</c>; the shared
+/// <c>PosixFileSystem</c> in <c>Denice.CrossPlatform.Posix</c> calls them through it. In the macOS library
 /// the class implementing <c>IPosixVariant</c> is the file system's OS half and owns its own row (libc <c>pathconf</c>);
 /// in any other assembly it may not.
 /// </summary>
 public class PosixFileSystemOwnerTests
 {
     private const string PosixAssembly = "Denice.CrossPlatform.Posix";
+    private const string PosixNativeAssembly = "Denice.CrossPlatform.Posix.Native";
 
-    // The shared PosixFileSystem shape: its libc binding is a private member of the owner class itself.
+    // The libc file-call owner's shape: its libc binding is a private member of the owner class itself.
     private const string PosixOwnerSource = """
+        using System.Runtime.InteropServices;
+
+        namespace Denice.CrossPlatform.Posix.Native
+        {
+            public interface ILibcFiles { }
+
+            public sealed class LibcFiles : ILibcFiles
+            {
+                [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
+                private static extern int Rename(string oldPath, string newPath);
+
+                public int Run() => Rename("a", "b") == 0 ? 0 : Marshal.GetLastPInvokeError();
+            }
+        }
+        """;
+
+    // The same binding in a sibling class of the same assembly, which does not implement ILibcFiles.
+    private const string PosixSiblingSource = """
+        using System.Runtime.InteropServices;
+
+        namespace Denice.CrossPlatform.Posix.Native
+        {
+            public sealed class PosixHelper
+            {
+                [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
+                private static extern int Rename(string oldPath, string newPath);
+
+                public int Run() => Rename("a", "b");
+            }
+        }
+        """;
+
+    // The binding in the class implementing IPlatformFileSystem, where it was before the libc file calls moved out.
+    private const string PlatformFileSystemSource = """
         using System.Runtime.InteropServices;
 
         namespace Denice.Abstractions.Contracts
@@ -32,22 +68,6 @@ public class PosixFileSystemOwnerTests
         namespace Denice.CrossPlatform.Posix
         {
             public sealed class PosixFileSystem : Denice.Abstractions.Contracts.IPlatformFileSystem
-            {
-                [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
-                private static extern int Rename(string oldPath, string newPath);
-
-                public int Run() => Rename("a", "b") == 0 ? 0 : Marshal.GetLastPInvokeError();
-            }
-        }
-        """;
-
-    // The same binding in a sibling class of the same assembly, which does not implement IPlatformFileSystem.
-    private const string PosixSiblingSource = """
-        using System.Runtime.InteropServices;
-
-        namespace Denice.CrossPlatform.Posix
-        {
-            public sealed class PosixHelper
             {
                 [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
                 private static extern int Rename(string oldPath, string newPath);
@@ -61,14 +81,11 @@ public class PosixFileSystemOwnerTests
     private const string UnownedLibcSource = """
         using System.Runtime.InteropServices;
 
-        namespace Denice.Abstractions.Contracts
+        namespace Denice.CrossPlatform.Posix.Native
         {
-            public interface IPlatformFileSystem { }
-        }
+            public interface ILibcFiles { }
 
-        namespace Denice.CrossPlatform.Posix
-        {
-            public sealed class PosixFileSystem : Denice.Abstractions.Contracts.IPlatformFileSystem
+            public sealed class LibcFiles : ILibcFiles
             {
                 [DllImport("libc", EntryPoint = "unlink", SetLastError = true)]
                 private static extern int Unlink(string path);
@@ -119,13 +136,15 @@ public class PosixFileSystemOwnerTests
     [InlineData("rename")]
     [InlineData("open")]
     [InlineData("flock")]
-    public void ProductionTable_OwnsTheLibcFileCallsByThePlatformFileSystemInThePosixAssembly(string symbol)
+    public void ProductionTable_OwnsTheLibcFileCallsByTheLibcFilesInThePosixNativeAssembly(string symbol)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve("libc", symbol));
 
-        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
-        Assert.Equal("IPlatformFileSystem", row.Name);
+        Assert.Equal(PosixNativeAssembly, row.Namespace);
+        Assert.Equal("ILibcFiles", row.Name);
         Assert.False(row.LoadsPackagedLibrary);
+        Assert.True(row.Gate(CSharpCompilation.Create(PosixNativeAssembly)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PosixAssembly)));
     }
 
     [Fact]
@@ -146,20 +165,26 @@ public class PosixFileSystemOwnerTests
         Assert.Null(NativeOwners.Resolve("libc", symbol));
 
     [Fact]
-    public async Task OwnedLibcCall_InThePlatformFileSystemInThePosixAssembly_IsNotReported() =>
-        Assert.Empty(await RunAsync(PosixOwnerSource, PosixAssembly));
+    public async Task OwnedLibcCall_InTheLibcFilesOwnerInThePosixNativeAssembly_IsNotReported() =>
+        Assert.Empty(await RunAsync(PosixOwnerSource, PosixNativeAssembly));
 
     [Fact]
     public async Task OwnedLibcCall_InASiblingClass_IsReported() =>
-        AssertReported(await RunAsync(PosixSiblingSource, PosixAssembly));
+        AssertReported(await RunAsync(PosixSiblingSource, PosixNativeAssembly));
 
     [Fact]
-    public async Task UnownedLibcCall_InThePlatformFileSystem_IsReported() =>
-        AssertReported(await RunAsync(UnownedLibcSource, PosixAssembly));
+    public async Task UnownedLibcCall_InTheLibcFilesOwner_IsReported() =>
+        AssertReported(await RunAsync(UnownedLibcSource, PosixNativeAssembly));
+
+    [Theory]
+    [InlineData(PosixAssembly)]
+    [InlineData("Denice.Engine")]
+    public async Task OwnedLibcCall_InTheLibcFilesOwnerInAnotherEnforcedAssembly_IsReported(string assemblyName) =>
+        AssertReported(await RunAsync(PosixOwnerSource, assemblyName));
 
     [Fact]
-    public async Task OwnedLibcCall_InThePlatformFileSystemInAnotherEnforcedAssembly_IsReported() =>
-        AssertReported(await RunAsync(PosixOwnerSource, "Denice.Engine"));
+    public async Task OwnedLibcCall_InThePlatformFileSystemInThePosixAssembly_IsReported() =>
+        AssertReported(await RunAsync(PlatformFileSystemSource, PosixAssembly));
 
     [Fact]
     public async Task NativeCall_InThePosixVariantInMacOs_IsNotReported() =>
