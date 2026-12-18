@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -103,14 +104,15 @@ internal static class LocatedRegistrations
     /// <param name="tree">The syntax tree to read.</param>
     /// <param name="model">The semantic model of the tree.</param>
     /// <param name="cancellationToken">Cancels the work.</param>
-    /// <returns>Each such call's location and why it does not bind, in source order.</returns>
-    internal static IEnumerable<(Location Site, CandidateReason Reason)> Unbound(SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    /// <returns>Each such call's location, why it does not bind, and the first compiler error inside it, in source order.</returns>
+    internal static IEnumerable<(Location Site, CandidateReason Reason, string? Error)> Unbound(SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
     {
         foreach (SyntaxNode node in tree.GetRoot(cancellationToken).DescendantNodes())
         {
             if (IsCandidate(node) && model.GetSymbolInfo(node, cancellationToken) is { Symbol: null } info)
             {
-                yield return (node.GetLocation(), info.CandidateReason);
+                Diagnostic? error = model.GetDiagnostics(node.Span, cancellationToken).FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+                yield return (node.GetLocation(), info.CandidateReason, error is null ? null : $"{error.Id} {error.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}");
             }
         }
     }

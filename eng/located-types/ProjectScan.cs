@@ -126,9 +126,9 @@ internal static partial class ProjectScan
         foreach (SyntaxTree tree in trees)
         {
             SemanticModel model = compilation.GetSemanticModel(tree);
-            foreach ((Location unbound, CandidateReason reason) in LocatedRegistrations.Unbound(tree, model, cancellationToken))
+            foreach ((Location unbound, CandidateReason reason, string? error) in LocatedRegistrations.Unbound(tree, model, cancellationToken))
             {
-                facts.Add(new Fact(assembly, SiteOf(unbound), Located, $"{rid}: the call does not bind ({reason}), so what it registers is unknown", Resolved: false));
+                facts.Add(new Fact(assembly, SiteOf(unbound), Located, $"{rid}: the call does not bind ({reason}; {error ?? "no compiler error at the call"}; the project has {project.Documents.Count()} source files and {project.ProjectReferences.Count()} project and {project.MetadataReferences.Count} metadata references), so what it registers is unknown", Resolved: false));
             }
 
             foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))

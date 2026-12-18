@@ -170,7 +170,8 @@ public class LocatedRegistrationsTests
         SyntaxTree tree = compilation.SyntaxTrees.Single();
         SemanticModel model = compilation.GetSemanticModel(tree);
 
-        (Location site, CandidateReason reason) = Assert.Single(LocatedRegistrations.Unbound(tree, model, CancellationToken.None));
+        (Location site, CandidateReason reason, string? error) = Assert.Single(LocatedRegistrations.Unbound(tree, model, CancellationToken.None));
+        Assert.StartsWith("CS0246 ", error, System.StringComparison.Ordinal);
         Assert.Contains("new Missing()", (await tree.GetTextAsync()).ToString(site.SourceSpan), System.StringComparison.Ordinal);
         Assert.NotEqual(CandidateReason.None, reason);
         Assert.Equal("App.Foo", Name(Assert.Single(LocatedRegistrations.In(tree, model, CancellationToken.None)).Located));
