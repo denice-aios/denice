@@ -49,7 +49,6 @@ public static class PlatformServices
 
         // The browser's Windows host; page speech travels with the redirected audio.
         r.Shared<IChromiumHost>(_ => new WindowsChromiumHost());
-        r.Shared<IProcessExits>(_ => new WindowsProcessExits());
         r.Shared<WindowsReduceMotion>(_ => new WindowsReduceMotion());
         r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
         r.Shared<IDisplayThreadPriority>(_ => new WindowsDisplayThreadPriority());
