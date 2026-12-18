@@ -6,15 +6,20 @@ using Denice.Composition;
 namespace Denice.CrossPlatform.Linux.Posix;
 
 /// <summary>
-/// The kernel's system files (<c>/proc</c>, <c>/sys</c>, os-release), read through the file reader from the lookup: the trimmed
-/// text, or Unknown with the reason when the file is absent, empty or unreadable. Reading never throws.
+/// The kernel's system files (<see cref="ISystemFiles"/>), read through the file reader from the lookup. It is
+/// <c>internal</c>, made only in the assembly's Register method and handed out only as its interface.
 /// </summary>
-internal static class SystemFiles
+internal sealed class SystemFiles : ISystemFiles
 {
-    /// <summary>Reads a system file.</summary>
-    /// <param name="path">The file's path.</param>
-    /// <returns>The trimmed text, or Unknown with the reason there is none.</returns>
-    internal static MachineFact<string> Read(string path)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SystemFiles"/> class. Made only in the assembly's Register method.
+    /// </summary>
+    internal SystemFiles()
+    {
+    }
+
+    /// <inheritdoc />
+    public MachineFact<string> Read(string path)
     {
         IFileReader files = ServiceLookup.Get<IFileReader>();
         try
@@ -29,10 +34,8 @@ internal static class SystemFiles
         }
     }
 
-    /// <summary>Reads the first system file that exists, in order.</summary>
-    /// <param name="paths">The files' paths, the preferred one first.</param>
-    /// <returns>The first readable file's trimmed text, or Unknown with every file's reason when none can be read.</returns>
-    internal static MachineFact<string> ReadFirst(params string[] paths)
+    /// <inheritdoc />
+    public MachineFact<string> ReadFirst(params string[] paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
         List<string> reasons = [];
