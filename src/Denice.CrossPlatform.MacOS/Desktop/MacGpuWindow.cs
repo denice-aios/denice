@@ -107,7 +107,7 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
 
         // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
         // with SIGTRAP, so the run ends here with the reason instead.
-        BrowserGraphicsCheck.EnsureSupported();
+        ServiceLookup.Get<IBrowserGraphicsCheck>().EnsureSupported();
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
         cocoa.Start();
 
