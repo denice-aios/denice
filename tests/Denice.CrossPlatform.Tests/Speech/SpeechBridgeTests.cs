@@ -189,6 +189,18 @@ public sealed class SpeechBridgeTests
     }
 
     [Fact]
+    public async Task TheShippedEngine_OffersNoVoiceAndFailsAnUtteranceAtOnce()
+    {
+        using var engine = new NoSpeechEngine();
+        using var rig = new Rig(engine);
+        Assert.Empty(engine.Voices);
+        _ = rig.Speak(1, "alpha");
+        Assert.Equal(["error"], await rig.Drain(1));
+        Assert.Equal("Linux page speech failed: No speech engine is installed.", rig.Core.Failure);
+        engine.Cancel();
+    }
+
+    [Fact]
     public async Task EngineError_ThrownBySpeakOrARateChange_FailsTheUtterance()
     {
         var engine = new ScriptedEngine { Throw = new InvalidOperationException("no helper") };
