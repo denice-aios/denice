@@ -4,8 +4,9 @@
        libc gettimeofday → IPulseAudio, libasound → IAlsaPcm → Linux.Native"). It holds ONLY the native owners the per-OS
        Linux assembly reaches the operating system through: the X11 display and window calls with the error-handler
        callback (IX11Display), DENICE's own PulseAudio client calls with the wall clock libpulse schedules on (IPulseAudio),
-       the ALSA playback PCM (IAlsaPcm), and libc's image family (IImagePatcher: the loaded-image walk, the import-slot
-       rewrite and the redirected dlsym). The browser audio redirection's replacements for Chromium's libpulse and snd_pcm_*
+       the ALSA playback PCM (IAlsaPcm), libc's image family (IImagePatcher: the loaded-image walk, the import-slot
+       rewrite and the redirected dlsym), libc's openat and lseek the recording file is created with (ILibcFileCalls), and
+       the exit signal of a watched process (IProcessExits: pidfd_open through syscall, poll, waitid and close). The browser audio redirection's replacements for Chromium's libpulse and snd_pcm_*
        calls live in IPulseAudio's and IAlsaPcm's classes and only translate arguments for a pointer-free target in the per-OS
        assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget), with the bookkeeping that keeps every pointer here. Under Hardware/ (namespace
        Denice.CrossPlatform.Linux.Native.Hardware) it holds the thin owned adapters for the GPU, graphics and video-encode
@@ -20,7 +21,7 @@
        are its own private members. The native owner table (DN0101) and DN0105 are enforced here
        (as in every assembly), so a native use or unsafe code outside an owner class fails the build. Its calls need a
        display, an audio server and a GPU, so it is counted only on a run with the GPU stage's device-backed coverage. It
-       references nothing of the per-OS assembly (the per-OS assembly references this one), only the service lookup (Denice.Composition) and the opaque Handle (Denice.Abstractions). The [LibraryImport] source generator requires unsafe blocks. -->
+       references nothing of the per-OS assembly (the per-OS assembly references this one), only the service lookup (Denice.Composition), the opaque Handle (Denice.Abstractions) and the shared desktop core's IProcessExits (Denice.Desktop). The [LibraryImport] source generator requires unsafe blocks. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.Linux.Native</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.Linux.Native</AssemblyName>
@@ -31,6 +32,12 @@
        call. -->
   <ItemGroup>
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
+
+  <!-- The shared desktop core, for the one interface an owner here implements: IProcessExits (the exit signal of a watched
+       process, pidfd). -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
   </ItemGroup>
 
   <!-- The opaque Handle: the public task interfaces hand out their X11, PulseAudio, ALSA, EGL, GLES, CUDA and GStreamer

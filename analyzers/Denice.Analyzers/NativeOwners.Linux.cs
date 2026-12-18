@@ -60,10 +60,10 @@ internal static partial class NativeOwners
     // environment the audio clients Chromium loads read (setenv), ALSA, and libc's image family (the loaded-image walk, the
     // import-slot rewrite and the redirected dlsym) have theirs in Denice.CrossPlatform.Linux.Native, where the browser
     // audio redirection's replacements for Chromium's libpulse and snd_pcm_* calls live with the library they stand in for
-    // (IPulseAudio, IAlsaPcm). Denice.CrossPlatform.Linux is enforced like every assembly: its native calls of its own
-    // are the recording file's exclusive creation, libc openat and lseek, owned by its IPosixVariant (the file system's OS
-    // half; libc open stays the shared PosixFileSystem's), and the exit signal of a watched process, libc syscall
-    // (pidfd_open), poll, waitid and close, owned by its IProcessExits. The GStreamer owner loads the packaged media libraries by the
+    // (IPulseAudio, IAlsaPcm). The recording file's exclusive creation, libc openat and lseek, is ILibcFileCalls' (libc open
+    // stays the shared PosixFileSystem's), and the exit signal of a watched process, libc syscall (pidfd_open), poll,
+    // waitid and close, is the shared desktop core's IProcessExits, implemented in Denice.CrossPlatform.Linux.Native too.
+    // Denice.CrossPlatform.Linux, like every assembly that is not a *.Native one, has no native code. The GStreamer owner loads the packaged media libraries by the
     // path its import resolver computes, so its row loads a packaged library. The rows are built inside the method (see
     // MacOsEntries).
     private static ImmutableArray<NativeOwnerEntry> LinuxEntries()
@@ -91,15 +91,11 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(LibPulse, pulseAudio),
             NativeOwnerEntry.Family(LibC, pulseAudio, "gettimeofday", "setenv"),
             NativeOwnerEntry.Family(LibC, OwnerRow.Of(LinuxNativeNamespace, "IImagePatcher", inLinuxNative), "dl_iterate_phdr", "mprotect", "getpagesize", "dlsym"),
-            NativeOwnerEntry.Family(
-                PosixLibC,
-                OwnerRow.Of(CrossPlatformBoundary.PosixName, CrossPlatformBoundary.PosixVariantName, OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName)),
-                "openat",
-                "lseek"),
+            NativeOwnerEntry.Family(PosixLibC, OwnerRow.Of(LinuxNativeNamespace, "ILibcFileCalls", inLinuxNative), "openat", "lseek"),
             NativeOwnerEntry.WholeLibrary(LibAsound, OwnerRow.Of(LinuxNativeNamespace, "IAlsaPcm", inLinuxNative)),
             NativeOwnerEntry.Family(
                 PosixLibC,
-                OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName)),
+                OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, inLinuxNative),
                 "syscall",
                 "poll",
                 "waitid",

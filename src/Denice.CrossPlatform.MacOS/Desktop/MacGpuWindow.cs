@@ -265,11 +265,18 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
     }
 
     /// <summary>Reads the last presented frame, aspect-fit to the recording size, as BGRA pixels.</summary>
-    /// <param name="destination">The BGRA pixel destination.</param>
+    /// <param name="destination">The BGRA pixel destination: <paramref name="size"/>'s rows, <paramref name="stride"/> bytes apart.</param>
     /// <param name="stride">The destination bytes per row.</param>
     /// <param name="size">The recording's pixel size.</param>
-    internal void ReadFrame(nint destination, int stride, SKSizeI size)
+    internal void ReadFrame(Span<byte> destination, int stride, SKSizeI size)
     {
+        var info = new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        ArgumentOutOfRangeException.ThrowIfLessThan(stride, info.RowBytes);
+        if (destination.Length < (stride * (size.Height - 1)) + info.RowBytes)
+        {
+            throw new ArgumentException("The destination holds fewer bytes than the frame's rows.", nameof(destination));
+        }
+
         SKImage presentation = SnapshotPresentation();
         SKSurface recording;
         using (presentation)
@@ -278,9 +285,18 @@ internal sealed class MacGpuWindow : IDesktopWindow, IWindowFrames, ILayerPainte
             SceneDrawing.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
         }
 
-        if (!recording.ReadPixels(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
+        using var frame = new SKBitmap(info);
+        using SKImage composed = recording.Snapshot();
+        using SKPixmap pixels = frame.PeekPixels();
+        if (!composed.ReadPixels(pixels))
         {
             throw new IOException("Cannot read the composed GPU frame for recording.");
+        }
+
+        ReadOnlySpan<byte> rows = frame.GetPixelSpan();
+        for (int row = 0; row < size.Height; row++)
+        {
+            rows.Slice(row * frame.RowBytes, info.RowBytes).CopyTo(destination[(row * stride)..]);
         }
     }
 

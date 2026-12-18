@@ -55,13 +55,15 @@ internal static partial class NativeOwners
     private const string DesktopNamespace = CrossPlatformBoundary.MacOsHardwareNamespace + ".Desktop";
     private const string RecordingNamespace = CrossPlatformBoundary.MacOsHardwareNamespace + ".Recording";
 
-    // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS is enforced (step 10): its
-    // unsafe code (the AUHAL and converter callbacks, the CEF image's GOT rewrite, the AVSpeechSynthesizer hook and the
-    // CEF-protocol application class) lives in the owners of Denice.CrossPlatform.MacOS.Native, the code-signature
-    // check's Security calls are MacOS.Native's ICodeSigning, and the case query is the macOS IPosixVariant's own libc
-    // pathconf call (the OS half of the file system's owner, step 13); the machine model's libc sysctlbyname is the macOS IPlatformSystem's (design §6). A family's symbols are the entry points, exported constants or Objective-C classes
-    // of that family. The rows are built inside the method, not in static fields: the production Table is a static
-    // initializer in another partial file, and static initializers of different partial files run in no defined order.
+    // Each library (or umbrella-library symbol family) has one owner, and every owner lives in Denice.CrossPlatform.MacOS.Native
+    // (no native code outside a *.Native assembly, DN0116): its unsafe code (the AUHAL and converter callbacks, the CEF
+    // image's GOT rewrite, the AVSpeechSynthesizer hook and the CEF-protocol application class), the code-signature check's
+    // Security calls (ICodeSigning), the case query's libc pathconf (IPathConfiguration, which the macOS IPosixVariant asks),
+    // the system information's libc sysctlbyname (ISystemControl, which the macOS IPlatformSystem reads through) and the exit
+    // signal of a watched process (kqueue, the shared desktop core's IProcessExits). A family's symbols are the entry points,
+    // exported constants or Objective-C classes of that family. The rows are built inside the method, not in static fields:
+    // the production Table is a static initializer in another partial file, and static initializers of different partial
+    // files run in no defined order.
     private static ImmutableArray<NativeOwnerEntry> MacOsEntries()
     {
         Func<Compilation, bool> inMacOsNative = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsNativeName);
@@ -69,13 +71,11 @@ internal static partial class NativeOwners
     }
 
     // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS assembly and the hardware owners reach the operating
-    // system through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is IAccessibilityDisplay's); and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner, the system information,
-    // and the exit signal of a watched process (kqueue).
+    // system through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is
+    // IAccessibilityDisplay's).
     private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries(Func<Compilation, bool> inMacOsNative)
     {
         OwnerRow objectiveCRuntime = OwnerRow.Of(NativeNamespace, "IObjectiveCRuntime", inMacOsNative);
-        OwnerRow posixVariant = OwnerRow.Of(
-            CrossPlatformBoundary.PosixName, CrossPlatformBoundary.PosixVariantName, OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName));
 
         return ImmutableArray.Create(
             NativeOwnerEntry.WholeLibrary(LibObjC, objectiveCRuntime),
@@ -102,11 +102,11 @@ internal static partial class NativeOwners
                 "NSWorkspace",
                 "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
             NativeOwnerEntry.WholeLibrary(Security, OwnerRow.Of(NativeNamespace, "ICodeSigning", inMacOsNative)),
-            NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
-            NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"),
+            NativeOwnerEntry.Family(PosixLibC, OwnerRow.Of(NativeNamespace, "IPathConfiguration", inMacOsNative), "pathconf"),
+            NativeOwnerEntry.Family(PosixLibC, OwnerRow.Of(NativeNamespace, "ISystemControl", inMacOsNative), "sysctlbyname"),
             NativeOwnerEntry.Family(
                 LibSystem,
-                OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName)),
+                OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, inMacOsNative),
                 "kqueue",
                 "kevent",
                 "close"));

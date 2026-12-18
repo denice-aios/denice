@@ -16,7 +16,8 @@ namespace Denice.Analyzers.Tests;
 /// The macOS rows of the production native owner table (steps 4 and 10): the hardware adapters own their GPU, window and
 /// encode libraries in <c>Denice.CrossPlatform.MacOS.Native</c>'s hardware area; the Objective-C runtime, Core Foundation, Core Media,
 /// native-memory, AudioToolbox, image-patcher, speech-hook, AppKit-application and code-signing (Security) owners live in
-/// <c>Denice.CrossPlatform.MacOS.Native</c>; the POSIX variant owns libc <c>pathconf</c> in
+/// <c>Denice.CrossPlatform.MacOS.Native</c>, as do libc's <c>pathconf</c> (IPathConfiguration) and <c>sysctlbyname</c>
+/// (ISystemControl) and libSystem's <c>kqueue</c> family (the shared desktop core's IProcessExits); no row points at
 /// <c>Denice.CrossPlatform.MacOS</c>. Every macOS assembly is enforced, so only an owner class may call its library. Run
 /// with the production analyzers.
 /// </summary>
@@ -59,6 +60,11 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.Security, "kSecCodeInfoCertificates", Native, "ICodeSigning")]
     [InlineData(NativeOwners.AppKit, "NSWorkspace", Native, "IAccessibilityDisplay")]
     [InlineData(NativeOwners.AppKit, "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification", Native, "IAccessibilityDisplay")]
+    [InlineData(NativeOwners.PosixLibC, "pathconf", Native, "IPathConfiguration")]
+    [InlineData(NativeOwners.PosixLibC, "sysctlbyname", Native, "ISystemControl")]
+    [InlineData(NativeOwners.LibSystem, "kqueue", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
+    [InlineData(NativeOwners.LibSystem, "kevent", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
+    [InlineData(NativeOwners.LibSystem, "close", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.QuartzCore, "", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.IOSurface, "", Desktop, "IMetalWindow")]
@@ -88,28 +94,6 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.Foundation, "NSStringFromClass")]
     public void AnUnlistedSymbolOfAnUmbrellaOrSharedLibrary_HasNoMacOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
-
-    [Fact]
-    public void TheCaseQuery_IsOwnedByThePosixVariantInThePerOsAssembly()
-    {
-        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve("libc", "pathconf"));
-
-        Assert.Equal("Denice.CrossPlatform.Posix", row.Namespace);
-        Assert.Equal("IPosixVariant", row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(Native)));
-    }
-
-    [Fact]
-    public void TheMachineModelRead_IsOwnedByThePlatformSystemInThePerOsAssembly()
-    {
-        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, "sysctlbyname"));
-
-        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
-        Assert.Equal("IPlatformSystem", row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(Native)));
-    }
 
     [Fact]
     public void EveryDn0104MacLibrary_IsOwnedOnlyByTheNativeAssembly() =>

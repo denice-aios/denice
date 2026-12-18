@@ -74,9 +74,13 @@ if ($HardwareFixtures) {
     # The timing pass, without coverage collection: these fixtures measure real time (frame pacing, sound and picture in
     # sync, the orb's cost), and coverage slows the code many times over (Tim, 2026-12-10). The hardware coverage comes from
     # the coverage pass that follows (-HardwareCoverage).
+    # How busy the machine was while they ran: one sample every five seconds into host-load.txt (eng/windows/host-load.ps1).
+    . (Join-Path $PSScriptRoot 'host-load.ps1')
+    $sampler = Start-DeniceHostLoadSampler -Path (Join-Path $output 'host-load.txt') -MaximumSeconds ($TimeoutSeconds + 60)
     try {
         Invoke-DeniceHardwareFixtures -Filter $HardwareFilter -Results $output -Trx 'hardware.trx' -More @() -Log 'hardware-fixtures' -What 'Hardware fixtures'
     } finally {
+        Stop-DeniceHostLoadSampler $sampler
         if (Test-Path -LiteralPath $media -PathType Container) {
             Copy-Item -LiteralPath $media -Destination (Join-Path $output 'hardware-fixtures') -Recurse
         }
