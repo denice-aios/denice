@@ -30,6 +30,7 @@ internal sealed class ResourceFacts
     private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<PendingWrite>> _writes = new();
     private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<string>> _releases = new();
     private readonly ConcurrentDictionary<StoredSlot, ConcurrentQueue<ISymbol>> _releasedIn = new();
+    private readonly ConcurrentQueue<KeyValuePair<IOperation, ISymbol>> _released = new();
     private readonly MethodOutputs _outputs = new();
     private readonly Lazy<Dictionary<StoredSlot, StoredWrite[]>> _resolved;
     private readonly ConcurrentDictionary<INamedTypeSymbol, TypeFieldOwnership> _ownership = new(SymbolEqualityComparer.Default);
@@ -112,6 +113,24 @@ internal sealed class ResourceFacts
     /// <returns>The methods the releasing calls are made in.</returns>
     public IEnumerable<ISymbol> ReleasedIn(StoredSlot slot) =>
         _releasedIn.TryGetValue(slot, out ConcurrentQueue<ISymbol>? methods) ? methods : Enumerable.Empty<ISymbol>();
+    /// Returns the native calls (P/Invokes and native allocators) whose result some release call ends: a call named close,
+    /// free, release, destroy... given a value (or a field) whose origin, followed through calls and handle boxes, is that
+    /// native call. Call at the compilation's end.
+    /// </summary>
+    /// <returns>The native calls a release is paired with.</returns>
+    public ISet<IMethodSymbol> ReleasedMakers()
+    {
+        var makers = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        foreach (KeyValuePair<IOperation, ISymbol> released in _released)
+        {
+            IEnumerable<ValueOrigin> origins = ReleasedSlotOf(released.Key, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default)) is { } slot
+                ? SlotOrigins(slot)
+                : ValueOrigins.OfAnyNative(released.Key, _types, _natives, _outputs, released.Value.ContainingType);
+            makers.UnionWith(origins.Select(origin => origin.Maker).OfType<IMethodSymbol>());
+        }
+
+        return makers;
+    }
 
     /// <summary>
     /// Returns every slot of a class that keeps a native thing it neither owns nor was handed, as far as the rule can tell:
@@ -268,6 +287,12 @@ internal sealed class ResourceFacts
     private IEnumerable<KeyValuePair<StoredSlot, StoredWrite[]>> InstanceNativeSlots() =>
         _resolved.Value.Where(slot => !slot.Key.IsStatic && _holders.ContainsKey(slot.Key.Holder) && _natives.Carries(slot.Key.Type));
 
+    private IEnumerable<ValueOrigin> SlotOrigins(StoredSlot slot) =>
+        _writes.TryGetValue(slot, out ConcurrentQueue<PendingWrite>? writes) ? writes.SelectMany(write => OriginsOf(write, slot.Holder)) : Enumerable.Empty<ValueOrigin>();
+
+    private IEnumerable<ValueOrigin> OriginsOf(PendingWrite write, INamedTypeSymbol holder) =>
+        write.Value is { } value ? ValueOrigins.OfAnyNative(value, _types, _natives, _outputs, holder) : new[] { write.Origin! };
+
     private string ReleaseOf(StoredSlot slot) =>
         _releases.TryGetValue(slot, out ConcurrentQueue<string>? releases)
             ? "released by " + string.Join(", ", releases.Distinct(StringComparer.Ordinal).OrderBy(release => release, StringComparer.Ordinal))
@@ -400,6 +425,11 @@ internal sealed class ResourceFacts
         if (!NativeThings.IsRelease(call.TargetMethod))
         {
             return;
+        }
+
+        foreach (IOperation value in call.Arguments.Select(argument => argument.Value).Append(call.Instance).OfType<IOperation>())
+        {
+            _released.Enqueue(new KeyValuePair<IOperation, ISymbol>(value, context.ContainingSymbol));
         }
 
         string release = call.TargetMethod.Name + " in " + context.ContainingSymbol.Name;

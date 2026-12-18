@@ -25,6 +25,9 @@ internal sealed class ValueOrigin
     /// <summary>Gets the origin as the reports name it, for example <c>parameter 'handle'</c>.</summary>
     public string Detail { get; }
 
+    /// <summary>Gets the native call that made the value, when a native call made it (directly or through calls).</summary>
+    public IMethodSymbol? Maker { get; private set; }
+
     /// <summary>Gets the parameter the value came from, when it came from one.</summary>
     public IParameterSymbol? Parameter { get; }
 
@@ -35,6 +38,12 @@ internal sealed class ValueOrigin
     /// <param name="detail">What made it.</param>
     /// <returns>The origin.</returns>
     public static ValueOrigin Created(string detail) => new(ValueOriginKind.Created, detail, null);
+
+    /// <summary>Returns the origin of a value a native call made.</summary>
+    /// <param name="detail">What made it.</param>
+    /// <param name="maker">The native call (the P/Invoke or allocator) that made it.</param>
+    /// <returns>The origin.</returns>
+    public static ValueOrigin Created(string detail, IMethodSymbol? maker) => new(ValueOriginKind.Created, detail, null) { Maker = maker };
 
     /// <summary>Returns the origin of a value from a parameter: owned when it is marked <c>[Owned]</c>, handed in otherwise.</summary>
     /// <param name="parameter">The parameter.</param>

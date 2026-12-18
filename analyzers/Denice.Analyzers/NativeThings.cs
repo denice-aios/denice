@@ -76,9 +76,7 @@ internal sealed class NativeThings
     /// <param name="method">The called method.</param>
     /// <returns><see langword="true"/> when it does.</returns>
     public static bool IsNativeCreation(IMethodSymbol method) =>
-        method.IsExtern
-        || method.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "DllImportAttribute")
-            || WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "LibraryImportAttribute"))
+        PInvoke.IsPInvoke(method)
         || NativeAllocators.Any(allocator => string.Equals(method.ContainingType?.ToDisplayString(), allocator.Type, StringComparison.Ordinal)
             && allocator.Names.Contains(method.Name, StringComparer.Ordinal));
 

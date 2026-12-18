@@ -22,7 +22,7 @@ namespace Denice.Analyzers;
 internal sealed class ValueOrigins
 {
     /// <summary>How many calls deep a raw native value is followed before it is undecidable.</summary>
-    public const int MaxDepth = 4;
+    public const int MaxDepth = 8;
 
     private const string CallTo = "call to ";
 
@@ -31,11 +31,13 @@ internal sealed class ValueOrigins
     private readonly NativeThings _natives;
     private readonly MethodOutputs _outputs;
     private readonly int _depth;
+    private readonly bool _followAll;
     private readonly List<ValueOrigin> _found = new();
     private readonly HashSet<ILocalSymbol> _visited = new(SymbolEqualityComparer.Default);
 
-    private ValueOrigins(DisposalTypes types, NativeThings natives, MethodOutputs outputs, INamedTypeSymbol holder, int depth)
+    private ValueOrigins(DisposalTypes types, NativeThings natives, MethodOutputs outputs, INamedTypeSymbol holder, int depth, bool followAll)
     {
+        _followAll = followAll;
         _natives = natives;
         _types = types;
         _outputs = outputs;
@@ -51,7 +53,21 @@ internal sealed class ValueOrigins
     /// <param name="holder">The type whose field stores it.</param>
     /// <returns>The origins; empty when it adds nothing (a constant, a default, the holder's own member).</returns>
     public static IReadOnlyList<ValueOrigin> Of(IOperation value, DisposalTypes types, NativeThings natives, MethodOutputs outputs, INamedTypeSymbol holder) =>
-        Of(value, types, natives, outputs, holder, 0);
+        Of(value, types, natives, outputs, holder, 0, followAll: false);
+
+    /// <summary>
+    /// Returns where a value came from, following every call (not only those that hand back a raw native value) and
+    /// looking through a handle box (a Denice <c>Handle</c> record, a SafeHandle) to the raw value it was made from, so the
+    /// origin names the native call that made the thing inside: used to pair a release with the creation it ends.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <param name="types">The compilation's types.</param>
+    /// <param name="natives">The compilation's native things.</param>
+    /// <param name="outputs">What the compilation's methods hand back.</param>
+    /// <param name="holder">The type whose code reads the value.</param>
+    /// <returns>The origins.</returns>
+    public static IReadOnlyList<ValueOrigin> OfAnyNative(IOperation value, DisposalTypes types, NativeThings natives, MethodOutputs outputs, INamedTypeSymbol holder) =>
+        Of(value, types, natives, outputs, holder, 0, followAll: true);
 
     /// <summary>Returns a short name for an operation that made a value.</summary>
     /// <param name="operation">The operation.</param>
@@ -65,9 +81,9 @@ internal sealed class ValueOrigins
         _ => operation.Kind.ToString(),
     };
 
-    private static List<ValueOrigin> Of(IOperation value, DisposalTypes types, NativeThings natives, MethodOutputs outputs, INamedTypeSymbol holder, int depth)
+    private static List<ValueOrigin> Of(IOperation value, DisposalTypes types, NativeThings natives, MethodOutputs outputs, INamedTypeSymbol holder, int depth, bool followAll)
     {
-        var origins = new ValueOrigins(types, natives, outputs, holder, depth);
+        var origins = new ValueOrigins(types, natives, outputs, holder, depth, followAll);
         origins.Collect(value);
         return origins._found;
     }
@@ -129,6 +145,29 @@ internal sealed class ValueOrigins
 
     private static IEnumerable<IOperation> Some(params IOperation?[] parts) => parts.OfType<IOperation>();
 
+    // The parameters a caller may pass to instead: the same parameter of the interface members and overridden methods
+    // its method implements, since a call through an interface or a base names those.
+    private static IEnumerable<IParameterSymbol> DeclarationsOf(IParameterSymbol parameter)
+    {
+        if (parameter.ContainingSymbol is not IMethodSymbol method)
+        {
+            yield break;
+        }
+
+        for (IMethodSymbol? overridden = method.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+        {
+            yield return overridden.Parameters[parameter.Ordinal];
+        }
+
+        foreach (IMethodSymbol member in method.ContainingType.AllInterfaces.SelectMany(type => type.GetMembers(method.Name)).OfType<IMethodSymbol>())
+        {
+            if (SymbolEqualityComparer.Default.Equals(method.ContainingType.FindImplementationForInterfaceMember(member), method) && member.Parameters.Length > parameter.Ordinal)
+            {
+                yield return member.Parameters[parameter.Ordinal];
+            }
+        }
+    }
+
     // The parts of a compound value that the stored value may come from.
     private static IEnumerable<IOperation> PartsOf(IOperation value) => value switch
     {
@@ -155,13 +194,20 @@ internal sealed class ValueOrigins
             case null:
                 return;
             case IParameterReferenceOperation parameter:
-                _found.Add(ValueOrigin.From(parameter.Parameter, _types.MarkOf(parameter.Parameter)));
+                CollectParameter(parameter.Parameter);
                 return;
             case ILocalReferenceOperation local:
                 CollectLocal(local.Local, RootOf(local));
                 return;
             case IMemberReferenceOperation member:
                 CollectMember(member);
+                return;
+            case IObjectCreationOperation { Type: INamedTypeSymbol box } boxing when _followAll && _natives.IsHandleBox(box):
+                foreach (IArgumentOperation argument in boxing.Arguments)
+                {
+                    Collect(argument.Value);
+                }
+
                 return;
             case IObjectCreationOperation creation when creation.Type is { } made && !_natives.IsNative(made) && _natives.Carries(made):
                 // A new collection of native things holds only what is put in it.
@@ -246,6 +292,25 @@ internal sealed class ValueOrigins
         }
     }
 
+    // A parameter is handed in; when every call is followed, it is followed back to the values its callers pass.
+    private void CollectParameter(IParameterSymbol parameter)
+    {
+        OwnershipMark mark = _types.MarkOf(parameter);
+        KeyValuePair<IOperation, INamedTypeSymbol>[] passed = _followAll && _depth < MaxDepth && mark != OwnershipMark.Owned
+            ? _outputs.ArgumentsFor(parameter).Concat(DeclarationsOf(parameter).SelectMany(_outputs.ArgumentsFor)).ToArray()
+            : Array.Empty<KeyValuePair<IOperation, INamedTypeSymbol>>();
+        if (passed.Length == 0)
+        {
+            _found.Add(ValueOrigin.From(parameter, mark));
+            return;
+        }
+
+        foreach (KeyValuePair<IOperation, INamedTypeSymbol> argument in passed)
+        {
+            _found.AddRange(Of(argument.Key, _types, _natives, _outputs, argument.Value, _depth + 1, _followAll));
+        }
+    }
+
     private bool IsHolderOrBase(INamedTypeSymbol? type)
     {
         for (INamedTypeSymbol? current = _holder; current is not null; current = current.BaseType)
@@ -273,11 +338,11 @@ internal sealed class ValueOrigins
         string name = method.ContainingType?.Name + "." + method.Name;
         if (NativeThings.IsNativeCreation(method))
         {
-            _found.Add(ValueOrigin.Created((output is null ? "native call to " : "out argument of native call to ") + method.Name));
+            _found.Add(ValueOrigin.Created((output is null ? "native call to " : "out argument of native call to ") + method.Name, method.OriginalDefinition));
             return;
         }
 
-        if (!NativeThings.IsRaw(output?.Type ?? method.ReturnType))
+        if (!_followAll && !NativeThings.IsRaw(output?.Type ?? method.ReturnType))
         {
             _found.Add(ValueOrigin.Created(output is null ? MakerOf(call) : "out argument of " + MakerOf(call)));
             return;
@@ -315,11 +380,16 @@ internal sealed class ValueOrigins
 
         ValueOrigin[] inner = bodies
             .SelectMany(body => _outputs.Of(body, output is null ? null : body.Parameters[output.Ordinal])
-                .SelectMany(value => Of(value, _types, _natives, _outputs, body.ContainingType, _depth + 1)))
+                .SelectMany(value => Of(value, _types, _natives, _outputs, body.ContainingType, _depth + 1, _followAll)))
             .ToArray();
-        if (inner.FirstOrDefault(origin => origin.Kind == ValueOriginKind.Created) is { } created)
+        ValueOrigin[] created = inner.Where(origin => origin.Kind == ValueOriginKind.Created)
+            .GroupBy(origin => origin.Maker, SymbolEqualityComparer.Default)
+            .Select(group => group.First())
+            .ToArray();
+        if (created.Length > 0)
         {
-            _found.Add(ValueOrigin.Created(created.Detail + " through " + name));
+            // Every native call the value may come from: a release ends whichever made it.
+            _found.AddRange(created.Select(origin => ValueOrigin.Created(origin.Detail + " through " + name, origin.Maker)));
         }
         else if (inner.FirstOrDefault(origin => origin.Kind == ValueOriginKind.Undecidable) is { } undecided)
         {
