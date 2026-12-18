@@ -138,7 +138,7 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
     {
         INamedTypeSymbol holder = field.ContainingType;
         bool processLifetime = field.IsStatic || field.Type is IFunctionPointerTypeSymbol;
-        if (processLifetime && _table.IsAnyOwner(compilation, holder))
+        if (_table.KeepsForProcess(compilation, field))
         {
             return null;
         }

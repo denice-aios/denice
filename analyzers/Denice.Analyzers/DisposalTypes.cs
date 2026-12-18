@@ -21,6 +21,8 @@ internal sealed class DisposalTypes
     private static readonly ImmutableHashSet<string> CollectionAddNames =
         ImmutableHashSet.Create(StringComparer.Ordinal, "Add", "AddOrUpdate", "GetOrAdd", "TryAdd", "TryUpdate");
 
+    private readonly Compilation _compilation;
+    private readonly NativeOwnerTable _owners;
     private readonly INamedTypeSymbol _disposable;
     private readonly INamedTypeSymbol? _asyncDisposable;
     private readonly INamedTypeSymbol? _configuredAsyncDisposable;
@@ -33,8 +35,10 @@ internal sealed class DisposalTypes
     private readonly ImmutableHashSet<INamedTypeSymbol> _transferTypes;
     private readonly ImmutableHashSet<INamedTypeSymbol> _collectionTypes;
 
-    private DisposalTypes(Compilation compilation, INamedTypeSymbol disposable)
+    private DisposalTypes(Compilation compilation, INamedTypeSymbol disposable, NativeOwnerTable owners)
     {
+        _compilation = compilation;
+        _owners = owners;
         _disposable = disposable;
         _asyncDisposable = compilation.GetTypeByMetadataName("System.IAsyncDisposable");
         _configuredAsyncDisposable = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.ConfiguredAsyncDisposable");
@@ -84,11 +88,23 @@ internal sealed class DisposalTypes
     /// then does not run.</summary>
     /// <param name="compilation">The compilation.</param>
     /// <returns>The types, or null.</returns>
-    public static DisposalTypes? Of(Compilation compilation)
+    public static DisposalTypes? Of(Compilation compilation) => Of(compilation, NativeOwners.Table);
+
+    /// <summary>Resolves the types of a compilation against a native owner table, or returns null when it has no
+    /// <see cref="IDisposable"/>.</summary>
+    /// <param name="compilation">The compilation.</param>
+    /// <param name="owners">The native owner table, for which fields keep a native value for the process.</param>
+    /// <returns>The types, or null.</returns>
+    public static DisposalTypes? Of(Compilation compilation, NativeOwnerTable owners)
     {
         INamedTypeSymbol? disposable = compilation.GetTypeByMetadataName("System.IDisposable");
-        return disposable is null ? null : new DisposalTypes(compilation, disposable);
+        return disposable is null ? null : new DisposalTypes(compilation, disposable, owners);
     }
+
+    /// <summary>Returns whether a field keeps a native value for the whole process (<see cref="NativeOwnerTable.KeepsForProcess"/>).</summary>
+    /// <param name="field">The field.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool KeepsForProcess(IFieldSymbol field) => _owners.KeepsForProcess(_compilation, field);
 
     /// <summary>Returns whether a value of the type is disposable.</summary>
     /// <param name="type">The type, if known.</param>

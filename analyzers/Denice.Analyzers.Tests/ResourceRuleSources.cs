@@ -99,7 +99,8 @@ internal static class ResourceRuleSources
     internal static async Task<string[]> MessagesAsync(DiagnosticAnalyzer analyzer, string code, DiagnosticSeverity severity)
     {
         string id = analyzer.SupportedDiagnostics[0].Id;
-        ImmutableArray<Diagnostic> diagnostics = await DisposeOwnedObjectsRunner.RunAsync(analyzer, Natives + code).ConfigureAwait(false);
+        Compilation compilation = await DisposeOwnedObjectsRunner.CompileAsync(Natives + code, allowUnsafe: true).ConfigureAwait(false);
+        ImmutableArray<Diagnostic> diagnostics = await DisposeOwnedObjectsRunner.RunAsync(analyzer, compilation, ImmutableArray<AdditionalText>.Empty).ConfigureAwait(false);
         Diagnostic[] ours = diagnostics.Where(diagnostic => string.Equals(diagnostic.Id, id, System.StringComparison.Ordinal)).ToArray();
         foreach (Diagnostic diagnostic in ours)
         {

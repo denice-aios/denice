@@ -141,7 +141,7 @@ internal sealed partial class OwnershipAnalysis
             return value;
         }
 
-        if (kind != DisposeMethodKind.Close && (IsCreateOrOpen(method) || NativeThings.IsNativeCreation(operation, null)))
+        if (kind != DisposeMethodKind.Close && (IsCreateOrOpen(method) || NativeThings.IsNativeCreation(operation, null, _frame.Owner)))
         {
             _values[operation] = value;
             StartTracking(operation, value);

@@ -114,6 +114,23 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         OwnedParameterNotDisposedRule,
         BorrowedParameterDisposedRule);
 
+    private readonly NativeOwnerTable _owners;
+
+    /// <summary>Initializes a new instance of the <see cref="DisposeOwnedObjectsAnalyzer"/> class over the production
+    /// native owner table.</summary>
+    public DisposeOwnedObjectsAnalyzer()
+        : this(NativeOwners.Table)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="DisposeOwnedObjectsAnalyzer"/> class over
+    /// <paramref name="owners"/>, which says which static fields keep a native value for the process.</summary>
+    /// <param name="owners">The native owner table.</param>
+    internal DisposeOwnedObjectsAnalyzer(NativeOwnerTable owners)
+    {
+        _owners = owners;
+    }
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
 
@@ -128,17 +145,6 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(OnCompilationStart);
-    }
-
-    private static void OnCompilationStart(CompilationStartAnalysisContext context)
-    {
-        if (DisposalTypes.Of(context.Compilation) is not { } types)
-        {
-            return;
-        }
-
-        var reported = new ConcurrentDictionary<Location, bool>();
-        context.RegisterOperationBlockAction(blockContext => AnalyzeBlock(blockContext, types, reported));
     }
 
     private static void AnalyzeBlock(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported)
@@ -173,5 +179,16 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(diagnostic);
         }
+    }
+
+    private void OnCompilationStart(CompilationStartAnalysisContext context)
+    {
+        if (DisposalTypes.Of(context.Compilation, _owners) is not { } types)
+        {
+            return;
+        }
+
+        var reported = new ConcurrentDictionary<Location, bool>();
+        context.RegisterOperationBlockAction(blockContext => AnalyzeBlock(blockContext, types, reported));
     }
 }

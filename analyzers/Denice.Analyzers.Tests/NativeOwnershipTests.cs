@@ -113,6 +113,43 @@ public class NativeOwnershipTests
                 new BorrowedNativeFieldAnalyzer(),
                 "class C { Handle _held; readonly Queue<Frame> _frames = new(); void Keep() { Handle device = Peek().Device; Action keep = () => _held = device; keep(); } Frame Peek() => _frames.Peek(); } readonly record struct Frame(long Index, Handle Device);")));
 
+    [Theory]
+    [InlineData("unsafe class C { static delegate* unmanaged<nint> open; void M() { nint h = open(); } }")]
+    [InlineData("unsafe class C { static delegate* unmanaged<nint> open; void M() { nint h = Open(); } static nint Open() => open(); }")]
+    public async Task AFunctionPointerCall_IsNotACreation_UnlessItsMakerIsMarked(string code) =>
+        Assert.Empty(await Dn0109Async(code));
+
+    [Fact]
+    public async Task AFunctionPointerCallInAMethodMarkedOwned_IsACreation() =>
+        Assert.Equal(
+            "Release the native value made by 'Open()" + NotReleased,
+            Assert.Single(await Dn0109Async("unsafe class C { static delegate* unmanaged<nint> open; void M() { nint h = Open(); } [return: Owned] static nint Open() => open(); }")));
+
+    [Fact]
+    public async Task ANativeValueStoredInANativeOwnersStaticField_IsKeptForTheProcess()
+    {
+        string source = NativeOwnerFixture.Subject(
+            NativeOwnerFixture.AlsaOwner,
+            "        private static nint library;\n        public void Load() { library = NativeLibrary.Load(\"libasound.so.2\"); }");
+
+        Assert.Empty(await Dn0109OverFixtureAsync(source));
+    }
+
+    [Fact]
+    public async Task ANativeValueStoredInAnotherClasssStaticField_IsStillReported()
+    {
+        string source = NativeOwnerFixture.Subject(
+            string.Empty,
+            "        private static nint library;\n        public void Load() { library = NativeLibrary.Load(\"libasound.so.2\"); }");
+
+        Assert.Single(await Dn0109OverFixtureAsync(source));
+    }
+
+    private static async Task<Diagnostic[]> Dn0109OverFixtureAsync(string source) =>
+        (await NativeOwnerFixture.RunAsync(new DisposeOwnedObjectsAnalyzer(NativeOwnerFixture.Table), source, NativeOwnerFixture.NativeAssembly).ConfigureAwait(false))
+            .Where(diagnostic => string.Equals(diagnostic.Id, DisposeOwnedObjectsAnalyzer.DiagnosticId, System.StringComparison.Ordinal))
+            .ToArray();
+
     private static async Task<string[]> ReleasedMakersAsync(string code)
     {
         string[] makers = System.Array.Empty<string>();

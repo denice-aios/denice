@@ -279,8 +279,8 @@ internal sealed partial class OwnershipAnalysis
         }
 
         return creation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref, Parent: { } call } argument
-            ? NativeThings.IsNativeCreation(call, argument.Parameter)
-            : NativeThings.IsNativeCreation(creation, null);
+            ? NativeThings.IsNativeCreation(call, argument.Parameter, _frame.Owner)
+            : NativeThings.IsNativeCreation(creation, null, _frame.Owner);
     }
 
     private void MarkDisposed(IOperation disposing, IOperation? instance)

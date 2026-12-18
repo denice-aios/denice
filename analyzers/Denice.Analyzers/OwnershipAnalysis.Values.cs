@@ -576,10 +576,16 @@ internal sealed partial class OwnershipAnalysis
 
     private void EscapeIfStored(IOperation target, IOperation value, IOperation escaping)
     {
-        // A value assigned to a field, a property or an array element leaves the method (CA2000 follows FxCop here).
+        // A value assigned to a field, a property or an array element leaves the method (CA2000 follows FxCop here). A
+        // native value stored in a static field is kept for the process only when a native owner class holds the field;
+        // stored in any other static field it stays this method's to release.
         if (target is IMemberReferenceOperation || target.Kind == OperationKind.ArrayElementReference)
         {
             EscapeThrough(escaping, value);
+            if (target is IFieldReferenceOperation { Field.IsStatic: true } kept && !_types.KeepsForProcess(kept.Field) && _escapes.TryGetValue(escaping, out HashSet<ObjectLocation>? escaped))
+            {
+                escaped.RemoveWhere(location => _types.IsReleasedNative(location.Type));
+            }
         }
     }
 }

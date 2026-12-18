@@ -140,9 +140,9 @@ internal sealed partial class OwnershipFacts
         switch (creation)
         {
             case IArgumentOperation { Parent: { } call } argument:
-                return CallOrigins(call, argument.Parameter, followAll, depth);
+                return CallOrigins(call, argument.Parameter, body, followAll, depth);
             case IInvocationOperation or IFunctionPointerInvocationOperation:
-                return CallOrigins(creation, null, followAll, depth);
+                return CallOrigins(creation, null, body, followAll, depth);
             case IArrayCreationOperation or ICollectionExpressionOperation or ITupleOperation:
             case IObjectCreationOperation { Type: { } type } when !_natives.IsNative(type) && _natives.Carries(type):
                 // A collection, array or tuple the body made holds only what is put in it.
@@ -169,7 +169,7 @@ internal sealed partial class OwnershipFacts
             case IParameterReferenceOperation parameter:
                 return ParameterOrigins(parameter.Parameter, followAll, depth);
             case IInvocationOperation:
-                return CallOrigins(operand, null, followAll, depth);
+                return CallOrigins(operand, null, body, followAll, depth);
             case IMemberReferenceOperation { Member: var member, Instance: var instance }
                 when !(IsHolderOrBase(holder, member.ContainingType) && instance is null or IInstanceReferenceOperation):
                 return new[] { ValueOrigin.Handed("member '" + member.ContainingType?.Name + "." + member.Name + "'") };
@@ -195,10 +195,10 @@ internal sealed partial class OwnershipFacts
 
     // Where a call's result (or what it writes to an out or ref parameter) came from. Unless every call is followed, only a
     // raw native value is followed into the call; the holder made any other value a call hands back.
-    private IEnumerable<ValueOrigin> CallOrigins(IOperation call, IParameterSymbol? output, bool followAll, int depth)
+    private IEnumerable<ValueOrigin> CallOrigins(IOperation call, IParameterSymbol? output, OwnershipBody body, bool followAll, int depth)
     {
         string made = output is null ? MakerOf(call) : "out argument of " + MakerOf(call);
-        if (NativeThings.IsNativeCreation(call, output))
+        if (NativeThings.IsNativeCreation(call, output, body.Owner))
         {
             IMethodSymbol? maker = (call as IInvocationOperation)?.TargetMethod.OriginalDefinition;
             string through = output is null ? "native call to " : "out argument of native call to ";

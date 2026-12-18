@@ -77,15 +77,17 @@ internal sealed class NativeThings
     /// parameter) in native code. This is the one place every rule asks it. A P/Invoke (<c>extern</c>, <c>[DllImport]</c>
     /// or <c>[LibraryImport]</c>) counts only through what its declaration marks owned: its result when it is marked
     /// <c>[return: Owned]</c>, an <c>out</c> parameter when that parameter is marked <c>[Owned]</c>. A call through a
-    /// function pointer counts, as do .NET's own native allocators (<c>Marshal.AllocHGlobal</c>, <c>NativeMemory.Alloc</c>,
-    /// <c>NativeLibrary.Load</c> and their kin), which cannot carry the mark.
+    /// function pointer has no declaration to mark, so its result counts only when the method that makes the call is marked
+    /// <c>[return: Owned]</c>. .NET's own native allocators (<c>Marshal.AllocHGlobal</c>, <c>NativeMemory.Alloc</c>,
+    /// <c>NativeLibrary.Load</c> and their kin) count, as they cannot carry the mark.
     /// </summary>
     /// <param name="call">The call: an invocation or a function pointer invocation.</param>
     /// <param name="output">The <c>out</c> or <c>ref</c> parameter the value comes back through, or null for the result.</param>
+    /// <param name="maker">The method (or local function or lambda) the call is made in.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    public static bool IsNativeCreation(IOperation call, IParameterSymbol? output) => call switch
+    public static bool IsNativeCreation(IOperation call, IParameterSymbol? output, IMethodSymbol maker) => call switch
     {
-        IFunctionPointerInvocationOperation => true,
+        IFunctionPointerInvocationOperation => output is null && maker.GetReturnTypeAttributes().Any(IsOwnedMark),
         IInvocationOperation { TargetMethod: var method } when PInvoke.IsPInvoke(method) =>
             (output is null ? method.GetReturnTypeAttributes() : output.OriginalDefinition.GetAttributes()).Any(IsOwnedMark),
         IInvocationOperation { TargetMethod: var method } => NativeAllocators.Any(allocator =>
