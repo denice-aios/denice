@@ -20,6 +20,10 @@ public sealed class TestLayerTests
 {
     private readonly Lookup lookup = new();
 
+    private interface IAnsweredElsewhere
+    {
+    }
+
     [Fact]
     public void AFake_IsAnsweredFirst_AndWhatTheTestDidNotFake_FallsThroughToProduction()
     {
@@ -224,6 +228,60 @@ public sealed class TestLayerTests
     }
 
     [Fact]
+    public void FastGet_KeepsThisThreadsAnswer_WhileAnotherTestOnItsOwnLayerAnswersTheSameTypeAndRegisters()
+    {
+        // Another test, on another thread with its own layer, asks for the same type and registers between this test's
+        // Gets: neither its answer nor its registration may drop the answer this thread keeps for its own layer.
+        StartProduction();
+        Layer mine = lookup.Begin(fallsThrough: true);
+        IDep first = lookup.Fast<IDep>();
+        Answered<IDep>? kept = Answered<IDep>.Mine;
+        var elsewhere = new Lookup();
+        int answeredElsewhere = 0;
+        for (int index = 0; index < 100; index++)
+        {
+            // A thread of its own, joined, so this test's Gets all stay on this thread.
+            var other = new Thread(() =>
+            {
+                Layer theirs = elsewhere.Begin(fallsThrough: false);
+                theirs.Use<IDep>(new Dep("theirs"));
+                answeredElsewhere += string.Equals(elsewhere.Fast<IDep>().Name, "theirs", StringComparison.Ordinal) ? 1 : 0;
+                elsewhere.End(theirs);
+            });
+            other.Start();
+            other.Join();
+
+            Assert.Same(first, lookup.Fast<IDep>());
+            Assert.Same(kept, Answered<IDep>.Mine);
+        }
+
+        Assert.NotNull(kept);
+        Assert.Equal(100, answeredElsewhere);
+        lookup.End(mine);
+    }
+
+    [Fact]
+    public void FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded()
+    {
+        // Core Audio's real-time thread first asks for what the starting thread already answered: it must take that answer
+        // and not the full path (and the lookup's lock), which would remember a new answer of its own. A type no other test
+        // asks for, so nothing in parallel replaces it.
+        lookup.StartForTests(r => r.Shared<IAnsweredElsewhere>(_ => new AnsweredElsewhere()));
+        Assert.Null(Answered<IAnsweredElsewhere>.Mine);
+        IAnsweredElsewhere? answered = null;
+        var starter = new Thread(() => answered = lookup.Fast<IAnsweredElsewhere>());
+        starter.Start();
+        starter.Join();
+        Answered<IAnsweredElsewhere>? handed = Answered<IAnsweredElsewhere>.Last;
+
+        IAnsweredElsewhere here = lookup.Fast<IAnsweredElsewhere>();
+
+        Assert.NotNull(handed);
+        Assert.Same(answered, here);
+        Assert.Same(handed, Answered<IAnsweredElsewhere>.Mine);
+    }
+
+    [Fact]
     public void FastGet_OfAnEachService_IsNewEveryTime()
     {
         lookup.StartForTests(r => r.Each<IDep>(_ => new Dep("each")));
@@ -279,4 +337,8 @@ public sealed class TestLayerTests
         r.Shared<IConsumer>(l => new Consumer(l.Get<IDep>()));
         r.Shared<IDep>(_ => new Dep("real"));
     });
+
+    private sealed class AnsweredElsewhere : IAnsweredElsewhere
+    {
+    }
 }
