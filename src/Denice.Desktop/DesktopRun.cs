@@ -100,7 +100,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             _browserStarted = true;
             _viewport = frames.Scene;
             ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height);
-            RunFramesLatencyCritical(window, frames, frameThread, application, startup);
+            RunFrames(window, frames, frameThread, application, startup);
             StopFrames(frameThread, application);
             completed = true;
         }
@@ -290,23 +290,6 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frameThread.Invoke(_recording.StopIntake);
     }
 
-    /// <summary>
-    /// Runs the frames while the OS is told their timing matters (on macOS: no App Nap and no timer coalescing for the
-    /// process), and says what it was told in the run's output.
-    /// </summary>
-    private void RunFramesLatencyCritical(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup)
-    {
-        ServiceLookup.Get<IConsole>().WriteLine("latency-critical activity: " + ServiceLookup.Get<ILatencyCriticalActivity>().Begin());
-        try
-        {
-            RunFrames(window, frames, frameThread, application, startup);
-        }
-        finally
-        {
-            ServiceLookup.Get<ILatencyCriticalActivity>().Finish();
-        }
-    }
-
     private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup)
     {
         var follower = new ApplicationPageFollower();
@@ -357,9 +340,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
             }
 
-            // The tick that sends Chromium its frame requests waits on this thread itself, woken by the kernel, not by the
-            // runtime's timer and pool threads (IThreadWait).
-            ServiceLookup.Get<IThreadWait>().Wait(PumpInterval);
+            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
         }
     }
 

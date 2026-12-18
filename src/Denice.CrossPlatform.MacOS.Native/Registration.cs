@@ -11,8 +11,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// Registers the macOS native owners this assembly holds: the Objective-C runtime, Core Foundation, the Security framework's code-signature check, Core Media, native
 /// memory copies, AudioToolbox, the loaded-image patcher, the AVSpeechSynthesizer hook, the Cocoa application, the
 /// workspace's accessibility display options, the kernel's system values (sysctl), the file systems' configuration
-/// (pathconf), the exit signal of a watched process (kqueue), the calling thread's pthread scheduling and the process's
-/// latency-critical activity (NSProcessInfo); and its hardware adapters: the Metal GPU window and its renderer probe, and
+/// (pathconf), the exit signal of a watched process (kqueue) and the calling thread's pthread scheduling; and its hardware adapters: the Metal GPU window and its renderer probe, and
 /// the AVFoundation video writer with its pixel buffers and AAC input. Each hardware adapter keeps no per-window or
 /// per-recording state: that is the plain state its callers keep (<see cref="MetalWindowState"/>,
 /// <see cref="VideoWriterState"/>, <see cref="PixelBufferState"/>, <see cref="AudioInputState"/>). The macOS
@@ -39,7 +38,6 @@ public static class Registration
         r.Shared<IPathConfiguration>(_ => new PathConfiguration());
         r.Shared<IProcessExits>(_ => new MacProcessExits());
         r.Shared<IThreadScheduling>(_ => new ThreadScheduling());
-        r.Shared<IProcessActivity>(_ => new ProcessActivity());
         r.Shared<IMetalWindow>(_ => new MetalWindow());
         r.Shared<IMetalRendererProbe>(_ => new MetalRendererProbe());
         r.Shared<IVideoWriter>(_ => new VideoWriter());
