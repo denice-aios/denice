@@ -478,6 +478,9 @@ internal static class ScreenSlice
             stage(line);
         }
 
+        // THROWAWAY proof (never merged): the motion marks the page set, live in the trace.
+        stage("proof: motion marks in the trace: " + string.Join(", ", (trace ?? []).Where(message => string.Equals((string?)message["method"], "Tracing.dataCollected", StringComparison.Ordinal)).SelectMany(message => message["params"]?["value"]?.AsArray() ?? []).OfType<JsonNode>().Where(slice => string.Equals((string?)slice["name"], TraceSummary.MotionMark, StringComparison.Ordinal)).Select(slice => slice.ToJsonString())));
+
         // Each move's jumps, explained from the trace while it is at hand: the glide check names the cause it fails with.
         for (int move = 0; move + 1 < states.Count; move++)
         {
