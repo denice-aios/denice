@@ -134,7 +134,7 @@ internal sealed class NativeThings
     /// was made from, so the box and the value are one native thing.</summary>
     /// <param name="type">The type, if known.</param>
     /// <returns><see langword="true"/> when it is.</returns>
-    public bool IsValueBox(ITypeSymbol? type) => type is INamedTypeSymbol { IsReferenceType: true } && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true);
+    public bool IsValueBox(ITypeSymbol? type) => type is INamedTypeSymbol or ITypeParameterSymbol && type.IsReferenceType && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true);
 
     /// <summary>Returns whether a type derives from <c>SafeHandle</c> or <c>CriticalHandle</c>, so it owns the handle it
     /// boxes.</summary>

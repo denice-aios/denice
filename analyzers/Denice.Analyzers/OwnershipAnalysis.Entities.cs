@@ -69,7 +69,12 @@ internal sealed partial class OwnershipAnalysis
 
     // A raw native value (nint, a pointer) is tracked as a reference is: the native thing it names is one object, whatever
     // copies of the value hold it.
-    private bool ShouldTrack(ITypeSymbol? type) => TypeFacts.CanHoldNull(type) || _types.IsDisposable(type) || NativeThings.IsRawValue(type);
+    // A struct that carries a native thing (a record struct holding a Handle) is tracked too, so a member read off one a
+    // call returned still names where it came from.
+    private bool ShouldTrack(ITypeSymbol? type) =>
+        TypeFacts.CanHoldNull(type) || _types.IsDisposable(type) || NativeThings.IsRawValue(type)
+        || (type is INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } carrier
+            && carrier.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic && _types.Natives.Carries(field.Type)));
 
     private bool TracksEntity(FlowEntity entity) =>
         ((ShouldTrack(entity.Type) || IsLValueCapture(entity) || entity.IsThis) && entity.IsTracked) || IsTrackedField(entity);

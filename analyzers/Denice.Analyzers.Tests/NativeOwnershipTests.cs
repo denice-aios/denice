@@ -105,6 +105,14 @@ public class NativeOwnershipTests
                 new BorrowedNativeFieldAnalyzer(),
                 "class C { nint _h; void Keep(Handle device) { _h = Read<Device, nint>(device); } static T Read<TKind, T>(Handle device) where TKind : Handle<T> where T : notnull => device is TKind kind ? kind.Value : throw new ArgumentException(); }")));
 
+    [Fact]
+    public async Task AMemberReadOffAStructACallReturned_IsHandedIn() =>
+        Assert.Equal(
+            "'C' keeps '_held' of type 'Handle', which it does not own (from member 'Frame.Device'); use it only inside a method, or mark the field [Borrowed]",
+            Assert.Single(await ResourceRuleSources.MessagesAsync(
+                new BorrowedNativeFieldAnalyzer(),
+                "class C { Handle _held; readonly Queue<Frame> _frames = new(); void Keep() { Handle device = Peek().Device; Action keep = () => _held = device; keep(); } Frame Peek() => _frames.Peek(); } readonly record struct Frame(long Index, Handle Device);")));
+
     private static async Task<string[]> ReleasedMakersAsync(string code)
     {
         string[] makers = System.Array.Empty<string>();

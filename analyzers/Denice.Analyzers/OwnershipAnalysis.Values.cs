@@ -63,7 +63,8 @@ internal sealed partial class OwnershipAnalysis
         }
 
         // A Denice Handle record and the native value it boxes are one native thing: its Value is the box itself.
-        if (operation.Instance is { } box && _types.Natives.IsValueBox(box.Type) && NativeThings.IsRawValue(operation.Type)
+        if (operation.Instance is { } box && _types.Natives.IsValueBox(box.Type)
+            && (NativeThings.IsRawValue(operation.Type) || operation.Type is ITypeParameterSymbol)
             && string.Equals(operation.Property.Name, "Value", StringComparison.Ordinal))
         {
             return CachedValue(box);
