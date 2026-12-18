@@ -44,19 +44,19 @@ internal sealed class BinaryCategories
 
     private readonly ImmutableDictionary<string, ImmutableHashSet<string>> locatedOn;
 
-    private readonly ImmutableHashSet<string> unknownOn;
+    private readonly ImmutableDictionary<string, ImmutableArray<string>> unreadOn;
 
     private BinaryCategories(
         ImmutableDictionary<string, BinaryCategory> byName,
         ImmutableHashSet<string> located,
         ImmutableDictionary<string, ImmutableArray<string>> runsOn,
         ImmutableDictionary<string, ImmutableHashSet<string>> locatedOn,
-        ImmutableHashSet<string> unknownOn)
+        ImmutableDictionary<string, ImmutableArray<string>> unreadOn)
     {
         this.byName = byName;
         this.runsOn = runsOn;
         this.locatedOn = locatedOn;
-        this.unknownOn = unknownOn;
+        this.unreadOn = unreadOn;
         Located = located;
     }
 
@@ -141,13 +141,14 @@ internal sealed class BinaryCategories
                 os => os.SelectMany(entry => locatedBy.TryGetValue(entry.Binary, out List<string>? names) ? names : Enumerable.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
                 StringComparer.Ordinal);
 
-        // An OS one of whose binaries the located-types pass could not read wholly: what it registers is not known.
-        ImmutableHashSet<string> unknownByOs = ridsBy
+        // Each OS's binaries the located-types pass could not read wholly: what the OS registers may be more than is listed.
+        ImmutableDictionary<string, ImmutableArray<string>> unreadByOs = ridsBy
             .Where(binary => incomplete.Contains(binary.Key))
-            .SelectMany(binary => binary.Value)
-            .ToImmutableHashSet(StringComparer.Ordinal);
+            .SelectMany(binary => binary.Value.Select(rid => (Rid: rid, Binary: binary.Key)))
+            .GroupBy(entry => entry.Rid, StringComparer.Ordinal)
+            .ToImmutableDictionary(os => os.Key, os => os.Select(entry => entry.Binary).OrderBy(binary => binary, StringComparer.Ordinal).ToImmutableArray(), StringComparer.Ordinal);
 
-        return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs, unknownByOs);
+        return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs, unreadByOs);
     }
 
     /// <summary>
@@ -162,15 +163,15 @@ internal sealed class BinaryCategories
     }
 
     /// <summary>
-    /// Gets a value indicating whether the file knows everything the binaries that run on <paramref name="rid"/> locate: the
-    /// located-types pass read every registration of each of them (none is <c>locatedComplete: false</c>). A build that
-    /// restored only some projects does not.
+    /// Gets the binaries that run on <paramref name="rid"/> whose registrations the located-types pass could not all read
+    /// (<c>locatedComplete: false</c>): what the OS registers may be more than the file lists. A build that restored only
+    /// some projects has them.
     /// </summary>
     /// <param name="rid">The target OS's runtime identifier.</param>
-    /// <returns><see langword="true"/> when what the OS registers is known.</returns>
-    internal bool KnowsLocatedOn(string rid)
+    /// <returns>The binaries' names, in order; empty when every registration on the OS was read.</returns>
+    internal ImmutableArray<string> UnreadOn(string rid)
     {
-        return !unknownOn.Contains(rid);
+        return unreadOn.TryGetValue(rid, out ImmutableArray<string> binaries) ? binaries : ImmutableArray<string>.Empty;
     }
 
     /// <summary>

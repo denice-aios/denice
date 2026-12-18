@@ -40,5 +40,8 @@ jq --arg tag "$TAG" --argjson prerelease "$prerelease" --argjson assets "$assets
   '. + [{tag_name: $tag, draft: false, prerelease: $prerelease, assets: $assets}]' "$PUBLISHED" > "$WORK/releases.json"
 
 # Unsigned, so Denice.Updates' InternalsVisibleTo for the tool needs no key (eng/release-check/Directory.Build.props).
-dotnet build "$HERE/release-check.cs" -nologo -v q -p:DeniceSigned=false -p:DenicePublicSigned=false -o "$WORK/tool"
+# Without the binary categories file (DeniceBuildsBeforeBinaryCategories): this build restores only Denice.Updates and
+# what it references, so the located-types pass could not read the other projects' registrations, and the rules that
+# read the file (DN0111 among them) would judge Denice.Updates on a partial file. Every product build checks it in full.
+dotnet build "$HERE/release-check.cs" -nologo -v q -p:DeniceSigned=false -p:DenicePublicSigned=false -p:DeniceBuildsBeforeBinaryCategories=true -o "$WORK/tool"
 dotnet "$WORK/tool/Denice.ReleaseCheck.dll" "$WORK/releases.json" "$TAG" "${rids[@]}"

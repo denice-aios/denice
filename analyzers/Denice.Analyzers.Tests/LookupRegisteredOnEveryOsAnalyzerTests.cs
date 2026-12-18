@@ -162,19 +162,20 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
     }
 
     [Fact]
-    public async Task AnOsWhoseRegistrationsWereNotAllRead_IsNotChecked()
+    public async Task AnOsWhoseRegistrationsWereNotAllRead_IsStillChecked_AndTheReportNamesWhatWasNotRead()
     {
-        // Denice.CrossPlatform.Linux's registrations could not all be read (a build that restored only some projects), so
-        // what linux-x64 registers is not known; the other OSes are still checked.
-        // Only Denice.CrossPlatform.Linux runs on linux-x64 alone; the parser reads lines split on '\n', whatever the
-        // file's line endings.
+        // Denice.CrossPlatform.Linux's registrations could not all be read (a build that restored only some projects). A
+        // type registered by what was read passes; one that is not is still reported on linux-x64, naming the binary.
         string partial = Yaml.Replace("runsOn: [linux-x64]", "runsOn: [linux-x64]\n    locatedComplete: false", StringComparison.Ordinal);
         Assert.NotEqual(Yaml, partial);
         ImmutableArray<AdditionalText> categories = ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, partial));
 
-        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBar>();", "Denice.Desktop", categories));
-        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", "Denice.Desktop", categories));
-        Assert.Contains("which no registration locates on osx-arm64, win-x64;", diagnostic.Message(), StringComparison.Ordinal);
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IFoo>();", "Denice.Desktop", categories));
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBar>();", "Denice.Desktop", categories));
+        Assert.Contains(
+            "which no registration locates on linux-x64 (the build could not read every registration of Denice.CrossPlatform.Linux);",
+            diagnostic.Message(),
+            StringComparison.Ordinal);
     }
 
     [Fact]
