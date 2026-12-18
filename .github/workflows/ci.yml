@@ -2182,6 +2182,9 @@ jobs:
         with:
           fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - uses: ./.github/actions/install-pinned-dotnet
+      # The release check's build writes the binary categories file, and the located-types pass restores every project it
+      # reads, CefGlue.Next.Core among them, which comes only from the patched build.
+      - uses: ./.github/actions/build-patched-cefglue
       - name: The release check refuses a release its own channel's users would not get, naming both versions
         run: eng/release-check/test-release-check.sh
       - name: The release proofs run each release on its own users' channel (bash and PowerShell, one table)
