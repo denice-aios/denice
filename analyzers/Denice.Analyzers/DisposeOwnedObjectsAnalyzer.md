@@ -17,6 +17,8 @@ CA2000 reports; `DisposeOwnedObjectsAnalyzerEquivalenceTests` runs both over the
 | `DisposalTypes` | The types and methods the rule recognizes in a compilation. |
 | `OwnershipReport` | Turns the exit states into diagnostics. |
 | `OwnershipOptions` | The `.editorconfig` options. |
+| `OwnershipFacts`, `OwnershipBody`, `FieldWrite` | The analysis read over a whole compilation: each body's points-to, the values written into each field (by any class), where each came from across calls, and the releases of each field. DN0110's native part, DN0113, DN0114 and DN0115 read it. |
+| `NativeThings` | Which types are native values, which calls create one (the one creation decision) and which release one. |
 
 ## CA2000 behaviours carried over
 
@@ -145,6 +147,30 @@ With no marks present DN0109 equals CA2000. Marks change only the spot they are 
 - A parameter marked `[Borrowed]`: the method does not own it. Disposing it (`Dispose`, `using`, a followed call that
   disposes it) or passing it to an `[Owned]` parameter is reported where that happens (at the call, for a followed call).
 - A mark on an `out` parameter is not read: what comes back through `out` is always the caller's.
+
+## Native values (DN0109 and DN0110, beyond CA2000 and CA2213)
+
+The same analysis tracks native values as it tracks disposable objects (`NativeOwnershipTests`); the equivalence tests
+compare disposable types only, where nothing below applies.
+
+- A native value is one raw native value (`nint`, `nuint`, a pointer, a function pointer, or a nullable `nint`/`nuint`)
+  or a Denice `Handle` record. A `SafeHandle` is disposable and tracked as a disposable object.
+- What creates one is decided in one place, `NativeThings.IsNativeCreation`: a P/Invoke only through what its declaration
+  marks owned (its result with `[return: Owned]`, an `out` parameter with `[Owned]`); a call through a function pointer;
+  .NET's native allocators (`Marshal.AllocHGlobal`, `NativeMemory.Alloc`, `NativeLibrary.Load` and their kin). An
+  unmarked P/Invoke hands back a value its caller does not own.
+- A call whose name says it ends one (close, free, release, destroy, delete, unref, unload, disconnect, terminate,
+  unregister, dispose) releases the native values it is given or is made on. Recognition by name is a lower bound: a
+  release named otherwise is not seen.
+- A zero value (`0`, `IntPtr.Zero`, a null pointer) is null, so `if (h != 0) Close(h)` releases on every path. Pointer
+  arithmetic keeps the value it started from; `Interlocked.Exchange` of a native value hands back the value it replaced.
+- A Denice `Handle` record made from a native value is that value, and its `Value` is the record itself.
+- DN0109 reports a native value a method makes and does not release, return, store or hand on, with its own message
+  ("Release the native value made by '{0}'…", and a "not released on every path" form). An `[Owned]` native parameter
+  must be released or passed on.
+- DN0110 reports a native field a class owns (a native creation's value, followed through calls and into interface
+  implementations, or an `[Owned]` parameter's, as `OwnershipFacts` reads it) when the class is not disposable, or its
+  Dispose methods (the same ones CA2213 reads) never release it. These are reported at the compilation's end.
 
 ## DN0110 — dispose owned fields (CA2213 and CA1001)
 

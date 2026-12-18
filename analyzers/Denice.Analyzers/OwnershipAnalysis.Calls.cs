@@ -14,7 +14,8 @@ namespace Denice.Analyzers;
 /// instance) dispose their instance; a static method whose name starts with "Create" or "Open" makes a new disposable;
 /// a collection's Add takes what it adds; and a call to a non-virtual method, constructor, lambda or local function with a
 /// body in this compilation is followed with its arguments. An argument to a call that is not followed passes ownership
-/// only where the default (or a mark) says so.
+/// only where the default (or a mark) says so. A native creation makes a new native value, and a call that closes, frees
+/// or releases (by its name) releases the native values it is given.
 /// </summary>
 internal sealed partial class OwnershipAnalysis
 {
@@ -41,7 +42,7 @@ internal sealed partial class OwnershipAnalysis
         _values[operation] = value;
         value = AfterInvocation(operation, value);
         value = TakenFromTask(operation, value);
-        AssignForInterlocked(operation);
+        value = AssignForInterlocked(operation) ?? value;
         AnalyzePredicate(operation);
         return value;
     }
@@ -72,6 +73,12 @@ internal sealed partial class OwnershipAnalysis
         {
             EscapeThrough(operation, operation.Operand);
             return PointsTo.Unknown;
+        }
+
+        // A raw native value made from a number has no native call behind it: it is a new value, made by the conversion.
+        if (NativeThings.IsRawValue(operation.Type) && !ShouldTrack(operation.Operand.Type))
+        {
+            return IsNativeZero(operation) ? PointsTo.NullLocation : PointsTo.To(ObjectLocation.Created(operation, operation.Type!, _frame.CallStack), mayBeNull: false);
         }
 
         PointsTo value = operation.Conversion.Exists ? operand : PointsTo.Unknown;
@@ -116,6 +123,11 @@ internal sealed partial class OwnershipAnalysis
             value = value.MakeNonNull();
         }
 
+        if (NativeThings.IsRelease(method))
+        {
+            MarkReleased(operation, instance, arguments);
+        }
+
         return DisposeThrough(method, instance, operation, value);
     }
 
@@ -129,7 +141,7 @@ internal sealed partial class OwnershipAnalysis
             return value;
         }
 
-        if (kind != DisposeMethodKind.Close && IsCreateOrOpen(method))
+        if (kind != DisposeMethodKind.Close && (IsCreateOrOpen(method) || NativeThings.IsNativeCreation(operation, null)))
         {
             _values[operation] = value;
             StartTracking(operation, value);
@@ -244,14 +256,18 @@ internal sealed partial class OwnershipAnalysis
             || (method.ReturnType is INamedTypeSymbol returned && DerivesFromAnyConstructionOf(method.ContainingType, returned.OriginalDefinition));
     }
 
-    private void AssignForInterlocked(IInvocationOperation operation)
+    /// <summary>
+    /// Assigns what <c>Interlocked.Exchange</c> or <c>CompareExchange</c> stores, and returns what the call hands back
+    /// when it is a raw native value: the value the location held before. Null otherwise.
+    /// </summary>
+    private PointsTo? AssignForInterlocked(IInvocationOperation operation)
     {
         IMethodSymbol method = operation.TargetMethod;
         if (_types.Interlocked is null || !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, _types.Interlocked)
             || method.Parameters.Length < 2 || method.Parameters[0].RefKind != RefKind.Ref
             || !SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.Parameters[1].Type))
         {
-            return;
+            return null;
         }
 
         bool exchange = string.Equals(method.Name, "Exchange", StringComparison.Ordinal) && method.Parameters.Length == 2 && method.Parameters[1].RefKind != RefKind.Ref;
@@ -260,16 +276,19 @@ internal sealed partial class OwnershipAnalysis
             && SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, method.Parameters[2].Type);
         if (!exchange && !compareExchange)
         {
-            return;
+            return null;
         }
 
         IOperation target = operation.Arguments[0].Value;
         IOperation assigned = operation.Arguments[1].Value;
+        PointsTo previous = CachedValue(target);
         AssignTo(target, assigned, CachedValue(assigned), mayBeAssignment: compareExchange);
         foreach (IArgumentOperation consumed in operation.Arguments)
         {
             _unfollowedArguments.Remove(consumed);
         }
+
+        return NativeThings.IsRawValue(method.ReturnType) ? previous : null;
     }
 
     private PointsTo InvokeLambdaOrDelegate(IInvocationOperation operation, PointsTo initial)

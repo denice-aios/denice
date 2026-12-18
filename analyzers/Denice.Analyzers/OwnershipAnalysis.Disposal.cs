@@ -11,7 +11,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// How DN0109's flow analysis changes the dispose state of objects, as CA2000's dispose analysis does: a disposable
 /// creation starts "not disposed", a dispose call disposes, an escape marks "escaped", and a null check marks the objects
-/// it rules out on a branch.
+/// it rules out on a branch. A native creation starts a native value "not disposed" as well, and a call that closes,
+/// frees or releases it disposes it.
 /// </summary>
 internal sealed partial class OwnershipAnalysis
 {
@@ -25,6 +26,23 @@ internal sealed partial class OwnershipAnalysis
             FollowCall(constructor, null, operation.Arguments, operation, isLambdaOrLocalFunction: false);
         }
 
+        // A Denice Handle record made from a native value is that native value.
+        if (_types.Natives.IsValueBox(operation.Type)
+            && operation.Arguments.FirstOrDefault(boxed => NativeThings.IsRawValue(boxed.Value.Type)) is { } boxedValue)
+        {
+            return CachedValue(boxedValue.Value);
+        }
+
+        StartTracking(operation, value);
+        return value;
+    }
+
+    /// <inheritdoc />
+    public override PointsTo VisitFunctionPointerInvocation(IFunctionPointerInvocationOperation operation, object? argument)
+    {
+        DefaultVisit(operation, argument);
+        PointsTo value = ResultOf(operation, null);
+        _values[operation] = value;
         StartTracking(operation, value);
         return value;
     }
@@ -68,6 +86,14 @@ internal sealed partial class OwnershipAnalysis
         }
 
         Visit(operation.Initializer, argument);
+        return value;
+    }
+
+    /// <inheritdoc />
+    public override PointsTo VisitCollectionExpression(ICollectionExpressionOperation operation, object? argument)
+    {
+        PointsTo value = StartCreation(operation);
+        DefaultVisit(operation, argument);
         return value;
     }
 
@@ -117,12 +143,24 @@ internal sealed partial class OwnershipAnalysis
     /// <inheritdoc />
     public override PointsTo VisitBinaryOperator(IBinaryOperation operation, object? argument)
     {
-        Visit(operation.LeftOperand, argument);
-        Visit(operation.RightOperand, argument);
+        PointsTo left = Visit(operation.LeftOperand, argument);
+        PointsTo right = Visit(operation.RightOperand, argument);
         InvalidateOnNullComparison(operation);
         if (IsComparison(operation))
         {
             AnalyzePredicate(operation);
+        }
+
+        // Arithmetic on a raw native value (a pointer plus an offset) still names the native thing it started from.
+        if (NativeThings.IsRawValue(operation.Type))
+        {
+            return (NativeThings.IsRawValue(operation.LeftOperand.Type), NativeThings.IsRawValue(operation.RightOperand.Type)) switch
+            {
+                (true, true) => PointsTo.Merge(left, right),
+                (true, false) => left,
+                (false, true) => right,
+                _ => PointsTo.Unknown,
+            };
         }
 
         return PointsTo.Unknown;
@@ -173,7 +211,8 @@ internal sealed partial class OwnershipAnalysis
         }
 
         ITypeSymbol? type = creation.Type;
-        if (type is null || !_types.IsDisposable(type) || !_blockReachable || _types.NeedsNoDispose(type))
+        bool owned = _types.IsDisposable(type) ? !_types.NeedsNoDispose(type!) : _types.Natives.IsNativeValue(type) && IsNativeCreation(creation);
+        if (!owned || !_blockReachable)
         {
             return;
         }
@@ -221,10 +260,27 @@ internal sealed partial class OwnershipAnalysis
 
     private void SetDisposeState(ObjectLocation location, DisposeState state)
     {
-        if (!location.IsNull && location.Type is { } type && (!type.IsValueType || type.IsRefLikeType) && _types.IsDisposable(type))
+        if (!location.IsNull && location.Type is { } type
+            && (((!type.IsValueType || type.IsRefLikeType) && _types.IsDisposable(type)) || _types.IsReleasedNative(type)))
         {
             _state.Disposal[location] = state;
         }
+    }
+
+    /// <summary>
+    /// Returns whether an operation makes a native value its method owns: a native creation's result or <c>out</c>
+    /// argument (<see cref="NativeThings.IsNativeCreation"/>), or, in a Dispose method, a tracked field's value on entry.
+    /// </summary>
+    private bool IsNativeCreation(IOperation creation)
+    {
+        if (creation is IFieldReferenceOperation field)
+        {
+            return _run.TrackedFields.Contains(field.Field);
+        }
+
+        return creation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref, Parent: { } call } argument
+            ? NativeThings.IsNativeCreation(call, argument.Parameter)
+            : NativeThings.IsNativeCreation(creation, null);
     }
 
     private void MarkDisposed(IOperation disposing, IOperation? instance)
@@ -235,7 +291,23 @@ internal sealed partial class OwnershipAnalysis
         }
 
         RecordBorrowedDisposal(disposing, CachedValue(instance));
-        foreach (ObjectLocation location in CachedValue(instance).Locations)
+        MarkLocationsDisposed(disposing, CachedValue(instance), _types.IsDisposable);
+    }
+
+    /// <summary>A call that closes, frees or releases (<see cref="NativeThings.IsRelease"/>) the native values it is
+    /// given, or is made on, releases them.</summary>
+    private void MarkReleased(IOperation release, IOperation? instance, IEnumerable<IArgumentOperation> arguments)
+    {
+        foreach (IOperation released in arguments.Select(given => given.Value).Append(instance).OfType<IOperation>().Where(given => _types.IsReleasedNative(given.Type)))
+        {
+            RecordBorrowedDisposal(release, CachedValue(released));
+            MarkLocationsDisposed(release, CachedValue(released), _types.IsReleasedNative);
+        }
+    }
+
+    private void MarkLocationsDisposed(IOperation disposing, PointsTo value, System.Func<ITypeSymbol?, bool> applies)
+    {
+        foreach (ObjectLocation location in value.Locations.Where(location => applies(location.Type)))
         {
             if (_state.Disposal.TryGetValue(location, out DisposeState? current))
             {

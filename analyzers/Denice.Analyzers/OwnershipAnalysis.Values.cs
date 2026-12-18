@@ -13,7 +13,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// The objects DN0109's flow analysis takes each reading operation to be, and how assignments, flow captures, tuples,
 /// conversions and patterns move them, as CA2000's points-to analysis moves them. Storing a value in a field, property or
-/// array element carries the object out of the method.
+/// array element carries the object out of the method. A zero native value is null, and a Denice Handle record's
+/// <c>Value</c> is the box itself.
 /// </summary>
 internal sealed partial class OwnershipAnalysis
 {
@@ -28,6 +29,12 @@ internal sealed partial class OwnershipAnalysis
     /// <inheritdoc />
     public override PointsTo VisitFieldReference(IFieldReferenceOperation operation, object? argument)
     {
+        if (IsNativeZero(operation.Field))
+        {
+            DefaultVisit(operation, argument);
+            return PointsTo.NullLocation;
+        }
+
         PointsTo value = ReferenceValue(operation, DefaultVisit(operation, argument));
         TrackFieldOnEntry(operation, value);
         if (IsSpecialEmpty(operation.Field) && value.NullState != NullState.Null)
@@ -53,6 +60,13 @@ internal sealed partial class OwnershipAnalysis
         if (IsSpecialEmpty(operation.Property) && value.NullState != NullState.Null)
         {
             return value.MakeNonNull();
+        }
+
+        // A Denice Handle record and the native value it boxes are one native thing: its Value is the box itself.
+        if (operation.Instance is { } box && _types.Natives.IsValueBox(box.Type) && NativeThings.IsRawValue(operation.Type)
+            && string.Equals(operation.Property.Name, "Value", StringComparison.Ordinal))
+        {
+            return CachedValue(box);
         }
 
         return ByInstance(operation.Instance, operation, value);
@@ -241,6 +255,11 @@ internal sealed partial class OwnershipAnalysis
         AnalyzePredicate(operation);
         return PointsTo.Unknown;
     }
+
+    // IntPtr.Zero and UIntPtr.Zero name no native thing, as null names no object.
+    private static bool IsNativeZero(IFieldSymbol field) =>
+        field.IsStatic && field.ContainingType.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr
+        && string.Equals(field.Name, "Zero", StringComparison.Ordinal);
 
     private static bool IsSpecialEmpty(ISymbol symbol) =>
         symbol.IsStatic

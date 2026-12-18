@@ -3,6 +3,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Denice.Analyzers;
 
@@ -17,6 +18,9 @@ namespace Denice.Analyzers;
 /// </summary>
 internal sealed class NativeThings
 {
+    /// <summary>The metadata name of Denice's [Owned] mark, which DN0109 reads on parameters and this on P/Invokes.</summary>
+    internal const string OwnedAttributeName = "Denice.Abstractions.Ownership.OwnedAttribute";
+
     private static readonly string[] LibraryNamespaces = { "Vortice", "SharpGen", "SkiaSharp", "Xilium.CefGlue" };
 
     // .NET's own calls that allocate native memory or load a native library and return its raw address or handle.
@@ -69,22 +73,41 @@ internal sealed class NativeThings
     public static bool CarriesRaw(ITypeSymbol type) => CarriesRaw(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
 
     /// <summary>
-    /// Returns whether a call creates a native thing in native code: a P/Invoke (<c>extern</c>, <c>[DllImport]</c> or
-    /// <c>[LibraryImport]</c>), or one of .NET's own native allocators (<c>Marshal.AllocHGlobal</c>,
-    /// <c>NativeMemory.Alloc</c>, <c>NativeLibrary.Load</c> and their kin).
+    /// Returns whether a call creates the native value it hands back (its result, or what it writes to one <c>out</c>
+    /// parameter) in native code. This is the one place every rule asks it. A P/Invoke (<c>extern</c>, <c>[DllImport]</c>
+    /// or <c>[LibraryImport]</c>) counts only through what its declaration marks owned: its result when it is marked
+    /// <c>[return: Owned]</c>, an <c>out</c> parameter when that parameter is marked <c>[Owned]</c>. A call through a
+    /// function pointer counts, as do .NET's own native allocators (<c>Marshal.AllocHGlobal</c>, <c>NativeMemory.Alloc</c>,
+    /// <c>NativeLibrary.Load</c> and their kin), which cannot carry the mark.
     /// </summary>
-    /// <param name="method">The called method.</param>
+    /// <param name="call">The call: an invocation or a function pointer invocation.</param>
+    /// <param name="output">The <c>out</c> or <c>ref</c> parameter the value comes back through, or null for the result.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    public static bool IsNativeCreation(IMethodSymbol method) =>
-        PInvoke.IsPInvoke(method)
-        || NativeAllocators.Any(allocator => string.Equals(method.ContainingType?.ToDisplayString(), allocator.Type, StringComparison.Ordinal)
-            && allocator.Names.Contains(method.Name, StringComparer.Ordinal));
+    public static bool IsNativeCreation(IOperation call, IParameterSymbol? output) => call switch
+    {
+        IFunctionPointerInvocationOperation => true,
+        IInvocationOperation { TargetMethod: var method } when PInvoke.IsPInvoke(method) =>
+            (output is null ? method.GetReturnTypeAttributes() : output.OriginalDefinition.GetAttributes()).Any(IsOwnedMark),
+        IInvocationOperation { TargetMethod: var method } => NativeAllocators.Any(allocator =>
+            string.Equals(method.ContainingType?.ToDisplayString(), allocator.Type, StringComparison.Ordinal)
+            && allocator.Names.Contains(method.Name, StringComparer.Ordinal)),
+        _ => false,
+    };
 
-    /// <summary>Returns whether a call's name says it ends a native thing (close, free, release, destroy, unref...).</summary>
+    /// <summary>
+    /// Returns whether a call's name says it ends a native thing (close, free, release, destroy, unref...). Recognition by
+    /// name is a lower bound: a release named otherwise is not seen.
+    /// </summary>
     /// <param name="method">The called method.</param>
     /// <returns><see langword="true"/> when it does.</returns>
     public static bool IsRelease(IMethodSymbol method) =>
         ReleaseWords.Any(word => method.Name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
+
+    /// <summary>Returns whether a type is one raw native value, not a collection of them: <c>nint</c>, <c>nuint</c>, a
+    /// pointer or a function pointer, or a nullable <c>nint</c> or <c>nuint</c>.</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsRawValue(ITypeSymbol? type) => type is not IArrayTypeSymbol && IsRaw(type);
 
     /// <summary>
     /// Returns whether a type is itself the box around one raw native handle: a <c>SafeHandle</c>, a
@@ -97,6 +120,21 @@ internal sealed class NativeThings
         TypeFacts.DerivesFrom(type, _safeHandle, baseTypesOnly: true)
         || TypeFacts.DerivesFrom(type, _criticalHandle, baseTypesOnly: true)
         || TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true);
+
+    /// <summary>
+    /// Returns whether a type is a native value the ownership analysis tracks as it tracks a disposable object: one raw
+    /// native value (<see cref="IsRawValue"/>), or a Denice <c>Handle</c> record, the box that carries one. A
+    /// <c>SafeHandle</c> is disposable and is tracked as one.
+    /// </summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public bool IsNativeValue(ITypeSymbol? type) => IsRawValue(type) || IsValueBox(type);
+
+    /// <summary>Returns whether a type is a Denice <c>Handle</c> record: a box whose <c>Value</c> is the native value it
+    /// was made from, so the box and the value are one native thing.</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public bool IsValueBox(ITypeSymbol? type) => type is INamedTypeSymbol { IsReferenceType: true } && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true);
 
     /// <summary>Returns whether a type derives from <c>SafeHandle</c> or <c>CriticalHandle</c>, so it owns the handle it
     /// boxes.</summary>
@@ -123,6 +161,9 @@ internal sealed class NativeThings
                 || NativeTypes.IsComInterface(named) || IsLibraryObject(named))),
         _ => false,
     };
+
+    private static bool IsOwnedMark(AttributeData attribute) =>
+        string.Equals(attribute.AttributeClass?.ToDisplayString(), OwnedAttributeName, StringComparison.Ordinal);
 
     private static bool IsLibraryObject(INamedTypeSymbol type)
     {

@@ -1,0 +1,85 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Xunit;
+
+namespace Denice.Analyzers.Tests;
+
+/// <summary>
+/// The shared ownership analysis tracks native values (<c>nint</c>, <c>nuint</c>, pointers, Denice <c>Handle</c> records) as
+/// it tracks disposable objects, in DN0109 and DN0110 as everywhere. A P/Invoke creates the value it hands back only when
+/// its declaration marks it (<c>[return: Owned]</c>, an <c>[Owned]</c> out parameter); a call named close, free, release...
+/// releases what it is given. The CA2000 and CA2213 equivalence tests compare disposable types only; these cover the
+/// native cases.
+/// </summary>
+public class NativeOwnershipTests
+{
+    private const string NotReleased = "' (close, free or release it) before all references to it are out of scope";
+
+    [Theory]
+    [InlineData("class C { void M() { nint h = Native.Open(); } }", "Native.Open()")]
+    [InlineData("class C { void M() { Native.OpenInto(out nint h); } }", "out nint h")]
+    [InlineData("class C { void M() { nint h = Wrapper.Open(); } }", "Wrapper.Open()")]
+    [InlineData("class C { void M() { var d = new Device(Native.Open()); } }", "Native.Open()")]
+    public async Task ANativeValueAMethodMakes_AndDoesNotRelease_IsReported(string code, string made) =>
+        Assert.Equal("Release the native value made by '" + made + NotReleased, Assert.Single(await Dn0109Async(code)));
+
+    [Theory]
+    [InlineData("class C { void M() { nint h = Native.Open(); Native.Close(h); } }")]
+    [InlineData("class C { void M() { nint h = Native.Open(); if (h != 0) { Native.Close(h); } } }")]
+    [InlineData("class C { void M() { nint h = Native.Open(); if (h == nint.Zero) { return; } Native.Close(h); } }")]
+    [InlineData("class C { void M() { var d = new Device(Native.Open()); Native.Close(d.Value); } }")]
+    [InlineData("class C { nint _h; void M() { _h = Native.Open(); } }")]
+    [InlineData("class C { nint M() { nint h = Native.Open(); return h; } }")]
+    [InlineData("class C { void M() { nint h = Native.Find(); } }")]
+    [InlineData("class C { void M(nint given) { nint h = given; } }")]
+    public async Task ANativeValueReleasedStoredReturnedOrNotMade_IsNotReported(string code) =>
+        Assert.Empty(await Dn0109Async(code));
+
+    [Fact]
+    public async Task ANativeValueReleasedOnSomePathsOnly_IsReportedAsNotReleasedOnEveryPath()
+    {
+        string message = Assert.Single(await Dn0109Async("class C { void M(bool f) { nint h = Native.Open(); if (f) { Native.Close(h); } } }"));
+
+        Assert.StartsWith("The native value made by 'Native.Open()' is not released on every path", message, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnOwnedNativeParameterNeverReleased_IsReported() =>
+        Assert.Equal(
+            "Parameter 'h' is marked [Owned], so this method owns what it is given: dispose it, or pass it on, before all references to it are out of scope",
+            Assert.Single(await Dn0109Async("class C { void M([Owned] nint h) { } }")));
+
+    [Theory]
+    [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() { } }", "'C' owns native field '_h' of type 'nint' (native call to Open), but its Dispose methods never release it. Close, free or release '_h' in the Dispose method of 'C'.")]
+    [InlineData("class C : IDisposable { nint _h; C(IOpener opener) { _h = opener.Open(); } public void Dispose() { } } class Opener : IOpener { public nint Open() => Native.Open(); }", "'C' owns native field '_h' of type 'nint' (native call to Open through IOpener.Open), but its Dispose methods never release it. Close, free or release '_h' in the Dispose method of 'C'.")]
+    [InlineData("class C : IDisposable { readonly nint _h; C([Owned] nint h) { _h = h; } public void Dispose() { } }", "'C' owns native field '_h' of type 'nint' ([Owned] parameter 'h'), but its Dispose methods never release it. Close, free or release '_h' in the Dispose method of 'C'.")]
+    [InlineData("class C { nint _h = Native.Open(); }", "Type 'C' owns native field '_h' of type 'nint' (native call to Open) but is not disposable. Make 'C' disposable and release '_h' in its Dispose method.")]
+    [InlineData("class C { Handle _device; C() { _device = new Device(Native.Open()); } }", "Type 'C' owns native field '_device' of type 'Handle' (native call to Open) but is not disposable. Make 'C' disposable and release '_device' in its Dispose method.")]
+    public async Task ANativeFieldAClassOwns_AndDoesNotRelease_IsReported(string code, string message) =>
+        Assert.Equal(message, Assert.Single(await Dn0110Async(code)));
+
+    [Theory]
+    [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() { Native.Close(_h); } }")]
+    [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() { if (_h != 0) { Native.Close(_h); _h = 0; } } }")]
+    [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() { Native.Close(System.Threading.Interlocked.Exchange(ref _h, 0)); } }")]
+    [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() => Release(); void Release() { Native.Close(_h); } }")]
+    [InlineData("class C : IDisposable { Handle _device = new Device(Native.Open()); public void Dispose() { Native.Close(((Device)_device).Value); } }")]
+    [InlineData("class C { readonly nint _h; C(nint h) { _h = h; } }")]
+    [InlineData("class C { nint _h = Native.Find(); }")]
+    public async Task ANativeFieldReleasedInDisposeOrNotOwned_IsNotReported(string code) =>
+        Assert.Empty(await Dn0110Async(code));
+
+    [Fact]
+    public async Task AnUnmarkedPInvoke_HandsBackAValueTheClassDoesNotOwn() =>
+        Assert.Equal(
+            "'C' keeps '_h' of type 'nint', which it does not own (from call to Native.Find, which is not a native creation); use it only inside a method, or mark the field [Borrowed]",
+            Assert.Single(await ResourceRuleSources.MessagesAsync(new BorrowedNativeFieldAnalyzer(), "class C { readonly nint _h = Native.Find(); }")));
+
+    private static Task<string[]> Dn0109Async(string code) =>
+        ResourceRuleSources.MessagesAsync(new DisposeOwnedObjectsAnalyzer(), code, DiagnosticSeverity.Warning);
+
+    private static Task<string[]> Dn0110Async(string code) =>
+        ResourceRuleSources.MessagesAsync(new DisposeOwnedFieldsAnalyzer(), code, DiagnosticSeverity.Warning);
+}

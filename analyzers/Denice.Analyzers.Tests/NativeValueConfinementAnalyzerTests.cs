@@ -24,19 +24,22 @@ public class NativeValueConfinementAnalyzerTests
         using System;
         using System.Collections.Generic;
         using System.Runtime.InteropServices;
+        using Denice.Abstractions.Ownership;
 
         internal static unsafe class Native
         {
             [DllImport("native")]
+            [return: Owned]
             internal static extern nint Open();
 
             [DllImport("native")]
             internal static extern void Close(nint handle);
 
             [DllImport("native")]
-            internal static extern void OpenInto(out nint handle);
+            internal static extern void OpenInto([Owned] out nint handle);
 
             [DllImport("native")]
+            [return: Owned]
             internal static extern byte* Map();
 
             [DllImport("native")]
@@ -50,7 +53,7 @@ public class NativeValueConfinementAnalyzerTests
     [InlineData("class C { public nuint H; }", "field 'C.H' carries the native value 'nuint': not private (it is public)")]
     [InlineData("class C { private nint _h = Native.Open(); }", "field 'C._h' carries the native value 'nint': not released in Dispose ('C' is not IDisposable)")]
     [InlineData(
-        "sealed class C : IDisposable { private nint _h = Native.Open(); public void Close() { Native.Close(_h); } public void Dispose() { } }",
+        "sealed class C : IDisposable { private nint _h = Native.Open(); public void Stop() { Native.Close(_h); } public void Dispose() { } }",
         "field 'C._h' carries the native value 'nint': not released in Dispose (no close, free or release of it runs in 'C.Dispose')")]
     [InlineData(
         "sealed class C : IDisposable { private nint _h; public void Dispose() { Native.Close(_h); } }",

@@ -16,7 +16,9 @@ namespace Denice.Analyzers;
 /// on Roslyn's control flow graph so ownership can be marked where the default is wrong. With no marks it reports what
 /// CA2000 reports: a disposable object a method creates, and does not dispose, return, store or hand to an owner on every
 /// path. <c>[Owned]</c> and <c>[Borrowed]</c> (<c>Denice.Abstractions.Ownership</c>) on a parameter override the default
-/// at that parameter only. The behaviours carried over from CA2000 are listed in DisposeOwnedObjectsAnalyzer.md.
+/// at that parameter only. The behaviours carried over from CA2000 are listed in DisposeOwnedObjectsAnalyzer.md. A native
+/// value (<c>nint</c>, <c>nuint</c>, a pointer, or a Denice <c>Handle</c> record) a native creation makes is tracked the
+/// same way, and reported when it is not closed, freed or released (a call named so), returned, stored or handed on.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
@@ -28,7 +30,7 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
 
     private const string Category = "Denice.Reliability";
     private const string Title = "Dispose objects before losing scope";
-    private const string Description = "A disposable object a method creates is disposed, returned, stored or handed to an owner on every path before the method ends. DN0109 replaces CA2000 and makes CA2000's decisions; [Owned] and [Borrowed] on a parameter override the default ownership at that parameter.";
+    private const string Description = "A disposable object a method creates is disposed, returned, stored or handed to an owner on every path before the method ends; a native value a native call creates is released (closed, freed or released) the same way. DN0109 replaces CA2000 and makes CA2000's decisions; [Owned] and [Borrowed] on a parameter override the default ownership at that parameter.";
 
     private static readonly DiagnosticDescriptor NotDisposedRule = new(
         DiagnosticId,
@@ -66,6 +68,24 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: Description);
 
+    private static readonly DiagnosticDescriptor NotReleasedRule = new(
+        DiagnosticId,
+        Title,
+        "Release the native value made by '{0}' (close, free or release it) before all references to it are out of scope",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: Description);
+
+    private static readonly DiagnosticDescriptor MayBeReleasedRule = new(
+        DiagnosticId,
+        Title,
+        "The native value made by '{0}' is not released on every path: close, free or release it on every path, or store, return or pass it on, before all references to it are out of scope",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: Description);
+
     private static readonly DiagnosticDescriptor OwnedParameterNotDisposedRule = new(
         DiagnosticId,
         Title,
@@ -89,6 +109,8 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         MayBeDisposedRule,
         NotDisposedOnExceptionPathsRule,
         MayBeDisposedOnExceptionPathsRule,
+        NotReleasedRule,
+        MayBeReleasedRule,
         OwnedParameterNotDisposedRule,
         BorrowedParameterDisposedRule);
 
@@ -122,7 +144,8 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeBlock(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported)
     {
         if (context.OwningSymbol is not IMethodSymbol method
-            || !(types.HasDisposableCreation(context.OperationBlocks, method) || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
+            || !(types.HasDisposableCreation(context.OperationBlocks, method) || types.HasNativeCreation(context.OperationBlocks)
+                || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
             || OwnershipRun.BodyGraphOf(context.OperationBlocks, context.GetControlFlowGraph) is not { } graph || !OwnershipRun.SupportsFlowAnalysis(graph))
         {
             return;
@@ -133,18 +156,18 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         OwnershipResult result = OwnershipAnalysis.Analyze(run, new OwnershipFrame(graph, method));
         var notDisposed = new List<Diagnostic>();
         var mayBeDisposed = new List<Diagnostic>();
-        var report = new OwnershipReport(result, options, notDisposed, mayBeDisposed);
-        report.Add(result.Exit, NotDisposedRule, MayBeDisposedRule);
+        var report = new OwnershipReport(result, options, types, notDisposed, mayBeDisposed);
+        report.Add(result.Exit, NotDisposedRule, MayBeDisposedRule, NotReleasedRule, MayBeReleasedRule);
         if (options.ExceptionPaths)
         {
-            report.Add(result.ExceptionExit!, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule);
+            report.Add(result.ExceptionExit!, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule, NotReleasedRule, MayBeReleasedRule);
             if (result.UnhandledExit is { } unhandled)
             {
-                report.Add(unhandled, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule);
+                report.Add(unhandled, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule, NotReleasedRule, MayBeReleasedRule);
             }
         }
 
-        report.AddOwnedParameters(method, types, OwnedParameterNotDisposedRule);
+        report.AddOwnedParameters(method, OwnedParameterNotDisposedRule);
         report.AddBorrowedDisposals(run.BorrowedDisposals, BorrowedParameterDisposedRule);
         foreach (Diagnostic diagnostic in notDisposed.Concat(mayBeDisposed).Where(diagnostic => reported.TryAdd(diagnostic.Location, true)))
         {

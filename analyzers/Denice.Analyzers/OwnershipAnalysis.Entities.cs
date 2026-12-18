@@ -12,7 +12,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// The entities DN0109's flow analysis reads and writes, and their values: which operation names which entity, which
 /// entities keep a value (variables and members of value types, as CA2000's partial points-to analysis keeps), and the
-/// default value of an entity nothing has been assigned to.
+/// default value of an entity nothing has been assigned to. A raw native value (<c>nint</c>, <c>nuint</c>, a pointer) is
+/// kept as a reference is, so a field or parameter holding one has an object of its own.
 /// </summary>
 internal sealed partial class OwnershipAnalysis
 {
@@ -45,7 +46,7 @@ internal sealed partial class OwnershipAnalysis
             return PointsTo.Undefined;
         }
 
-        if (TypeFacts.IsNonNullableValueType(entity.Type))
+        if (TypeFacts.IsNonNullableValueType(entity.Type) && !NativeThings.IsRawValue(entity.Type))
         {
             return PointsTo.NoLocation;
         }
@@ -66,7 +67,9 @@ internal sealed partial class OwnershipAnalysis
         }
     }
 
-    private bool ShouldTrack(ITypeSymbol? type) => TypeFacts.CanHoldNull(type) || _types.IsDisposable(type);
+    // A raw native value (nint, a pointer) is tracked as a reference is: the native thing it names is one object, whatever
+    // copies of the value hold it.
+    private bool ShouldTrack(ITypeSymbol? type) => TypeFacts.CanHoldNull(type) || _types.IsDisposable(type) || NativeThings.IsRawValue(type);
 
     private bool TracksEntity(FlowEntity entity) =>
         ((ShouldTrack(entity.Type) || IsLValueCapture(entity) || entity.IsThis) && entity.IsTracked) || IsTrackedField(entity);
