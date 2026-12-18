@@ -17,6 +17,8 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed partial class DesktopGpuTests
 {
+    private static readonly TimeSpan HangDumpTimeout = TimeSpan.FromSeconds(60);
+
     /// <summary>Runs the screen in a bounded child of this executable, whose main thread CEF runs on.</summary>
     /// <returns>The fixture run.</returns>
     [Fact]
@@ -25,7 +27,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        await FixtureChildProcess.RunToSuccessAsync(_output, ScreenSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
+        await FixtureChildProcess.RunToSuccessAsync(_output, ScreenSlice.Scenario, directory, [], CaptureHangDumpAsync);
     }
 
     /// <summary>The Diagnostics display driven by the core (<see cref="DiagnosticsSlice"/>), recorded to hardware-fixture-output/diagnostics-windows.mp4.</summary>
@@ -36,7 +38,24 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        await FixtureChildProcess.RunToSuccessAsync(_output, DiagnosticsSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
+        await FixtureChildProcess.RunToSuccessAsync(_output, DiagnosticsSlice.Scenario, directory, [], CaptureHangDumpAsync);
+    }
+
+    /// <summary>
+    /// Writes a minidump of the timed-out child (every thread's stack, native and managed) to hang-&lt;process id&gt;.dmp in
+    /// its artifact folder, which the screen fixtures share, before it is killed, with the runtime's createdump beside this
+    /// self-contained test executable. Best effort: it never throws, and a failure is written to
+    /// hang-&lt;process id&gt;-status.txt.
+    /// </summary>
+    private static Task CaptureHangDumpAsync(int processId, string directory)
+    {
+        string name = "hang-" + processId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return FixtureChildProcess.RunCaptureToolAsync(
+            Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "createdump.exe"),
+            ["--normal", "--name", Path.Combine(directory, name + ".dmp"), processId.ToString(System.Globalization.CultureInfo.InvariantCulture)],
+            HangDumpTimeout,
+            "createdump",
+            Path.Combine(directory, name + "-status.txt"));
     }
 
     private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
@@ -54,6 +73,8 @@ public sealed partial class DesktopGpuTests
         _ = t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
+        FixtureChildProcess.Stage("checking the recording");
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new WindowsRecordingDecoder());
+        FixtureChildProcess.Stage("recording checked");
     }
 }

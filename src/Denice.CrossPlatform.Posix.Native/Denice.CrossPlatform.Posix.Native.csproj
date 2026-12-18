@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The shared POSIX native-owner assembly (Tim: "no native code in any production assembly unless it is a .Native
+       assembly"): the native half of Denice.CrossPlatform.Posix, the one POSIX file system macOS and Linux both use. It
+       holds ONLY its native owner, the libc file calls (ILibcFiles: rename, open, flock), handed out as its interface; the
+       shared PosixFileSystem in Denice.CrossPlatform.Posix reaches libc only through it. The owner is internal sealed, made
+       only in this assembly's Registration.Register; its LibraryImport declarations are its own private members. The native
+       owner table (DN0101) and DN0105 are enforced here, as in every assembly. It references nothing of the POSIX
+       assembly (that assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.Posix.Native</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.Posix.Native</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- S6640 (core-layering design §3, option (a)): the *.Native owner assemblies, and only those, configure the hotspot
+       through the one shared file. -->
+  <ItemGroup>
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
+  </ItemGroup>
+
+  <!-- The service lookup: Registration.Register registers the owner, and code gets it with ServiceLookup.Get where it
+       uses it. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
+
+  <!-- Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

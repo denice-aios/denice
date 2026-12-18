@@ -3,7 +3,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Denice.Analyzers;
@@ -43,34 +42,6 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
         CrossPlatformBoundary.LinuxHardwareNamespace,
         CrossPlatformBoundary.WindowsHardwareNamespace);
 
-    // The constructs that are unsafe wherever they are written.
-    private static readonly ImmutableArray<SyntaxKind> UnsafeConstructs = ImmutableArray.Create(
-        SyntaxKind.UnsafeStatement,
-        SyntaxKind.PointerType,
-        SyntaxKind.FunctionPointerType,
-        SyntaxKind.FixedStatement,
-        SyntaxKind.AddressOfExpression);
-
-    // Every declaration that can carry the unsafe modifier.
-    private static readonly ImmutableArray<SyntaxKind> ModifiedDeclarations = ImmutableArray.Create(
-        SyntaxKind.ClassDeclaration,
-        SyntaxKind.StructDeclaration,
-        SyntaxKind.RecordDeclaration,
-        SyntaxKind.RecordStructDeclaration,
-        SyntaxKind.InterfaceDeclaration,
-        SyntaxKind.DelegateDeclaration,
-        SyntaxKind.MethodDeclaration,
-        SyntaxKind.ConstructorDeclaration,
-        SyntaxKind.DestructorDeclaration,
-        SyntaxKind.OperatorDeclaration,
-        SyntaxKind.ConversionOperatorDeclaration,
-        SyntaxKind.PropertyDeclaration,
-        SyntaxKind.IndexerDeclaration,
-        SyntaxKind.EventDeclaration,
-        SyntaxKind.FieldDeclaration,
-        SyntaxKind.EventFieldDeclaration,
-        SyntaxKind.LocalFunctionStatement);
-
     private readonly NativeOwnerTable table;
 
     /// <summary>Initializes a new instance of the <see cref="UnsafeOnlyInNativeOwnerAnalyzer"/> class over the production
@@ -104,12 +75,6 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
-    private static Location ModifierLocation(SyntaxTokenList modifiers)
-    {
-        int unsafeModifier = modifiers.IndexOf(SyntaxKind.UnsafeKeyword);
-        return unsafeModifier < 0 ? Location.None : modifiers[unsafeModifier].GetLocation();
-    }
-
     private static void Report(SyntaxNodeAnalysisContext context, Location location, SyntaxKind construct)
     {
         context.ReportDiagnostic(Diagnostic.Create(Rule, location, construct.ToString()));
@@ -127,8 +92,8 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
     private void OnCompilationStart(CompilationStartAnalysisContext context)
     {
         bool nativeAssembly = CrossPlatformBoundary.IsNativeAssembly(context.Compilation.AssemblyName);
-        context.RegisterSyntaxNodeAction(node => AnalyzeConstruct(node, nativeAssembly), UnsafeConstructs);
-        context.RegisterSyntaxNodeAction(node => AnalyzeModifier(node, nativeAssembly), ModifiedDeclarations);
+        context.RegisterSyntaxNodeAction(node => AnalyzeConstruct(node, nativeAssembly), UnsafeSyntax.Constructs);
+        context.RegisterSyntaxNodeAction(node => AnalyzeModifier(node, nativeAssembly), UnsafeSyntax.ModifiedDeclarations);
     }
 
     private void AnalyzeConstruct(SyntaxNodeAnalysisContext context, bool nativeAssembly)
@@ -141,14 +106,7 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
 
     private void AnalyzeModifier(SyntaxNodeAnalysisContext context, bool nativeAssembly)
     {
-        SyntaxTokenList modifiers = context.Node switch
-        {
-            MemberDeclarationSyntax member => member.Modifiers,
-            LocalFunctionStatementSyntax local => local.Modifiers,
-            _ => default,
-        };
-
-        Location location = ModifierLocation(modifiers);
+        Location location = UnsafeSyntax.UnsafeModifier(context.Node);
         if (location != Location.None && !IsNativeOwner(context, nativeAssembly))
         {
             Report(context, location, SyntaxKind.UnsafeKeyword);
