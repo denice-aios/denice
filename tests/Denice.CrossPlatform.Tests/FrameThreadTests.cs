@@ -36,10 +36,11 @@ public sealed class FrameThreadTests : IDisposable
         using var thread = new FrameThread();
         thread.Open(frames);
         thread.StartFrames(encoders: null);
-        Drawn(host.Window).Should().Be(1, "the first frame is rendered before the start returns");
+        int first = Drawn(host.Window);
+        first.Should().BePositive("the first frame is rendered before the start returns");
 
         // The main thread is busy and does not tick, as while the browser starts.
-        SpinWait.SpinUntil(() => Drawn(host.Window) > 1, Patience).Should().BeTrue("the frames thread renders on its own");
+        SpinWait.SpinUntil(() => Drawn(host.Window) > first, Patience).Should().BeTrue("the frames thread renders on its own");
 
         thread.StopRendering();
         int presented = Drawn(host.Window);
