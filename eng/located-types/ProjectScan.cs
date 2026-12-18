@@ -33,6 +33,12 @@ internal static partial class ProjectScan
     /// <summary>The kind of the fact naming a type a registration locates.</summary>
     internal const string Located = "located";
 
+    /// <summary>The kind of the fact that a registration calls another <c>Register</c> on an OS: <c>rid:assembly</c>.</summary>
+    internal const string Registers = "registers";
+
+    /// <summary>The kind of the fact that <c>ServiceLookup.Start</c> is given the assembly's <c>Register</c> on an OS.</summary>
+    internal const string Starts = "starts";
+
     /// <summary>The kind of the fact that a project was loaded for an OS.</summary>
     internal const string Load = "load";
 
@@ -94,15 +100,13 @@ internal static partial class ProjectScan
 
     private static async Task<IReadOnlyList<Fact>> ProjectFactsAsync(Project project, string rid, CancellationToken cancellationToken)
     {
-        var trees = new List<SyntaxTree>();
-        foreach (Document document in project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)))
-        {
-            if (await document.GetSyntaxTreeAsync(cancellationToken).ConfigureAwait(false) is { } tree
-                && (await tree.GetRootAsync(cancellationToken).ConfigureAwait(false)).DescendantNodes().Any(LocatedRegistrations.IsCandidate))
-            {
-                trees.Add(tree);
-            }
-        }
+        List<SyntaxTree> trees = await TreesAsync(
+            project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)),
+            (tree, _) => tree.GetRoot(cancellationToken).DescendantNodes().Any(LocatedRegistrations.IsCandidate),
+            cancellationToken).ConfigureAwait(false);
+
+        // The files that may start the service lookup: the one whose Register is given to it is this OS's composition root.
+        List<SyntaxTree> startTrees = await TreesAsync(project.Documents, (_, text) => LocatedRegistrations.MayStart(text), cancellationToken).ConfigureAwait(false);
 
         var facts = new List<Fact>();
         string assembly = project.AssemblyName;
@@ -112,7 +116,7 @@ internal static partial class ProjectScan
             return facts;
         }
 
-        if (trees.Count == 0)
+        if (trees.Count == 0 && startTrees.Count == 0)
         {
             return facts;
         }
@@ -120,36 +124,77 @@ internal static partial class ProjectScan
         if (await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not { } compilation
             || !LocatedRegistrations.CanRead(compilation))
         {
-            facts.Add(Unread(project, rid, "Denice.Composition.Registrar does not resolve, so its registrations cannot be read (is it restored?)"));
+            // A project with registration files must be read; one that only names ServiceLookup.Start without the lookup
+            // (a build tool, an analyzer's text) starts nothing.
+            if (trees.Count > 0)
+            {
+                facts.Add(Unread(project, rid, "Denice.Composition.Registrar does not resolve, so its registrations cannot be read (is it restored?)"));
+            }
+
             return facts;
         }
 
         facts.Add(new Fact(assembly, project.FilePath!, Read, rid, Resolved: true));
-        foreach (SyntaxTree tree in trees)
+        foreach (SyntaxTree tree in startTrees)
         {
-            SemanticModel model = compilation.GetSemanticModel(tree);
-            foreach ((Location unbound, CandidateReason reason, string? error) in LocatedRegistrations.Unbound(tree, model, cancellationToken))
+            foreach ((Location site, string root) in LocatedRegistrations.StartsIn(tree, compilation.GetSemanticModel(tree), cancellationToken))
             {
-                facts.Add(new Fact(assembly, SiteOf(unbound), Located, $"{rid}: the call does not bind ({reason}; {error ?? "no compiler error at the call"}; the project has {project.Documents.Count()} source files and {project.ProjectReferences.Count()} project and {project.MetadataReferences.Count} metadata references), so what it registers is unknown", Resolved: false));
-            }
-
-            foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
-            {
-                string site = SiteOf(registration.Site);
-                Fact located = Named(assembly, site, Located, registration.Located);
-                facts.Add(located);
-                if (registration.Implementation is { } made)
-                {
-                    facts.Add(Named(assembly, site, "implementation", made));
-                }
-                else if (located.Resolved)
-                {
-                    facts.Add(new Fact(assembly, site, "other", $"{located.Text}: {registration.NoImplementation}", Resolved: true));
-                }
+                facts.Add(new Fact(root, SiteOf(site), Starts, rid, Resolved: true));
             }
         }
 
+        foreach (SyntaxTree tree in trees)
+        {
+            facts.AddRange(TreeFacts(project, rid, tree, compilation.GetSemanticModel(tree), cancellationToken));
+        }
+
         return facts;
+    }
+
+    // The syntax trees of the documents whose tree and text the filter accepts.
+    private static async Task<List<SyntaxTree>> TreesAsync(IEnumerable<Document> documents, Func<SyntaxTree, string, bool> accepts, CancellationToken cancellationToken)
+    {
+        var trees = new List<SyntaxTree>();
+        foreach (Document document in documents)
+        {
+            if (await document.GetSyntaxTreeAsync(cancellationToken).ConfigureAwait(false) is { } tree
+                && accepts(tree, (await tree.GetTextAsync(cancellationToken).ConfigureAwait(false)).ToString()))
+            {
+                trees.Add(tree);
+            }
+        }
+
+        return trees;
+    }
+
+    // What one registration file says: the Register methods it calls, the calls that do not bind, and what it locates.
+    private static IEnumerable<Fact> TreeFacts(Project project, string rid, SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    {
+        string assembly = project.AssemblyName;
+        foreach ((Location site, string called) in LocatedRegistrations.RegisterCallsIn(tree, model, cancellationToken))
+        {
+            yield return new Fact(assembly, SiteOf(site), Registers, $"{rid}:{called}", Resolved: true);
+        }
+
+        foreach ((Location unbound, CandidateReason reason, string? error) in LocatedRegistrations.Unbound(tree, model, cancellationToken))
+        {
+            yield return new Fact(assembly, SiteOf(unbound), Located, $"{rid}: the call does not bind ({reason}; {error ?? "no compiler error at the call"}; the project has {project.Documents.Count()} source files and {project.ProjectReferences.Count()} project and {project.MetadataReferences.Count} metadata references), so what it registers is unknown", Resolved: false);
+        }
+
+        foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
+        {
+            string site = SiteOf(registration.Site);
+            Fact located = Named(assembly, site, Located, registration.Located);
+            yield return located;
+            if (registration.Implementation is { } made)
+            {
+                yield return Named(assembly, site, "implementation", made);
+            }
+            else if (located.Resolved)
+            {
+                yield return new Fact(assembly, site, "other", $"{located.Text}: {registration.NoImplementation}", Resolved: true);
+            }
+        }
     }
 
     // A registration call's file, relative to the repository root, and line.

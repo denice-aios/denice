@@ -11,15 +11,18 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// DN0111, what the lookup is asked for is registered on every OS the code runs on: a ServiceLookup.Get, ServiceLookup.All,
-/// Resolver.Get or Resolver.All in a production assembly whose type no production binary running on one of the assembly's
-/// OSes locates is reported, naming the OSes it is missing on; a type located on every one of them, a type parameter, test
-/// and analyzer assemblies, Denice.Composition, and a compilation given no categories file are not.
+/// Resolver.Get or Resolver.All in a production assembly whose type no production binary registered on one of the
+/// assembly's OSes locates is reported, naming the OSes it is missing on. A binary registers on an OS only when that OS's
+/// composition root reaches its Register; a type parameter is checked where its generic method is called with a concrete
+/// type. A type located on every OS, test and analyzer assemblies, Denice.Composition, and a compilation given no
+/// categories file are not reported.
 /// </summary>
 public class LookupRegisteredOnEveryOsAnalyzerTests
 {
-    // The binary categories file, in the shape eng/binary-categories.targets writes: Denice.Desktop runs on every OS and
-    // locates App.IFoo; each per-OS binary runs on its own OS and locates App.IBar only on two of them; Denice.Engine
-    // locates App.Foo's interface nowhere else. Denice.Tests registers App.IBaz, which no production OS has.
+    // The binary categories file, in the shape eng/binary-categories.targets writes: Denice.Desktop runs on every OS, is
+    // each OS's composition root (startsOn), registers each OS's per-OS binary, and locates App.IFoo; each per-OS binary
+    // runs on its own OS and locates App.IBar only on two of them. Denice.Unreached ships on every OS and locates App.IQux,
+    // but no Register reaches it. Denice.Tests registers App.IBaz, which no production OS has.
     private const string Yaml = """
         binaries:
           - name: Denice.Desktop
@@ -30,6 +33,8 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
             located: [App.IFoo]
             locatedImplementations: [App.Foo]
             runsOn: [linux-x64, osx-arm64, win-x64]
+            registers: [linux-x64:Denice.CrossPlatform.Linux, osx-arm64:Denice.CrossPlatform.MacOS, win-x64:Denice.CrossPlatform.Windows]
+            startsOn: [linux-x64, osx-arm64, win-x64]
           - name: Denice.CrossPlatform.MacOS
             type: production
             language: dotnet
@@ -54,6 +59,14 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
             located: []
             locatedImplementations: []
             runsOn: [linux-x64]
+          - name: Denice.Unreached
+            type: production
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: [App.IQux]
+            locatedImplementations: []
+            runsOn: [linux-x64, osx-arm64, win-x64]
           - name: Denice.Composition
             type: production
             language: dotnet
@@ -87,6 +100,8 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
 
             public interface IBaz { }
 
+            public interface IQux { }
+
             internal sealed class Other
             {
                 internal T Get<T>() where T : class => null!;
@@ -100,6 +115,8 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
                 }
 
                 internal static T Generic<T>() where T : class => Denice.Composition.ServiceLookup.Get<T>();
+
+                internal static T Outer<T>() where T : class => Generic<T>();
             }
         }
 
@@ -179,9 +196,52 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
     }
 
     [Fact]
-    public async Task ALookupOfATypeParameter_IsNotChecked()
+    public async Task ALookupOfATypeParameter_IsCheckedWhereItsMethodIsCalledWithAConcreteType()
     {
         Assert.Empty(await RunAsync("_ = Generic<IFoo>();", "Denice.Desktop"));
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Generic<IBar>();", "Denice.Desktop"));
+
+        Assert.Equal(
+            "'Uses.Generic<App.IBar>' asks the lookup for 'App.IBar', which no registration locates on linux-x64; Denice.Desktop ships on linux-x64, osx-arm64, win-x64",
+            diagnostic.Message());
+    }
+
+    [Fact]
+    public async Task ATypeParameterPassedOnThroughAnotherGenericMethod_IsCheckedAtTheOutermostConcreteCall()
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Outer<IBar>();", "Denice.Desktop"));
+
+        Assert.StartsWith("'Uses.Outer<App.IBar>' asks the lookup for 'App.IBar', which no registration locates on linux-x64;", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AGenericLookupMethodNeverCalledWithAConcreteType_ReportsNothing()
+    {
+        Assert.Empty(await RunAsync("_ = Generic<IFoo>(); _ = Outer<IFoo>();", "Denice.Desktop"));
+    }
+
+    [Fact]
+    public async Task ATypeLocatedOnlyByABinaryWhoseRegisterNothingReaches_IsReportedOnEveryOs()
+    {
+        // Denice.Unreached ships on every OS and locates App.IQux, but no composition root's Register calls reach its
+        // Register, so on no OS is App.IQux registered.
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IQux>();", "Denice.Desktop"));
+
+        Assert.Contains("'App.IQux', which no registration locates on linux-x64, osx-arm64, win-x64;", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AShippedBinaryTheRootDoesNotRegisterOnItsOs_RegistersNothingThere()
+    {
+        // Denice.CrossPlatform.MacOS still ships on osx-arm64 and locates App.IBar, but the root no longer calls its
+        // Register there: shipping is not being registered.
+        string unregistered = Yaml.Replace("osx-arm64:Denice.CrossPlatform.MacOS, ", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(Yaml, unregistered);
+        ImmutableArray<AdditionalText> categories = ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, unregistered));
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBar>();", "Denice.Desktop", categories));
+
+        Assert.Contains("which no registration locates on linux-x64, osx-arm64;", diagnostic.Message(), StringComparison.Ordinal);
     }
 
     [Theory]

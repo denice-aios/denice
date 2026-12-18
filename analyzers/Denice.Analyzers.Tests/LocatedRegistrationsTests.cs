@@ -186,6 +186,55 @@ public class LocatedRegistrationsTests
         Assert.Empty(LocatedRegistrations.Unbound(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
     }
 
+    [Fact]
+    public async Task ACallOfAnotherRegisterMethod_IsReadWithItsAssembly_AndAnyOtherRegisterIsNot()
+    {
+        string source = ServiceRuleSources.Registration("App.More.Register(r); App.More.Register(1);") + """
+            namespace App
+            {
+                internal static class More
+                {
+                    internal static void Register(Denice.Composition.Registrar r) { }
+
+                    internal static void Register(int notARegistrar) { }
+                }
+            }
+            """;
+        Compilation compilation = await AnalyzerRunner.CompileAsync(source, ServiceRuleSources.DeniceAssembly);
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+
+        (Location site, string assembly) = Assert.Single(LocatedRegistrations.RegisterCallsIn(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
+        Assert.Equal(ServiceRuleSources.DeniceAssembly, assembly);
+        Assert.Equal("App.More.Register(r)", (await tree.GetTextAsync()).ToString(site.SourceSpan));
+        Assert.Empty(LocatedRegistrations.Unbound(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AStartGivenARegisterMethodGroup_NamesTheRoot_AndAStartGivenAStoredDelegateDoesNot()
+    {
+        string source = ServiceRuleSources.Registration(string.Empty) + """
+            namespace App
+            {
+                internal static class Program
+                {
+                    internal static void Main(System.Action<Denice.Composition.Registrar> stored)
+                    {
+                        _ = Denice.Composition.ServiceLookup.Start(Registration.Register);
+                        _ = Denice.Composition.ServiceLookup.Start(stored);
+                    }
+                }
+            }
+            """;
+        Assert.True(LocatedRegistrations.MayStart(source));
+        Compilation compilation = await AnalyzerRunner.CompileAsync(source, ServiceRuleSources.LookupAssembly);
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+
+        (Location site, string assembly) = Assert.Single(LocatedRegistrations.StartsIn(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
+        Assert.Equal(ServiceRuleSources.LookupAssembly, assembly);
+        Assert.Contains("Start(Registration.Register)", (await tree.GetTextAsync()).ToString(site.SourceSpan), System.StringComparison.Ordinal);
+        Assert.False(LocatedRegistrations.MayStart("class A { }"));
+    }
+
     private static string? Name(ITypeSymbol type) => LocatedRegistrations.NameOf(type, out _);
 
     private static Task<IReadOnlyList<LocatedRegistration>> ReadAsync(string body) => ReadSourceAsync(ServiceRuleSources.Registration(body));

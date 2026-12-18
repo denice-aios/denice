@@ -16,7 +16,8 @@ namespace Denice.Analyzers;
 /// file <see cref="FileName"/>. It answers three questions: what is the category of this compilation's assembly, or of a
 /// named assembly; which types the whole solution locates (each binary's <c>located</c> and
 /// <c>locatedImplementations</c> lists, written by the located-types pass, <see cref="LocatedRegistrations"/>); and, per
-/// target OS, which binaries ship on it (each binary's <c>runsOn</c> list) and so which types its registrations locate. A binary the
+/// target OS, which binaries ship on it (each binary's <c>runsOn</c> list) and which types the registrations its composition
+/// root reaches locate (<c>startsOn</c> and <c>registers</c>). A binary the
 /// file does not list (or a compilation given no file) has no category, so a rule decides for itself what an unlisted
 /// assembly may do; a compilation given no file sees nothing located.
 /// </summary>
@@ -37,6 +38,10 @@ internal sealed class BinaryCategories
     private const string RunsOnPrefix = "runsOn:";
 
     private const string LocatedCompletePrefix = "locatedComplete:";
+
+    private const string RegistersPrefix = "registers:";
+
+    private const string StartsOnPrefix = "startsOn:";
 
     private readonly ImmutableDictionary<string, BinaryCategory> byName;
 
@@ -84,7 +89,9 @@ internal sealed class BinaryCategories
     /// Parses the categories file's text: a <c>binaries</c> list of <c>name</c>/<c>type</c> entries, the type one of
     /// <c>production</c>, <c>test</c> or <c>analyzer</c> (an entry with any other type has no category), each with its
     /// <c>located</c> and <c>locatedImplementations</c> lists of type metadata names, its <c>runsOn</c> list of runtime
-    /// identifiers, and whether its located list is complete (<c>locatedComplete</c>; an entry without it is complete).
+    /// identifiers, whether its located list is complete (<c>locatedComplete</c>; an entry without it is complete), the
+    /// <c>Register</c> methods its registrations call on each OS (<c>registers</c>, <c>rid:assembly</c> entries), and the
+    /// OSes whose <c>ServiceLookup.Start</c> is given its <c>Register</c> (<c>startsOn</c>).
     /// </summary>
     /// <param name="yaml">The file's text.</param>
     /// <returns>The categories the text lists.</returns>
@@ -97,6 +104,8 @@ internal sealed class BinaryCategories
         ImmutableDictionary<string, ImmutableArray<string>>.Builder ridsBy =
             ImmutableDictionary.CreateBuilder<string, ImmutableArray<string>>(StringComparer.Ordinal);
         HashSet<string> incomplete = new(StringComparer.Ordinal);
+        List<(string Rid, string From, string To)> registers = [];
+        List<(string Rid, string Binary)> starts = [];
         string? name = null;
         foreach (string rawLine in yaml.Split('\n'))
         {
@@ -124,6 +133,16 @@ internal sealed class BinaryCategories
             {
                 ridsBy[name] = [.. rids];
             }
+            else if (name is not null && ListAfter(line, RegistersPrefix) is { } calls)
+            {
+                string from = name;
+                registers.AddRange(calls.Select(call => call.Split(':')).Where(call => call.Length == 2).Select(call => (call[0], from, call[1])));
+            }
+            else if (name is not null && ListAfter(line, StartsOnPrefix) is { } roots)
+            {
+                string root = name;
+                starts.AddRange(roots.Select(rid => (rid, root)));
+            }
             else if (name is not null && line.StartsWith(LocatedCompletePrefix, StringComparison.Ordinal)
                 && string.Equals(line.Substring(LocatedCompletePrefix.Length).Trim(), "false", StringComparison.Ordinal))
             {
@@ -131,23 +150,8 @@ internal sealed class BinaryCategories
             }
         }
 
-        // Each OS's located types: what the binaries that run on it locate (their located lists, not their implementations:
-        // a registration hands out its T, never the class its factory makes).
-        ImmutableDictionary<string, ImmutableHashSet<string>> locatedByOs = ridsBy
-            .SelectMany(binary => binary.Value.Select(rid => (Rid: rid, Binary: binary.Key)))
-            .GroupBy(entry => entry.Rid, StringComparer.Ordinal)
-            .ToImmutableDictionary(
-                os => os.Key,
-                os => os.SelectMany(entry => locatedBy.TryGetValue(entry.Binary, out List<string>? names) ? names : Enumerable.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
-                StringComparer.Ordinal);
-
-        // Each OS's binaries the located-types pass could not read wholly: what the OS registers may be more than is listed.
-        ImmutableDictionary<string, ImmutableArray<string>> unreadByOs = ridsBy
-            .Where(binary => incomplete.Contains(binary.Key))
-            .SelectMany(binary => binary.Value.Select(rid => (Rid: rid, Binary: binary.Key)))
-            .GroupBy(entry => entry.Rid, StringComparer.Ordinal)
-            .ToImmutableDictionary(os => os.Key, os => os.Select(entry => entry.Binary).OrderBy(binary => binary, StringComparer.Ordinal).ToImmutableArray(), StringComparer.Ordinal);
-
+        (ImmutableDictionary<string, ImmutableHashSet<string>> locatedByOs, ImmutableDictionary<string, ImmutableArray<string>> unreadByOs) =
+            PerOs(locatedBy, ridsBy, incomplete, starts, registers);
         return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs, unreadByOs);
     }
 
@@ -175,8 +179,10 @@ internal sealed class BinaryCategories
     }
 
     /// <summary>
-    /// Gets a value indicating whether a registration of a binary that runs on <paramref name="rid"/> locates the type named
-    /// <paramref name="metadataName"/>: the type is in the <c>located</c> list of a binary whose <c>runsOn</c> holds the OS.
+    /// Gets a value indicating whether a registration reached on <paramref name="rid"/> locates the type named
+    /// <paramref name="metadataName"/>: the type is in the <c>located</c> list of a binary whose <c>Register</c> that OS's
+    /// composition root reaches (<c>startsOn</c>, then <c>registers</c>); a binary that ships but is never registered
+    /// registers nothing.
     /// </summary>
     /// <param name="rid">The target OS's runtime identifier.</param>
     /// <param name="metadataName">The type's metadata name, as <see cref="LocatedRegistrations.NameOf"/> spells it.</param>
@@ -223,5 +229,54 @@ internal sealed class BinaryCategories
             "analyzer" => BinaryCategory.Analyzer,
             _ => null,
         };
+    }
+
+    // Each OS's located types and its binaries the pass could not read wholly.
+    private static (ImmutableDictionary<string, ImmutableHashSet<string>> Located, ImmutableDictionary<string, ImmutableArray<string>> Unread) PerOs(
+        Dictionary<string, List<string>> locatedBy,
+        ImmutableDictionary<string, ImmutableArray<string>>.Builder ridsBy,
+        HashSet<string> incomplete,
+        List<(string Rid, string Binary)> starts,
+        List<(string Rid, string From, string To)> registers)
+    {
+        // Each OS's located types: what the binaries whose Register that OS's composition root reaches locate (their
+        // located lists, not their implementations: a registration hands out its T, never the class its factory makes).
+        ImmutableDictionary<string, ImmutableHashSet<string>> locatedByOs = Reached(starts, registers)
+            .GroupBy(entry => entry.Rid, StringComparer.Ordinal)
+            .ToImmutableDictionary(
+                os => os.Key,
+                os => os.SelectMany(entry => locatedBy.TryGetValue(entry.Binary, out List<string>? names) ? names : Enumerable.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
+                StringComparer.Ordinal);
+
+        // Each OS's binaries the located-types pass could not read wholly: what the OS registers may be more than is listed.
+        ImmutableDictionary<string, ImmutableArray<string>> unreadByOs = ridsBy
+            .Where(binary => incomplete.Contains(binary.Key))
+            .SelectMany(binary => binary.Value.Select(rid => (Rid: rid, Binary: binary.Key)))
+            .GroupBy(entry => entry.Rid, StringComparer.Ordinal)
+            .ToImmutableDictionary(os => os.Key, os => os.Select(entry => entry.Binary).OrderBy(binary => binary, StringComparer.Ordinal).ToImmutableArray(), StringComparer.Ordinal);
+
+        return (locatedByOs, unreadByOs);
+    }
+
+    // Each OS's binaries whose Register is reached: from the binary whose Register ServiceLookup.Start is given on that OS
+    // (startsOn), along the Register calls each registration makes on that OS (registers), to any depth.
+    private static HashSet<(string Rid, string Binary)> Reached(List<(string Rid, string Binary)> starts, List<(string Rid, string From, string To)> registers)
+    {
+        var reached = new HashSet<(string Rid, string Binary)>(starts);
+        var pending = new Queue<(string Rid, string Binary)>(reached);
+        while (pending.Count > 0)
+        {
+            (string rid, string binary) = pending.Dequeue();
+            List<string> called = registers
+                .Where(call => string.Equals(call.Rid, rid, StringComparison.Ordinal) && string.Equals(call.From, binary, StringComparison.Ordinal))
+                .Select(call => call.To)
+                .ToList();
+            foreach (string newly in called.Where(to => reached.Add((rid, to))))
+            {
+                pending.Enqueue((rid, newly));
+            }
+        }
+
+        return reached;
     }
 }

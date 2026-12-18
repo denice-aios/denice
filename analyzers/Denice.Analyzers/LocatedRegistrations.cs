@@ -75,7 +75,59 @@ internal static class LocatedRegistrations
     internal static bool IsCandidate(SyntaxNode node)
     {
         return node is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 1 } invocation
-            && CalledName(invocation.Expression) is SharedMethodName or EachMethodName or AddMethodName;
+            && CalledName(invocation.Expression) is SharedMethodName or EachMethodName or AddMethodName or RegisterMethod.Name;
+    }
+
+    /// <summary>
+    /// Reads every call in <paramref name="tree"/> of another <c>Register</c> method (<see cref="RegisterMethod.Is"/>):
+    /// the assembly whose registrations the call runs. The located-types pass follows these calls from the composition
+    /// root (<see cref="StartsIn"/>), so a binary's registrations count on an OS only when its <c>Register</c> is reached.
+    /// </summary>
+    /// <param name="tree">The syntax tree to read.</param>
+    /// <param name="model">The semantic model of the tree.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>Each call's site and the called method's assembly name, in source order.</returns>
+    internal static IEnumerable<(Location Site, string Assembly)> RegisterCallsIn(SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    {
+        foreach (SyntaxNode node in tree.GetRoot(cancellationToken).DescendantNodes())
+        {
+            if (IsCandidate(node) && model.GetSymbolInfo(node, cancellationToken).Symbol is IMethodSymbol method && RegisterMethod.Is(method))
+            {
+                yield return (node.GetLocation(), method.ContainingAssembly.Name);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="text"/> may start the service lookup: it names
+    /// <c>ServiceLookup.Start</c>. Only such a file is bound to find the call (<see cref="StartsIn"/>).
+    /// </summary>
+    /// <param name="text">A source file's text.</param>
+    /// <returns><see langword="true"/> when the file names the call.</returns>
+    internal static bool MayStart(string text) => text.IndexOf(LookupMembers.StartDescription, StringComparison.Ordinal) >= 0;
+
+    /// <summary>
+    /// Reads every <c>ServiceLookup.Start</c> call in <paramref name="tree"/> given a <c>Register</c> method
+    /// (<see cref="RegisterMethod.Is"/>) as a method group: the assembly whose registrations are the composition root. A
+    /// call given anything else (a stored delegate) names no root.
+    /// </summary>
+    /// <param name="tree">The syntax tree to read.</param>
+    /// <param name="model">The semantic model of the tree.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>Each call's site and the started <c>Register</c> method's assembly name, in source order.</returns>
+    internal static IEnumerable<(Location Site, string Assembly)> StartsIn(SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    {
+        foreach (InvocationExpressionSyntax invocation in tree.GetRoot(cancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            if (invocation.ArgumentList.Arguments.Count == 1
+                && model.GetSymbolInfo(invocation, cancellationToken).Symbol is IMethodSymbol start
+                && LookupMembers.IsStart(start)
+                && model.GetSymbolInfo(invocation.ArgumentList.Arguments[0].Expression, cancellationToken).Symbol is IMethodSymbol root
+                && RegisterMethod.Is(root))
+            {
+                yield return (invocation.GetLocation(), root.ContainingAssembly.Name);
+            }
+        }
     }
 
     /// <summary>
