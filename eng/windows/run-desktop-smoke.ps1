@@ -52,10 +52,12 @@ if ($HardwareFixtures -or $HardwareCoverage) {
             $process.Dispose()
         }
         if ($exitCode -eq 0) { return }
-        if (-not (Get-Command python -CommandType Application -ErrorAction SilentlyContinue)) {
-            throw "$What exited $exitCode, and this runner has no python to rerun its Unstable failures (eng/rerun-unstable-tests.py)."
+        # The Windows GPU job's pinned Python (DENICE_PYTHON), else one on PATH.
+        $python = if ($env:DENICE_PYTHON) { $env:DENICE_PYTHON } else { 'python' }
+        if (-not (Get-Command $python -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw "$What exited $exitCode, and this runner has no Python ($python) to rerun its Unstable failures (eng/rerun-unstable-tests.py)."
         }
-        & python -IB (Join-Path $PSScriptRoot '../rerun-unstable-tests.py') --label $What --exit-code $exitCode --results $Results `
+        & $python -IB (Join-Path $PSScriptRoot '../rerun-unstable-tests.py') --label $What --exit-code $exitCode --results $Results `
             --trx-name $Trx --report (Join-Path $Results 'unstable-reruns.json') --dotnet $dotnet --cwd $tests --fixture-output $media `
             --timeout $TimeoutSeconds -- $dotnet vstest $assembly '--TestCaseFilter:{filter}' "--TestAdapterPath:$tests" '--ResultsDirectory:{results}' @More `
             '--Logger:trx;LogFileName=rerun.trx' | Out-Host

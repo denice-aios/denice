@@ -22,8 +22,8 @@ one test's filter and a fresh results directory. The run's reports are read from
 TestResults/<DENICE_COVERAGE_TARGET>/, where Directory.Build.props puts each project's.
 
 Otherwise the rerun command is given after `--`, with these placeholders filled in for each rerun:
-  {filter}   the VSTest filter that selects the one test: FullyQualifiedName=<class>.<method>, or for one case of a
-             theory, DisplayName=<the case's name>
+  {filter}   the VSTest filter that selects the one test: FullyQualifiedName=<class>.<method>, and for one case of a
+             theory, DisplayName~ each piece of the case's name
   {results}  a fresh results directory for the rerun; its TRX is read from there
   {project}  the test project (.csproj) the test assembly was built from
   {assembly} the test assembly that ran the test
@@ -180,11 +180,19 @@ def kill(process):
     process.wait()
 
 
+def filter_value(text):
+    """Text as a VSTest filter value: its operator characters escaped."""
+    return re.sub(r"([\\()&|=!~])", r"\\\1", text)
+
+
 def test_filter(failure):
-    """The VSTest filter that selects the failed test alone: its full name, or a theory case's own display name."""
+    """The VSTest filter that selects the failed test alone: its full name, and for one case of a theory, each piece of
+    the case's display name between the characters `dotnet test` cannot pass in a filter (quotes, commas, semicolons)."""
+    full_name = "FullyQualifiedName=" + filter_value(failure["full_name"])
     if failure["test"] == failure["full_name"]:
-        return "FullyQualifiedName=" + failure["full_name"]
-    return "DisplayName=" + re.sub(r"([\\()&|=!~])", r"\\\1", failure["test"])
+        return full_name
+    pieces = [piece.strip() for piece in re.split(r'[",;]', failure["test"]) if piece.strip()]
+    return "&".join([full_name] + ["DisplayName~" + filter_value(piece) for piece in pieces])
 
 
 def rerun(failure, command, results, timeout, cwd):

@@ -36,8 +36,12 @@ FAKE_RERUN = textwrap.dedent("""\
     import json, os, sys
     from pathlib import Path
     import re
-    kind, _, value = sys.argv[1].partition("=")
-    test = re.sub(r"\\\\(.)", r"\\1", value)  # a DisplayName filter's escapes undone
+    # The filter's clauses, escapes undone: the full name, and a theory case's pieces, which name the case in FAKE_CASES.
+    clauses = [re.sub(r"\\\\(.)", r"\\1", clause) for clause in re.split(r"(?<!\\\\)&", sys.argv[1])]
+    test = clauses[0].removeprefix("FullyQualifiedName=")
+    pieces = [clause.removeprefix("DisplayName~") for clause in clauses[1:]]
+    if pieces:
+        test = next(case for case in json.loads(os.environ["FAKE_RERUNS"]) if case.startswith(test + "(") and all(piece in case for piece in pieces))
     outcome = json.loads(os.environ["FAKE_RERUNS"]).get(test, "Failed")
     names = [test] + json.loads(os.environ.get("FAKE_EXTRA", "[]"))
     method = lambda name: name.split("(", 1)[0]
@@ -191,14 +195,15 @@ class RerunTests(unittest.TestCase):
     def test_one_case_of_a_theory_is_rerun_alone_by_its_display_name(self):
         theory = "Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent"
         case = theory + '(scenario: "screen")'
-        self.flag((theory, "#250", "GPU-process stall: CrGpuMain task"))
-        self.first_run([(case, "Failed", "Column 1 jumped\nGPU-process stall: CrGpuMain task 387 ms alongside a Dawn worker task"),
+        self.flag((theory, "#250", "Chromium's GPU process stalled"))
+        self.first_run([(case, "Failed", "Column 1 jumped 364 px at 150 ms: Chromium's GPU process stalled 387 ms (CrGpuMain task alongside a Dawn worker task)"),
                         (theory + '(scenario: "desktop")', "Passed", "")])
         code, report, _ = self.run_step(reruns={case: "Passed"})
         self.assertEqual(code, 0)
-        self.assertIn('DisplayName=' + theory + '\\(scenario: "screen"\\)', report["failures"][0]["rerun"]["argv"])
+        self.assertIn("FullyQualifiedName=" + theory + "&DisplayName~" + theory + "\\(scenario:&DisplayName~screen&DisplayName~\\)",
+                      report["failures"][0]["rerun"]["argv"])
         self.assertIn("ran other tests too", self.run_step(reruns={case: "Passed"}, extra=[theory + '(scenario: "desktop")'])[1]["failures"][0]["rerun"]["detail"])
-        self.first_run([(case, "Failed", "Column 1 jumped from 766 to 402 in 2 frames between.")])
+        self.first_run([(case, "Failed", "Column 1 jumped 364 px at 150 ms: our host sent no frame requests for 256 ms.")])
         self.assertEqual(self.run_step(reruns={case: "Passed"})[0], 1, "a bare column jump never qualifies")
 
     def test_a_failed_run_without_a_failed_test_fails(self):

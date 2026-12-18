@@ -350,16 +350,25 @@ jobs:
           $usr = Join-Path $root 'usr\bin'
           if (-not (Test-Path -LiteralPath (Join-Path $usr 'file.exe') -PathType Leaf)) { throw "Git for Windows has no $usr\file.exe." }
           $bin, $usr | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      # A failed fixture run is decided by eng/rerun-unstable-tests.py, which needs Python on this runner: fail here, early
-      # and by name, when it has none (the Windows Store's python.exe alias is not one: --version fails).
-      - name: Require Python for the unstable-test reruns
+      # A failed fixture run is decided by eng/rerun-unstable-tests.py, which needs Python; this runner has none of its own.
+      # The pinned embeddable Python (eng/dev-tools.json, our ci-mirror copy first) goes into this job's temp folder only,
+      # never onto the VM, and the fixtures step runs the script with it (DENICE_PYTHON).
+      - name: Fetch the pinned Python for the unstable-test reruns
+        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
+        shell: bash
+        run: bash eng/download-pinned.sh --tool python-embed-amd64.zip "$RUNNER_TEMP/python-embed-amd64.zip"
+      - name: Require the pinned Python for the unstable-test reruns
         if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
         run: |
-          $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $python) { throw 'No python on this runner: eng/rerun-unstable-tests.py, which reruns the fixtures'' Unstable failures, needs it.' }
-          $version = & $python.Source --version 2>&1
-          if ($LASTEXITCODE -ne 0) { throw "python at $($python.Source) does not run ($version): eng/rerun-unstable-tests.py needs it." }
-          "Python for the unstable-test reruns: $($python.Source), $version"
+          $folder = Join-Path $env:RUNNER_TEMP 'python'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'python-embed-amd64.zip') -DestinationPath $folder
+          $python = Join-Path $folder 'python.exe'
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "The pinned Python has no $($python): eng/rerun-unstable-tests.py needs it." }
+          $version = & $python --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "The pinned Python at $python does not run ($version): eng/rerun-unstable-tests.py needs it." }
+          "Python for the unstable-test reruns: $python, $version"
+          "DENICE_PYTHON=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Record application and test source identities
         shell: bash
         env:

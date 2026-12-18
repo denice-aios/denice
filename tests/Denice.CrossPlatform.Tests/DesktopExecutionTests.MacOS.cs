@@ -57,9 +57,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>
     /// Why the screen scenario's slide can jump (#250): a task of 200 to 450 ms on Chromium's GPU-process main thread
-    /// alongside a Dawn worker task holds the page's frames during the slides. The scenario's trace summary writes a
-    /// <see cref="TraceSummary.GpuProcessStall"/> line when it sees one, so only that failure carries the signature; a
-    /// column jump without it is read on its own.
+    /// alongside a Dawn worker task holds the page's frames during the slide. The glide check names the cause of the jump it
+    /// fails with, from the slide's trace (<see cref="TraceSummary.JumpCause"/>); only a jump it finds that stall in says
+    /// <see cref="TraceSummary.GpuProcessStalled"/>, so a column jump from any other cause is read on its own.
     /// </summary>
     private const string ChromiumGpuProcessStall = "Chromium GPU-process main-thread task alongside a Dawn worker task during the slides";
 
@@ -115,7 +115,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData(ScreenSlice.Scenario)]
     [InlineData(DiagnosticsSlice.Scenario)]
     [InlineData(SecondBrowserScenario.Name)]
-    [Unstable(ChromiumGpuProcessStall, "#250", TraceSummary.GpuProcessStall)]
+    [Unstable(ChromiumGpuProcessStall, "#250", TraceSummary.GpuProcessStalled)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
         using TestLayer layer = TestLookup.BeginReal();

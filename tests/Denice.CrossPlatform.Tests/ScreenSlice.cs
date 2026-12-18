@@ -59,7 +59,7 @@ internal static class ScreenSlice
     /// Starts sampling the move on every animation frame: milliseconds since the start, the orb slot's left edge and the
     /// display's left edge (its slide included), as the page lays them out.
     /// </summary>
-    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.now();"
+    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.mark('" + TraceSummary.MotionMark + "').startTime;"
         + " window.__deniceMotion = m; (function f() { if (window.__deniceMotion !== m) return;"
         + " m.push([Math.round(performance.now() - t0), Math.round(o.getBoundingClientRect().left * 10) / 10, Math.round(d.getBoundingClientRect().left * 10) / 10]);"
         + " requestAnimationFrame(f); })(); return true; })()";
@@ -275,6 +275,31 @@ internal static class ScreenSlice
     }
 
     /// <summary>
+    /// Explains each column of a move that jumped (fewer than <see cref="GlideFrames"/> frames between its two ends) from the
+    /// move's trace (<see cref="TraceSummary.JumpCause"/>), into the state's <c>jumps</c>, by column; a column that glided or
+    /// did not move has none.
+    /// </summary>
+    /// <param name="state">A pressed state, with its move's samples as its <c>motion</c>.</param>
+    /// <param name="trace">The trace of the moves.</param>
+    /// <param name="move">Which move of the trace the state's is, from 0.</param>
+    internal static void ExplainJumps(JsonNode state, IReadOnlyList<JsonNode> trace, int move)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        double[][] samples = Samples(state);
+        var jumps = new JsonObject();
+        foreach (int column in (int[])[1, 2])
+        {
+            if (samples.Length > 1 && Math.Abs(samples[^1][column] - samples[0][column]) > 1 && Glide(samples, column).Length < GlideFrames)
+            {
+                JumpTimes jump = Jump(samples, column);
+                jumps[column.ToString(CultureInfo.InvariantCulture)] = TraceSummary.JumpCause(trace, move, jump.From, jump.To);
+            }
+        }
+
+        state["jumps"] = jumps;
+    }
+
+    /// <summary>
     /// Checks the three states: None with the display away and no speech region; Golden Right with the display in, on the
     /// right, and the orb moved left; None again with the display away and the orb back.
     /// </summary>
@@ -318,22 +343,55 @@ internal static class ScreenSlice
     /// </summary>
     private static void AssertGlideTogether(JsonNode state, string name)
     {
-        double[][] samples = [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
+        double[][] samples = Samples(state);
         string seen = name + " move: " + state["motion"]!.ToJsonString() + " " + (string?)state["host"];
         Assert.True(samples.Length > GlideFrames, seen);
-        double[] orb = Between(samples, 1, seen);
-        double[] display = Between(samples, 2, seen);
+        double[] orb = Between(samples, 1, seen, state);
+        double[] display = Between(samples, 2, seen, state);
         Assert.True(orb[0] <= display[^1] && display[0] <= orb[^1], "The orb and the display do not move together. " + seen);
     }
 
-    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
-    private static double[] Between(double[][] samples, int column, string seen)
+    /// <summary>
+    /// The times of the frames in which a column is strictly between its first and last values. A column that jumped fails
+    /// with the jump's size, when it happened and its cause, which <see cref="ExplainJumps"/> found in the trace.
+    /// </summary>
+    private static double[] Between(double[][] samples, int column, string seen, JsonNode state)
     {
         double start = samples[0][column];
         double end = samples[^1][column];
-        double[] times = [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
-        Assert.True(Math.Abs(end - start) > 1 && times.Length >= GlideFrames, string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped from {start} to {end} in {times.Length} frames between. {seen}"));
+        double[] times = Glide(samples, column);
+        if (Math.Abs(end - start) > 1 && times.Length < GlideFrames)
+        {
+            double from = Jump(samples, column).From;
+            string cause = (string?)state["jumps"]?[column.ToString(CultureInfo.InvariantCulture)] ?? "no cause found: the trace did not arrive";
+            Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped {Math.Abs(end - start):F0} px at {from:F0} ms: {cause}. It went from {start} to {end} in {times.Length} frames between. {seen}"));
+        }
+
+        Assert.True(Math.Abs(end - start) > 1, string.Create(CultureInfo.InvariantCulture, $"Column {column} did not move from {start}. {seen}"));
         return times;
+    }
+
+    private static double[][] Samples(JsonNode state) => [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
+
+    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
+    private static double[] Glide(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        return [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
+    }
+
+    /// <summary>
+    /// When a column jumped: the time of its last frame at its first value before it first reached its last value, and the
+    /// time of that first frame at its last value, in ms from the move's start.
+    /// </summary>
+    private static JumpTimes Jump(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        int arrived = Array.FindIndex(samples, sample => Math.Abs(sample[column] - end) <= 1);
+        int left = Array.FindLastIndex(samples, Math.Max(arrived, 0), sample => Math.Abs(sample[column] - start) <= 1);
+        return new JumpTimes(samples[Math.Max(left, 0)][0], samples[Math.Max(arrived, 0)][0]);
     }
 
     /// <summary>
@@ -415,9 +473,15 @@ internal static class ScreenSlice
             },
             stage,
             Step).ConfigureAwait(false);
-        foreach (string line in TraceSummary.Lines(trace ?? [], 25).Concat(TraceSummary.GpuProcessStalls(trace ?? [], "the Golden Right and None slides")))
+        foreach (string line in TraceSummary.Lines(trace ?? [], 25))
         {
             stage(line);
+        }
+
+        // Each move's jumps, explained from the trace while it is at hand: the glide check names the cause it fails with.
+        for (int move = 0; move + 1 < states.Count; move++)
+        {
+            ExplainJumps(states[move + 1], trace ?? [], move);
         }
     }
 
@@ -477,4 +541,7 @@ internal static class ScreenSlice
     private static bool IsApplicationPage(JsonNode target) =>
         string.Equals((string?)target["type"], "page", StringComparison.Ordinal)
         && ((string?)target["url"] ?? string.Empty).StartsWith("http://127.0.0.1", StringComparison.Ordinal);
+
+    /// <summary>When a column jumped, in ms from its move's start: its last frame at its first value, and its first at its last.</summary>
+    private sealed record JumpTimes(double From, double To);
 }
