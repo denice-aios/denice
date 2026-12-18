@@ -195,6 +195,7 @@ public sealed class DesktopRunTests : IDisposable
         host.Script.Pumps.Should().Be(1001);
         host.Window.OpenScopes.Should().Be(0, "every iteration's scope is closed");
         host.Window.Iterations.Should().Be(1001);
+        host.ThreadWait.PlainWaits.Should().Be(1000, "each tick of the loop that sends the frame requests waits through the thread wait, never a timer");
     }
 
     [Fact]

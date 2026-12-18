@@ -340,7 +340,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
             }
 
-            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
+            // The tick that sends Chromium its frame requests waits on this thread itself, woken by the kernel, not by the
+            // runtime's timer and pool threads (IThreadWait).
+            ServiceLookup.Get<IThreadWait>().Wait(PumpInterval);
         }
     }
 
