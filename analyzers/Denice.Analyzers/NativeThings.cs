@@ -49,11 +49,12 @@ internal sealed class NativeThings
     public static NativeThings Of(Compilation compilation) => new(compilation);
 
     /// <summary>Returns whether a type is a raw native value: <c>nint</c>, <c>nuint</c>, a pointer or a function pointer
-    /// (or a nullable <c>nint</c> or <c>nuint</c>).</summary>
+    /// (or a nullable <c>nint</c> or <c>nuint</c>, or an array of raw native values).</summary>
     /// <param name="type">The type, if known.</param>
     /// <returns><see langword="true"/> when it is.</returns>
     public static bool IsRaw(ITypeSymbol? type) => type switch
     {
+        IArrayTypeSymbol array => IsRaw(array.ElementType),
         IPointerTypeSymbol or IFunctionPointerTypeSymbol => true,
         INamedTypeSymbol named when named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T => IsRaw(named.TypeArguments[0]),
         INamedTypeSymbol named => named.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr,

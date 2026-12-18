@@ -44,6 +44,26 @@ public class ResourceAnalyzerTests
     }
 
     [Fact]
+    public async Task AReleaseGivenSeveralHandles_ReleasesTheOneItNames()
+    {
+        const string code = "class C : IDisposable { nint _display = Native.Open(); nint _context = Native.Open(); "
+            + "public void Dispose() { DestroyContext(_display, _context); Native.Close(_display); } "
+            + "static void DestroyContext(nint display, nint context) { } }";
+
+        Assert.Equal(
+            "'C' is a Resource: it owns '_context' of type 'nint' (native call to Open; released by DestroyContext in Dispose), '_display' of type 'nint' (native call to Open; released by Close in Dispose)",
+            Assert.Single(await RunAsync(code)));
+    }
+
+    [Fact]
+    public async Task AnArrayOfHandlesFromANativeCall_IsFollowed()
+    {
+        const string code = "class C { nint _first; C() { nint[] all = Open(); _first = all[0]; } static nint[] Open() => [Native.Open()]; }";
+
+        Assert.Contains("'C' is a Resource: it owns '_first' of type 'nint' (native call to Open through C.Open; no release found)", await RunAsync(code));
+    }
+
+    [Fact]
     public async Task AResourceThatIsNotDisposable_AndReleasesNothing_IsReportedTwice()
     {
         const string code = "class C { nint _h = Native.Open(); }";

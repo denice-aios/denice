@@ -388,12 +388,18 @@ internal sealed class ResourceFacts
         }
 
         string release = call.TargetMethod.Name + " in " + context.ContainingSymbol.Name;
-        foreach (IOperation released in call.Arguments.Select(argument => argument.Value).Append(call.Instance).OfType<IOperation>())
+        StoredSlot[] given = call.Arguments.Select(argument => argument.Value).Append(call.Instance).OfType<IOperation>()
+            .Select(value => ReleasedSlotOf(value, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default)))
+            .OfType<StoredSlot>()
+            .Distinct()
+            .ToArray();
+
+        // A release given several slots (eglDestroyContext(display, context)) releases the one its name names, when it
+        // names one.
+        StoredSlot[] named = given.Where(slot => call.TargetMethod.Name.IndexOf(slot.Name.TrimStart('_'), StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+        foreach (StoredSlot slot in given.Length > 1 && named.Length > 0 ? named : given)
         {
-            if (ReleasedSlotOf(released, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default)) is { } slot)
-            {
-                _releases.GetOrAdd(slot, _ => new ConcurrentQueue<string>()).Enqueue(release);
-            }
+            _releases.GetOrAdd(slot, _ => new ConcurrentQueue<string>()).Enqueue(release);
         }
     }
 
