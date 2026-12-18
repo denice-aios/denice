@@ -55,10 +55,12 @@ public class ResourceAnalyzerTests
             Assert.Single(await RunAsync(code)));
     }
 
-    [Fact]
-    public async Task AnArrayOfHandlesFromANativeCall_IsFollowed()
+    [Theory]
+    [InlineData("static nint[] Open() => [Native.Open()];")]
+    [InlineData("static nint[] Open() { var all = new nint[1]; all[0] = Native.Open(); return all; }")]
+    public async Task AnArrayOfHandlesFromANativeCall_IsFollowed(string open)
     {
-        const string code = "class C { nint _first; C() { nint[] all = Open(); _first = all[0]; } static nint[] Open() => [Native.Open()]; }";
+        string code = "class C { nint _first; C() { nint[] all = Open(); _first = all[0]; } " + open + " }";
 
         Assert.Contains("'C' is a Resource: it owns '_first' of type 'nint' (native call to Open through C.Open; no release found)", await RunAsync(code));
     }

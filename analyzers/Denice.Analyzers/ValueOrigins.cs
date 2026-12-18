@@ -229,6 +229,10 @@ internal sealed class ValueOrigins
                     when SymbolEqualityComparer.Default.Equals(target.Local, local) && assignment is ISimpleAssignmentOperation or ICoalesceAssignmentOperation:
                     Collect(assignment is ISimpleAssignmentOperation simple ? simple.Value : ((ICoalesceAssignmentOperation)assignment).Value);
                     break;
+                case ISimpleAssignmentOperation { Target: IArrayElementReferenceOperation { ArrayReference: ILocalReferenceOperation array } } element
+                    when SymbolEqualityComparer.Default.Equals(array.Local, local):
+                    Collect(element.Value);
+                    break;
                 case IArgumentOperation { Parameter.RefKind: RefKind.Out } argument when IsLocal(argument.Value, local) && argument.Parent is { } call:
                     CollectCall(call, argument.Parameter);
                     break;
