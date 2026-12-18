@@ -24,6 +24,8 @@ internal static class ServiceRuleSources
             public abstract class Resolver
             {
                 public T Get<T>() where T : class => null!;
+
+                public System.Collections.Generic.IReadOnlyList<T> All<T>() where T : class => null!;
             }
 
             public abstract class Registrar
@@ -40,6 +42,8 @@ internal static class ServiceRuleSources
                 public static Resolver Start(System.Action<Registrar> register) => null!;
 
                 public static T Get<T>() where T : class => null!;
+
+                public static System.Collections.Generic.IReadOnlyList<T> All<T>() where T : class => null!;
             }
         }
 

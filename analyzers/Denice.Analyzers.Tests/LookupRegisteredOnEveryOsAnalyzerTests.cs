@@ -1,0 +1,209 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System;
+using System.Collections.Immutable;
+using System.Threading.Tasks;
+using Denice.Analyzers;
+using Microsoft.CodeAnalysis;
+using Xunit;
+
+namespace Denice.Analyzers.Tests;
+
+/// <summary>
+/// DN0111, what the lookup is asked for is registered on every OS the code runs on: a ServiceLookup.Get, ServiceLookup.All,
+/// Resolver.Get or Resolver.All in a production assembly whose type no production binary running on one of the assembly's
+/// OSes locates is reported, naming the OSes it is missing on; a type located on every one of them, a type parameter, test
+/// and analyzer assemblies, Denice.Composition, and a compilation given no categories file are not.
+/// </summary>
+public class LookupRegisteredOnEveryOsAnalyzerTests
+{
+    // The binary categories file, in the shape eng/binary-categories.targets writes: Denice.Desktop runs on every OS and
+    // locates App.IFoo; each per-OS binary runs on its own OS and locates App.IBar only on two of them; Denice.Engine
+    // locates App.Foo's interface nowhere else. Denice.Tests registers App.IBaz, which no production OS has.
+    private const string Yaml = """
+        binaries:
+          - name: Denice.Desktop
+            type: production
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: [App.IFoo]
+            locatedImplementations: [App.Foo]
+            runsOn: [linux-x64, osx-arm64, win-x64]
+          - name: Denice.CrossPlatform.MacOS
+            type: production
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: [App.IBar]
+            locatedImplementations: []
+            runsOn: [osx-arm64]
+          - name: Denice.CrossPlatform.Windows
+            type: production
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: [App.IBar]
+            locatedImplementations: []
+            runsOn: [win-x64]
+          - name: Denice.CrossPlatform.Linux
+            type: production
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: []
+            locatedImplementations: []
+            runsOn: [linux-x64]
+          - name: Denice.Composition
+            type: production
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: []
+            locatedImplementations: []
+            runsOn: [linux-x64, osx-arm64, win-x64]
+          - name: Denice.Tests
+            type: test
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: [App.IBaz]
+            locatedImplementations: []
+            runsOn: []
+          - name: Denice.Analyzers
+            type: analyzer
+            language: dotnet
+            references: []
+            internalsVisibleTo: []
+            located: []
+            locatedImplementations: []
+            runsOn: []
+        """;
+
+    private const string Types = """
+        namespace App
+        {
+            public interface IBar { }
+
+            public interface IBaz { }
+
+            internal sealed class Other
+            {
+                internal T Get<T>() where T : class => null!;
+            }
+
+            internal static class Uses
+            {
+                internal static void Use()
+                {
+                    BODY
+                }
+
+                internal static T Generic<T>() where T : class => Denice.Composition.ServiceLookup.Get<T>();
+            }
+        }
+
+        """;
+
+    private static readonly ImmutableArray<AdditionalText> Categories =
+        ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, Yaml));
+
+    [Theory]
+    [InlineData("_ = Denice.Composition.ServiceLookup.Get<IBar>();", "Denice.Composition.ServiceLookup.Get<IBar>()", "App.IBar", "linux-x64")]
+    [InlineData("_ = Denice.Composition.ServiceLookup.All<IBar>();", "Denice.Composition.ServiceLookup.All<IBar>()", "App.IBar", "linux-x64")]
+    [InlineData("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", "Denice.Composition.ServiceLookup.Get<IBaz>()", "App.IBaz", "linux-x64, osx-arm64, win-x64")]
+    [InlineData("System.Func<IBar> later = Denice.Composition.ServiceLookup.Get<IBar>;", "Denice.Composition.ServiceLookup.Get<IBar>", "App.IBar", "linux-x64")]
+    public async Task ATypeMissingOnAnOsTheAssemblyRunsOn_IsReportedWithTheOses(string body, string call, string asked, string missing)
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync(body, "Denice.Desktop"));
+
+        diagnostic.AssertReported(LookupRegisteredOnEveryOsAnalyzer.DiagnosticId);
+        Assert.Equal(
+            $"'{call}' asks the lookup for '{asked}', which no registration locates on {missing}; Denice.Desktop ships on linux-x64, osx-arm64, win-x64",
+            diagnostic.Message());
+    }
+
+    [Fact]
+    public async Task AResolverLookupInARegistrationFactory_IsChecked()
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync("Denice.Composition.Registrar r = null!; r.Shared<IFoo>(l => (IFoo)l.Get<IBar>());", "Denice.Desktop"));
+
+        Assert.Contains("'App.IBar', which no registration locates on linux-x64;", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AResolverAllInARegistrationFactory_IsChecked()
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync("Denice.Composition.Registrar r = null!; r.Shared<IFoo>(l => (IFoo)l.All<IBaz>());", "Denice.Desktop"));
+
+        Assert.Contains("'App.IBaz', which no registration locates on linux-x64, osx-arm64, win-x64;", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS")]
+    [InlineData("Denice.CrossPlatform.Windows")]
+    public async Task ATypeLocatedOnTheOnlyOsTheAssemblyRunsOn_IsNotReported(string assembly)
+    {
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBar>();", assembly));
+    }
+
+    [Fact]
+    public async Task ATypeLocatedOnEveryOs_IsNotReported()
+    {
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IFoo>(); _ = Denice.Composition.ServiceLookup.All<IFoo>();", "Denice.Desktop"));
+    }
+
+    [Fact]
+    public async Task ATypeLocatedOnlyByATestBinary_IsReportedOnEveryOs()
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", "Denice.CrossPlatform.Linux"));
+
+        Assert.EndsWith("which no registration locates on linux-x64; Denice.CrossPlatform.Linux ships on linux-x64", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALookupOfATypeParameter_IsNotChecked()
+    {
+        Assert.Empty(await RunAsync("_ = Generic<IFoo>();", "Denice.Desktop"));
+    }
+
+    [Theory]
+    [InlineData("Denice.Tests")]
+    [InlineData("Denice.Analyzers")]
+    [InlineData("Denice.Composition")]
+    [InlineData("Not.Listed")]
+    public async Task TestAnalyzerUnlistedAssembliesAndTheLookup_AreNotChecked(string assembly)
+    {
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", assembly));
+    }
+
+    [Fact]
+    public async Task AProductionAssemblyThatShipsOnNoOs_IsNotChecked()
+    {
+        ImmutableArray<AdditionalText> categories = ServiceRuleSources.Locating("Denice.Desktop", "App.IFoo", string.Empty);
+
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", "Denice.Desktop", categories));
+    }
+
+    [Fact]
+    public async Task ACompilationGivenNoCategoriesFile_IsNotChecked()
+    {
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", "Denice.Desktop", ImmutableArray<AdditionalText>.Empty));
+    }
+
+    [Fact]
+    public async Task AMethodNamedGetOnAnotherType_IsNotALookup()
+    {
+        Assert.Empty(await RunAsync("_ = new Other().Get<IBaz>();", "Denice.Desktop"));
+    }
+
+    // The fixture types and the uses, compiled into the assembly under analysis, against the lookup compiled into its own
+    // assembly, as the real lookup is recognised.
+    private static Task<ImmutableArray<Diagnostic>> RunAsync(string body, string assembly, ImmutableArray<AdditionalText>? categories = null) =>
+        AnalyzerRunner.RunWithReferenceAsync<LookupRegisteredOnEveryOsAnalyzer>(
+            ServiceRuleSources.Types + Types.Replace("BODY", body, StringComparison.Ordinal),
+            assembly,
+            ServiceRuleSources.Lookup,
+            ServiceRuleSources.LookupAssembly,
+            categories ?? Categories);
+}
