@@ -2,19 +2,19 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.MacOS.Posix;
 
 /// <summary>
-/// The macOS <see cref="IPlatformSystem"/>: the one owner of the system-information calls, reading every value with
-/// <c>sysctlbyname</c>: the machine model (<c>hw.model</c>, the value the IOKit platform entry's <c>model</c> property
+/// The macOS <see cref="IPlatformSystem"/>: reads every value with <c>sysctlbyname</c> through its native owner,
+/// <see cref="ISystemControl"/>: the machine model (<c>hw.model</c>, the value the IOKit platform entry's <c>model</c> property
 /// holds), the OS version, build and Darwin kernel, and the processor's architecture, vendor, brand, cores, threads and
 /// kinds of core. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
-internal sealed partial class PosixSystem : IPlatformSystem
+internal sealed class PosixSystem : IPlatformSystem
 {
     private const string MachineModelName = "hw.model";
     private const string MacOSName = "macOS";
@@ -86,47 +86,7 @@ internal sealed partial class PosixSystem : IPlatformSystem
 
     private static string NoValue(string name) => $"macOS gives no value for sysctl {name}.";
 
-    // A 32-bit integer sysctl, or null when the name is absent (such as hw.optional.arm64 on an Intel Mac).
-    private static int? ReadInt32(string name)
-    {
-        byte[] value = new byte[sizeof(int)];
-        nuint length = (nuint)value.Length;
-        return SysctlByName(name, value, ref length, 0, 0) == 0 && length == (nuint)value.Length
-            ? BitConverter.ToInt32(value)
-            : null;
-    }
+    private static int? ReadInt32(string name) => ServiceLookup.Get<ISystemControl>().ReadInt32(name);
 
-    // A string sysctl: the first call measures it, the second reads it; the value is NUL-terminated.
-    private static string? ReadString(string name)
-    {
-        nuint length = 0;
-        if (SysctlByName(name, null, ref length, 0, 0) != 0 || length == 0)
-        {
-            return null;
-        }
-
-        byte[] value = new byte[checked((int)length)];
-        if (SysctlByName(name, value, ref length, 0, 0) != 0)
-        {
-            return null;
-        }
-
-        int end = Array.IndexOf(value, (byte)0, 0, (int)length);
-        string text = Encoding.UTF8.GetString(value, 0, end < 0 ? (int)length : end);
-        return text.Length == 0 ? null : text;
-    }
-
-    /// <summary>
-    /// Reads a system value by name (<c>sysctlbyname(3)</c>). With a <see langword="null"/> buffer it stores the value's
-    /// size in <paramref name="length"/>; otherwise it copies up to <paramref name="length"/> bytes and stores the count.
-    /// </summary>
-    /// <param name="name">The sysctl name (for example <c>hw.model</c>).</param>
-    /// <param name="value">The buffer, or <see langword="null"/> to measure.</param>
-    /// <param name="length">The buffer size on entry; the value size on return.</param>
-    /// <param name="newValue">The new value to set; zero to read only.</param>
-    /// <param name="newLength">The new value's size; zero to read only.</param>
-    /// <returns>Zero on success, or -1 with <c>errno</c> set.</returns>
-    [LibraryImport("libc", EntryPoint = "sysctlbyname", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int SysctlByName(string name, [Out] byte[]? value, ref nuint length, nint newValue, nuint newLength);
+    private static string? ReadString(string name) => ServiceLookup.Get<ISystemControl>().ReadString(name);
 }

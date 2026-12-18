@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
@@ -264,7 +263,8 @@ public sealed class MacGpuWindowTests : IDisposable
         _ = layer.Use(FakePixelBuffer.NewService());
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        Action read = () => window.ReadFrame(0, 0, window.PixelSize);
+        byte[] destination = new byte[window.PixelSize.Width * 4 * window.PixelSize.Height];
+        Action read = () => window.ReadFrame(destination, window.PixelSize.Width * 4, window.PixelSize);
         read.Should().Throw<IOException>().WithMessage("No completed window frame*");
         using var reference = FakePixelBuffer.Create(1).Reference();
         Action copy = () => window.CopyRecordingFrame(reference, window.PixelSize);
@@ -297,15 +297,7 @@ public sealed class MacGpuWindowTests : IDisposable
         SKSizeI recording = window.PixelSize;
         int stride = recording.Width * 4;
         byte[] pixels = new byte[stride * recording.Height];
-        GCHandle pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
-        {
-            window.ReadFrame(pinned.AddrOfPinnedObject(), stride, recording);
-        }
-        finally
-        {
-            pinned.Free();
-        }
+        window.ReadFrame(pixels, stride, recording);
 
         int corner = ((10 * recording.Width) + 10) * 4;
         pixels.AsSpan(corner, 4).ToArray().Should().Equal(SceneDrawing.Ground.Blue, SceneDrawing.Ground.Green, SceneDrawing.Ground.Red, (byte)255);

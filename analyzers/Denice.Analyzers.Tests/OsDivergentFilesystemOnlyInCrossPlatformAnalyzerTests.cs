@@ -63,19 +63,16 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
         }
         """;
 
-    // The system-information owner proof: the class implementing IPlatformSystem and a sibling in the same Posix area,
-    // each making one native call.
+    // The system-information owner proof: the class implementing ISystemControl, libc sysctlbyname's owner in the native
+    // owner table, and a sibling in the same area, each making one native call.
     private const string PlatformSystemOwnerAndSiblingSource = """
         using System.Runtime.InteropServices;
 
-        namespace Denice.Abstractions.Contracts
+        namespace Denice.CrossPlatform.MacOS.Native
         {
-            public interface IPlatformSystem { }
-        }
+            public interface ISystemControl { }
 
-        namespace Denice.CrossPlatform.Posix
-        {
-            public sealed class PosixSystem : Denice.Abstractions.Contracts.IPlatformSystem
+            public sealed class SystemControl : ISystemControl
             {
                 public int Model() => OwnerSysctl("hw.model");
 
@@ -201,13 +198,12 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task PlatformSystemOwner_MayMakeItsNativeCall_ASiblingInTheSameArea_IsStillReported()
+    public async Task SystemControlOwner_MayMakeItsNativeCall_ASiblingInTheSameArea_IsStillReported()
     {
-        // The class implementing IPlatformSystem owns its own native system calls (the macOS sysctlbyname machine-model
-        // read, its row in the native owner table); another class in the same Posix area declaring and making the same
-        // call is RED at both.
+        // The class implementing ISystemControl owns libc sysctlbyname (the macOS system-information reads, its row in the
+        // native owner table); another class in the same area declaring and making the same call is RED at both.
         ImmutableArray<Diagnostic> diagnostics =
-            await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, "Denice.CrossPlatform.MacOS");
+            await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, "Denice.CrossPlatform.MacOS.Native");
         Assert.Equal(2, diagnostics.Length);
         Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
         Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("SiblingSysctl(\"hw.model\")", System.StringComparison.Ordinal));
@@ -215,13 +211,13 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS")]
     [InlineData("Denice.Engine")]
     [InlineData("Denice.CrossPlatform")]
-    public async Task PlatformSystemOwner_OutsideAPerOsLibrary_IsReported_SelfGrantBlocked(string assembly)
+    public async Task SystemControlOwner_OutsideTheMacOsNativeAssembly_IsReported_SelfGrantBlocked(string assembly)
     {
-        // The same conjunction as the filesystem owner: implementing IPlatformSystem grants nothing outside the three
-        // per-OS implementation libraries, so both native calls are RED (an assembly under the native owner table also
-        // reports the declarations).
+        // The row's conjunction: implementing ISystemControl grants nothing outside Denice.CrossPlatform.MacOS.Native, so
+        // both native calls are RED (with their declarations).
         ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, assembly);
         Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
         Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("OwnerSysctl(\"hw.model\")", System.StringComparison.Ordinal));

@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Desktop.Browser;
 
-namespace Denice.CrossPlatform.MacOS.Browser;
+namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// The macOS <see cref="IProcessExits"/>: a kernel queue (<c>kqueue</c>) with the process's exit event
@@ -11,7 +11,8 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// it with the process's wait status (given only to the process's parent, as Denice is of Chromium's graphics process; any
 /// other process is watched for its exit alone). A process that has
 /// already ended is refused with <c>ESRCH</c>, which ends the wait at once. The owner of libSystem's <c>kqueue</c>,
-/// <c>kevent</c> and <c>close</c>. Made only in the assembly's Register method.
+/// <c>kevent</c> and <c>close</c>, in the native assembly: the native owner table names it. Made only in the assembly's Register
+/// method.
 /// </summary>
 internal sealed partial class MacProcessExits : IProcessExits
 {
