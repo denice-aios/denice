@@ -94,7 +94,7 @@ internal sealed class ResourceFacts
 
         return owned
             .Where(holder => holder.Value.Count > 0)
-            .Select(holder => new ResourceType(holder.Key, holder.Value.Distinct(StringComparer.Ordinal).ToArray(), _types.IsDisposable(holder.Key)))
+            .Select(holder => new ResourceType(holder.Key, holder.Value.Distinct(StringComparer.Ordinal).OrderBy(reason => reason, StringComparer.Ordinal).ToArray(), _types.IsDisposable(holder.Key)))
             .ToArray();
     }
 
