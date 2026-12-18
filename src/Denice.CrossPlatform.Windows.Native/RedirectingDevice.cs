@@ -52,7 +52,7 @@ internal sealed partial class RedirectingDevice : IMMDevice, IMMEndpoint
     /// <inheritdoc />
     public int GetId(out nint id)
     {
-        id = ComNative.TaskString(_id);
+        id = ServiceLookup.Get<IComShapes>().TaskString(_id);
         return ComNative.Ok;
     }
 

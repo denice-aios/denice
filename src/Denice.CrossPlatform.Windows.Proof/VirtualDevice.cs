@@ -53,7 +53,7 @@ internal sealed partial class VirtualDevice(ICefAudioSink sink) : IMMDevice, IMM
     /// <inheritdoc />
     public int GetId(out nint id)
     {
-        id = ComNative.TaskString(VirtualEndpointEnumerator.VirtualId);
+        id = ServiceLookup.Get<IComShapes>().TaskString(VirtualEndpointEnumerator.VirtualId);
         return ComNative.Ok;
     }
 
@@ -94,7 +94,7 @@ internal sealed partial class VirtualDevice(ICefAudioSink sink) : IMMDevice, IMM
         if (new Guid(property[..16]) == FriendlyNameFormat && BinaryPrimitives.ReadUInt32LittleEndian(property[16..]) == FriendlyNameId)
         {
             BinaryPrimitives.WriteUInt16LittleEndian(variant, WideStringType);
-            nint name = ComNative.TaskString(FriendlyName);
+            nint name = ServiceLookup.Get<IComShapes>().TaskString(FriendlyName);
             MemoryMarshal.Write(variant[VariantValueOffset..], in name);
         }
 

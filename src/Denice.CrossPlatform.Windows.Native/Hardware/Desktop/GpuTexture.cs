@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
@@ -43,7 +44,7 @@ internal sealed class GpuTexture : IGpuTexture
     }
 
     /// <inheritdoc />
-    public void CloseSharedHandle(Handle handle) => SharedHandle.Close(OwnHandles.Pointer<TextureShare>(handle));
+    public void CloseSharedHandle(Handle handle) => ServiceLookup.Get<ISharedHandle>().Close(OwnHandles.Pointer<TextureShare>(handle));
 
     /// <inheritdoc />
     public void Release(Handle texture)

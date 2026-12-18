@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.Windows.Native;
 
@@ -74,7 +75,7 @@ internal sealed unsafe class WaveOutHooks : IWaveOutHooks
     {
         ArgumentNullException.ThrowIfNull(streams);
         WaveOutStream stream = streams.Next();
-        uint status = streams.Target.Open(stream, device, ComNative.ReadFormat(format), flags);
+        uint status = streams.Target.Open(stream, device, ServiceLookup.Get<IComShapes>().ReadFormat(format), flags);
         if (status != Ok || (flags & FormatQuery) != 0)
         {
             return status;

@@ -63,7 +63,7 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     /// <returns>The interleaved samples.</returns>
     internal static short[] DecodePcm16Stereo(string recording)
     {
-        using MfNative.Session session = MfNative.OpenSession();
+        using MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession();
         IMediaReader readers = ServiceLookup.Get<IMediaReader>();
         MediaReaderState reader = readers.Open(recording);
         try
@@ -102,7 +102,7 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     internal static bool ReadVideo(string recording, Func<DecodedVideoFormat, DecodedSample, bool> frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        using MfNative.Session session = MfNative.OpenSession();
+        using MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession();
         IMediaReader readers = ServiceLookup.Get<IMediaReader>();
         MediaReaderState reader = readers.Open(recording);
         try
