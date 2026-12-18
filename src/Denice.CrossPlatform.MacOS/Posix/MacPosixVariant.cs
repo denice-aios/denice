@@ -1,15 +1,17 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.IO;
-using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.Posix;
 
 namespace Denice.CrossPlatform.MacOS.Posix;
 
 /// <summary>
 /// The macOS half of the shared POSIX file system (core-layering design, step 13): the per-user data folder
-/// (<c>~/Library/Application Support/Denice/</c>), the native case-sensitivity query through <c>pathconf</c>, the macOS
+/// (<c>~/Library/Application Support/Denice/</c>), the native case-sensitivity query through <c>pathconf</c> (its native
+/// owner, <see cref="IPathConfiguration"/>), the macOS
 /// open/errno constants, and the Apple code-signature check (in <c>MacPosixVariant.CodeSignature.cs</c>). It compiles
 /// only into the macOS assembly, so the Linux build never carries the macOS <c>pathconf</c> query or the Security
 /// framework check as dead, uncoverable code. Because it runs only on macOS, it needs no OS branch.
@@ -18,7 +20,7 @@ internal sealed partial class MacPosixVariant : IPosixVariant
 {
     // The macOS pathconf name _PC_CASE_SENSITIVE, verified against the SDK header
     // (/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/sys/unistd.h: "#define _PC_CASE_SENSITIVE 11").
-    // It is a macOS-specific constant; Linux has no such query, which is why this const and its P/Invoke live here.
+    // It is a macOS-specific constant; Linux has no such query, which is why this const lives here.
     private const int PosixCaseSensitiveName = 11;
 
     /// <summary>
@@ -48,22 +50,8 @@ internal sealed partial class MacPosixVariant : IPosixVariant
     // cannot answer (returns -1) this reports failure so the shared read-only probe takes over.
     public bool TryQueryCaseSensitivity(string path, out bool caseSensitive)
     {
-        long native = PathConf(path, PosixCaseSensitiveName);
-        if (native >= 0)
-        {
-            caseSensitive = native == 1;
-            return true;
-        }
-
-        caseSensitive = false;
-        return false;
+        long? native = ServiceLookup.Get<IPathConfiguration>().Read(path, PosixCaseSensitiveName);
+        caseSensitive = native == 1;
+        return native is not null;
     }
-
-    // pathconf(2): with name _PC_CASE_SENSITIVE (11 on macOS) it answers whether the file system backing the path is
-    // case-sensitive. The libc signature is long pathconf(const char *path, int name); long is 64-bit on the LP64 macOS
-    // ABI, marshalled as long. It returns 1 (case-sensitive) or 0 (not), or -1 with errno set when the query is
-    // unavailable or the name is unsupported.
-    [LibraryImport("libc", EntryPoint = "pathconf", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial long PathConf(string path, int name);
 }

@@ -3,7 +3,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.WebSockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -655,21 +654,13 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         SKSizeI size = frames.Composition;
         int stride = checked(size.Width * 4);
         byte[] pixels = new byte[checked(stride * size.Height)];
-        GCHandle storage = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
+        using (window.BeginIteration())
         {
-            using (window.BeginIteration())
-            {
-                frames.Present(seconds);
-                window.ReadFrame(storage.AddrOfPinnedObject(), stride, size);
-            }
+            frames.Present(seconds);
+            window.ReadFrame(pixels, stride, size);
+        }
 
-            return pixels;
-        }
-        finally
-        {
-            storage.Free();
-        }
+        return pixels;
     }
 
     /// <summary>A new random identifier for an artifact or cache name.</summary>

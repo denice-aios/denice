@@ -17,7 +17,7 @@ namespace Denice.CrossPlatform.Linux;
 /// <summary>
 /// Registers the Linux desktop's own services: the X11 window and its startup error scope, the CUDA and GStreamer encoder
 /// with its audio input and recording file, the mixer output, the mixing of redirected streams, the CEF host, the browser
-/// audio redirection with its PulseAudio and ALSA sides, the exit signal of a watched process, the Reduce Motion setting,
+/// audio redirection with its PulseAudio and ALSA sides, the Reduce Motion setting,
 /// page speech, and the helper processes. The Linux platform services call it.
 /// </summary>
 public static class Registration
@@ -38,7 +38,6 @@ public static class Registration
         r.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
         r.Shared<IRedirectedSource>(_ => new LinuxRedirectedSource());
         r.Shared<IChromiumHost>(_ => new LinuxChromiumHost());
-        r.Shared<IProcessExits>(_ => new LinuxProcessExits());
         r.Shared<IReduceMotionSetting>(_ => new LinuxReduceMotion());
         r.Shared<IDisplayThreadPriority>(_ => new LinuxDisplayThreadPriority());
         r.Shared<ILatencyCriticalActivity>(_ => new LinuxLatencyCriticalActivity());
