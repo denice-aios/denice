@@ -103,11 +103,13 @@ public class LinuxNativeOwnerRowsTests
     }
 
     [Fact]
-    public void LibcOpen_StaysTheSharedPosixFileSystems()
+    public void LibcOpen_StaysTheSharedLibcFileCallsOwner()
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, "open"));
 
-        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
+        Assert.Equal("ILibcFiles", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixNativeName)));
+        Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
     }
 

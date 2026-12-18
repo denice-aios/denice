@@ -69,6 +69,11 @@ internal static class CrossPlatformBoundary
     /// of GPU/media native code (DN0104) and of unsafe code (DN0105).</summary>
     internal const string LinuxNativeName = LinuxName + NativeSuffix;
 
+    /// <summary>The exact assembly name of the shared POSIX native-owner assembly — <c>Denice.CrossPlatform.Posix.Native</c>:
+    /// the libc file calls the shared <c>PosixFileSystem</c> makes on macOS and Linux (rename, open, flock), the native half
+    /// of <see cref="PosixName"/>.</summary>
+    internal const string PosixNativeName = PosixName + NativeSuffix;
+
     /// <summary>The namespace of the macOS hardware code — <c>Denice.CrossPlatform.MacOS.Native.Hardware</c>, a child of the
     /// native namespace.</summary>
     internal const string MacOsHardwareNamespace = MacOsNativeName + HardwareSuffix;
@@ -114,16 +119,17 @@ internal static class CrossPlatformBoundary
         PosixName);
 
     /// <summary>
-    /// The exact assembly names of the per-OS <c>.Native</c> assemblies (the native owners, among them the GPU, GPU-window
-    /// and video-encode owners, DN0104; the only home of unsafe code, DN0105). Each is part of its OS's implementation, so
-    /// DN0008 and DN0009/DN0037 treat it as a platform assembly; what native code it may hold is the native owner table's
-    /// decision, not an inherited list.
+    /// The exact assembly names of the per-OS <c>.Native</c> assemblies and the shared POSIX one (the native owners, among
+    /// them the GPU, GPU-window and video-encode owners, DN0104; the only home of unsafe code, DN0105). Each is part of its
+    /// OS's implementation, so DN0008 and DN0009/DN0037 treat it as a platform assembly; what native code it may hold is the
+    /// native owner table's decision, not an inherited list.
     /// </summary>
     private static readonly ImmutableHashSet<string> OwnerAssemblyNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         MacOsNativeName,
         WindowsNativeName,
-        LinuxNativeName);
+        LinuxNativeName,
+        PosixNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
