@@ -3,29 +3,31 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
+using System.Linq.Expressions;
 using System.Threading;
+using Denice.Composition;
 using Denice.Scripting.Run;
 using Denice.Scripting.Script;
 
 namespace Denice.Scripting.Actions;
 
 /// <summary>
-/// One action a script may <c>call</c>: its name, its parameters, the C# method the call becomes
-/// (<c>Expression.Call</c> to its <see cref="MethodInfo"/> with constant arguments), and its stage lines. The method's
-/// last parameter is the run's stop token; it returns when the action is done. A parameter that goes only with one word of
-/// another (<see cref="ActionParameter.Condition"/>) is <see langword="null"/> when the call is without that word.
+/// One action a script may <c>call</c>: its name, its parameters, the call on a registered service the step becomes
+/// (<see cref="Call"/>, an expression the compiled script invokes with the service it gets from the lookup at that step,
+/// <see cref="Service"/>, then constant arguments), and its stage lines. The call's last parameter is the run's stop token;
+/// it returns when the action is done. A parameter that goes only with one word of another
+/// (<see cref="ActionParameter.Condition"/>) is <see langword="null"/> when the call is without that word.
 /// </summary>
 internal sealed class ScriptAction
 {
-    private readonly Delegate _method;
     private readonly Func<IReadOnlyList<object?>, StepWords> _words;
 
-    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Delegate method, Func<IReadOnlyList<object?>, StepWords> words)
+    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, LambdaExpression service, LambdaExpression call, Func<IReadOnlyList<object?>, StepWords> words)
     {
         Name = name;
         Parameters = parameters;
-        _method = method;
+        Service = service;
+        Call = call;
         _words = words;
     }
 
@@ -35,40 +37,45 @@ internal sealed class ScriptAction
     /// <summary>Gets the action's parameters, in the order the method takes them.</summary>
     internal IReadOnlyList<ActionParameter> Parameters { get; }
 
-    /// <summary>Gets the object the method is called on, or <see langword="null"/> for a static method.</summary>
-    internal object? Target => _method.Target;
+    /// <summary>Gets how the step gets the service its call is on: <c>ServiceLookup.Get</c>, at the step, every time.</summary>
+    internal LambdaExpression Service { get; }
 
-    /// <summary>Gets the method a call becomes.</summary>
-    internal MethodInfo Method => _method.Method;
+    /// <summary>Gets the call a step becomes: the service, the parameters' values, then the run's stop token.</summary>
+    internal LambdaExpression Call { get; }
 
     /// <summary>Makes an action that takes no parameter.</summary>
+    /// <typeparam name="TService">The registered service the call is on.</typeparam>
     /// <param name="name">The action's name.</param>
-    /// <param name="method">The method: the run's stop token.</param>
+    /// <param name="call">The call: the service, then the run's stop token.</param>
     /// <param name="words">The stage lines.</param>
     /// <returns>The action.</returns>
-    internal static ScriptAction Of(string name, Action<CancellationToken> method, StepWords words) =>
-        new(name, [], method, _ => words);
+    internal static ScriptAction Of<TService>(string name, Expression<Action<TService, CancellationToken>> call, StepWords words)
+        where TService : class => new(name, [], Lookup<TService>(), call, _ => words);
 
     /// <summary>Makes an action that takes one parameter.</summary>
+    /// <typeparam name="TService">The registered service the call is on.</typeparam>
     /// <typeparam name="T">The parameter's C# type.</typeparam>
     /// <param name="name">The action's name.</param>
     /// <param name="parameter">The parameter.</param>
-    /// <param name="method">The method: the parameter's value, then the run's stop token.</param>
+    /// <param name="call">The call: the service, the parameter's value, then the run's stop token.</param>
     /// <param name="words">The stage lines for a value.</param>
     /// <returns>The action.</returns>
-    internal static ScriptAction Of<T>(string name, ActionParameter parameter, Action<T, CancellationToken> method, Func<T, StepWords> words)
-        where T : notnull => new(name, [parameter], method, arguments => words((T)arguments[0]!));
+    internal static ScriptAction Of<TService, T>(string name, ActionParameter parameter, Expression<Action<TService, T, CancellationToken>> call, Func<T, StepWords> words)
+        where TService : class
+        where T : notnull => new(name, [parameter], Lookup<TService>(), call, arguments => words((T)arguments[0]!));
 
     /// <summary>Makes an action that takes two parameters, the second going only with one word of the first.</summary>
+    /// <typeparam name="TService">The registered service the call is on.</typeparam>
     /// <typeparam name="T">The first parameter's C# type.</typeparam>
     /// <param name="name">The action's name.</param>
     /// <param name="first">The first parameter.</param>
     /// <param name="second">The second parameter, whose condition names the first.</param>
-    /// <param name="method">The method: the two values, then the run's stop token.</param>
+    /// <param name="call">The call: the service, the two values, then the run's stop token.</param>
     /// <param name="words">The stage lines for the two values.</param>
     /// <returns>The action.</returns>
-    internal static ScriptAction Of<T>(string name, ActionParameter first, ActionParameter second, Action<T, string?, CancellationToken> method, Func<T, string?, StepWords> words)
-        where T : notnull => new(name, [first, second], method, arguments => words((T)arguments[0]!, (string?)arguments[1]));
+    internal static ScriptAction Of<TService, T>(string name, ActionParameter first, ActionParameter second, Expression<Action<TService, T, string?, CancellationToken>> call, Func<T, string?, StepWords> words)
+        where TService : class
+        where T : notnull => new(name, [first, second], Lookup<TService>(), call, arguments => words((T)arguments[0]!, (string?)arguments[1]));
 
     /// <summary>Checks a call's arguments against the parameters (gate 3) and turns them into the method's values.</summary>
     /// <param name="call">The call.</param>
@@ -92,6 +99,10 @@ internal sealed class ScriptAction
 
         return new BoundCall(this, values, _words(values));
     }
+
+    // Gets the service from the lookup where the step uses it, so a swapped registration reaches the next step.
+    private static Expression<Func<TService>> Lookup<TService>()
+        where TService : class => () => ServiceLookup.Get<TService>();
 
     // The parameter's value; one that goes only with another's word is needed with it, refused without it, and null then.
     private object? Value(CallStep call, ActionParameter parameter, List<object?> bound)

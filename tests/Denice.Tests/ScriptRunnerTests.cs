@@ -3,6 +3,7 @@
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Scripting;
+using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Values;
 using Denice.TestHelpers;
@@ -461,9 +462,13 @@ public sealed class ScriptRunnerTests
     private static string[] Listing(RunSnapshot run) =>
         [.. run.Steps.Select(step => $"{step.Line} {step.Command} #{step.Turn} {step.State}")];
 
-    // The layer a run's services come from: the display, the test's facts, the clock and the recording; nothing else.
+    // The layer a run's services come from: the display, the test's facts, the clock, the recording and the actions' own
+    // services; nothing else.
     private static TestLayer Layer(IDiagnosticsDisplay display, TimeProvider clock, IRunRecorder recorder) =>
-        TestLookup.Begin(Unfaked.Fail).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder);
+        TestLookup.Begin(Unfaked.Fail).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder)
+            .Shared<IDiagnosticsActions>(_ => new DiagnosticsActions())
+            .Shared<IPauseActions>(_ => new PauseActions())
+            .Shared<IWebEngineGraphicsActions>(_ => new WebEngineGraphicsActions());
 
     private RunSnapshot Run(string script, IDiagnosticsDisplay? display = null, Exception? recordingFailure = null, CancellationToken stopping = default)
     {
