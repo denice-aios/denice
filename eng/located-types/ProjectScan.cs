@@ -17,7 +17,8 @@ namespace Denice.LocatedTypes;
 /// Loads the given projects for one target OS (the <c>DenicePlatformRid</c> the build uses to choose each OS's projects
 /// and files) and reads every registration in their registration files (<see cref="LocatedRegistrations.IsRegistrationFile"/>:
 /// <c>Registration.cs</c> and <c>PlatformServices.cs</c>; a registration anywhere else is not read) with
-/// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. The
+/// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. A project with no source file, or whose registrar does not
+/// resolve (one not restored), gives an unresolved fact that it could not be read, never an empty list. The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
 /// their intermediate files apart from every real build's. A project with no registration call in its registration files
 /// is never compiled.
@@ -27,7 +28,11 @@ internal static partial class ProjectScan
     /// <summary>The configuration the pass evaluates the projects in.</summary>
     internal const string Configuration = "DeniceLocated";
 
-    private const string Load = "load";
+    /// <summary>The kind of the fact that a project was loaded for an OS.</summary>
+    internal const string Load = "load";
+
+    /// <summary>The kind of the fact that a project's registrations could be read for an OS (<see cref="LocatedRegistrations.CanRead"/>).</summary>
+    internal const string Read = "read";
 
     /// <summary>
     /// Reads what every project in <paramref name="projects"/> locates when built for <paramref name="rid"/>.
@@ -66,7 +71,7 @@ internal static partial class ProjectScan
         foreach (Project project in workspace.CurrentSolution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path)))
         {
             facts.Add(new Fact("-", project.FilePath!, Load, rid, Resolved: true));
-            foreach (Fact fact in await ProjectFactsAsync(project, cancellationToken).ConfigureAwait(false))
+            foreach (Fact fact in await ProjectFactsAsync(project, rid, cancellationToken).ConfigureAwait(false))
             {
                 facts.Add(fact);
             }
@@ -81,7 +86,7 @@ internal static partial class ProjectScan
     private static bool IsLoaded(Workspace workspace, string project) =>
         workspace.CurrentSolution.Projects.Any(loaded => string.Equals(loaded.FilePath, project, StringComparison.Ordinal));
 
-    private static async Task<IReadOnlyList<Fact>> ProjectFactsAsync(Project project, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<Fact>> ProjectFactsAsync(Project project, string rid, CancellationToken cancellationToken)
     {
         var trees = new List<SyntaxTree>();
         foreach (Document document in project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)))
@@ -94,12 +99,26 @@ internal static partial class ProjectScan
         }
 
         var facts = new List<Fact>();
-        if (trees.Count == 0 || await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not { } compilation)
+        string assembly = project.AssemblyName;
+        if (!project.Documents.Any())
+        {
+            facts.Add(Unread(project, rid, "its design-time build gave no source file"));
+            return facts;
+        }
+
+        if (trees.Count == 0)
         {
             return facts;
         }
 
-        string assembly = project.AssemblyName;
+        if (await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not { } compilation
+            || !LocatedRegistrations.CanRead(compilation))
+        {
+            facts.Add(Unread(project, rid, "Denice.Composition.Registrar does not resolve, so its registrations cannot be read (is it restored?)"));
+            return facts;
+        }
+
+        facts.Add(new Fact(assembly, project.FilePath!, Read, rid, Resolved: true));
         foreach (SyntaxTree tree in trees)
         {
             SemanticModel model = compilation.GetSemanticModel(tree);
@@ -122,6 +141,10 @@ internal static partial class ProjectScan
 
         return facts;
     }
+
+    // The fact that the project's registrations could not be read for the OS, and why: what it locates is unknown, not none.
+    private static Fact Unread(Project project, string rid, string why) =>
+        new(project.AssemblyName, project.FilePath!, Read, $"{rid}: {why}", Resolved: false);
 
     // The fact naming the type, or the unresolved fact saying why it has no name.
     private static Fact Named(string assembly, string site, string kind, ITypeSymbol type)

@@ -15,6 +15,7 @@
           located: [<metadata names of the types this binary's registrations locate>]
           locatedImplementations: [<metadata names of the classes its registrations' factories make with new>]
           runsOn: [<the target RIDs, one per OS, whose shipped closure holds this binary>]
+          locatedComplete: true | false
 
     The rule:
       analyzer    a .NET project referenced as an analyzer (OutputItemType="Analyzer", ReferenceOutputAssembly="false"),
@@ -41,6 +42,9 @@
     whose shipped closure (Denice Runtime with that RID's per-OS projects) holds it; for a shipped Rust package, every OS
     (the packaging builds the Rust programs for each); empty for a binary that does not ship. With located, it tells a rule
     which types each OS registers (DN0111: what the lookup is asked for is registered on every OS the code runs on).
+    The locatedComplete: false when the pass could not read every registration of the binary (a registration or a
+    project it could not resolve, as in a build that restored only some projects; a project that did not load makes
+    every binary false), so its located list is not the whole answer; true otherwise.
 
     DeniceWriteBinaryCategories runs after restore and before compile, in the one shared project eng/binary-categories.proj
     (DeniceWriteBinaryCategoriesOnce): once before the projects of a solution build (Directory.Solution.targets), and
@@ -381,6 +385,8 @@
 
         var located = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var implementations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var incomplete = new HashSet<string>(StringComparer.Ordinal);
+        bool noneComplete = false;
         foreach (string line in File.ReadAllLines(LocatedFile))
         {
             string[] parts = line.Split('\t');
@@ -392,6 +398,8 @@
             if (parts[1] == "unresolved")
             {
                 Log.LogMessage(MessageImportance.High, "Denice located types: " + parts[0] + " could not be resolved: " + parts[2]);
+                noneComplete |= parts[0] == "-";
+                incomplete.Add(parts[0]);
                 continue;
             }
 
@@ -460,6 +468,7 @@
             yaml.Append("    runsOn: [")
                 .Append(runsOn.TryGetValue(name, out rids) ? string.Join(", ", rids) : string.Empty)
                 .Append("]\n");
+            yaml.Append("    locatedComplete: ").Append(noneComplete || incomplete.Contains(name) ? "false" : "true").Append('\n');
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));

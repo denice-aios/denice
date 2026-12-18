@@ -40,7 +40,7 @@ internal static class Program
         var answered = new HashSet<(string, string, string)>(facts.Where(fact => fact.Resolved).Select(fact => fact.Key));
 
         IEnumerable<string> lines = facts
-            .Where(fact => fact.Resolved ? !string.Equals(fact.Kind, "load", StringComparison.Ordinal) : !answered.Contains(fact.Key))
+            .Where(fact => fact.Resolved ? fact.Kind is not (ProjectScan.Load or ProjectScan.Read) : !answered.Contains(fact.Key))
             .Select(fact => fact.Line)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);

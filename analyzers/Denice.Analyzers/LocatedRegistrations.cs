@@ -46,6 +46,18 @@ internal static class LocatedRegistrations
     }
 
     /// <summary>
+    /// Gets a value indicating whether the registrations of <paramref name="compilation"/> can be read: its
+    /// <c>Denice.Composition.Registrar</c> resolves. A project whose references did not resolve (one that was not
+    /// restored) has no registrar, so no call in it reads as a registration, and what it locates is unknown, not none.
+    /// </summary>
+    /// <param name="compilation">The project's compilation.</param>
+    /// <returns><see langword="true"/> when the registrar resolves.</returns>
+    internal static bool CanRead(Compilation compilation)
+    {
+        return compilation.GetTypeByMetadataName(KnownNamespaces.DeniceComposition + "." + RegisterMethod.RegistrarTypeName) is not null;
+    }
+
+    /// <summary>
     /// Gets the file name at the end of <paramref name="path"/>, with either separator.
     /// </summary>
     /// <param name="path">The source file's path.</param>

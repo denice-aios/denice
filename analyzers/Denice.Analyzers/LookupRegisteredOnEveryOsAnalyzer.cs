@@ -16,8 +16,9 @@ namespace Denice.Analyzers;
 /// the located-types pass loads every project once per target OS and reads every registration
 /// (<see cref="LocatedRegistrations"/>), and the categories pass works out each OS's shipped closure, so every compilation,
 /// on any build machine, sees every OS's registrations, which no one compilation can see on its own (a per-OS project
-/// compiles only into its own OS's build). A <c>T</c> that is a type parameter or does not resolve cannot be named and is
-/// not checked; test and analyzer assemblies, a compilation given no categories file, and the lookup's own assembly
+/// compiles only into its own OS's build). An OS for which the pass could not read every registration (a build that
+/// restored only some projects) is not checked, since what it registers is not known. A <c>T</c> that is a type parameter
+/// or does not resolve cannot be named and is not checked; test and analyzer assemblies, a compilation given no categories file, and the lookup's own assembly
 /// (Denice.Composition) are never reported.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -37,7 +38,7 @@ public sealed class LookupRegisteredOnEveryOsAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "In a production assembly, every type asked of the lookup (ServiceLookup.Get, ServiceLookup.All, Resolver.Get, Resolver.All) is located by a Registrar.Shared, Registrar.Each or Registrar.Add call of a production binary on every OS the assembly ships on, or the call fails at run time on that OS. The OSes and their registrations come from the build's binary categories file. A type parameter is not checked. Test and analyzer assemblies, and Denice.Composition itself, are not checked.");
+        description: "In a production assembly, every type asked of the lookup (ServiceLookup.Get, ServiceLookup.All, Resolver.Get, Resolver.All) is located by a Registrar.Shared, Registrar.Each or Registrar.Add call of a production binary on every OS the assembly ships on, or the call fails at run time on that OS. The OSes and their registrations come from the build's binary categories file; an OS whose registrations the build could not all read is not checked. A type parameter is not checked. Test and analyzer assemblies, and Denice.Composition itself, are not checked.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -78,7 +79,7 @@ public sealed class LookupRegisteredOnEveryOsAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        string[] missing = rids.Where(rid => !categories.IsLocatedOn(rid, name)).ToArray();
+        string[] missing = rids.Where(rid => categories.KnowsLocatedOn(rid) && !categories.IsLocatedOn(rid, name)).ToArray();
         if (missing.Length == 0)
         {
             return;

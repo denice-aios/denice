@@ -36,21 +36,27 @@ internal sealed class BinaryCategories
 
     private const string RunsOnPrefix = "runsOn:";
 
+    private const string LocatedCompletePrefix = "locatedComplete:";
+
     private readonly ImmutableDictionary<string, BinaryCategory> byName;
 
     private readonly ImmutableDictionary<string, ImmutableArray<string>> runsOn;
 
     private readonly ImmutableDictionary<string, ImmutableHashSet<string>> locatedOn;
 
+    private readonly ImmutableHashSet<string> unknownOn;
+
     private BinaryCategories(
         ImmutableDictionary<string, BinaryCategory> byName,
         ImmutableHashSet<string> located,
         ImmutableDictionary<string, ImmutableArray<string>> runsOn,
-        ImmutableDictionary<string, ImmutableHashSet<string>> locatedOn)
+        ImmutableDictionary<string, ImmutableHashSet<string>> locatedOn,
+        ImmutableHashSet<string> unknownOn)
     {
         this.byName = byName;
         this.runsOn = runsOn;
         this.locatedOn = locatedOn;
+        this.unknownOn = unknownOn;
         Located = located;
     }
 
@@ -77,8 +83,8 @@ internal sealed class BinaryCategories
     /// <summary>
     /// Parses the categories file's text: a <c>binaries</c> list of <c>name</c>/<c>type</c> entries, the type one of
     /// <c>production</c>, <c>test</c> or <c>analyzer</c> (an entry with any other type has no category), each with its
-    /// <c>located</c> and <c>locatedImplementations</c> lists of type metadata names and its <c>runsOn</c> list of runtime
-    /// identifiers.
+    /// <c>located</c> and <c>locatedImplementations</c> lists of type metadata names, its <c>runsOn</c> list of runtime
+    /// identifiers, and whether its located list is complete (<c>locatedComplete</c>; an entry without it is complete).
     /// </summary>
     /// <param name="yaml">The file's text.</param>
     /// <returns>The categories the text lists.</returns>
@@ -90,6 +96,7 @@ internal sealed class BinaryCategories
         Dictionary<string, List<string>> locatedBy = new(StringComparer.Ordinal);
         ImmutableDictionary<string, ImmutableArray<string>>.Builder ridsBy =
             ImmutableDictionary.CreateBuilder<string, ImmutableArray<string>>(StringComparer.Ordinal);
+        HashSet<string> incomplete = new(StringComparer.Ordinal);
         string? name = null;
         foreach (string rawLine in yaml.Split('\n'))
         {
@@ -117,6 +124,11 @@ internal sealed class BinaryCategories
             {
                 ridsBy[name] = [.. rids];
             }
+            else if (name is not null && line.StartsWith(LocatedCompletePrefix, StringComparison.Ordinal)
+                && string.Equals(line.Substring(LocatedCompletePrefix.Length).Trim(), "false", StringComparison.Ordinal))
+            {
+                incomplete.Add(name);
+            }
         }
 
         // Each OS's located types: what the binaries that run on it locate (their located lists, not their implementations:
@@ -129,7 +141,13 @@ internal sealed class BinaryCategories
                 os => os.SelectMany(entry => locatedBy.TryGetValue(entry.Binary, out List<string>? names) ? names : Enumerable.Empty<string>()).ToImmutableHashSet(StringComparer.Ordinal),
                 StringComparer.Ordinal);
 
-        return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs);
+        // An OS one of whose binaries the located-types pass could not read wholly: what it registers is not known.
+        ImmutableHashSet<string> unknownByOs = ridsBy
+            .Where(binary => incomplete.Contains(binary.Key))
+            .SelectMany(binary => binary.Value)
+            .ToImmutableHashSet(StringComparer.Ordinal);
+
+        return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs, unknownByOs);
     }
 
     /// <summary>
@@ -141,6 +159,18 @@ internal sealed class BinaryCategories
     internal ImmutableArray<string> RunsOn(string assemblyName)
     {
         return runsOn.TryGetValue(assemblyName, out ImmutableArray<string> rids) ? rids : ImmutableArray<string>.Empty;
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the file knows everything the binaries that run on <paramref name="rid"/> locate: the
+    /// located-types pass read every registration of each of them (none is <c>locatedComplete: false</c>). A build that
+    /// restored only some projects does not.
+    /// </summary>
+    /// <param name="rid">The target OS's runtime identifier.</param>
+    /// <returns><see langword="true"/> when what the OS registers is known.</returns>
+    internal bool KnowsLocatedOn(string rid)
+    {
+        return !unknownOn.Contains(rid);
     }
 
     /// <summary>
