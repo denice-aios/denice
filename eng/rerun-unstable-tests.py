@@ -47,6 +47,8 @@ COMPLETED = {"Completed", "Failed"}
 # The counters of a run that went wrong beyond failed tests: a test host that crashed, a test that hung, a run aborted.
 RUN_PROBLEMS = ("error", "timeout", "aborted")
 EXCERPT = 400
+# xUnit's notice of a failed test, as VSTest records it among a run's messages: "[xUnit.net 00:01:36.93]     <test> [FAIL]".
+XUNIT_FAIL = re.compile(r"^\[xUnit\.net [\d:.]+\]\s+(.+) \[FAIL\]$")
 
 
 class Cause:
@@ -115,8 +117,11 @@ def read_trx(path):
         for key in RUN_PROBLEMS:
             if counters is not None and int(counters.get(key, "0")) > 0:
                 problems.append(f"the run in {path} counts {counters.get(key)} {key}")
+        failed = {failure["test"] for failure in failures} | {failure["full_name"] for failure in failures}
         for info in summary.iter(NS + "RunInfo"):
-            if info.get("outcome") == "Error":
+            notice = XUNIT_FAIL.match(text_of(info).strip())
+            # xUnit's own notice of a failed test, which VSTest records as an error, is that failure, not another problem.
+            if info.get("outcome") == "Error" and not (notice and notice.group(1) in failed):
                 problems.append(f"the run in {path} reported: {text_of(info)[:EXCERPT]}")
     return failures, problems
 

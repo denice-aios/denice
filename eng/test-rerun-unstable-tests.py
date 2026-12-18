@@ -60,15 +60,17 @@ FAKE_RERUN = textwrap.dedent("""\
     """) % NS
 
 
-def trx(results, summary="Failed", counters=""):
-    """A TRX report: results is [(test, outcome, output)]."""
+def trx(results, summary="Failed", counters="", errors=()):
+    """A TRX report: results is [(test, outcome, output)]; errors, the run's error messages."""
     units = "".join(f'<UnitTest id="u{i}"><TestMethod className="{name.split("(")[0].rsplit(".", 1)[0]}" name="{name.split("(")[0].rsplit(".", 1)[1]}" codeBase="{{assembly}}" /></UnitTest>'
                     for i, (name, _, _) in enumerate(results))
     rows = "".join(f'<UnitTestResult testId="u{i}" testName="{html.escape(name)}" outcome="{outcome}"><Output><StdOut>{output}</StdOut>'
                    f'<ErrorInfo><Message>{output.splitlines()[0] if output else ""}</Message></ErrorInfo></Output></UnitTestResult>'
                    for i, (name, outcome, output) in enumerate(results))
     return (f'<TestRun xmlns="{NS}"><TestDefinitions>{units}</TestDefinitions><Results>{rows}</Results>'
-            f'<ResultSummary outcome="{summary}"><Counters {counters} /></ResultSummary></TestRun>')
+            f'<ResultSummary outcome="{summary}"><Counters {counters} /><RunInfos>'
+            + "".join(f'<RunInfo outcome="Error"><Text>{html.escape(error)}</Text></RunInfo>' for error in errors)
+            + '</RunInfos></ResultSummary></TestRun>')
 
 
 class RerunTests(unittest.TestCase):
@@ -220,6 +222,18 @@ class RerunTests(unittest.TestCase):
         self.assertIn("aborted", report["problems"][0])
         self.first_run([(CEF, "Failed", ABORT)], summary="Aborted")
         self.assertEqual(self.run_step(reruns={CEF: "Passed"})[0], 1)
+
+    def test_xunits_notice_of_a_failed_test_is_that_failure_and_any_other_error_is_a_problem(self):
+        # VSTest records xUnit's "[FAIL]" line of each failed test among the run's errors (CI run 50397175767).
+        self.flag((CEF, "cef#4384", ABORT))
+        self.first_run([(CEF, "Failed", ABORT)], errors=[f"[xUnit.net 00:01:36.93]     {CEF} [FAIL]"])
+        self.assertEqual(self.run_step(reruns={CEF: "Passed"})[0], 0)
+        self.first_run([(CEF, "Failed", ABORT)], errors=[f"[xUnit.net 00:01:36.93]     {ORB} [FAIL]"])
+        self.assertEqual(self.run_step(reruns={CEF: "Passed"})[0], 1, "a notice of a test with no failed result is a problem")
+        self.first_run([(CEF, "Failed", ABORT)], errors=["The active test run was aborted. Reason: Test host process crashed"])
+        code, report, _ = self.run_step(reruns={CEF: "Passed"})
+        self.assertEqual(code, 1)
+        self.assertIn("Test host process crashed", report["problems"][0])
 
     def test_a_test_project_without_a_report_fails_the_run(self):
         self.flag((CEF, "cef#4384", ABORT))
