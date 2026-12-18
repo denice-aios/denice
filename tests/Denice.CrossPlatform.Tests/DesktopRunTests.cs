@@ -56,6 +56,8 @@ public sealed class DesktopRunTests : IDisposable
             "audio start",
             "speech start",
             "browser start " + _session.StartupPage,
+            "latency activity begin",
+            "latency activity end",
             "browser close",
             "encoder finish",
             "browser shutdown",
@@ -64,6 +66,7 @@ public sealed class DesktopRunTests : IDisposable
             "end drawing",
             "window close");
         host.Events.IndexOf("present").Should().Be(3, "the first frame is rendered once the encoder exists, before the mixer starts");
+        host.Console.Output.Should().Contain("latency-critical activity: " + RecordedLatencyActivity.Begun, "the run says what the OS was told while its frames play");
         _session.Stopped.IsCompleted.Should().BeTrue("the session stops before the browser closes");
         host.Encoder.Calls.Should().Contain("end video");
         host.Desktop.LastRecordingError.Should().BeNull();
