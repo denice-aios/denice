@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Desktop.Browser;
 
-namespace Denice.CrossPlatform.Linux.Browser;
+namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// The Linux <see cref="IProcessExits"/>: a process file descriptor (<c>pidfd_open</c>, Linux 5.3), which becomes readable
@@ -11,7 +11,8 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// which ends the wait at once. Once it has ended, its exit code is read without collecting it (<c>waitid</c> on the
 /// descriptor with <c>WNOWAIT</c>, so Chromium still collects its own child); a process already collected, or ended by a
 /// signal, gives none. glibc names <c>pidfd_open</c> only from 2.36, so it is made with <c>syscall</c>. The owner of libc's
-/// <c>syscall</c>, <c>poll</c>, <c>waitid</c> and <c>close</c>. Made only in the assembly's Register method.
+/// <c>syscall</c>, <c>poll</c>, <c>waitid</c> and <c>close</c>, so it lives in this native assembly, behind the shared desktop
+/// core's interface. Made only in the assembly's Register method.
 /// </summary>
 internal sealed partial class LinuxProcessExits : IProcessExits
 {
