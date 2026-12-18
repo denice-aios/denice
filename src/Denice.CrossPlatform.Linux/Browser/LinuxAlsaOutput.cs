@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never blocks (the ALSA null or file plugin with no sound card) would let the writer run unpaced, so the writer also
 /// waits on the clock whenever it is more than <see cref="AheadLimitFrames"/> ahead of real time.
 /// </summary>
-internal sealed class LinuxAlsaOutput
+internal sealed class LinuxAlsaOutput : IDisposable
 {
     private const int Frames = 240;
     private const int FloatLittleEndian = 14;
@@ -66,6 +66,9 @@ internal sealed class LinuxAlsaOutput
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
         AudioTrace.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
     }
+
+    /// <summary>Stops the writer thread and closes the device (<see cref="Stop"/>).</summary>
+    public void Dispose() => Stop();
 
     /// <summary>Stops the writer thread and closes the device; does nothing when it is not open.</summary>
     internal void Stop()

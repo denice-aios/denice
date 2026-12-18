@@ -132,6 +132,7 @@ internal sealed partial class OwnershipAnalysis
         IFlowCaptureReferenceOperation reference => CaptureEntity(reference.Id, reference.Type),
         IDeclarationExpressionOperation { Expression: ILocalReferenceOperation local } => VariableEntity(local.Local, local.Local.Type),
         IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol declared } => VariableEntity(declared, declared.Type),
+        IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol declared } => VariableEntity(declared, declared.Type),
         _ => null,
     };
 

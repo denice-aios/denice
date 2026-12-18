@@ -248,9 +248,12 @@ internal sealed partial class OwnershipAnalysis
         PointsTo operand = Visit(operation.Value, argument);
         Visit(operation.Pattern, argument);
         PointsTo patternValue = AssignedValueForPattern(operation, operand);
-        if (operation.Pattern is IDeclarationPatternOperation)
+
+        // `x is { } y` and `x is not { } y` bind y to x as `x is T y` does.
+        IPatternOperation declaring = operation.Pattern is INegatedPatternOperation negated ? negated.Pattern : operation.Pattern;
+        if (declaring is IDeclarationPatternOperation or IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol })
         {
-            AssignTo(operation.Pattern, operation.Value, patternValue);
+            AssignTo(declaring, operation.Value, patternValue);
         }
 
         AnalyzePredicate(operation);
@@ -574,6 +577,18 @@ internal sealed partial class OwnershipAnalysis
         _captureCopies.Add(operation.Id, captured);
     }
 
+    // A native value used as an indexer's key (dictionary[handle] = state) is kept by the collection as its value is.
+    private void EscapeNativeKeys(IOperation target)
+    {
+        if (target is IPropertyReferenceOperation { Arguments.IsEmpty: false } indexer)
+        {
+            foreach (IArgumentOperation key in indexer.Arguments.Where(key => _types.IsReleasedNative(key.Value.Type)))
+            {
+                EscapeThrough(key, key.Value);
+            }
+        }
+    }
+
     private void EscapeIfStored(IOperation target, IOperation value, IOperation escaping)
     {
         // A value assigned to a field, a property or an array element leaves the method (CA2000 follows FxCop here). A
@@ -582,6 +597,7 @@ internal sealed partial class OwnershipAnalysis
         if (target is IMemberReferenceOperation || target.Kind == OperationKind.ArrayElementReference)
         {
             EscapeThrough(escaping, value);
+            EscapeNativeKeys(target);
             if (target is IFieldReferenceOperation { Field.IsStatic: true } kept && !_types.KeepsForProcess(kept.Field) && _escapes.TryGetValue(escaping, out HashSet<ObjectLocation>? escaped))
             {
                 escaped.RemoveWhere(location => _types.IsReleasedNative(location.Type));

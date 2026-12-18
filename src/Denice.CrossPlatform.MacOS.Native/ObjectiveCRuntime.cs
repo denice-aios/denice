@@ -16,11 +16,16 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     private const int BlockIsGlobal = 1 << 28;
     private const int BlockHasSignature = 1 << 30;
     private const int BlockSize = 32;
+    private const int DescriptorSize = 3 * 8;
 
     // x86_64 returns a 32-byte CGRect through hidden memory and requires objc_msgSend_stret; arm64 has no
     // objc_msgSend_stret and returns CGRect, a homogeneous aggregate of four doubles, in registers through objc_msgSend.
     // The runtime exports objc_msgSend_stret exactly where the indirect convention applies.
     private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(NativeLibrary.Load(Library), "objc_msgSend_stret", out _);
+
+    // libSystem is never unloaded while the process runs: it is loaded once and its handle kept for the process here, in
+    // its owner.
+    private static nint libSystemLibrary;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ObjectiveCRuntime"/> class. Made only in the assembly's Register
@@ -234,21 +239,31 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
         ArgumentOutOfRangeException.ThrowIfZero(invoke);
         ArgumentException.ThrowIfNullOrEmpty(signature);
 
-        // A global block: isa, flags, reserved, invoke, descriptor {reserved, size, signature}; never freed.
+        // A global block: isa, flags, reserved, invoke, descriptor {reserved, size, signature}; one allocation holds the
+        // block, its descriptor and its signature text, so freeing the block frees all three.
         byte[] text = System.Text.Encoding.UTF8.GetBytes(signature + "\0");
-        nint types = Marshal.AllocHGlobal(text.Length);
+        nint block = Marshal.AllocHGlobal(BlockSize + DescriptorSize + text.Length);
+        nint descriptor = block + BlockSize;
+        nint types = descriptor + DescriptorSize;
         text.CopyTo(new Span<byte>((void*)types, text.Length));
-        nint descriptor = Marshal.AllocHGlobal(3 * sizeof(nint));
         *(nint*)descriptor = 0;
         *(nint*)(descriptor + 8) = BlockSize;
         *(nint*)(descriptor + 16) = types;
-        nint block = Marshal.AllocHGlobal(BlockSize);
-        *(nint*)block = NativeLibrary.GetExport(NativeLibrary.Load(LibSystem), "_NSConcreteGlobalBlock");
+        *(nint*)block = NativeLibrary.GetExport(LoadLibSystem(), "_NSConcreteGlobalBlock");
         *(int*)(block + 8) = BlockIsGlobal | BlockHasSignature;
         *(int*)(block + 12) = 0;
         *(nint*)(block + 16) = invoke;
         *(nint*)(block + 24) = descriptor;
         return block;
+    }
+
+    /// <inheritdoc />
+    public void FreeGlobalBlock(nint block)
+    {
+        if (block != 0)
+        {
+            Marshal.FreeHGlobal(block);
+        }
     }
 
     /// <summary>
@@ -273,6 +288,16 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
 
     // objc_msgSend with a zero selector crashes the process, and objc_getClass/sel_registerName need a name: the runtime
     // checks both before the native call.
+    private static nint LoadLibSystem()
+    {
+        if (libSystemLibrary == 0)
+        {
+            libSystemLibrary = NativeLibrary.Load(LibSystem);
+        }
+
+        return libSystemLibrary;
+    }
+
     private static nint Required(nint selector)
     {
         ArgumentOutOfRangeException.ThrowIfZero(selector);

@@ -13,6 +13,10 @@ namespace Denice.CrossPlatform.MacOS.Native;
 internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 {
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
+
+    // libSystem is never unloaded while the process runs: it is loaded once and its handle kept for the process here, in
+    // its owner.
+    private static nint libSystemLibrary;
     private const uint SegmentCommand64 = 0x19;
     private const uint SymbolTableCommand = 0x2;
     private const uint DynamicSymbolTableCommand = 0xB;
@@ -103,7 +107,12 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 
     private static List<ReboundSlot> PatchGots(List<(nint Address, long Size, uint FirstIndirect)> gots, nint linkEditBase, (uint SymbolOffset, uint StringOffset) symbols, uint indirectOffset, IReadOnlyDictionary<string, nint> replacements)
     {
-        uint task = *(uint*)NativeLibrary.GetExport(NativeLibrary.Load(LibSystem), "mach_task_self_");
+        if (libSystemLibrary == 0)
+        {
+            libSystemLibrary = NativeLibrary.Load(LibSystem);
+        }
+
+        uint task = *(uint*)NativeLibrary.GetExport(libSystemLibrary, "mach_task_self_");
         var rebound = new List<ReboundSlot>();
         foreach (var got in gots)
         {

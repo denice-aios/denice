@@ -106,6 +106,12 @@ internal sealed partial class OwnershipAnalysis
         && invocation.TargetMethod.Name.StartsWith("TryGet", StringComparison.Ordinal)
         && invocation.Arguments[invocation.Arguments.Length - 1] == argument;
 
+    // A Denice Handle record is the native value it boxes (VisitObjectCreation), not a holder of it.
+    private bool IsStoredByRecord(IArgumentOperation argument) =>
+        argument.Parent is IObjectCreationOperation { Constructor.ContainingType.IsRecord: true } creation
+        && !_types.Natives.IsValueBox(creation.Type)
+        && argument.Parameter is { } parameter && StoredSlot.IsPrimaryConstructorParameter(parameter);
+
     private PointsTo InvokeMethod(IMethodSymbol method, IOperation? instance, ImmutableArray<IArgumentOperation> arguments, IOperation operation)
     {
         FollowCall(method, instance, arguments, operation, isLambdaOrLocalFunction: false);
@@ -387,7 +393,9 @@ internal sealed partial class OwnershipAnalysis
                 ProcessByRefArgument(argument, refKind);
             }
 
-            if (PassesOwnership(argument))
+            // A positional record's constructor stores each argument in its property: a native value passed there is kept
+            // by the record.
+            if (PassesOwnership(argument) || (IsStoredByRecord(argument) && _types.IsReleasedNative(argument.Value.Type)))
             {
                 ApplyEscape(argument, CachedValue(argument.Value).Locations);
             }

@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// synthesizers and utterances cross as handles only this class reads. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
 /// handed out only as its interface.
 /// </summary>
-internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
+internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook, IDisposable
 {
     // AVSpeechSynthesizer lives in AVFAudio (the audio half of AVFoundation); loading it registers the class without
     // reaching the AVFoundation video and encoding API, which belongs to the hardware assembly (DN0104).
@@ -32,6 +32,9 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     // to, the original speakUtterance: implementation, and whether this thread is inside the hook's own render.
     private static ISpeechSynthesizerTarget? speechTarget;
     private static nint originalSpeak;
+    // A system framework is never unloaded while the process runs: it is loaded once and its handle kept for the process
+    // here, in its owner.
+    private static nint avfAudioLibrary;
     [ThreadStatic]
     private static bool writing;
     private MethodReplacement[] _replacements = [];
@@ -62,7 +65,11 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         }
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        _ = NativeLibrary.Load(AVFAudio);
+        if (avfAudioLibrary == 0)
+        {
+            avfAudioLibrary = NativeLibrary.Load(AVFAudio);
+        }
+
         nint cls = runtime.Class("AVSpeechSynthesizer");
         if (cls == 0)
         {
@@ -98,6 +105,17 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         _bufferBlock = runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnBuffer, BlockSignature);
         _markerBlock = runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnMarkers, BlockSignature);
         return replaced;
+    }
+
+    /// <summary>
+    /// Frees the buffer and marker blocks <see cref="Install"/> made. Its layer disposes it when the layer ends, after the
+    /// speech it rendered has stopped, so nothing calls the blocks any more.
+    /// </summary>
+    public void Dispose()
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        runtime.FreeGlobalBlock(Interlocked.Exchange(ref _bufferBlock, 0));
+        runtime.FreeGlobalBlock(Interlocked.Exchange(ref _markerBlock, 0));
     }
 
     /// <inheritdoc />

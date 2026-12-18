@@ -317,11 +317,16 @@ internal interface IObjectiveCRuntime
     int ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements);
 
     /// <summary>
-    /// Creates a global block (one that is never copied or released) whose invoke function is <paramref name="invoke"/>. It
-    /// lives until the process exits.
+    /// Creates a global block (one Objective-C never copies or releases) whose invoke function is <paramref name="invoke"/>.
+    /// The caller owns it: it lives until <see cref="FreeGlobalBlock"/> frees it, which only its owner does once nothing can
+    /// call it any more.
     /// </summary>
     /// <param name="invoke">The unmanaged invoke function, taking the block first.</param>
     /// <param name="signature">The block's Objective-C type encoding.</param>
     /// <returns>The block.</returns>
     nint GlobalBlock(nint invoke, string signature);
+
+    /// <summary>Frees a block <see cref="GlobalBlock"/> made (and its descriptor and signature with it). Zero does nothing.</summary>
+    /// <param name="block">The block.</param>
+    void FreeGlobalBlock(nint block);
 }

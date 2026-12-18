@@ -36,6 +36,10 @@ internal sealed partial class CodeSigning : ICodeSigning
     /// <summary>errSecCSUnsigned: the code object is not signed at all.</summary>
     private const int CodeNotSigned = -67062;
 
+    // A system framework is never unloaded while the process runs: it is loaded once and its handle kept for the process
+    // here, in its owner.
+    private static IntPtr securityLibrary;
+
     // The exported CFStringRef key of the signing-information dictionary entry that holds the certificate chain, leaf
     // first. Read from the Security framework's export table, never re-spelled as its string value.
     private const string CertificatesKeySymbol = "kSecCodeInfoCertificates";
@@ -109,8 +113,12 @@ internal sealed partial class CodeSigning : ICodeSigning
     // reference; it is never unloaded.
     private static IntPtr CertificatesKey()
     {
-        IntPtr security = NativeLibrary.Load(Security);
-        return Marshal.ReadIntPtr(NativeLibrary.GetExport(security, CertificatesKeySymbol));
+        if (securityLibrary == 0)
+        {
+            securityLibrary = NativeLibrary.Load(Security);
+        }
+
+        return Marshal.ReadIntPtr(NativeLibrary.GetExport(securityLibrary, CertificatesKeySymbol));
     }
 
     // Creates a static code object for a file or bundle on disk (SecStaticCodeCreateWithPath); the caller owns it.

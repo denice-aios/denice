@@ -36,6 +36,8 @@ public class NativeOwnershipTests
     [InlineData("class C { nint _h; void M() { _h = Native.Open(); } }")]
     [InlineData("class C { nint M() { nint h = Native.Open(); return h; } }")]
     [InlineData("class C { void M() { nint h = Native.Find(); } }")]
+    [InlineData("class C { readonly Dictionary<nint, int> _open = new(); void M() { nint h = Native.Open(); _open[h] = 1; } }")]
+    [InlineData("class C { readonly Dictionary<int, Slot> _slots = new(); void M() { _slots[1] = new Slot(Native.Open(), 8); } } readonly record struct Slot(nint Address, int Bytes);")]
     [InlineData("class C { void M(nint given) { nint h = given; } }")]
     public async Task ANativeValueReleasedStoredReturnedOrNotMade_IsNotReported(string code) =>
         Assert.Empty(await Dn0109Async(code));
@@ -69,6 +71,9 @@ public class NativeOwnershipTests
     [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() { Native.Close(System.Threading.Interlocked.Exchange(ref _h, 0)); } }")]
     [InlineData("class C : IDisposable { nint _h = Native.Open(); public void Dispose() => Release(); void Release() { Native.Close(_h); } }")]
     [InlineData("class C : IDisposable { Handle _device = new Device(Native.Open()); public void Dispose() { Native.Close(((Device)_device).Value); } }")]
+    [InlineData("class C : IDisposable { Handle? _device = new Device(Native.Open()); public void Dispose() { if (_device is { } device) { Native.Close(((Device)device).Value); _device = null; } } }")]
+    [InlineData("class C : IDisposable { Handle? _device = new Device(Native.Open()); public void Dispose() { if (_device is not { } device) { return; } Native.Close(((Device)device).Value); _device = null; } }")]
+    [InlineData("class C { Handle _self; C() { _self = new Self(this); } } sealed record Self(C Value) : Handle<C>(Value);")]
     [InlineData("class C { readonly nint _h; C(nint h) { _h = h; } }")]
     [InlineData("class C { nint _h = Native.Find(); }")]
     public async Task ANativeFieldReleasedInDisposeOrNotOwned_IsNotReported(string code) =>

@@ -132,11 +132,15 @@ internal sealed class NativeThings
     /// <returns><see langword="true"/> when it is.</returns>
     public bool IsNativeValue(ITypeSymbol? type) => IsRawValue(type) || IsValueBox(type);
 
-    /// <summary>Returns whether a type is a Denice <c>Handle</c> record: a box whose <c>Value</c> is the native value it
-    /// was made from, so the box and the value are one native thing.</summary>
+    /// <summary>Returns whether a type is a Denice <c>Handle</c> record that may box a native value: a box whose
+    /// <c>Value</c> is the native value it was made from, so the box and the value are one native thing. A
+    /// <c>Handle&lt;T&gt;</c> whose <c>T</c> is a managed type (a handle to one of this process's own objects) boxes no
+    /// native value and is not one.</summary>
     /// <param name="type">The type, if known.</param>
     /// <returns><see langword="true"/> when it is.</returns>
-    public bool IsValueBox(ITypeSymbol? type) => type is INamedTypeSymbol or ITypeParameterSymbol && type.IsReferenceType && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true);
+    public bool IsValueBox(ITypeSymbol? type) =>
+        type is INamedTypeSymbol or ITypeParameterSymbol && type.IsReferenceType && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true)
+        && (BoxedTypeOf(type) is not { } boxed || IsRaw(boxed) || boxed is ITypeParameterSymbol);
 
     /// <summary>Returns whether a type derives from <c>SafeHandle</c> or <c>CriticalHandle</c>, so it owns the handle it
     /// boxes.</summary>
@@ -163,6 +167,25 @@ internal sealed class NativeThings
                 || NativeTypes.IsComInterface(named) || IsLibraryObject(named))),
         _ => false,
     };
+
+    // The T of the Handle<T> a type derives from, or null when it derives only from the plain Handle.
+    private static ITypeSymbol? BoxedTypeOf(ITypeSymbol type)
+    {
+        IEnumerable<ITypeSymbol> bases = type is ITypeParameterSymbol parameter ? parameter.ConstraintTypes : new[] { type };
+        foreach (ITypeSymbol start in bases)
+        {
+            for (INamedTypeSymbol? current = start as INamedTypeSymbol; current is not null; current = current.BaseType)
+            {
+                if (current.IsGenericType && current.TypeArguments.Length == 1
+                    && string.Equals(current.OriginalDefinition.ToDisplayString(), KnownNamespaces.DeniceAbstractionsContracts + ".Handle<T>", StringComparison.Ordinal))
+                {
+                    return current.TypeArguments[0];
+                }
+            }
+        }
+
+        return null;
+    }
 
     private static bool IsOwnedMark(AttributeData attribute) =>
         string.Equals(attribute.AttributeClass?.ToDisplayString(), OwnedAttributeName, StringComparison.Ordinal);

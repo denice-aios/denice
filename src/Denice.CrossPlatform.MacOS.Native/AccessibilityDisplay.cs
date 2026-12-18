@@ -21,6 +21,13 @@ internal sealed unsafe class AccessibilityDisplay : IAccessibilityDisplay
     // The native callback slot, read only inside the notification block below: the target the change is reported to.
     private static IAccessibilityDisplayTarget? changeTarget;
 
+    // A system framework is never unloaded while the process runs: it is loaded once and its handle kept for the process
+    // here, in its owner.
+    private static nint appKitLibrary;
+
+    // The notification block, kept for the process: the notification center keeps the observer that calls it.
+    private static nint observerBlock;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="AccessibilityDisplay"/> class. Made only in the assembly's Register
     /// method.
@@ -48,10 +55,10 @@ internal sealed unsafe class AccessibilityDisplay : IAccessibilityDisplay
         // The notification's name is AppKit's exported NSString constant; the block is global, never freed, and the
         // center keeps the observer it returns for the rest of the process.
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        nint name = *(nint*)NativeLibrary.GetExport(NativeLibrary.Load(AppKit), ChangeNotification);
+        nint name = *(nint*)NativeLibrary.GetExport(LoadAppKit(), ChangeNotification);
         nint center = runtime.Call(Workspace(runtime), "notificationCenter");
-        nint block = runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnOptionsChanged, BlockSignature);
-        if (runtime.Send(center, runtime.Selector("addObserverForName:object:queue:usingBlock:"), name, 0, 0, block) == 0)
+        observerBlock = runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnOptionsChanged, BlockSignature);
+        if (runtime.Send(center, runtime.Selector("addObserverForName:object:queue:usingBlock:"), name, 0, 0, observerBlock) == 0)
         {
             throw new InvalidOperationException("The workspace's notification center did not add the accessibility display options observer.");
         }
@@ -59,9 +66,19 @@ internal sealed unsafe class AccessibilityDisplay : IAccessibilityDisplay
 
     private static nint Workspace(IObjectiveCRuntime runtime)
     {
-        _ = NativeLibrary.Load(AppKit);
+        _ = LoadAppKit();
         nint workspace = runtime.Call(runtime.Class("NSWorkspace"), "sharedWorkspace");
         return workspace != 0 ? workspace : throw new InvalidOperationException("AppKit has no shared NSWorkspace.");
+    }
+
+    private static nint LoadAppKit()
+    {
+        if (appKitLibrary == 0)
+        {
+            appKitLibrary = NativeLibrary.Load(AppKit);
+        }
+
+        return appKitLibrary;
     }
 
     [UnmanagedCallersOnly]

@@ -24,6 +24,10 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
 
     // Native callback slot: read only inside the CefAppProtocol callbacks (IsHandling, SendEventNested), on the main thread.
     private static bool handlingEvent;
+
+    // A system framework is never unloaded while the process runs: it is loaded once and its handle kept for the process
+    // here, in its owner.
+    private static nint appKitLibrary;
     private nint _application;
     private bool _quitRequested;
 
@@ -47,7 +51,11 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
         }
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        _ = NativeLibrary.Load(AppKit);
+        if (appKitLibrary == 0)
+        {
+            appKitLibrary = NativeLibrary.Load(AppKit);
+        }
+
         nint cls = runtime.AllocateClass(runtime.Class("NSApplication"), ClassName);
         if (cls == 0)
         {
