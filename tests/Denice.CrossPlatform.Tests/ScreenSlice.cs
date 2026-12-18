@@ -414,11 +414,15 @@ internal static class ScreenSlice
                 states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
             },
             stage,
+            clock,
             Step).ConfigureAwait(false);
+        long summarizing = clock.GetTimestamp();
         foreach (string line in TraceSummary.Lines(trace ?? [], 25))
         {
             stage(line);
         }
+
+        stage(string.Create(CultureInfo.InvariantCulture, $"trace summarized in {clock.GetElapsedTime(summarizing).TotalMilliseconds:F0} ms"));
     }
 
     /// <summary>Presses Diagnostics while sampling the move on every frame, waits for it to settle and reads the state.</summary>
