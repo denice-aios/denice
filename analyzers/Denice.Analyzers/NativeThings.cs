@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -38,6 +39,7 @@ internal sealed class NativeThings
     private readonly INamedTypeSymbol? _criticalHandle;
     private readonly INamedTypeSymbol? _comWrappers;
     private readonly INamedTypeSymbol? _handle;
+    private readonly ConcurrentDictionary<ITypeSymbol, bool> _boxes = new(SymbolEqualityComparer.Default);
 
     private NativeThings(Compilation compilation)
     {
@@ -132,15 +134,16 @@ internal sealed class NativeThings
     /// <returns><see langword="true"/> when it is.</returns>
     public bool IsNativeValue(ITypeSymbol? type) => IsRawValue(type) || IsValueBox(type);
 
-    /// <summary>Returns whether a type is a Denice <c>Handle</c> record that may box a native value: a box whose
-    /// <c>Value</c> is the native value it was made from, so the box and the value are one native thing. A
-    /// <c>Handle&lt;T&gt;</c> whose <c>T</c> is a managed type (a handle to one of this process's own objects) boxes no
-    /// native value and is not one.</summary>
+    /// <summary>Returns whether a type is a Denice <c>Handle</c> record that boxes a native thing, so the box and what it
+    /// holds are one native thing: a plain <c>Handle</c>, or a <c>Handle&lt;T&gt;</c> whose <c>T</c> is a native value or a
+    /// type parameter, or a type that holds a native value or native object (<see cref="IsNative"/>) in its fields, followed
+    /// through the fields of this compilation's own types transitively. A <c>T</c> that leads back to a type already being
+    /// followed (a handle to its own holder) holds nothing native along that path.</summary>
     /// <param name="type">The type, if known.</param>
     /// <returns><see langword="true"/> when it is.</returns>
     public bool IsValueBox(ITypeSymbol? type) =>
         type is INamedTypeSymbol or ITypeParameterSymbol && type.IsReferenceType && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true)
-        && (BoxedTypeOf(type) is not { } boxed || IsRaw(boxed) || boxed is ITypeParameterSymbol);
+        && _boxes.GetOrAdd(type, box => BoxedTypeOf(box) is not { } boxed || HoldsNative(boxed, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { box }));
 
     /// <summary>Returns whether a type derives from <c>SafeHandle</c> or <c>CriticalHandle</c>, so it owns the handle it
     /// boxes.</summary>
@@ -240,5 +243,48 @@ internal sealed class NativeThings
             INamedTypeSymbol { TypeKind: not TypeKind.Delegate } named => named.TypeArguments.Any(argument => Carries(argument, extra, visited)),
             _ => false,
         };
+    }
+
+    // Whether a value of the type is or holds a native thing: a raw value or a type parameter, a Handle that boxes one, a
+    // native object, an array or generic argument that holds one, or a field of this compilation's own type that does.
+    // A type already on the path holds nothing more along it.
+    private bool HoldsNative(ITypeSymbol type, HashSet<ITypeSymbol> path)
+    {
+        if (IsRaw(type) || type is ITypeParameterSymbol)
+        {
+            return true;
+        }
+
+        if (!path.Add(type))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (type.IsReferenceType && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true))
+            {
+                return BoxedTypeOf(type) is not { } boxed || HoldsNative(boxed, path);
+            }
+
+            if (IsNative(type))
+            {
+                return true;
+            }
+
+            return type switch
+            {
+                IArrayTypeSymbol array => HoldsNative(array.ElementType, path),
+                INamedTypeSymbol { TypeKind: not TypeKind.Delegate } named =>
+                    named.TypeArguments.Any(argument => HoldsNative(argument, path))
+                    || (named.Locations.Any(location => location.IsInSource)
+                        && named.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic && !field.IsConst && HoldsNative(field.Type, path))),
+                _ => false,
+            };
+        }
+        finally
+        {
+            _ = path.Remove(type);
+        }
     }
 }

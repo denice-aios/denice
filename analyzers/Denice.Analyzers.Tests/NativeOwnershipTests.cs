@@ -73,7 +73,7 @@ public class NativeOwnershipTests
     [InlineData("class C : IDisposable { Handle _device = new Device(Native.Open()); public void Dispose() { Native.Close(((Device)_device).Value); } }")]
     [InlineData("class C : IDisposable { Handle? _device = new Device(Native.Open()); public void Dispose() { if (_device is { } device) { Native.Close(((Device)device).Value); _device = null; } } }")]
     [InlineData("class C : IDisposable { Handle? _device = new Device(Native.Open()); public void Dispose() { if (_device is not { } device) { return; } Native.Close(((Device)device).Value); _device = null; } }")]
-    [InlineData("class C { Handle _self; C() { _self = new Self(this); } } sealed record Self(C Value) : Handle<C>(Value);")]
+    [InlineData("class C { Self _self; C() { _self = new Self(this); } } sealed record Self(C Value) : Handle<C>(Value);")]
     [InlineData("class C { readonly nint _h; C(nint h) { _h = h; } }")]
     [InlineData("class C { nint _h = Native.Find(); }")]
     public async Task ANativeFieldReleasedInDisposeOrNotOwned_IsNotReported(string code) =>
@@ -148,6 +148,24 @@ public class NativeOwnershipTests
             "        private static nint library;\n        public void Load() { library = NativeLibrary.Load(\"libasound.so.2\"); }");
 
         Assert.Single(await Dn0109OverFixtureAsync(source));
+    }
+
+    [Theory]
+    [InlineData("sealed class State(nint display) { public nint Display { get; } = display; }", "new State(Native.Open())", true)]
+    [InlineData("sealed class State(Inner inner) { public Inner Inner { get; } = inner; } sealed class Inner(nint display) { public nint Display { get; } = display; }", "new State(new Inner(Native.Open()))", true)]
+    [InlineData("sealed class State(Handle unit) { public Handle Unit { get; } = unit; }", "new State(new Device(Native.Open()))", true)]
+    [InlineData("sealed class State(Device device) { public Device Device { get; } = device; }", "new State(new Device(Native.Open()))", true)]
+    [InlineData("sealed class State(string name) { public string Name { get; } = name; }", "new State(\"name\")", false)]
+    [InlineData("sealed class State { public Window? Own { get; set; } }", "new State()", false)]
+    [InlineData("sealed class State { public Other? Next { get; set; } } sealed class Other { public State? Back { get; set; } }", "new State()", false)]
+    [InlineData("sealed class State { public Other? Next { get; set; } } sealed class Other { public State? Back { get; set; } public nint Display { get; set; } }", "new State()", true)]
+    public async Task AHandleOfAManagedType_IsNative_ExactlyWhenWhatItWrapsHoldsANativeThing(string state, string value, bool native)
+    {
+        string code = "class C : IDisposable { Window _w = new Window(" + value + "); public void Dispose() { } } sealed record Window(State Value) : Handle<State>(Value); " + state;
+        Compilation compilation = await DisposeOwnedObjectsRunner.CompileAsync(ResourceRuleSources.Natives + code, allowUnsafe: true);
+        INamedTypeSymbol window = compilation.GetTypeByMetadataName("Window")!;
+
+        Assert.Equal(native, NativeThings.Of(compilation).IsValueBox(window));
     }
 
     private static async Task<Diagnostic[]> Dn0109OverFixtureAsync(string source) =>
