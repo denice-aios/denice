@@ -27,6 +27,32 @@ function Read-DeniceSandboxResult {
 
 
 # Both direct execution and Sandbox completion use the same required-fixture checks.
+# The failed tests eng/rerun-unstable-tests.py reran alone and that passed, when every failure of the run beside this
+# directory's report was a known unstable cause and passed its rerun (unstable-reruns.json); none otherwise.
+function Get-DeniceRerunPassed {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Directory)
+    $path = Join-Path $Directory 'unstable-reruns.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
+    $report = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if ($report.exit_code -eq 0 -or -not $report.passed) { return @() }
+    return @($report.failures | Where-Object { $_.rerun -and $_.rerun.outcome -eq 'Passed' } | ForEach-Object { $_.test })
+}
+
+# Whether a run's results passed: every result passed, or failed and passed its rerun (Get-DeniceRerunPassed), and the
+# counters agree; the run completed, or failed only by those reruns' first failures.
+function Test-DeniceRunPassed {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][xml]$Report, [string[]]$RerunPassed = @())
+    $results = @($Report.TestRun.Results.UnitTestResult)
+    $counters = $Report.TestRun.ResultSummary.Counters
+    $failed = @($results | Where-Object { $_.outcome -ne 'Passed' })
+    $outcomes = @('Completed') + @(if (@($RerunPassed).Count -gt 0) { 'Failed' })
+    return ($outcomes -contains $Report.TestRun.ResultSummary.outcome -and $results.Count -ge 1 -and
+        [int]$counters.executed -eq $results.Count -and [int]$counters.passed -eq ($results.Count - $failed.Count) -and
+        @($failed | Where-Object { $_.outcome -ne 'Failed' -or $RerunPassed -notcontains $_.testName }).Count -eq 0)
+}
+
 function Read-DeniceHardwareFixtureResult {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$OutputDirectory, [switch]$Filtered)
@@ -40,11 +66,8 @@ function Read-DeniceHardwareFixtureResult {
     }
     [xml]$report = Get-Content -LiteralPath (Join-Path $OutputDirectory 'hardware.trx') -Raw
     $results = @($report.TestRun.Results.UnitTestResult)
-    $counters = $report.TestRun.ResultSummary.Counters
-    if ($report.TestRun.ResultSummary.outcome -ne 'Completed' -or
-        $results.Count -lt 1 -or [int]$counters.total -ne $results.Count -or
-        [int]$counters.executed -ne $results.Count -or [int]$counters.passed -ne $results.Count -or
-        @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
+    if ([int]$report.TestRun.ResultSummary.Counters.total -ne $results.Count -or
+        -not (Test-DeniceRunPassed -Report $report -RerunPassed @(Get-DeniceRerunPassed -Directory $OutputDirectory))) {
         throw 'Hardware fixture report is incomplete, skipped, or failed.'
     }
     if ($Filtered) {
@@ -107,15 +130,13 @@ function Read-DeniceCoverageBatchResults {
         $run = Join-Path $OutputDirectory "coverage-batches/$number"
         [xml]$report = Get-Content -LiteralPath (Join-Path $run 'coverage.trx') -Raw
         $results = @($report.TestRun.Results.UnitTestResult)
-        $counters = $report.TestRun.ResultSummary.Counters
-        if ($report.TestRun.ResultSummary.outcome -ne 'Completed' -or $results.Count -lt 1 -or
-            [int]$counters.executed -ne $results.Count -or [int]$counters.passed -ne $results.Count -or
-            @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
+        if (-not (Test-DeniceRunPassed -Report $report -RerunPassed @(Get-DeniceRerunPassed -Directory $run))) {
             throw "Coverage batch $number is incomplete, skipped, or failed."
         }
         $ran = @($results | ForEach-Object { $_.testName.Split('(')[0].Trim() } | Select-Object -Unique)
         if (@(Compare-Object -ReferenceObject @($Batches[$index]) -DifferenceObject $ran).Count -ne 0) { throw "Coverage batch $number did not run exactly its fixtures." }
-        $reports = @(Get-ChildItem -LiteralPath $run -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
+        # The batch's own report: not vstest's attachment copy under In/, nor a rerun's (unstable-reruns/).
+        $reports = @(Get-ChildItem -LiteralPath $run -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/](In|unstable-reruns)[\\/]' })
         if ($reports.Count -ne 1) { throw "Coverage batch $number expected one coverage report, found $($reports.Count)." }
         $target = New-Item -ItemType Directory -Force -Path (Join-Path $OutputDirectory "hardware-coverage/batch-$number")
         Move-Item -LiteralPath $reports[0].FullName -Destination (Join-Path $target.FullName 'coverage.cobertura.xml')

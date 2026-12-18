@@ -36,7 +36,10 @@ public sealed partial class DesktopGpuTests
     /// glibc aborts with "free(): invalid pointer" when the bytes before it fail its checks (GPU run 46531037844) and
     /// otherwise accepts the foreign pointer silently. The fixtures that start CEF carry it.
     /// </summary>
-    private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch https://github.com/chromiumembedded/cef/issues/4384";
+    private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch";
+
+    /// <summary>The issue that tracks <see cref="CefXFreeAllocatorMismatch"/>.</summary>
+    private const string CefXFreeIssue = "https://github.com/chromiumembedded/cef/issues/4384";
 
     /// <summary>glibc's abort message for <see cref="CefXFreeAllocatorMismatch"/>, as the fixture's own output carries it.</summary>
     private const string CefXFreeAbort = "free(): invalid pointer";
@@ -260,9 +263,7 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
-    [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
+    [Unstable(CefXFreeAllocatorMismatch, CefXFreeIssue, CefXFreeAbort)]
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
     {
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -320,9 +321,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     [Trait("Diagnostic", AudioWarmupDiagnostic)]
     [Trait(AudioOutputTrait, AudioOutputDiagnostic)]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
-    [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
+    [Unstable(CefXFreeAllocatorMismatch, CefXFreeIssue, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         using TestLayer t = TestLookup.BeginReal();
@@ -378,22 +377,15 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
     /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
-    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+    private static int Main(string[] args) => UnstableTests.Listed(args, typeof(DesktopGpuTests).Assembly) ? 0 : FixtureChildProcess.RunMain(() => RunFixture(args));
 
     /// <summary>The fixture child's Main body.</summary>
     private static int RunFixture(string[] args)
     {
         // The child runs one scenario, so its layer is the whole process's: native threads (PulseAudio and ALSA callbacks,
         // Chromium's audio threads, GStreamer) see what the scenario puts on it. Its home is its scenario's folder in the
-        // fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence; the test
-        // listing has none.
+        // fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence.
         using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, FixtureChildProcess.Home(args));
-        if (args is [TestStability.UnstableTestsListing])
-        {
-            WriteUnstableTests();
-            return 0;
-        }
-
         FixtureChildProcess.Begin(t);
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
@@ -420,21 +412,6 @@ public sealed partial class DesktopGpuTests
 
         ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
         return 0;
-    }
-
-    /// <summary>Writes each <see cref="TestStability.Unstable"/> test of this class with its cause and signature, read from the tests' own traits.</summary>
-    private static void WriteUnstableTests()
-    {
-        foreach (System.Reflection.MethodInfo method in typeof(DesktopGpuTests).GetMethods())
-        {
-            Dictionary<string, string> traits = method.GetCustomAttributesData()
-                .Where(attribute => attribute.AttributeType == typeof(TraitAttribute))
-                .ToDictionary(attribute => (string)attribute.ConstructorArguments[0].Value!, attribute => (string)attribute.ConstructorArguments[1].Value!, StringComparer.Ordinal);
-            if (traits.TryGetValue(TestStability.Trait, out string? stability) && string.Equals(stability, TestStability.Unstable, StringComparison.Ordinal))
-            {
-                ServiceLookup.Get<IConsole>().WriteLine(method.DeclaringType!.FullName + "." + method.Name + "\t" + traits[TestStability.CauseTrait] + "\t" + traits[TestStability.SignatureTrait]);
-            }
-        }
     }
 
     private static void AssertCefImport(TestLayer t, string output)

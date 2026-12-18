@@ -94,7 +94,9 @@ runs:
             print(a["project"], a["name"], "(" + leg + ")&(" + classes + ")" if leg else classes, sep="\t")
         ' | while IFS=$'\t' read -r project name filter; do
           filter="${filter%$'\r'}"  # Python on Windows ends its lines with CRLF
-          # A results directory of its own: the coverage gate merges it with the reused project's report.
-          dotnet test "$project" -c Release $AG --no-build --filter "$filter" \
-            --results-directory "TestResults/$RID/$name.always" --logger "trx;LogFileName=$name.always.trx"
+          # A results directory of its own: the coverage gate merges it with the reused project's report. Through
+          # eng/rerun-unstable-tests.py, as every test run: it reruns once, alone, a failed test whose output carries the
+          # signature of one of its Unstable causes.
+          "$PYTHON" -IB eng/rerun-unstable-tests.py dotnet-test --label "$RID-$name.always" --trx-name "$name.always.trx" -- \
+            dotnet test "$project" -c Release $AG --no-build --filter "$filter" --results-directory "TestResults/$RID/$name.always" </dev/null
         done

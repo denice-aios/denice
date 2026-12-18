@@ -912,14 +912,12 @@ jobs:
           elif cp "${maps[@]}" evidence/perf-maps/; then :; else
             echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
           fi
-      # Lists the failed fixtures in the step summary, each with its Stability=Unstable cause (for example cef#4384) only when
-      # that test's own output carries the cause's signature, so a red run from a known cause is recognisable at a glance and
-      # any other failure is read on its own. The flag changes no gate.
-      # It also reports the start's timeline the screen fixture logged (main, first frame, ready) in the summary and evidence.
-      - name: Summarize failed Linux fixtures and their Unstable causes
+      # The failed fixtures, each with the Unstable cause its output matched and its rerun, are in the summary already
+      # (eng/rerun-unstable-tests.py, run by the fixtures step). This reports the start's timeline the screen fixture logged
+      # (main, first frame, ready) in the summary and evidence.
+      - name: Summarize the Linux start's timeline
         if: always() && inputs.linux_check == 'hardware-fixtures'
         run: |
-          bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
           bash eng/startup-times.sh linux-x64 evidence/hardware.trx | tee evidence/startup-times-linux-x64.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer

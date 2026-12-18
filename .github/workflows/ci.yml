@@ -412,9 +412,13 @@ jobs:
             real+="${real:+|}FullyQualifiedName~$name"
           done
           scope="${TEST_FILTER:+($TEST_FILTER)&}"
-          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          # Each pass runs through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries
+          # the signature of one of its Unstable causes, and passes it only when every failure was one and passed again.
+          python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }} --trx-name macos-${{ matrix.rid }}.trx -- \
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed"
           # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
-          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.real-time.trx"
+          python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }}.real-time --trx-name macos-${{ matrix.rid }}.real-time.trx -- \
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -511,6 +515,8 @@ jobs:
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             evidence/*.binlog
             evidence/*.lcov
             evidence/graphics-*.txt
@@ -873,7 +879,9 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'X64' || '' }}
           DENICE_COVERAGE_TARGET: win-x64
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=windows.trx"
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries the signature of
+        # one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: python -IB eng/rerun-unstable-tests.py dotnet-test --label win-x64 --trx-name windows.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1111,6 +1119,8 @@ jobs:
           # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
           include-hidden-files: true
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             evidence/*.binlog
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
@@ -1417,7 +1427,9 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'Arm64' || '' }}
           DENICE_COVERAGE_TARGET: linux-arm64
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=linux.trx"
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries the signature of
+        # one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: python3 -IB eng/rerun-unstable-tests.py dotnet-test --label linux-arm64 --trx-name linux.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1482,6 +1494,8 @@ jobs:
           # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
           include-hidden-files: true
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             evidence/*.binlog
             evidence/*.lcov
             evidence/*.txt
@@ -1600,7 +1614,12 @@ jobs:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries the signature of
+        # one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: |
+          "$PYTHON" -IB eng/rerun-unstable-tests.py dotnet-test --label ${{ matrix.rid }} --trx-name ${{ matrix.rid }}.trx -- \
+            dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1636,6 +1655,8 @@ jobs:
           # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
           include-hidden-files: true
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
             TestResults/${{ matrix.rid }}/**/diag/*
@@ -2233,11 +2254,12 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: eng/test-devsetup.sh
-      - name: CI planning, probe launcher and rerun command fixture tests (OS-independent, Linux only)
+      - name: CI planning, probe launcher, rerun command and unstable-test rerun fixture tests (OS-independent, Linux only)
         if: runner.os == 'Linux'
         run: |
           bash eng/devsetup.sh install probe
           python3 -IB .github/actions/ci-proof-plan/test_probe.py
+          python3 -IB eng/test-rerun-unstable-tests.py
       - name: devsetup finds, checks, installs and runs as designed (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

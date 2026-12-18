@@ -30,23 +30,36 @@ if ($HardwareFixtures -or $HardwareCoverage) {
     $media = Join-Path $tests 'hardware-fixture-output'
     # One run of the payload's hardware fixtures through VSTest, under the time limit, its output kept in a results directory.
     # Its standard output and error go to <Log>.stdout.txt and <Log>.stderr.txt there; What names the run in its failure.
+    # More holds further VSTest arguments, unquoted. A run that failed goes through eng/rerun-unstable-tests.py, which reruns
+    # once, alone and the same way, each failed fixture whose output carries the signature of one of its Unstable causes
+    # (unstable-reruns.json and unstable-reruns\ in the results directory), and passes the run only when every failure was
+    # such a fixture and passed its rerun.
     function Invoke-DeniceHardwareFixtures([string]$Filter, [string]$Results, [string]$Trx, [string[]]$More, [string]$Log, [string]$What) {
         # Start-Process joins ArgumentList on Windows PowerShell 5.1. Preserve one exact filter argument.
         $filterArgument = $Filter -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
         $process = Start-Process -FilePath $dotnet -WorkingDirectory $tests -ArgumentList (@(
             'vstest', ('"' + $assembly + '"'), ('--TestCaseFilter:"' + $filterArgument + '"'),
-            ('--TestAdapterPath:"' + $tests + '"'), ('--ResultsDirectory:"' + $Results + '"')) + $More + @(
+            ('--TestAdapterPath:"' + $tests + '"'), ('--ResultsDirectory:"' + $Results + '"')) + @($More | ForEach-Object { '"' + $_ + '"' }) + @(
             ('--Logger:"trx;LogFileName=' + $Trx + '"'))
         ) -RedirectStandardOutput (Join-Path $Results ($Log + '.stdout.txt')) `
           -RedirectStandardError (Join-Path $Results ($Log + '.stderr.txt')) -PassThru
         $null = $process.Handle
         try {
             if (-not $process.WaitForExit($TimeoutSeconds * 1000)) { throw "$What exceeded $TimeoutSeconds seconds." }
-            if ($process.ExitCode -ne 0) { throw "$What exited $($process.ExitCode)." }
+            $exitCode = $process.ExitCode
         } finally {
             if (-not $process.HasExited) { & taskkill.exe /PID $process.Id /T /F | Out-Null }
             $process.Dispose()
         }
+        if ($exitCode -eq 0) { return }
+        if (-not (Get-Command python -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw "$What exited $exitCode, and this runner has no python to rerun its Unstable failures (eng/rerun-unstable-tests.py)."
+        }
+        & python -IB (Join-Path $PSScriptRoot '../rerun-unstable-tests.py') --label $What --exit-code $exitCode --results $Results `
+            --trx-name $Trx --report (Join-Path $Results 'unstable-reruns.json') --dotnet $dotnet --cwd $tests --fixture-output $media `
+            --timeout $TimeoutSeconds -- $dotnet vstest $assembly '--TestCaseFilter:{filter}' "--TestAdapterPath:$tests" '--ResultsDirectory:{results}' @More `
+            '--Logger:trx;LogFileName=rerun.trx' | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "$What exited $exitCode." }
     }
 }
 # The hardware coverage pass, after the fixtures' timing pass (-HardwareFixtures) in the same output directory: the hardware
@@ -61,7 +74,7 @@ if ($HardwareCoverage) {
         # The timing pass's fixture output is already kept in the evidence; each batch's fixtures create theirs afresh.
         if (Test-Path -LiteralPath $media) { Remove-Item -LiteralPath $media -Recurse -Force }
         Invoke-DeniceHardwareFixtures -Filter (Get-DeniceCoverageBatchFilter -Batch $batches[$index]) -Results $batch.FullName -Trx 'coverage.trx' `
-            -More @(('--Settings:"' + (Join-Path $tests 'coverage.runsettings') + '"')) -Log 'coverage' -What "Coverage batch $($index + 1) of $($batches.Count)"
+            -More @('--Settings:' + (Join-Path $tests 'coverage.runsettings')) -Log 'coverage' -What "Coverage batch $($index + 1) of $($batches.Count)"
         Write-Host "Coverage batch $($index + 1) of $($batches.Count) passed."
     }
     Read-DeniceCoverageBatchResults -OutputDirectory $output -Batches $batches

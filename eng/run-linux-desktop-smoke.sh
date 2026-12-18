@@ -55,6 +55,17 @@ def discovery(path):
     require(not re.search(r'Test Run Aborted|TestPlatformException|fatal error|No test matches|^\s*Error\b|exited with error', text, re.I | re.M), 'Discovery reported an error regardless of process exit status.')
     names(line.strip() for line in text.splitlines() if line.strip().startswith(CLASSES))
 
+def rerun_passed(directory):
+    # The failed tests eng/rerun-unstable-tests.py reran alone and that passed, when every failure of the run beside this
+    # report was a known unstable cause and passed its rerun (unstable-reruns.json); none otherwise.
+    path = Path(directory) / 'unstable-reruns.json'
+    if not path.is_file():
+        return set()
+    report = json.loads(path.read_text())
+    if report.get('exit_code') == 0 or not report.get('passed'):
+        return set()
+    return {failure['test'] for failure in report['failures'] if failure.get('rerun', {}).get('outcome') == 'Passed'}
+
 def results(directory, filtered=""):
     path = Path(directory) / 'hardware.trx'
     require(path.is_file() and not path.is_symlink(), 'Missing regular hardware.trx.')
@@ -63,17 +74,19 @@ def results(directory, filtered=""):
         require(video.is_file() and not video.is_symlink() and video.stat().st_size > 0, 'Missing retained Linux hardware encoder MP4; decoding remains separate.')
     report = ET.parse(path).getroot()
     summary = report.find('t:ResultSummary', NS)
-    require(summary is not None and summary.get('outcome') == 'Completed', 'Hardware test run did not complete.')
+    require(summary is not None and summary.get('outcome') in ('Completed', 'Failed' if rerun_passed(directory) else 'Completed'), 'Hardware test run did not complete.')
     rows = report.findall('t:Results/t:UnitTestResult', NS)
     actual = [row.get('testName') for row in rows]
+    rerun = rerun_passed(directory)
     if filtered:
         require(actual and len(actual) == len(set(actual)) and set(actual) <= EXPECTED,
                 'No matching hardware fixtures or unexpected/duplicate fixtures.')
     else:
         names(actual)
-    require(all(row.get('outcome') == 'Passed' for row in rows), 'A required Linux case failed or was skipped.')
+    require(all(row.get('outcome') == 'Passed' or (row.get('outcome') == 'Failed' and row.get('testName') in rerun) for row in rows), 'A required Linux case failed or was skipped.')
     counters = summary.find('t:Counters', NS)
-    require(counters is not None and all(int(counters.get(key, '-1')) == len(actual) for key in ('total', 'executed', 'passed')), 'Linux execution counters are incomplete.')
+    require(counters is not None and all(int(counters.get(key, '-1')) == len(actual) for key in ('total', 'executed'))
+            and int(counters.get('passed', '-1')) == len(actual) - len(rerun), 'Linux execution counters are incomplete.')
     # The hardware coverage, when present: one report for each batch of the coverage pass (eng/gpu-coverage-batches.json).
     coverage = Path(directory) / 'hardware-coverage'
     if coverage.exists():
@@ -110,11 +123,13 @@ def coverage_results(directory):
         run = directory / 'coverage-batches' / str(number)
         report = ET.parse(run / 'coverage.trx').getroot()
         summary = report.find('t:ResultSummary', NS)
-        require(summary is not None and summary.get('outcome') == 'Completed', 'Coverage batch %d did not complete.' % number)
+        rerun = rerun_passed(run)
+        require(summary is not None and summary.get('outcome') in ('Completed', 'Failed' if rerun else 'Completed'), 'Coverage batch %d did not complete.' % number)
         rows = report.findall('t:Results/t:UnitTestResult', NS)
         require(sorted(row.get('testName') for row in rows) == sorted(batch), 'Coverage batch %d did not run exactly its fixtures.' % number)
-        require(all(row.get('outcome') == 'Passed' for row in rows), 'A fixture of coverage batch %d failed or was skipped.' % number)
-        reports = [found for found in run.rglob('coverage.cobertura.xml') if 'In' not in found.relative_to(run).parts]
+        require(all(row.get('outcome') == 'Passed' or (row.get('outcome') == 'Failed' and row.get('testName') in rerun) for row in rows), 'A fixture of coverage batch %d failed or was skipped.' % number)
+        # The batch's own report: not vstest's attachment copy under In/, nor a rerun's (unstable-reruns/).
+        reports = [found for found in run.rglob('coverage.cobertura.xml') if not {'In', 'unstable-reruns'} & set(found.relative_to(run).parts)]
         require(len(reports) == 1, 'Coverage batch %d expected one coverage report, found %d.' % (number, len(reports)))
         target = directory / 'hardware-coverage' / ('batch-%d' % number) / 'coverage.cobertura.xml'
         target.parent.mkdir(parents=True)
@@ -132,36 +147,6 @@ def selection(directory):
              and not report.findall('t:Results/t:UnitTestResult', NS)
              and any(text.startswith('No test matches the given testcase filter') for text in notices))
     print('empty' if empty else 'tests')
-
-def unstable(directory):
-    # The step summary's list of failed cases. The TRX carries no xUnit traits, so the Stability=Unstable flags and their
-    # causes come from the test assembly itself (its 'unstable-tests' listing, written before the run). A flag never
-    # changes the gate: results() still requires every case to pass.
-    report, listing = Path(directory) / 'hardware.trx', Path(directory) / 'unstable-tests.txt'
-    if not report.is_file():
-        print('No hardware.trx: the Linux GPU fixtures did not produce results.')
-        return
-    require(listing.is_file(), 'Missing unstable-tests.txt beside hardware.trx.')
-    # Each line: name, cause, and the signature (the text the test's own output carries when that cause is what failed it).
-    causes = {}
-    for line in listing.read_text().splitlines():
-        fields = line.split('\t')
-        require(len(fields) == 3 and fields[0] in EXPECTED and all(fields) and fields[0] not in causes, 'Invalid Unstable test listing line: ' + line)
-        causes[fields[0]] = (fields[1], fields[2])
-    rows = ET.parse(report).getroot().findall('t:Results/t:UnitTestResult', NS)
-    failed = sorted((row for row in rows if row.get('outcome') != 'Passed'), key=lambda row: row.get('testName'))
-    if not failed:
-        print('Linux GPU fixtures: no failed tests.')
-        return
-    print('Linux GPU fixtures failed:')
-    print()
-    for row in failed:
-        name = row.get('testName')
-        # The cause is named only when the failed test's own output (its StdOut and error) carries the cause's signature;
-        # any other failure of a flagged test is read from its own evidence.
-        cause, signature = causes.get(name, (None, None))
-        flag = ' - Unstable: ' + cause if cause and signature in ''.join(row.itertext()) else ''
-        print('- `' + name.rsplit('.', 1)[-1] + '`' + flag)
 
 def inventory(root):
     root = Path(root)
@@ -278,30 +263,21 @@ def self_test():
         for invalid in ('broken XML', valid.replace('outcome="Passed"', 'outcome="NotExecuted"'), valid.replace('executed="' + str(len(EXPECTED)) + '"', 'executed="0"'), valid.replace(sorted(EXPECTED)[0], 'UnknownTest'), valid.replace(sorted(EXPECTED)[0], sorted(EXPECTED)[1]), valid.replace(cases, '')):
             report.write_text(invalid)
             rejected(lambda: results(root))
-        listing = root / 'unstable-tests.txt'
-        listing.write_text(sorted(EXPECTED)[0] + '\tcef#0 synthetic cause\tsynthetic abort\n')
-        def summary():
-            captured, stdout = io.StringIO(), sys.stdout
-            sys.stdout = captured
-            try:
-                unstable(root)
-            finally:
-                sys.stdout = stdout
-            return captured.getvalue()
+        # A failed case is accepted only when its rerun passed and every failure of the run was rerun and passed.
         first = '<UnitTestResult testName="' + sorted(EXPECTED)[0] + '" outcome="Passed" />'
-        # A flagged test that failed for another reason is listed without the cause; one whose output carries the signature names it.
-        report.write_text(valid.replace(first, first.replace('Passed', 'Failed').replace(' />', '><Output><StdOut>assertion failed</StdOut></Output></UnitTestResult>')))
-        require('cef#0' not in summary(), 'The Unstable cause was named for a failure whose output lacks its signature.')
-        report.write_text(valid.replace(first, first.replace('Passed', 'Failed').replace(' />', '><Output><StdOut>synthetic abort</StdOut></Output></UnitTestResult>')))
-        require('Unstable: cef#0 synthetic cause' in summary(), 'The Unstable cause was not named for a failure whose output carries its signature.')
-        listing.write_text('UnknownTest\tcause\tsignature\n')
-        rejected(lambda: unstable(root))
-        listing.write_text(sorted(EXPECTED)[0] + '\tcause\n')
-        rejected(lambda: unstable(root))
-        listing.write_text(sorted(EXPECTED)[0] + '\n')
-        rejected(lambda: unstable(root))
-        listing.unlink()
-        rejected(lambda: unstable(root))
+        failed = valid.replace(first, first.replace('Passed', 'Failed')).replace('passed="' + str(len(EXPECTED)) + '"', 'passed="' + str(len(EXPECTED) - 1) + '"').replace('outcome="Completed"', 'outcome="Failed"')
+        report.write_text(failed)
+        rejected(lambda: results(root))
+        reruns = root / 'unstable-reruns.json'
+        def rerun(passed, test=sorted(EXPECTED)[0]):
+            reruns.write_text(json.dumps({'exit_code': 1, 'passed': passed, 'failures': [{'test': test, 'rerun': {'outcome': 'Passed'}}]}))
+        rerun(False)
+        rejected(lambda: results(root))
+        rerun(True, sorted(EXPECTED)[1])
+        rejected(lambda: results(root))
+        rerun(True)
+        results(root)
+        reruns.unlink()
         report.write_text(valid)
         def selected():
             captured, stdout = io.StringIO(), sys.stdout
@@ -392,7 +368,7 @@ mode, args = sys.argv[1], sys.argv[2:]
 try:
     {'--fixture-seal': seal, '--fixture-verify': verify, '--fixture-extract': extract,
      '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-coverage-filters': coverage_filters,
-     '--fixture-coverage-results': coverage_results, '--fixture-selection': selection, '--fixture-unstable': unstable,
+     '--fixture-coverage-results': coverage_results, '--fixture-selection': selection,
      '--fixture-self-test': self_test}[mode](*args)
 except (ValueError, KeyError, OSError, ET.ParseError, TypeError) as error:
     sys.exit('Linux fixture validation failed: ' + str(error))
@@ -410,14 +386,29 @@ payload=$1
 output=$2
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
-# One run of the payload's hardware fixtures through VSTest, under the 300 s limit, its output kept in a results directory:
-# run_fixtures <filter> <results directory> <trx name> [more VSTest arguments]. Its exit status is VSTest's (124 past the limit).
-run_fixtures() {
+# The VSTest command of one run of the payload's hardware fixtures, from $payload/tests, under the 300 s limit:
+# fixtures_command <filter> <results directory> <trx name> [more VSTest arguments] sets the array vstest_command.
+fixtures_command() {
   local filter=$1 results=$2 trx=$3
   shift 3
-  (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
-    "--TestCaseFilter:$filter" --TestAdapterPath:. "--ResultsDirectory:$results" "$@" \
+  vstest_command=(timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0"
+    "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll "--TestCaseFilter:$filter" --TestAdapterPath:. "--ResultsDirectory:$results" "$@"
     "--Logger:trx;LogFileName=$trx")
+}
+# One run of the payload's hardware fixtures through VSTest, its output kept in a results directory:
+# run_fixtures <label> <filter> <results directory> <trx name> [more VSTest arguments]. A failed run goes through
+# eng/rerun-unstable-tests.py, which reruns once, alone and the same way, each failed fixture whose output carries the
+# signature of one of its Unstable causes (unstable-reruns.json and unstable-reruns/ in the results directory). Its exit
+# status is VSTest's (124 past the limit), or 0 when every failure was such a fixture and passed its rerun.
+run_fixtures() {
+  local label=$1 filter=$2 results=$3 trx=$4 status=0
+  shift 4
+  fixtures_command "$filter" "$results" "$trx" "$@"
+  (cd "$payload/tests" && "${vstest_command[@]}") || status=$?
+  fixtures_command '{filter}' '{results}' rerun.trx "$@"
+  python3 -IB "$(dirname "${BASH_SOURCE[0]}")/rerun-unstable-tests.py" --label "$label" --exit-code "$status" --results "$results" \
+    --trx-name "$trx" --report "$results/unstable-reruns.json" --dotnet "$payload/dotnet/dotnet" --cwd "$payload/tests" \
+    --fixture-output "$payload/tests/hardware-fixture-output" -- "${vstest_command[@]}"
 }
 # The hardware coverage pass, after the fixtures' timing pass (--hardware-fixtures) in the same output directory: the hardware
 # fixtures again, with coverage, in the batches eng/gpu-coverage-batches.json names, each its own run under the 300 s limit;
@@ -434,7 +425,7 @@ if [[ ${3:-} == --hardware-coverage ]]; then
     mkdir -p "$batch"
     # The timing pass's fixture output is already kept in the evidence; each batch's fixtures create theirs afresh.
     rm -rf "$payload/tests/hardware-fixture-output"
-    if run_fixtures "${filters[$index]}" "$batch" coverage.trx "--Settings:$payload/tests/coverage.runsettings" > "$batch/stdout.txt" 2> "$batch/stderr.txt"; then
+    if run_fixtures "linux-x64 coverage batch $((index + 1))" "${filters[$index]}" "$batch" coverage.trx "--Settings:$payload/tests/coverage.runsettings" > "$batch/stdout.txt" 2> "$batch/stderr.txt"; then
       echo "Coverage batch $((index + 1)) of ${#filters[@]} passed."
     else
       status=$?
@@ -466,12 +457,10 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
   hardware_filter="${DENICE_GPU_TEST_FILTER:-Category=GpuHardware}"
   printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json), the screen (None, Diagnostics into Golden Right and back, pressed through the debugging port; screen-linux.mp4), and Diagnostics driven by the core (the OS and CPU cards with the runner; diagnostics-linux.mp4).' \
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
-  # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
-  "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
   # The timing pass, without coverage collection: these fixtures measure real time (frame pacing, sound and picture in sync,
   # the orb's cost), and coverage slows the code many times over (Tim, 2026-12-10). The hardware coverage comes from the
   # coverage pass that follows (--hardware-coverage).
-  if run_fixtures "$hardware_filter" "$output" hardware.trx > >(tee "$output/hardware-fixtures.stdout.txt") 2> >(tee "$output/hardware-fixtures.stderr.txt" >&2); then
+  if run_fixtures "linux-x64 GPU fixtures" "$hardware_filter" "$output" hardware.trx > >(tee "$output/hardware-fixtures.stdout.txt") 2> >(tee "$output/hardware-fixtures.stderr.txt" >&2); then
     fixture_status=0
   else
     fixture_status=$?
