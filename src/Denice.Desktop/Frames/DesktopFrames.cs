@@ -170,6 +170,12 @@ internal sealed class DesktopFrames
     /// </summary>
     internal bool HoldsLock => _state.IsHeldByCurrentThread;
 
+    /// <summary>
+    /// Gets a value indicating whether the window has a visible area, so frames are drawn and asked for; read under the
+    /// frames' lock.
+    /// </summary>
+    private bool HasVisibleArea => _window.Width > 0 && _window.Height > 0;
+
     /// <summary>Creates the run's frames over its opened window; nothing is drawn until <see cref="Start"/>.</summary>
     /// <param name="window">The run's opened window, which outlives these frames; got from the lookup at each use.</param>
     /// <param name="recording">The run's recording pipeline.</param>
@@ -394,7 +400,7 @@ internal sealed class DesktopFrames
 
         lock (_state)
         {
-            if (_window.Width <= 0 || _window.Height <= 0)
+            if (!HasVisibleArea)
             {
                 return false;
             }
@@ -467,7 +473,7 @@ internal sealed class DesktopFrames
         double seconds;
         lock (_state)
         {
-            if (_window.Width <= 0 || _window.Height <= 0 || !frames.TryNextFrame(out frameIndex, out seconds))
+            if (!HasVisibleArea || !frames.TryNextFrame(out frameIndex, out seconds))
             {
                 return false;
             }
