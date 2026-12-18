@@ -14,9 +14,11 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
 {
-    // CEF cannot be unloaded while the process runs (its threads and static state live until exit): its handle is kept for
-    // the process here, in its owner, and the binding's imports resolve to it.
-    private static nint cefLibrary;
+    // CEF cannot be unloaded while the process runs (its threads and static state live until exit): it is loaded once, on
+    // first use, from where CefRuntimeLocator finds it, and its handle kept for the process here, in its owner; the
+    // binding's imports resolve to it.
+    private static readonly Lazy<nint> CefLibrary = new(() => NativeLibrary.Load(
+        CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.")));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CefRuntimeLoader"/> class. Made only in the assembly's Register method.
@@ -36,9 +38,8 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long started = clock.GetTimestamp();
-        string nativeLibrary = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
-        cefLibrary = NativeLibrary.Load(nativeLibrary);
-        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? cefLibrary : nint.Zero);
+        nint library = CefLibrary.Value;
+        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? library : nint.Zero);
         CefRuntime.Load();
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"browser load ms={clock.GetElapsedTime(started).TotalMilliseconds:F0}"));
     }

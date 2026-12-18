@@ -14,9 +14,6 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 {
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
 
-    // libSystem is never unloaded while the process runs: it is loaded once and its handle kept for the process here, in
-    // its owner.
-    private static nint libSystemLibrary;
     private const uint SegmentCommand64 = 0x19;
     private const uint SymbolTableCommand = 0x2;
     private const uint DynamicSymbolTableCommand = 0xB;
@@ -24,6 +21,10 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
     private const nint PageSize = 0x4000;
     private const int ReadOnly = 0x1;
     private const int ReadWriteCopy = 0x1 | 0x2 | 0x10;
+
+    // libSystem is never unloaded while the process runs: it is loaded once, on first use, and its handle kept for the process
+    // here, in its owner.
+    private static readonly Lazy<nint> LibSystemLibrary = new(() => NativeLibrary.Load(LibSystem));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MacImagePatcher"/> class. Made only in the assembly's Register
@@ -107,12 +108,7 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 
     private static List<ReboundSlot> PatchGots(List<(nint Address, long Size, uint FirstIndirect)> gots, nint linkEditBase, (uint SymbolOffset, uint StringOffset) symbols, uint indirectOffset, IReadOnlyDictionary<string, nint> replacements)
     {
-        if (libSystemLibrary == 0)
-        {
-            libSystemLibrary = NativeLibrary.Load(LibSystem);
-        }
-
-        uint task = *(uint*)NativeLibrary.GetExport(libSystemLibrary, "mach_task_self_");
+        uint task = *(uint*)NativeLibrary.GetExport(LibSystemLibrary.Value, "mach_task_self_");
         var rebound = new List<ReboundSlot>();
         foreach (var got in gots)
         {

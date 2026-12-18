@@ -36,6 +36,9 @@ internal sealed class LinuxAlsaOutput : IDisposable
     /// <summary>Gets the cycles written so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 
+    /// <summary>Stops the writer thread and closes the device (<see cref="Stop"/>).</summary>
+    public void Dispose() => Stop();
+
     /// <summary>Opens the default device and starts the writer thread, which renders the mixer on the clock.</summary>
     /// <param name="render">The mixer core.</param>
     /// <param name="clock">The run's clock.</param>
@@ -66,9 +69,6 @@ internal sealed class LinuxAlsaOutput : IDisposable
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
         AudioTrace.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
     }
-
-    /// <summary>Stops the writer thread and closes the device (<see cref="Stop"/>).</summary>
-    public void Dispose() => Stop();
 
     /// <summary>Stops the writer thread and closes the device; does nothing when it is not open.</summary>
     internal void Stop()

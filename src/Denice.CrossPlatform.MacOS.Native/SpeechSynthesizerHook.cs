@@ -28,13 +28,14 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook, IDi
     private const nint WordMark = 1;
     private const string WillSpeak = "speechSynthesizer:willSpeakRangeOfSpeechString:utterance:";
 
+    // A system framework is never unloaded while the process runs: it is loaded once, on first use, and its handle
+    // kept for the process here, in its owner.
+    private static readonly Lazy<nint> AvfAudioLibrary = new(() => NativeLibrary.Load(AVFAudio));
+
     // Native callback slots, read only inside the replacements and blocks below: the target the replaced methods report
     // to, the original speakUtterance: implementation, and whether this thread is inside the hook's own render.
     private static ISpeechSynthesizerTarget? speechTarget;
     private static nint originalSpeak;
-    // A system framework is never unloaded while the process runs: it is loaded once and its handle kept for the process
-    // here, in its owner.
-    private static nint avfAudioLibrary;
     [ThreadStatic]
     private static bool writing;
     private MethodReplacement[] _replacements = [];
@@ -65,11 +66,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook, IDi
         }
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        if (avfAudioLibrary == 0)
-        {
-            avfAudioLibrary = NativeLibrary.Load(AVFAudio);
-        }
-
+        _ = AvfAudioLibrary.Value;
         nint cls = runtime.Class("AVSpeechSynthesizer");
         if (cls == 0)
         {

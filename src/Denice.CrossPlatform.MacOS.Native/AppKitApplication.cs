@@ -22,12 +22,13 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
     // (0xFF00000000), from Foundation's NSProcessInfo.h.
     private const long TimelyActivityOptions = 0x00EFFFFFL | 0xFF00000000L;
 
+    // A system framework is never unloaded while the process runs: it is loaded once, on first use, and its handle
+    // kept for the process here, in its owner.
+    private static readonly Lazy<nint> AppKitLibrary = new(() => NativeLibrary.Load(AppKit));
+
     // Native callback slot: read only inside the CefAppProtocol callbacks (IsHandling, SendEventNested), on the main thread.
     private static bool handlingEvent;
 
-    // A system framework is never unloaded while the process runs: it is loaded once and its handle kept for the process
-    // here, in its owner.
-    private static nint appKitLibrary;
     private nint _application;
     private bool _quitRequested;
 
@@ -51,11 +52,7 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
         }
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        if (appKitLibrary == 0)
-        {
-            appKitLibrary = NativeLibrary.Load(AppKit);
-        }
-
+        _ = AppKitLibrary.Value;
         nint cls = runtime.AllocateClass(runtime.Class("NSApplication"), ClassName);
         if (cls == 0)
         {

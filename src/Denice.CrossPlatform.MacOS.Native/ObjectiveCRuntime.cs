@@ -23,9 +23,9 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     // The runtime exports objc_msgSend_stret exactly where the indirect convention applies.
     private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(NativeLibrary.Load(Library), "objc_msgSend_stret", out _);
 
-    // libSystem is never unloaded while the process runs: it is loaded once and its handle kept for the process here, in
-    // its owner.
-    private static nint libSystemLibrary;
+    // libSystem is never unloaded while the process runs: it is loaded once, on first use, and its handle kept for the process
+    // here, in its owner.
+    private static readonly Lazy<nint> LibSystemLibrary = new(() => NativeLibrary.Load(LibSystem));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ObjectiveCRuntime"/> class. Made only in the assembly's Register
@@ -249,7 +249,7 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
         *(nint*)descriptor = 0;
         *(nint*)(descriptor + 8) = BlockSize;
         *(nint*)(descriptor + 16) = types;
-        *(nint*)block = NativeLibrary.GetExport(LoadLibSystem(), "_NSConcreteGlobalBlock");
+        *(nint*)block = NativeLibrary.GetExport(LibSystemLibrary.Value, "_NSConcreteGlobalBlock");
         *(int*)(block + 8) = BlockIsGlobal | BlockHasSignature;
         *(int*)(block + 12) = 0;
         *(nint*)(block + 16) = invoke;
@@ -288,16 +288,6 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
 
     // objc_msgSend with a zero selector crashes the process, and objc_getClass/sel_registerName need a name: the runtime
     // checks both before the native call.
-    private static nint LoadLibSystem()
-    {
-        if (libSystemLibrary == 0)
-        {
-            libSystemLibrary = NativeLibrary.Load(LibSystem);
-        }
-
-        return libSystemLibrary;
-    }
-
     private static nint Required(nint selector)
     {
         ArgumentOutOfRangeException.ThrowIfZero(selector);
