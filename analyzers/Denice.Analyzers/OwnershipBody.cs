@@ -61,30 +61,41 @@ internal sealed class OwnershipBody
     /// <param name="member">The member the body is declared in.</param>
     /// <param name="run">The run the analysis shares.</param>
     /// <returns>The body, then each lambda and local function inside it.</returns>
-    public static IEnumerable<OwnershipBody> Analyze(ControlFlowGraph graph, IMethodSymbol owner, ISymbol member, OwnershipRun run)
+    public static IEnumerable<OwnershipBody> Analyze(ControlFlowGraph graph, IMethodSymbol owner, ISymbol member, OwnershipRun run) =>
+        Analyze(graph, owner, member, run, new OwnershipState());
+
+    /// <summary>Returns the values the body's own and captured variables may hold, merged over every write and read of
+    /// them.</summary>
+    /// <param name="captured">The values the bodies around this one give their variables.</param>
+    /// <returns>The state.</returns>
+    public OwnershipState CapturedVariables(OwnershipState captured)
     {
-        if (!OwnershipRun.SupportsFlowAnalysis(graph))
+        OwnershipState state = captured.Clone();
+        foreach (IOperation operation in Operations)
         {
-            yield break;
+            (ILocalSymbol? local, IOperation? held) = operation switch
+            {
+                ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
+                ILocalReferenceOperation read => (read.Local, read),
+                _ => ((ILocalSymbol?)null, (IOperation?)null),
+            };
+            if (local is null || held is null)
+            {
+                continue;
+            }
+
+            var identity = PointsTo.To(ObjectLocation.OfSymbol(local, local.Type, ImmutableStack<IOperation>.Empty), mayBeNull: false);
+            FlowEntity variable = FlowEntity.ForVariable(local, local.Type, identity);
+            PointsTo value = ValueOf(held);
+            if (value.Kind == PointsToKind.Undefined)
+            {
+                continue;
+            }
+
+            state.Values[variable] = state.Values.TryGetValue(variable, out PointsTo? earlier) ? PointsTo.Merge(earlier, value) : value;
         }
 
-        var body = new OwnershipBody(OwnershipAnalysis.FindPointsTo(run, new OwnershipFrame(graph, owner)), owner, member);
-        yield return body;
-        foreach (IMethodSymbol local in graph.LocalFunctions)
-        {
-            foreach (OwnershipBody inner in Analyze(graph.GetLocalFunctionControlFlowGraph(local, run.CancellationToken), local, member, run))
-            {
-                yield return inner;
-            }
-        }
-
-        foreach (IFlowAnonymousFunctionOperation lambda in body.Operations.OfType<IFlowAnonymousFunctionOperation>())
-        {
-            foreach (OwnershipBody inner in Analyze(graph.GetAnonymousFunctionControlFlowGraph(lambda, run.CancellationToken), lambda.Symbol, member, run))
-            {
-                yield return inner;
-            }
-        }
+        return state;
     }
 
     /// <summary>Returns the objects an operation of the body may be.</summary>
@@ -119,6 +130,36 @@ internal sealed class OwnershipBody
             _ => Enumerable.Empty<IOperation>(),
         };
         return _contents.TryGetValue(made, out List<IOperation>? added) ? listed.Concat(added) : listed;
+    }
+
+    private static IEnumerable<OwnershipBody> Analyze(ControlFlowGraph graph, IMethodSymbol owner, ISymbol member, OwnershipRun run, OwnershipState captured)
+    {
+        if (!OwnershipRun.SupportsFlowAnalysis(graph))
+        {
+            yield break;
+        }
+
+        var body = new OwnershipBody(OwnershipAnalysis.FindPointsTo(run, new OwnershipFrame(graph, owner, captured)), owner, member);
+        yield return body;
+
+        // A lambda or local function reads the variables of the bodies around it: each may hold any value those bodies
+        // give it.
+        OwnershipState inner = body.CapturedVariables(captured);
+        foreach (IMethodSymbol local in graph.LocalFunctions)
+        {
+            foreach (OwnershipBody nested in Analyze(graph.GetLocalFunctionControlFlowGraph(local, run.CancellationToken), local, member, run, inner))
+            {
+                yield return nested;
+            }
+        }
+
+        foreach (IFlowAnonymousFunctionOperation lambda in body.Operations.OfType<IFlowAnonymousFunctionOperation>())
+        {
+            foreach (OwnershipBody nested in Analyze(graph.GetAnonymousFunctionControlFlowGraph(lambda, run.CancellationToken), lambda.Symbol, member, run, inner))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private Dictionary<ObjectLocation, List<IOperation>> IndexContents(DisposalTypes types)

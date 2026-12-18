@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Xunit;
@@ -16,6 +17,8 @@ namespace Denice.Analyzers.Tests;
 public class NativeOwnershipTests
 {
     private const string NotReleased = "' (close, free or release it) before all references to it are out of scope";
+
+    private static readonly string[] OpenOnly = { "Open" };
 
     [Theory]
     [InlineData("class C { void M() { nint h = Native.Open(); } }", "Native.Open()")]
@@ -76,6 +79,38 @@ public class NativeOwnershipTests
         Assert.Equal(
             "'C' keeps '_h' of type 'nint', which it does not own (from call to Native.Find, which is not a native creation); use it only inside a method, or mark the field [Borrowed]",
             Assert.Single(await ResourceRuleSources.MessagesAsync(new BorrowedNativeFieldAnalyzer(), "class C { readonly nint _h = Native.Find(); }")));
+
+    [Theory]
+    [InlineData("class C { void Done(nint h) { Native.Close(h); } void Use() { Done(Native.Open()); } }")]
+    [InlineData("class C : IDisposable { nint _h; C() { _h = Wrapper.Open(); } public void Dispose() { Native.Close(_h); } }")]
+    [InlineData("interface IDone { void Done(nint h); } class D : IDone { public void Done(nint h) { Native.Close(h); } } class C { void Use(IDone done) { done.Done(Native.Open()); } }")]
+    public async Task AReleaseIsPairedWithTheNativeCallThatMadeWhatItEnds_FollowingAParameterBackToItsCallers(string code) =>
+        Assert.Equal(OpenOnly, await ReleasedMakersAsync(code));
+
+    [Fact]
+    public async Task AReleaseOfAValueNoMarkedCallMade_IsPairedWithNothing() =>
+        Assert.Empty(await ReleasedMakersAsync("class C { void Use() { Native.Close(Native.Find()); } }"));
+
+    [Fact]
+    public async Task AFieldWrittenInALambdaFromACapturedVariable_KeepsTheVariablesOrigin() =>
+        Assert.Equal(
+            "'C' keeps '_h' of type 'nint', which it does not own (from parameter 'given'); use it only inside a method, or mark the field [Borrowed]",
+            Assert.Single(await ResourceRuleSources.MessagesAsync(new BorrowedNativeFieldAnalyzer(), "class C { nint _h; void Keep(nint given) { nint kept = given; Action keep = () => _h = kept; keep(); } }")));
+
+    [Fact]
+    public async Task AValueReadThroughAGenericPatternMatch_KeepsItsOrigin() =>
+        Assert.Equal(
+            "'C' keeps '_h' of type 'nint', which it does not own (from call to C.Read, which hands back a value it does not make); use it only inside a method, or mark the field [Borrowed]",
+            Assert.Single(await ResourceRuleSources.MessagesAsync(
+                new BorrowedNativeFieldAnalyzer(),
+                "class C { nint _h; void Keep(Handle device) { _h = Read<Device, nint>(device); } static T Read<TKind, T>(Handle device) where TKind : Handle<T> where T : notnull => device is TKind kind ? kind.Value : throw new ArgumentException(); }")));
+
+    private static async Task<string[]> ReleasedMakersAsync(string code)
+    {
+        string[] makers = System.Array.Empty<string>();
+        await ResourceRuleSources.MessagesAsync(new ResourceAnalyzer(facts => makers = facts.ReleasedMakers().Select(maker => maker.Name).OrderBy(name => name, System.StringComparer.Ordinal).ToArray()), code).ConfigureAwait(false);
+        return makers;
+    }
 
     private static Task<string[]> Dn0109Async(string code) =>
         ResourceRuleSources.MessagesAsync(new DisposeOwnedObjectsAnalyzer(), code, DiagnosticSeverity.Warning);

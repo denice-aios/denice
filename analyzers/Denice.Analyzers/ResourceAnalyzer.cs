@@ -65,6 +65,24 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(IsResourceRule, NotDisposableRule, UndecidedRule);
 
+    private readonly Action<OwnershipFacts>? _onFacts;
+
+    /// <summary>Initializes a new instance of the <see cref="ResourceAnalyzer"/> class.</summary>
+    public ResourceAnalyzer()
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ResourceAnalyzer"/> class that also hands the finished ownership facts
+    /// of each compilation to <paramref name="onFacts"/>, so the facts no rule reports yet (the pairing of releases with
+    /// the native calls that made what they end) can be exercised.
+    /// </summary>
+    /// <param name="onFacts">What to do with the facts at the compilation's end.</param>
+    internal ResourceAnalyzer(Action<OwnershipFacts> onFacts)
+    {
+        _onFacts = onFacts;
+    }
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
 
@@ -82,7 +100,11 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
         {
             if (OwnershipFacts.Start(start) is { } facts)
             {
-                start.RegisterCompilationEndAction(end => Report(end, facts));
+                start.RegisterCompilationEndAction(end =>
+                {
+                    Report(end, facts);
+                    _onFacts?.Invoke(facts);
+                });
             }
         });
     }
