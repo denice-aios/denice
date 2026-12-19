@@ -1,0 +1,117 @@
+{
+ "id": "pr303-2",
+ "agent": "ci-checkout-base worker (PR #303 into working, branch ci-checkout-base, head e4c02563)",
+ "work": "Second review, after the fixes for pr303-1. eng/checkout-base.sh now takes the pull request's base branch as a third argument and requires the base read from the merge commit to be one of that branch's commits (git merge-base --is-ancestor). ci.yml's provenance step, in the version job (fetch-depth 0), fetches the base branch for pull request runs and passes it. eng/test-checkout-base.sh gains a fifth case, a merge of the head into a commit that is not on the base branch. The stated cause and the depth-1 wording are corrected in the PR body, the script comments and ci.yml. CI run 50523358946 green.",
+ "verdict": "minor problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works in production end to end",
+   "status": "unverifiable",
+   "findings": [
+    {
+     "what": "Still no run shows the GPU prepare parent check passing after working moved. In this run working had not moved again: source.json recorded base dcee5bf4, which is still working's tip. That proof was deferred by the brief to PR #277's next push after #303 merges, and the PR body says so under 'Still to prove': a rerun of an earlier #277 run can't show it, and in the new #277 run gpu-linux / prepare and gpu-windows / prepare must both pass.",
+     "where": "run 50523358946 (ci-source artifact); PR #303 body 'Still to prove'",
+     "evidence": "source.json: head_sha e4c02563, base_sha dcee5bf4, checkout_sha 5c3559b2. gh api branches/working: dcee5bf4.",
+     "fix": "None now. Push PR #277 after #303 merges and check both GPU prepare jobs."
+    },
+    {
+     "what": "The new branch check ran on this run's real checkout and passed: the provenance step, with GITHUB_BASE_REF set for the pull request event, fetched working and called checkout-base.sh with origin/working, and the step succeeded under bash -e. Push, merge-queue and dispatch runs have no GITHUB_BASE_REF, pass an empty branch, and keep the old value (the commit itself).",
+     "where": ".github/workflows/ci.yml:235-245; eng/checkout-base.sh:31-34",
+     "evidence": "version job log of run 50523358946, step 'Capture immutable ordinary CI checkout provenance', success.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did what was asked, all and only",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "Finding 2 of pr303-1 is fixed as asked. The recorded base must be a commit of the pull request's base branch; the check is in the provenance step, in the version job, which checks out with fetch-depth: 0, so the branch's full history is there. Test case 5 merges the head into a commit of another branch and shows the call fails with the branch given and succeeds without it, so it exercises the branch check itself, not the parent check.",
+     "where": "eng/checkout-base.sh:31-34; eng/test-checkout-base.sh case 5; ci.yml version job actions/checkout fetch-depth: 0",
+     "evidence": "gh pr diff 303 at e4c02563; CI log 'ok  a merge into a commit that is not on the base branch fails when the branch is given'.",
+     "fix": "None."
+    },
+    {
+     "what": "Still three files: ci.yml (+11 -1), eng/checkout-base.sh (+36), eng/test-checkout-base.sh (+66). Nothing beyond the brief.",
+     "where": "gh pr view 303 --json files",
+     "evidence": "Read at e4c02563.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "No check was weakened, skipped or loosened: the desktop-capability.yml parent check is unchanged, and the new branch check only adds a way to fail. DRY: no existing CI script or action fetches the base branch or tests a commit's ancestry against it; ci-version-file's merge-base --is-ancestor compares merged heads to each other, and build-fingerprint and ci-proof-plan only read the base_ref name. The fail()/ok() helpers follow the other eng test scripts; there is no shared helper to reuse.",
+     "where": ".github/actions/ci-version-file/action.yml:164; .github/actions/build-fingerprint/action.yml:51; .github/actions/ci-proof-plan/action.yml:114",
+     "evidence": "git grep for 'fetch --no-tags|GITHUB_BASE_REF|base_ref|merge-base --is-ancestor' at e4c02563 across .github and eng.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "The old cause is still in the first commit's message, and working takes pull requests as merge commits, so it will land in working's history. 25688400 says the event 'names the base when the event fired. Once working moves, GitHub's merge commit is made on the newer base', which is the wording pr303-1 found wrong. The PR body, both script headers and the ci.yml comment now give the corrected cause (GitHub does not update the event's base.sha when the base branch moves, so it can differ from the base the merge commit was made on; in #277 it was already stale when the run started), and the second commit's message states the correction.",
+     "where": "commit 25688400 message; PR #303 body 'The defect'; eng/checkout-base.sh:5-6; ci.yml:235-237",
+     "evidence": "git log -1 --format=%B 25688400; working's recent merges are 'Merge pull request #...' commits (dcee5bf4, 4dc4188e, 1a78d306).",
+     "fix": "Reword 25688400's message to the corrected cause before merge (rewrite and force-push the branch), or squash the two commits into one with the corrected message."
+    },
+    {
+     "what": "Finding 4 of pr303-1 (depth-1 wording) is fixed: the script and test now say a shallow clone works 'should a job that checks out at depth 1 use it', and no longer claim it is how CI checks out.",
+     "where": "eng/checkout-base.sh:8-9; eng/test-checkout-base.sh case 3",
+     "evidence": "git grep 'as CI checks out' at e4c02563: no hits.",
+     "fix": "None."
+    },
+    {
+     "what": "All five test cases ran in CI and passed.",
+     "where": "run 50523358946, version job, step 'Test the checkout's base'",
+     "evidence": "Five 'ok' lines, then 'test-checkout-base.sh: all passed'.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI for the head SHA",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "Run 50523358946 (pull_request, head e4c02563) passed every job the plan selected: plan, version, backmerge-checks, requirements, release-checks, both devsetup-checks, windows, two target-tests legs, both linux-media legs, linux, linux-start/stop, gpu-linux (prepare, linux-fixtures, linux), gpu-proof-save, four coverage legs and gate. macOS, gpu-windows and windows-start were not selected, as in the first run. A second run on the same head, 50523360143, ran plan and gate only and passed.",
+     "where": "gh run view 50523358946; 50523360143",
+     "evidence": "Both CI runs at e4c02563, conclusion success.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "Only the deferred end-to-end proof (check 1), which the PR body states and the brief assigned to PR #277's next push.",
+     "where": "PR #277",
+     "evidence": "PR #303 body 'Still to prove'.",
+     "fix": "Push PR #277 after #303 merges and check gpu-linux / prepare and gpu-windows / prepare."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "clean",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}
