@@ -49,7 +49,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>
     /// Why the audio fixtures are unstable: on the hosted macOS runner the device stand-in's cycles come late (up to 50 ms),
-    /// so the page's tones reach the mixer and the recording with dropouts. They need real Mac hardware.
+    /// so the page's tones reach the mixer and the recording with dropouts. They need real Mac hardware. No signature that
+    /// only this cause's failure carries is known yet, so they carry the Unstable traits without an UnstableAttribute and are
+    /// never rerun.
     /// </summary>
     private const string HostedRunnerRealTimeAudio = "hosted runner misses real-time audio cycles https://github.com/denice-aios/denice/issues/81";
 
@@ -121,8 +123,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// <returns>The fixture run.</returns>
     [Fact(Skip = NeedsRealMacHardware)]
     [Trait("Category", "GpuHardware")]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, HostedRunnerRealTimeAudio)]
+    [Trait(UnstableTraitDiscoverer.Trait, UnstableTraitDiscoverer.Unstable)]
+    [Trait(UnstableTraitDiscoverer.CauseTrait, HostedRunnerRealTimeAudio)]
     public Task BrowserAudioReachesTheMixer() => NativeDesktopCompletesWithRenderedContent("browser-audio");
 
     /// <summary>
@@ -134,8 +136,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// <returns>The fixture run.</returns>
     [Fact(Skip = NeedsRealMacHardware)]
     [Trait("Category", "GpuHardware")]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, HostedRunnerRealTimeAudio)]
+    [Trait(UnstableTraitDiscoverer.Trait, UnstableTraitDiscoverer.Unstable)]
+    [Trait(UnstableTraitDiscoverer.CauseTrait, HostedRunnerRealTimeAudio)]
     public Task RecordingCarriesAudioAcrossARecovery() => NativeDesktopCompletesWithRenderedContent("recovery-audio");
 
     /// <summary>
@@ -172,7 +174,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>Runs only a selected native fixture, on the OS main thread.</summary>
     /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
-    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+    private static int Main(string[] args) => UnstableTests.Listed(args, typeof(DesktopExecutionTests).Assembly) ? 0 : FixtureChildProcess.RunMain(() => RunFixture(args));
 
     /// <summary>The fixture child's Main body.</summary>
     private static int RunFixture(string[] args)

@@ -25,6 +25,12 @@
   <!-- Shared test-support source, linked (one owner) into each test project that needs it. -->
   <ItemGroup>
     <Compile Include="../Shared/LongRunningTestCommand.cs" Link="Shared/LongRunningTestCommand.cs" />
+    <Compile Include="../Shared/UnstableTestsProgram.cs" Link="Shared/UnstableTestsProgram.cs" />
   </ItemGroup>
+
+  <!-- The entry point is the shared UnstableTestsProgram, which writes this project's unstable-test listing. -->
+  <PropertyGroup>
+    <GenerateProgramFile>false</GenerateProgramFile>
+  </PropertyGroup>
 
 </Project>
