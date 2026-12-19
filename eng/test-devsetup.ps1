@@ -10,14 +10,16 @@
 #      toolchains, and the cargo tools as their prebuilt programs (eng/install-cargo-tool.sh under this machine's Git
 #      Bash, from a scratch copy of our mirror), each checked against its pin; a second install skips everything; in
 #      GitHub Actions it publishes PATH.
-#   4. run is refused while the real app cannot be built.
+#   4. install writes the machine's build slots, max(1, physical cores / 8), to the per-user build-slots count file,
+#      and names the IDE caveat; in GitHub Actions it writes none (CI builds have no limit).
+#   5. run is refused while the real app cannot be built.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repo = Split-Path -Parent $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) ('denice-devsetup-test-' + [Guid]::NewGuid())
 $saved = @{}
-foreach ($name in 'PATH', 'PATHEXT', 'USERPROFILE', 'LOCALAPPDATA', 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'CARGO_HOME', 'RUSTUP_HOME', 'GITHUB_PATH', 'DEVSETUP_TEST_CALLS', 'DENICE_DOWNLOAD_MIRROR', 'DENICE_DOWNLOAD_PAUSE') {
+foreach ($name in 'PATH', 'PATHEXT', 'USERPROFILE', 'LOCALAPPDATA', 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'CARGO_HOME', 'RUSTUP_HOME', 'GITHUB_PATH', 'GITHUB_ACTIONS', 'DEVSETUP_TEST_CALLS', 'DENICE_DOWNLOAD_MIRROR', 'DENICE_DOWNLOAD_PAUSE') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 function Fail([string]$Message) { throw "test-devsetup.ps1: FAIL $Message" }
@@ -149,7 +151,7 @@ exit 3
         $env:DEVSETUP_TEST_CALLS = Join-Path $machine 'calls'
         $env:PATH = "$env:SystemRoot\System32;$PSHOME"
         $env:PATHEXT = '.PS1;.COM;.EXE;.BAT;.CMD'
-        Remove-Item Env:CARGO_HOME, Env:RUSTUP_HOME, Env:GITHUB_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:CARGO_HOME, Env:RUSTUP_HOME, Env:GITHUB_PATH, Env:GITHUB_ACTIONS -ErrorAction SilentlyContinue
     }
     function Invoke-Devsetup {
         $output = & $devsetup @args *>&1 | Out-String
@@ -239,6 +241,23 @@ exit 3
     if ((Get-Content $env:GITHUB_PATH) -notcontains (Join-Path $env:USERPROFILE '.cargo\bin')) { Fail "`$GITHUB_PATH does not get .cargo\bin: $(Get-Content $env:GITHUB_PATH)" }
     if ($result.Output -match '\.NET SDK') { Fail "install rust reported .NET: $($result.Output)" }
     Ok 'a second install skips everything; install rust handles only Rust and puts .cargo\bin on $GITHUB_PATH'
+
+    # 4b. Build slots: install writes max(1, physical cores / 8) for every checkout of this machine; never in GitHub Actions.
+    Remove-Item Env:GITHUB_PATH
+    $slotsFile = Join-Path $env:LOCALAPPDATA 'Denice\build-slots\count'
+    $cores = [int](Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum
+    $expected = [Math]::Max(1, [Math]::Floor($cores / 8))
+    $result = Invoke-Devsetup install
+    if (-not (Test-Path $slotsFile) -or (Get-Content $slotsFile).Trim() -ne "$expected") { Fail "$cores physical cores did not give $expected build slots in $slotsFile" }
+    if ($result.Output -notmatch "Build slots: at most $expected \.NET build\(s\) at once") { Fail "install does not report the build slots: $($result.Output)" }
+    if ($result.Output -notmatch 'An IDE that keeps its build process alive') { Fail "install does not name the IDE caveat: $($result.Output)" }
+    Remove-Item $slotsFile
+    $env:GITHUB_ACTIONS = 'true'
+    $result = Invoke-Devsetup install
+    Remove-Item Env:GITHUB_ACTIONS
+    if (Test-Path $slotsFile) { Fail 'install wrote build slots in GitHub Actions' }
+    if ($result.Output -match 'Build slots') { Fail "install reported build slots in GitHub Actions: $($result.Output)" }
+    Ok 'install writes max(1, physical cores / 8) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions'
 
     # 5. run is refused while the real app cannot be built.
     Reset-Machine
