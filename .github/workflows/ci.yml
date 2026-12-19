@@ -223,14 +223,24 @@ jobs:
         with:
           github-token: ${{ github.token }}
           channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}
+      - name: Test the checkout's base (read from the merge commit, not the pull request event)
+        run: eng/test-checkout-base.sh
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ github.run_id }}
           SOURCE_PR: ${{ github.event.pull_request.number || 0 }}
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-          SOURCE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
+          # The base is the one the checkout was made on, a commit of the pull request's base branch: the event's base.sha is
+          # the base GitHub recorded for the pull request and is not updated when the branch moves, and the GPU jobs check
+          # the checkout's parents against the base written here.
+          branch=""
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            git fetch --no-tags --quiet origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
+            branch="origin/$GITHUB_BASE_REF"
+          fi
+          SOURCE_BASE="$(eng/checkout-base.sh "$SOURCE_HEAD" HEAD "$branch")"
           mkdir -p "$RUNNER_TEMP/denice-media-source"
           jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg pr "$SOURCE_PR" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,pr:$pr,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
       - name: Retain immutable ordinary CI source provenance
