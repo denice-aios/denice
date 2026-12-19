@@ -38,7 +38,7 @@
 #   eng/dev-tools.json                           the cargo tools and Zig (with each download's SHA-256)
 #
 # Build slots (eng/build-slots/build-slots.targets): at most N .NET builds run at once on this machine, N =
-# max(1, physical cores / 8), in ${XDG_STATE_HOME:-~/.local/state}/denice/build-slots/count, which every checkout and
+# max(1, physical cores / 4), in ${XDG_STATE_HOME:-~/.local/state}/denice/build-slots/count, which every checkout and
 # worktree of the repository reads. install writes it; CI never gets one (no count file means no limit).
 #
 # Test-only environment override (not for users): DENICE_DEVSETUP_SYSTEM_ROOT stands in for / when the fixed system
@@ -402,18 +402,18 @@ physical_cores() {
   esac
 }
 
-# The machine's number of build slots, max(1, physical cores / 8). Not in GitHub Actions: CI builds have no limit.
+# The machine's number of build slots, max(1, physical cores / 4). Not in GitHub Actions: CI builds have no limit.
 write_build_slots() {
   local cores slots
   if [ "${GITHUB_ACTIONS:-}" = true ]; then return 0; fi
   cores="$(physical_cores)"
   case "$cores" in '' | *[!0-9]*) die "could not count this machine's physical cores (got '$cores')" ;; esac
-  slots=$((cores / 8))
+  slots=$((cores / 4))
   if [ "$slots" -lt 1 ]; then slots=1; fi
   mkdir -p "$BUILD_SLOTS_DIR"
   echo "$slots" > "$BUILD_SLOTS_DIR/count"
   echo
-  echo "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 8, at least 1),"
+  echo "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 4, at least 1),"
   echo "  in $BUILD_SLOTS_DIR/count. A build that finds every slot in use waits and says"
   echo "  'Waiting for a build slot ($slots in use)'; a slot frees when its build process exits, even a killed one."
   echo "  An IDE that keeps its build process alive (Visual Studio, Rider, VS Code's C# Dev Kit) holds a slot for as long"

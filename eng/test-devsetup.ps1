@@ -10,7 +10,7 @@
 #      toolchains, and the cargo tools as their prebuilt programs (eng/install-cargo-tool.sh under this machine's Git
 #      Bash, from a scratch copy of our mirror), each checked against its pin; a second install skips everything; in
 #      GitHub Actions it publishes PATH.
-#   4. install writes the machine's build slots, max(1, physical cores / 8), to the per-user build-slots count file,
+#   4. install writes the machine's build slots, max(1, physical cores / 4), to the per-user build-slots count file,
 #      and names the IDE caveat; in GitHub Actions it writes none (CI builds have no limit).
 #   5. run is refused while the real app cannot be built.
 $ErrorActionPreference = 'Stop'
@@ -242,11 +242,11 @@ exit 3
     if ($result.Output -match '\.NET SDK') { Fail "install rust reported .NET: $($result.Output)" }
     Ok 'a second install skips everything; install rust handles only Rust and puts .cargo\bin on $GITHUB_PATH'
 
-    # 4b. Build slots: install writes max(1, physical cores / 8) for every checkout of this machine; never in GitHub Actions.
+    # 4b. Build slots: install writes max(1, physical cores / 4) for every checkout of this machine; never in GitHub Actions.
     Remove-Item Env:GITHUB_PATH
     $slotsFile = Join-Path $env:LOCALAPPDATA 'Denice\build-slots\count'
     $cores = [int](Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum
-    $expected = [Math]::Max(1, [Math]::Floor($cores / 8))
+    $expected = [Math]::Max(1, [Math]::Floor($cores / 4))
     $result = Invoke-Devsetup install
     if (-not (Test-Path $slotsFile) -or (Get-Content $slotsFile).Trim() -ne "$expected") { Fail "$cores physical cores did not give $expected build slots in $slotsFile" }
     if ($result.Output -notmatch "Build slots: at most $expected \.NET build\(s\) at once") { Fail "install does not report the build slots: $($result.Output)" }
@@ -257,7 +257,7 @@ exit 3
     Remove-Item Env:GITHUB_ACTIONS
     if (Test-Path $slotsFile) { Fail 'install wrote build slots in GitHub Actions' }
     if ($result.Output -match 'Build slots') { Fail "install reported build slots in GitHub Actions: $($result.Output)" }
-    Ok 'install writes max(1, physical cores / 8) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions'
+    Ok 'install writes max(1, physical cores / 4) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions'
 
     # 5. run is refused while the real app cannot be built.
     Reset-Machine
