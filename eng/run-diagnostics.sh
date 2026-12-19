@@ -190,8 +190,9 @@ take_stacks() {
   stack_files+=("$OUT/$kind-sample-${mark}s.txt")
 }
 
-# Waits up to STACK_WAIT seconds for the stack tools still running, then stops each one left and removes its unfinished
-# file (dotnet-stack keeps waiting on a process that has ended); a tool that ended in failure is named in the log.
+# Waits up to STACK_WAIT seconds for the stack tools still running, then stops each one left, with what it started, and
+# removes its unfinished file (dotnet-stack keeps waiting on a process that has ended); a tool that ended in failure is
+# named in the log with the start of its error, and its file is removed.
 finish_stacks() {
   local waited=0 at job file
   while [ "$waited" -lt "$STACK_WAIT" ] && jobs -pr | grep -q .; do
@@ -202,12 +203,16 @@ finish_stacks() {
     job="${stack_jobs[$at]}"
     file="${stack_files[$at]}"
     if kill -0 "$job" 2> /dev/null; then
-      kill "$job" 2> /dev/null || true
+      # Job control makes each tool's job its own process group: stopping the group stops the tool and what it started
+      # (dotnet tool run starts dotnet-stack).
+      kill -- "-$job" 2> /dev/null || kill "$job" 2> /dev/null || true
       wait "$job" 2> /dev/null || true
       rm -f "$file"
       echo "run-diagnostics: $(basename "$file") was not finished ${STACK_WAIT} s after Denice ended; the tool was stopped and the file removed" >> "$LOG"
     elif ! wait "$job" 2> /dev/null; then
-      echo "run-diagnostics: the tool writing $(basename "$file") ended in failure" >> "$LOG"
+      # A failed tool's output is its error, not stacks: it is said in the log and its file removed, so the .txt names none.
+      echo "run-diagnostics: the tool writing $(basename "$file") ended in failure: $(head -c 300 "$file" 2> /dev/null | tr '\n' ' ')" >> "$LOG"
+      rm -f "$file"
     fi
   done
 }
