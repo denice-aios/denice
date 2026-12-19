@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
@@ -47,6 +49,7 @@ public sealed class RenderBufferList
     /// <summary>Gets one channel's samples.</summary>
     /// <param name="channel">The channel index.</param>
     /// <returns>The channel's aligned, pinned samples.</returns>
+    [AllocationFree]
     public Span<float> Channel(int channel) => _storage[channel].AsSpan(_starts[channel], Capacity);
 
     /// <summary>Gets the pinned array that holds one channel, for the owner to address.</summary>

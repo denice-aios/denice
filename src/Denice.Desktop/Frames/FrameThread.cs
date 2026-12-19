@@ -24,6 +24,7 @@ internal sealed class FrameThread : IFrameRunner
     private volatile bool _rendering;
     private volatile bool _stopping;
     private volatile ExceptionDispatchInfo? _failure;
+    private volatile Action? _every;
     private long _rendered;
     private long _taken;
 
@@ -147,6 +148,9 @@ internal sealed class FrameThread : IFrameRunner
     /// <inheritdoc />
     public void ThrowIfFailed() => _failure?.Throw();
 
+    /// <inheritdoc />
+    public void Every(Action pass) => _every = pass ?? throw new ArgumentNullException(nameof(pass));
+
     private bool Fail(Exception error)
     {
         _ = Interlocked.CompareExchange(ref _failure, ExceptionDispatchInfo.Capture(error), null);
@@ -188,6 +192,15 @@ internal sealed class FrameThread : IFrameRunner
     /// </summary>
     private void RunWork()
     {
+        try
+        {
+            _every?.Invoke();
+        }
+        catch (Exception error) when (Fail(error))
+        {
+            // Rethrown on the main thread.
+        }
+
         while (_work.TryDequeue(out Action? work))
         {
             bool rendering = _rendering;

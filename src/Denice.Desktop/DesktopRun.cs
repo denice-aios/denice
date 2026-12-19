@@ -31,10 +31,14 @@ namespace Denice.Desktop;
 /// paint and audio callbacks reach it as the browser's frame and audio sinks; the recording's share of them runs on the
 /// frames thread, the recording's one thread.
 /// </summary>
-internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink
+internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IRecordingAudioReceiver
 {
     private static readonly TimeSpan BrowserCloseTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
+
+    // The browser's audio handed to the recording's thread, in order, with no allocation per packet.
+    private readonly RecordingAudioHandOff _recordingAudio = RecordingAudioHandOff.Create();
+    private readonly Action _drainRecordingAudio;
     private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private readonly CallbackFailures _graphics = new();
@@ -48,9 +52,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// Initializes a new instance of the <see cref="DesktopRun"/> class: the process's one desktop, made only in the
     /// assembly's Register method.
     /// </summary>
-    internal DesktopRun()
-    {
-    }
+    internal DesktopRun() => _drainRecordingAudio = DrainRecordingAudio;
 
     /// <inheritdoc />
     public string? LastRecordingError => _recording.RecordingError;
@@ -171,32 +173,61 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _frames?.Popup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => OnRecordingThread(() => _recording.AudioStarted(channels, sampleRate));
-
-    /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    public void OnAudioStarted(int channels, int sampleRate)
     {
-        // The packet is borrowed for this call: the recording's thread takes a copy.
-        float[] samples = planarSamples.ToArray();
-        OnRecordingThread(() =>
-        {
-            _frames?.AudioArrived(frames);
-            _recording.AudioPacket(samples, frames, pts);
-        });
+        // The format travels in the hand-off, ahead of the stream's packets.
+        _recordingAudio.Started(channels, sampleRate);
+        OnRecordingThread(_drainRecordingAudio);
     }
 
     /// <inheritdoc />
-    public void OnAudioSilentThrough(long pts) => OnRecordingThread(() =>
+    [AllocationFree]
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
     {
-        _frames?.SilenceMarked(pts);
-        _recording.AudioSilentThrough(pts);
+        // The packet is borrowed for this call: it is copied into the recording's hand-off, which its thread drains.
+        _recordingAudio.Packet(planarSamples, frames, pts);
+    }
+
+    /// <inheritdoc />
+    [AllocationFree]
+    public void OnAudioSilentThrough(long pts) => _recordingAudio.SilentThrough(pts);
+
+    /// <inheritdoc />
+    public void OnAudioStopped()
+    {
+        _recordingAudio.Stopped();
+        OnRecordingThread(_drainRecordingAudio);
+    }
+
+    /// <inheritdoc />
+    public void OnAudioError(string message) => OnRecordingThread(() =>
+    {
+        DrainRecordingAudio();
+        _recording.AudioFailed(message);
     });
 
     /// <inheritdoc />
-    public void OnAudioStopped() => OnRecordingThread(_recording.AudioStopped);
+    void IRecordingAudioReceiver.Started(int channels, int sampleRate) => _recording.AudioStarted(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioError(string message) => OnRecordingThread(() => _recording.AudioFailed(message));
+    void IRecordingAudioReceiver.Packet(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    {
+        _frames?.AudioArrived(frames);
+        _recording.AudioPacket(planarSamples, frames, pts);
+    }
+
+    /// <inheritdoc />
+    void IRecordingAudioReceiver.SilentThrough(long pts)
+    {
+        _frames?.SilenceMarked(pts);
+        _recording.AudioSilentThrough(pts);
+    }
+
+    /// <inheritdoc />
+    void IRecordingAudioReceiver.Stopped() => _recording.AudioStopped();
+
+    /// <inheritdoc />
+    void IRecordingAudioReceiver.Failed(string message) => _recording.AudioFailed(message);
 
     /// <summary>Reports the first presented frame to the start's timeline, once one has been presented.</summary>
     private static bool ReportFirstFrame(DesktopFrames frames, IStartupTimeline startup)
@@ -241,6 +272,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
     }
 
+    // The recording's thread: hands the browser's audio to the recording, in the order it came.
+    private void DrainRecordingAudio() => _recordingAudio.Drain(this);
+
     /// <summary>Opens the registered window at the scene's size; it stays retained until the browser has closed.</summary>
     private IDesktopWindow OpenWindow()
     {
@@ -262,6 +296,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         IFrameRunner frameThread = ServiceLookup.Get<IFrameRunner>();
         frameThread.Open(frames);
+        frameThread.Every(_drainRecordingAudio);
         if (ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not { } recordingPath)
         {
             frameThread.StartFrames(null);

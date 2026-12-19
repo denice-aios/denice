@@ -585,6 +585,54 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void TheBrowserAudioStreamsFormatReachesTheRecordingBeforeItsFirstPacket_WhenPostedWorkWaitsForThePass()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+
+        // As on the frames thread: each pass hands the browser's queued audio over first, then runs posted work.
+        host.FrameRunner.HoldsPostedWork = true;
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        long started = _clock.GetTimestamp();
+        bool sent = false;
+        host.Window.OpenWhen = () =>
+        {
+            if (!sent && host.FrameRunner.IsOpen)
+            {
+                sent = true;
+                sink.OnAudioStarted(2, 48_000);
+                sink.OnAudioPacket(Enumerable.Repeat(0.5f, 480 * 2).ToArray(), 480, 10);
+            }
+
+            return _clock.GetElapsedTime(started) < TimeSpan.FromMilliseconds(50);
+        };
+
+        int exit = Run(host, Recording);
+
+        exit.Should().Be(0);
+        sent.Should().BeTrue("the audio was sent while the run's frames were open");
+        host.Desktop.LastRecordingError.Should().BeNull("the stream's format reached the recording before its first packet");
+        host.Desktop.LastAudioError.Should().BeNull();
+    }
+
+    [Fact]
+    public void BrowserAudioPacketsTheRecordingsThreadHasNoRoomFor_AreDroppedAndReportedAsTheAudioFailure()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        float[] cycle = new float[4096 * 2];
+
+        // No frames thread drains the queue: 2 s of stereo at 48 kHz holds 23 full cycles, so the last 7 are dropped.
+        for (int packet = 0; packet < 30; packet++)
+        {
+            sink.OnAudioPacket(cycle, 4096, packet);
+        }
+
+        sink.OnAudioStopped();
+
+        host.Desktop.LastAudioError.Should().Be("7 browser audio packets were dropped because the recording's thread fell behind.");
+    }
+
+    [Fact]
     public void StatisticsReportMeansPerFrameAndTheAudioFailure()
     {
         FrameStatistics statistics = FrameStatistics.Create();

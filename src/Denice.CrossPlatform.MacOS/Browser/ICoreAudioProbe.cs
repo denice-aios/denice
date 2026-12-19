@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
@@ -24,6 +25,7 @@ internal interface ICoreAudioProbe : IRedirectionProbe
     /// <param name="cycle">The mixer cycle.</param>
     /// <param name="first">The first channel's samples.</param>
     /// <param name="second">The second channel's samples.</param>
+    [AllocationFree]
     void OnPull(RedirectedStream stream, long cycle, ReadOnlySpan<float> first, ReadOnlySpan<float> second);
 
     /// <summary>Chromium's control thread: a timed event on a HAL output unit.</summary>

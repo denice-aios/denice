@@ -22,11 +22,9 @@ internal sealed class MixerCore : IMixer
 
     private const int OutputChannels = 2;
     private readonly Lock _gate = new();
-    private readonly MixedAudioQueue _mixed = new(SampleRate * 2, 1024);
+    private readonly AudioBlockQueue _mixed = new(SampleRate * 2 * OutputChannels, 1024);
     private readonly SpeechQueue _speech = new();
     private readonly HostSoundQueue _sounds = new();
-    private readonly float[] _drainLeft = new float[MaximumCycleFrames];
-    private readonly float[] _drainRight = new float[MaximumCycleFrames];
     private readonly float[] _drainPlanar = new float[MaximumCycleFrames * OutputChannels];
     private MixerClaim[] _claims = [];
     private long _cycles;
@@ -198,7 +196,7 @@ internal sealed class MixerCore : IMixer
         // The silence's end is read before the queue is drained: a packet produced before it was queued before it was
         // written, so it is drained below and the silence never runs past audio not yet handed over.
         long silentThrough = Volatile.Read(ref _silentThrough);
-        while (_mixed.TryRead(_drainLeft, _drainRight, out int frames, out long host))
+        while (_mixed.TryRead(_drainPlanar, out int channels, out int frames, out long host))
         {
             if (!_sinkStarted)
             {
@@ -206,10 +204,8 @@ internal sealed class MixerCore : IMixer
                 _sinkStarted = true;
             }
 
-            // The sink reads the block planar: the left channel's frames, then the right channel's.
-            _drainLeft.AsSpan(0, frames).CopyTo(_drainPlanar);
-            _drainRight.AsSpan(0, frames).CopyTo(_drainPlanar.AsSpan(frames));
-            sink.OnAudioPacket(_drainPlanar.AsSpan(0, frames * OutputChannels), frames, host / 1_000_000);
+            // The block is planar, as the sink reads it: the left channel's frames, then the right channel's.
+            sink.OnAudioPacket(_drainPlanar.AsSpan(0, frames * channels), frames, host / 1_000_000);
         }
 
         if (silentThrough > _silenceReported)

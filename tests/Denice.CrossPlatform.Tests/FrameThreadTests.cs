@@ -1,10 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
+using System.Threading.Channels;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
+using Denice.TestHelpers;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using SkiaSharp;
 using Xilium.CefGlue;
 using Xunit;
@@ -134,6 +138,49 @@ public sealed class FrameThreadTests : IDisposable
     }
 
     [Fact]
+    public async Task WorkSetForEveryPassRunsBeforeThePassesPostedWork_AndItsFailureReachesTheMainThread()
+    {
+        // A clock that moves only when the test steps it: each pass of the frames thread ends in its 1 ms wait, a timer the
+        // clock reports, so the test knows when a pass has ended and starts the next one itself.
+        var time = new FakeTimeProvider(PacingClock.RunStart);
+        var timers = Channel.CreateUnbounded<TimeSpan>();
+        using var host = FakeDesktopHost.Begin(ObservedClock.Create(time, timers.Writer));
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        try
+        {
+            _ = await timers.Reader.ReadAsync();
+
+            // Both are given between passes, so the next pass runs both: the work set for every pass first.
+            var ran = new ConcurrentQueue<string>();
+            thread.Every(() => ran.Enqueue("every"));
+            thread.Post(() => ran.Enqueue("posted"));
+            ran.Should().BeEmpty("no pass runs until the clock is stepped");
+            await NextPass(time, timers.Reader);
+            ran.Should().Equal("every", "posted");
+            await NextPass(time, timers.Reader);
+            ran.Should().Equal(["every", "posted", "every"], "it runs again on the next pass, with no work posted");
+
+            thread.Every(() => throw new InvalidOperationException("every"));
+            await NextPass(time, timers.Reader);
+            FluentActions.Invoking(thread.ThrowIfFailed).Should().Throw<InvalidOperationException>().WithMessage("every");
+        }
+        finally
+        {
+            // The thread ends at its next pass once closing, so the clock is stepped until it has, also after a failure.
+            Task closing = Task.Run(thread.Close);
+            while (!closing.IsCompleted)
+            {
+                time.Advance(TimeSpan.FromMilliseconds(1));
+                _ = await Task.WhenAny(closing, timers.Reader.ReadAsync().AsTask());
+            }
+
+            await closing;
+        }
+    }
+
+    [Fact]
     public void PostedWorkThatHoldsBackAFrameIsReportedAsPostedWork()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -185,5 +232,12 @@ public sealed class FrameThreadTests : IDisposable
         {
             return window.Presented.Count;
         }
+    }
+
+    // Steps the clock past the frames thread's wait and waits for the pass it starts to end in its next wait.
+    private static async Task NextPass(FakeTimeProvider time, ChannelReader<TimeSpan> timers)
+    {
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        _ = await timers.ReadAsync().ConfigureAwait(false);
     }
 }
