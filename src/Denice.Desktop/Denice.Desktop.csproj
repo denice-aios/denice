@@ -38,6 +38,15 @@
     <EmbeddedResource Include="../Denice.Engine/Screen/layout-data.json" Link="Boot/layout-data.json" LogicalName="Denice.Desktop.Boot.layout-data.json" />
   </ItemGroup>
 
+  <!-- The built-in fonts the orb writes a text in (Frames/OrbFonts, Tim, Dec 15: "ship the four built-in fonts (Noto Sans,
+       OpenDyslexic, Atkinson Hyperlegible Next, Lexend)"), each with its SIL Open Font Licence: Noto Sans, Atkinson
+       Hyperlegible Next and Lexend are the variable fonts of google/fonts ofl/ (NotoSans[wdth,wght].ttf and the others),
+       OpenDyslexic its Regular and Bold of antijingoist/opendyslexic compiled/. No italics. The licences also ship in the
+       install's licenses folder (eng/desktop-native.targets). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Fonts/*.ttf;Fonts/*.otf;Fonts/*-OFL.txt" LogicalName="Denice.Desktop.Fonts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- The per-OS libraries use only the public surface; the internals are seen by the platform tests and the test-only
        proof libraries, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>

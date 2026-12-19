@@ -14,9 +14,10 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// One run's frames on every OS: the orb on the window's GPU, from the first frame, Degraded while any part reported to
-/// the status door is Down (read each frame), playing the boot show
-/// (<see cref="BootShow"/>) in the slot the screen reported, or before any report in the None layout's slot from the
-/// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
+/// the status door is Down (read each frame), playing the orb's display stack (<see cref="OrbStage"/>: the boot show,
+/// <see cref="BootShow"/>, first, then the showings on the stack, <see cref="OrbStack"/>) in the slot the screen reported, or before any report in the None layout's slot from the
+/// layout numbers, where the startup page will report it, as the main camera shows it (<see cref="MainCamera"/>: grown by
+/// its zoom inside the orb area the screen reported with the slot); the browser page and popup the window imported and where they
 /// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
 /// <see cref="RecordingPipeline"/>; and the frame statistics. The window only imports and draws; this decides what, where
 /// and when. Each thread owns its GPU context (frame-ownership design, approved by Tim on 2026-12-05): the main thread
@@ -39,6 +40,7 @@ internal sealed class DesktopFrames
     private readonly RecordingPipeline _recording;
     private readonly FrameStatistics _statistics;
     private readonly BootShow _show;
+    private readonly OrbStage _stage;
     private readonly LayoutNumbers _layout;
     private readonly LayerPictures _page = new();
     private readonly LayerPictures _popup = new();
@@ -48,7 +50,9 @@ internal sealed class DesktopFrames
     private SKRect _popupDestination;
     private bool _popupShown;
     private SKRect? _orbSlot;
+    private SKRect? _orbArea;
     private SKRect? _shownSlot;
+    private SKRect? _shownArea;
     private SKSizeI _pixels;
     private SKSizeI _points;
     private SKSizeI _window;
@@ -58,6 +62,7 @@ internal sealed class DesktopFrames
     private bool _drawing;
     private long _lastSignaled = -1;
     private bool _degraded;
+    private double _drawnSeconds = double.NegativeInfinity;
 
     // The frames thread's own: the last rendered frame's time, end and parts, and the posted work run since it.
     private (double Seconds, long Ended, FrameStatistics.FrameTiming Timing)? _lastFrame;
@@ -68,6 +73,7 @@ internal sealed class DesktopFrames
         _recording = recording;
         _statistics = statistics;
         _show = show;
+        _stage = OrbStage.Create(show, ServiceLookup.Get<OrbStack>().TakeBoot());
         _layout = layout;
         _fixed = composition;
         _window = window.PixelSize;
@@ -99,14 +105,29 @@ internal sealed class DesktopFrames
         }
     }
 
-    /// <summary>Gets a value indicating whether the boot show has reached idle's end.</summary>
+    /// <summary>
+    /// Gets a value indicating whether the boot show is over: it has reached idle's end, or handed the orb straight to a
+    /// showing waiting on the stack (<see cref="OrbStage"/>).
+    /// </summary>
     internal bool ShowFinished
     {
         get
         {
             lock (_state)
             {
-                return _show.Finished;
+                return _stage.Walking;
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether the boot show's jitter, its thump, has started in a frame drawn.</summary>
+    internal bool Thumped
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _drawnSeconds >= _show.JitterAt;
             }
         }
     }
@@ -162,6 +183,29 @@ internal sealed class DesktopFrames
     }
 
     /// <summary>
+    /// Gets or sets the layout's orb area the slot sits in, as the screen last reported it; before the first report, the None
+    /// layout's area. The main camera's zoom grows the orb inside it (<see cref="MainCamera"/>).
+    /// </summary>
+    internal SKRect? OrbArea
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _orbArea;
+            }
+        }
+
+        set
+        {
+            lock (_state)
+            {
+                _orbArea = value;
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets a value indicating whether the calling thread holds the frames' lock; a window used inside it breaks the rule
     /// that the lock never wraps GPU work, which the tests' window checks on every call.
     /// </summary>
@@ -171,7 +215,7 @@ internal sealed class DesktopFrames
     /// <param name="window">The run's opened window, which outlives these frames; got from the lookup at each use.</param>
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
-    /// <param name="show">The boot show the orb plays from the first frame.</param>
+    /// <param name="show">The boot show the orb plays from the first frame, its logo the stack's boot showing (<see cref="OrbStack.TakeBoot"/>).</param>
     /// <param name="composition">
     /// The fixed size the scene is drawn and recorded at, one pixel per point, or <see langword="null"/> to follow the window.
     /// </param>
@@ -293,6 +337,7 @@ internal sealed class DesktopFrames
         lock (_state)
         {
             _show.FollowMotion(reduced);
+            _stage.FollowMotion(reduced);
         }
     }
 
@@ -576,20 +621,27 @@ internal sealed class DesktopFrames
         // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI size = _points;
         bool anyDown = ServiceLookup.Get<IStatus>().AnyDown;
-        OrbPose pose = _show.Advance(seconds, anyDown);
+        OrbPose pose = _stage.Advance(seconds, anyDown, ServiceLookup.Get<OrbStack>());
+        _drawnSeconds = seconds;
         NoteOrbChange();
 
         // From the moment a part goes Down until the orb is back to normal, the orb keeps the slot it was shown in: the page
         // reloads after a graphics restart and reports passing slots as it lays out again (the orb in the middle of a page
         // with no panel yet), which would carry the orb out of its place just as Degraded goes in.
-        SKRect? slot = (anyDown || _show.Degraded) && _shownSlot is { } held ? held : _orbSlot ?? _layout.NoneOrbSlot(size);
+        bool holding = (anyDown || _stage.Degraded) && _shownSlot is not null;
+        SKRect? slot = holding ? _shownSlot : _orbSlot ?? _layout.NoneOrbSlot(size);
+        SKRect? area = holding ? _shownArea : _orbArea ?? _layout.NoneOrbArea(size);
         _shownSlot = slot;
+        _shownArea = area;
+
+        // The main camera draws the orb in its slot grown by its zoom, inside the orb's area.
+        SKRect? drawn = slot is { } placed ? ServiceLookup.Get<MainCamera>().View(seconds, placed, area ?? placed) : null;
         return new SceneLayout(
             scene,
             size,
             SKRect.Create(_pixels.Width, _pixels.Height),
             _window,
-            slot,
+            drawn,
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,
@@ -602,12 +654,12 @@ internal sealed class DesktopFrames
     /// </summary>
     private void NoteOrbChange()
     {
-        if (_show.Degraded == _degraded)
+        if (_stage.Degraded == _degraded)
         {
             return;
         }
 
-        _degraded = _show.Degraded;
+        _degraded = _stage.Degraded;
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"orb state={(_degraded ? "degraded" : "normal")} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
     }
 }

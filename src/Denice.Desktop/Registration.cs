@@ -12,11 +12,11 @@ namespace Denice.Desktop;
 /// <summary>
 /// Registers the shared desktop core's services: the one desktop run, which is also the browser's frame and audio sink,
 /// its frames thread, the browser mixer and its core, the one CEF browser with its runtime, view and contained audio sink,
-/// the crash of Chromium's graphics a diagnostics script asks of it, and the announcements and reporter of Chromium's
+/// the crash of Chromium's graphics a diagnostics script asks of it, the orb's display stack (IOrbDisplay) and its waiting showings, the orb's cameras (IOrbCameras) and the main camera they play, and the announcements and reporter of Chromium's
 /// graphics process (the OS's exit signal, IProcessExits, is the OS's own), the one reader of the OS's Reduce Motion
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
 /// the CEF library loader, the page speech of a desktop with none, the redirection's trace probe, and the desktop's
-/// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, and the run settings run.record, run.duration, run.diagnosticsScript). Each per-OS
+/// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, the orb's orb.zoom, the boot settings boot.logo and boot.flipTo, and the run settings run.record, run.duration, run.diagnosticsScript). Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), encoder (IVideoEncoder), mixer output
 /// (IMixerOutput), redirected-source mixing (IRedirectedSource), CEF host (IChromiumHost), audio redirection
 /// (IBrowserAudioRedirection) and page speech (IPageSpeech).
@@ -50,6 +50,10 @@ public static class Registration
         r.Shared<ContainedAudioSinkMaker>(_ => state => new ContainedAudioSink(state));
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());
         r.Shared<MotionPreference>(_ => new MotionPreference());
+        r.Shared<OrbStack>(_ => new OrbStack());
+        r.Shared<IOrbDisplay>(_ => new OrbDisplay());
+        r.Shared<MainCamera>(_ => new MainCamera());
+        r.Shared<IOrbCameras>(_ => new OrbCameras());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
         r.Add<ISettingDeclarations>(new DesktopSettingDeclarations());
     }

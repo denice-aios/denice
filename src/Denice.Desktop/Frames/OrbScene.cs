@@ -16,7 +16,8 @@ namespace Denice.Desktop.Frames;
 /// (<see cref="OrbLines"/>) and turning with the orb once every 38 s; and the
 /// idle core, the feeding heart, which is no separate object: near the centre the fog's own ribbons grow wider and brighter
 /// and swell as the core pushes out more (Tim: "Feeding heart looks the best."). The active core of the start (12,000
-/// points), whose activity is its mode, the living core or the Adaptive AI Enterprise mark (<see cref="OrbMark"/>), plays
+/// points), whose activity is its mode, the living core or a figure (<see cref="OrbFigure"/>: the Adaptive AI Enterprise mark,
+/// or what a showing on the orb's stack shows), plays
 /// the orb's stored motion (<see cref="OrbMotion"/>) as before: each frame's <see cref="OrbPose"/> names a stored step and
 /// the time into it, and the body (<see cref="OrbBody"/>) places its points from the core rig, inside the active core's
 /// own turn and breath; the old solid core and its halo show only with it (Tim: "NOT somethign that replaces active but
@@ -45,6 +46,9 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>The seconds the fog takes to turn once: with the orb, a little slower (Tim: "it shoudl at least move with the orb a bit.").</summary>
     internal const double FogTurnSeconds = 38;
+
+    /// <summary>The active core's own light: its points' before they become a figure, and a text's.</summary>
+    internal static readonly SKColor CoreLight = new(216, 243, 255);
 
     // The sprites: a square (the active core's points) and a round dot (the crust's), apart so neither bleeds.
     private const int SpriteSize = 8;
@@ -94,17 +98,19 @@ internal sealed class OrbScene : IDisposable
     private const int ShapeStrips = 1024 * Broken;
     private const int ShapePlaces = 1024;
 
+    // The most coins whose sorting rooms are kept: a figure's and the one before's, with room to spare.
+    private const int MostCoins = 4;
+
     // The coin shows as the mark is formed: from this share of the morph to the whole of it.
     private const double CoinFrom = 0.6;
 
     private static readonly SKColor Blue = new(76, 168, 232);
-    private static readonly SKColor CoreLight = new(216, 243, 255);
 
     // Along each ribbon, by the frames behind its head: its light fading and its width narrowing, out to the trail's end.
     private static readonly double[] Fade = [.. Enumerable.Range(0, OrbFog.Places * OrbFog.PlaceFrames).Select(m => Math.Pow(1 - (Behind(m) / (OrbFlow.Trail - 1)), 1.4))];
     private static readonly double[] Taper = [.. Enumerable.Range(0, OrbFog.Places * OrbFog.PlaceFrames).Select(m => 1 - (0.5 * Behind(m) / (OrbFlow.Trail - 1)))];
 
-    private readonly OrbMark _mark;
+    private readonly OrbFigure _mark;
     private readonly SKImage _sprite;
     private readonly OrbParticles _particles;
     private readonly OrbCrust _crust;
@@ -115,8 +121,7 @@ internal sealed class OrbScene : IDisposable
     private readonly OrbLines _lines;
     private readonly OrbLines _ribbons;
     private readonly OrbMotion _motion;
-    private readonly OrbCoin _coin;
-    private readonly OrbCoin.Order _coinOrder;
+    private readonly Dictionary<OrbCoin, OrbCoin.Order> _coinOrders = [];
     private readonly OrbCrustMap _map;
     private readonly OrbLines _shapeLines;
     private readonly ShapePainter _painter;
@@ -156,13 +161,11 @@ internal sealed class OrbScene : IDisposable
     private FogGather _fogGather;
     private LinkGather _linkGather;
 
-    private OrbScene(SKImage sprite, OrbMark mark, OrbMotion motion, int workers)
+    private OrbScene(SKImage sprite, OrbFigure mark, OrbMotion motion, int workers)
     {
         _sprite = sprite;
         _mark = mark;
         _motion = motion;
-        _coin = OrbCoin.Aaie;
-        _coinOrder = _coin.NewOrder();
         _map = OrbCrustMap.Create(Blue);
         _fogField = OrbRigField.Create(motion.Core, OrbParticles.CrustRadius + 2);
         _shellField = OrbRigField.Create(motion.Shell, OrbParticles.CrustRadius + 2);
@@ -173,7 +176,7 @@ internal sealed class OrbScene : IDisposable
         _fog = OrbFog.Create(motion);
         _graph = motion.Graph;
         _opening = motion.Opening;
-        _body = OrbBody.Create(_particles, mark, motion);
+        _body = OrbBody.Create(_particles, motion);
 
         // Room for each line and ribbon broken into pieces by a Degraded jerk's slices.
         _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken);
@@ -272,7 +275,7 @@ internal sealed class OrbScene : IDisposable
         }
 
         DrawSprites(sprite.Canvas);
-        OrbScene? scene = new(sprite.Snapshot(), OrbMark.Aaie, OrbMotion.Stored, workers);
+        OrbScene? scene = new(sprite.Snapshot(), OrbFigure.Aaie, OrbMotion.Stored, workers);
         try
         {
             scene.Draw(sprite.Canvas, 0, SKRect.Create(SpriteSize, SpriteSize), OrbPose.AtRest(OrbLook.Tight with { Morph = 0.5, Jitter = 0.5 }));
@@ -875,10 +878,10 @@ internal sealed class OrbScene : IDisposable
         bool active = look.Core > 0.01 || look.Morph > 0.001;
         if (active)
         {
-            // The coin turns by its own turns alone: neither the core's steady turn nor the jitter's tumble moves it.
-            Matrix4x4 coinTurn = Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(pose.CoinTurns));
-            _body.Place(look.Morph, frame.CoreRotation, coinTurn);
-            DrawCoreMode(canvas, sprites, frame, look, pose.Degraded.Amber, view, coinTurn);
+            // The figure turns by its coin's turns and its sway alone: neither the core's steady turn nor the jitter's tumble moves it.
+            var figure = new FigurePlace(pose.Figure ?? _mark, pose.CoinTurns, pose.Sway);
+            _body.Place(look.Morph, frame.CoreRotation, figure, pose.Previous, pose.Change);
+            DrawCoreMode(canvas, sprites, frame, look, pose.Degraded.Amber, view, figure, pose.Previous, pose.Change);
             _shapeLines.Draw(canvas, lines);
         }
 
@@ -903,17 +906,19 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
-    /// The core's activity, made of the same points: the nexus (the living core) and the mark, placed by the core rig inside
-    /// the shell's turn and size. While the mark forms, a dark disc dims what is behind it, and the formed mark is drawn
-    /// opaque over it. Degraded's jerk and amber move and colour the core's points as they do the shell's.
+    /// The core's activity, made of the same points: the nexus (the living core) and the figure, placed by the core rig inside
+    /// the shell's turn and size. While the figure forms, a dark disc dims what is behind it, and the formed figure is drawn
+    /// opaque over it; a logo's coin shows under it, and while one figure becomes the next, the one before's coin fades out
+    /// as the next one's fades in. Degraded's jerk and amber move and colour the core's points as they do the shell's.
     /// </summary>
-    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, double amber, in ShapeView view, Matrix4x4 coinTurn)
+    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, double amber, in ShapeView view, in FigurePlace figure, FigurePlace? before, double change)
     {
         double coin = OrbLook.Smooth((look.Morph - CoinFrom) / (1 - CoinFrom));
         double markSize = OrbBody.MarkSize * frame.Scale;
         double pointSize = 0.22 * frame.Focal / CameraZ * 1.4;
         ReadOnlySpan<double> core = _body.Core;
         ReadOnlySpan<double> morph = _body.CoreMorph;
+        ReadOnlySpan<SKColor> lights = _body.FigureLight;
         int shake = (OrbParticles.SphereCount + OrbParticles.CrustCount) * 2;
         for (int index = 0; index < OrbParticles.CoreCount; index++)
         {
@@ -923,7 +928,7 @@ internal sealed class OrbScene : IDisposable
             double step = Math.Round(m * 16) / 16;
             double nexus = index < NexusCount ? 0.4 * look.Core : 0;
             double alpha = Math.Min(32, Math.Round(((nexus * (1 - step)) + (step * (1 - (0.75 * coin)))) * frame.Light * 32)) / 32;
-            SKColor toward = m > 0 ? _mark[index % _mark.Count].Light : CoreLight;
+            SKColor toward = m > 0 ? lights[index] : CoreLight;
             var own = new SKColor(
                 (byte)Math.Round(CoreLight.Red + ((toward.Red - CoreLight.Red) * step)),
                 (byte)Math.Round(CoreLight.Green + ((toward.Green - CoreLight.Green) * step)),
@@ -943,9 +948,15 @@ internal sealed class OrbScene : IDisposable
         // The coin, turned by its own turns alone at the core's place and breath, under the points gathering onto it.
         if (coin > 0.001)
         {
-            Matrix4x4 placed = coinTurn * Matrix4x4.CreateScale((float)(OrbBody.MarkSize * frame.Scale)) * frame.CoreBreath;
-            CoinPlaced = placed;
-            _coin.Draw(canvas, _painter, _coinOrder, placed, view, coin * frame.Light, (float)frame.LineWidth, amber);
+            if (before is { Figure.Coin: { } beforeCoin } was && change < 1)
+            {
+                DrawCoin(canvas, beforeCoin, was.Turns, frame, view, coin * (1 - change), amber);
+            }
+
+            if (figure.Figure.Coin is { } shown)
+            {
+                CoinPlaced = DrawCoin(canvas, shown, figure.Turns, frame, view, coin * change, amber);
+            }
         }
 
         // The formed mark is drawn opaque (source-over), as the review draws its strands; on the way it is added light.
@@ -953,6 +964,27 @@ internal sealed class OrbScene : IDisposable
         sprites.BlendMode = SKBlendMode.SrcOver;
         DrawSprites(canvas, sprites, _coreRects, _coreTransforms, _coreOver);
         sprites.BlendMode = SKBlendMode.Plus;
+    }
+
+    /// <summary>Draws a coin turned by its turns alone at the core's place and breath, in its own sorting room.</summary>
+    /// <returns>The coin's transform into the orb's units as seen.</returns>
+    private Matrix4x4 DrawCoin(SKCanvas canvas, OrbCoin coin, double turns, in Frame frame, in ShapeView view, double light, double amber)
+    {
+        Matrix4x4 placed = Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(turns)) * Matrix4x4.CreateScale((float)(OrbBody.MarkSize * frame.Scale)) * frame.CoreBreath;
+        if (!_coinOrders.TryGetValue(coin, out OrbCoin.Order? order))
+        {
+            // Only the coins of the figures shown now are drawn: the rooms of those shown before are let go.
+            if (_coinOrders.Count >= MostCoins)
+            {
+                _coinOrders.Clear();
+            }
+
+            order = coin.NewOrder();
+            _coinOrders.Add(coin, order);
+        }
+
+        coin.Draw(canvas, _painter, order, placed, view, light * frame.Light, (float)frame.LineWidth, amber);
+        return placed;
     }
 
     /// <summary>Draws one square sprite per transform, each in its colour (the white sprite modulated by it).</summary>

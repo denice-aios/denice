@@ -10,6 +10,6 @@ namespace Denice.Engine;
 /// </summary>
 /// <param name="zero">The clock timestamp the start counts from: when .NET's <c>Main</c> ran.</param>
 /// <param name="write">Writes one line of run output.</param>
-/// <param name="showFinished">Called once, on the thread that records it, after the <c>show-finished</c> line is written.</param>
+/// <param name="thumped">Called once, on the thread that records it, after the <c>thump</c> line is written.</param>
 /// <returns>The timeline.</returns>
-public delegate IStartupTimeline StartupTimelineMaker(long zero, Action<string> write, Action showFinished);
+public delegate IStartupTimeline StartupTimelineMaker(long zero, Action<string> write, Action thumped);

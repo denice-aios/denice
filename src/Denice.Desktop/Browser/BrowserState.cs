@@ -11,7 +11,7 @@ namespace Denice.Desktop.Browser;
 /// <summary>
 /// The browser's state and the rules CEF's callbacks apply to it, apart from the CEF handler shells that only translate
 /// each callback into one call here (<see cref="CefChromiumRuntime"/>): the live browser, the viewport, the current
-/// navigation's readiness and failure, the orb slot and the motion preference the page reports, the popup layer, and the first failure a native
+/// navigation's readiness and failure, the orb slot, the orb area and the motion preference the page reports, the popup layer, and the first failure a native
 /// callback contained for the main thread.
 /// </summary>
 internal sealed class BrowserState
@@ -53,6 +53,9 @@ internal sealed class BrowserState
 
     /// <summary>Gets the orb's slot the main page last reported, in page points; null before its first report.</summary>
     internal SKRect? OrbSlot { get; private set; }
+
+    /// <summary>Gets the layout's orb area the main page last reported with the slot, in page points; null before its first report.</summary>
+    internal SKRect? OrbArea { get; private set; }
 
     /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
     internal Uri? Requested { get; set; }
@@ -152,9 +155,10 @@ internal sealed class BrowserState
     }
 
     /// <summary>
-    /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
-    /// points; a page answers a question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until
-    /// taken. A report the host acts on is consumed; any other message is left to Chromium's log.
+    /// Reads one console message of the main page: the screen reports the orb's slot and the layout's orb area it sits in as
+    /// "denice:orb x y size areaX areaY areaWidth areaHeight", in page points; a page answers a question Denice asked it
+    /// (<see cref="PageQuestions"/>) as "denice:answer ...", kept until taken. A report the host acts on is consumed; any
+    /// other message is left to Chromium's log.
     /// </summary>
     /// <param name="message">The console message.</param>
     /// <returns><see langword="true"/> when the message was a valid orb report, or an answer.</returns>
@@ -177,16 +181,22 @@ internal sealed class BrowserState
         }
 
         string[] parts = message[OrbReport.Length..].Split(' ');
-        if (parts.Length != 3
-            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
-            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y)
-            || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double size)
-            || !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(size) || size < 0)
+        var numbers = new double[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out numbers[i]) || !double.IsFinite(numbers[i]))
+            {
+                return false;
+            }
+        }
+
+        if (numbers is not [double x, double y, double size, double areaX, double areaY, double areaWidth, double areaHeight] || size < 0 || areaWidth < 0 || areaHeight < 0)
         {
             return false;
         }
 
         OrbSlot = SKRect.Create((float)x, (float)y, (float)size, (float)size);
+        OrbArea = SKRect.Create((float)areaX, (float)areaY, (float)areaWidth, (float)areaHeight);
         return true;
     }
 

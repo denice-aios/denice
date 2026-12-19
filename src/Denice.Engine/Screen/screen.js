@@ -7,7 +7,7 @@
  * Diagnostics draws only what the core sends over the screen channel (channel.js; Diagnostics/DiagnosticsMessages.cs):
  * the cards' facts, the cards shown so far (each { key, card, message }: the OS and CPU cards keyed by their names, each
  * message card by its place among the messages), and the run's snapshots. The core asks it to open Diagnostics (answered once
- * the display has slid in, after the hidden warm-up), to show each card (answered once the card's entrance ends), and
+ * the display has slid in, after the hidden warm-up), to close it (answered once it has slid out), to show each card (answered once the card's entrance ends), and
  * before each step runs, to say it has drawn what was sent (answered once the frame holding it has been drawn).
  */
 (function () {
@@ -59,6 +59,7 @@
 
   const isOpen = () => shell.props.mode === opensIn;
   const press = () => { shell.parts.diagnostics.set({ pressed: true }); shell.set({ mode: opensIn }); draw(false); };
+  const release = () => { shell.parts.diagnostics.set({ pressed: false }); shell.set({ mode: 'none' }); draw(false); };
   /** Resolves once the hidden warm-up slide is not running (it is done, or waits for motion and a set() ends it). */
   const warmed = () => new Promise((resolve) => {
     const settled = () => shell.el.dataset.warm !== 'running';
@@ -92,6 +93,14 @@
     if (isOpen()) return {};
     const slide = slid();
     press();
+    await slide;
+    return {};
+  });
+  channel.handle('diagnostics.close', async () => {
+    await warmed();
+    if (!isOpen()) return {};
+    const slide = slid();
+    release();
     await slide;
     return {};
   });

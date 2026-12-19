@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using Denice.Abstractions.Contracts;
 using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Script;
@@ -46,8 +47,9 @@ public sealed class ScriptEngine
         }
 
         ScriptDocument script = ScriptShape.Read(root);
+        IReadOnlyDictionary<Setting, string> settings = ScriptMeaning.Settings(script);
         IReadOnlyDictionary<CallStep, BoundCall> calls = ScriptMeaning.Check(script, _actions);
         ScriptRules.Check(script);
-        return ScriptCompiler.Compile(script, calls);
+        return ScriptCompiler.Compile(script, calls).With(settings);
     }
 }

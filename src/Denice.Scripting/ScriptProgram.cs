@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Scripting.Run;
 
 namespace Denice.Scripting;
@@ -29,6 +30,16 @@ public sealed class ScriptProgram
     /// <summary>Gets the compiled tree, for the check that it runs interpreted.</summary>
     internal Delegate Compiled => _body;
 
+    /// <summary>Gets the settings the script gives for its run, checked at gate 3; empty when it gives none.</summary>
+    internal IReadOnlyDictionary<Setting, string> Settings { get; private init; } = new Dictionary<Setting, string>();
+
+    /// <summary>
+    /// Gives the diagnostics-script settings provider the settings the script gives for its run (<see cref="IScriptSettings"/>);
+    /// called once the script is loaded and before the window opens, so the first frame reads them. A script with no
+    /// <c>settings</c> gives none, and the provider passes through.
+    /// </summary>
+    public void ApplySettings() => ServiceLookup.Get<IScriptSettings>().Apply(Settings);
+
     /// <summary>
     /// Runs the script on the calling thread, which is the run's own thread: each action call waits until it is done.
     /// However it ends (passed, failed or stopped) the recording is told to stop, in the run's finally.
@@ -44,4 +55,9 @@ public sealed class ScriptProgram
         _body(run);
         return run.Snapshot();
     }
+
+    /// <summary>Gets this script with the settings it gives for its run.</summary>
+    /// <param name="settings">The settings, checked at gate 3.</param>
+    /// <returns>The script.</returns>
+    internal ScriptProgram With(IReadOnlyDictionary<Setting, string> settings) => new(_body, _plans) { Settings = settings };
 }
