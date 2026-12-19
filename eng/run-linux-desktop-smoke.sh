@@ -56,15 +56,10 @@ def discovery(path):
     names(line.strip() for line in text.splitlines() if line.strip().startswith(CLASSES))
 
 def rerun_passed(directory):
-    # The failed tests eng/rerun-unstable-tests.py reran alone and that passed, when every failure of the run beside this
-    # report was a known unstable cause and passed its rerun (unstable-reruns.json); none otherwise.
+    # The failed tests the run beside this report is passed with, as eng/rerun-unstable-tests.py decided them (its
+    # unstable-reruns.json "accepted"); none without that report.
     path = Path(directory) / 'unstable-reruns.json'
-    if not path.is_file():
-        return set()
-    report = json.loads(path.read_text())
-    if report.get('exit_code') == 0 or not report.get('passed'):
-        return set()
-    return {failure['test'] for failure in report['failures'] if failure.get('rerun', {}).get('outcome') == 'Passed'}
+    return set(json.loads(path.read_text()).get('accepted', [])) if path.is_file() else set()
 
 def results(directory, filtered=""):
     path = Path(directory) / 'hardware.trx'
@@ -269,13 +264,13 @@ def self_test():
         report.write_text(failed)
         rejected(lambda: results(root))
         reruns = root / 'unstable-reruns.json'
-        def rerun(passed, test=sorted(EXPECTED)[0]):
-            reruns.write_text(json.dumps({'exit_code': 1, 'passed': passed, 'failures': [{'test': test, 'rerun': {'outcome': 'Passed'}}]}))
-        rerun(False)
+        def rerun(accepted):
+            reruns.write_text(json.dumps({'exit_code': 1, 'accepted': accepted}))
+        rerun([])
         rejected(lambda: results(root))
-        rerun(True, sorted(EXPECTED)[1])
+        rerun([sorted(EXPECTED)[1]])
         rejected(lambda: results(root))
-        rerun(True)
+        rerun([sorted(EXPECTED)[0]])
         results(root)
         reruns.unlink()
         report.write_text(valid)

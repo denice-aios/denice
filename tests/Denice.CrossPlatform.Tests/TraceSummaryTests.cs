@@ -107,10 +107,11 @@ public sealed class TraceSummaryTests
         // Column 1 (the orb) jumps from 766 to 402 between 150 and 300 ms; column 2 (the display) glides.
         JsonNode state = new JsonObject { ["motion"] = JsonNode.Parse("[[0,766,900],[150,766,880],[300,402,860],[316,402,840],[332,402,820],[348,402,800],[364,402,780],[380,402,760]]") };
 
-        ScreenSlice.ExplainJumps(state, [MoveTrace(stallMilliseconds: 387)], 0);
+        IReadOnlyDictionary<int, string> jumps = ScreenSlice.ExplainJumps(state, [MoveTrace(stallMilliseconds: 387)], 0);
 
-        ((string?)state["jumps"]!["1"]).Should().StartWith(TraceSummary.GpuProcessStalled);
-        state["jumps"]!["2"].Should().BeNull("the display glided");
+        jumps[1].Should().StartWith(TraceSummary.GpuProcessStalled);
+        jumps.Should().NotContainKey(2, "the display glided");
+        state.ToJsonString().Should().NotContain(TraceSummary.GpuProcessStalled, "the state is printed by the layout checks' failures, which must not carry a jump's cause");
     }
 
     [Fact]
@@ -118,13 +119,11 @@ public sealed class TraceSummaryTests
     {
         JsonNode state = new JsonObject { ["motion"] = JsonNode.Parse("[[0,766,900],[16,700,880],[32,640,860],[48,580,840],[64,520,820],[80,460,800],[96,402,780]]") };
 
-        ScreenSlice.ExplainJumps(state, [MoveTrace(stallMilliseconds: 387)], 0);
-
-        state["jumps"]!.AsObject().Should().BeEmpty();
+        ScreenSlice.ExplainJumps(state, [MoveTrace(stallMilliseconds: 387)], 0).Should().BeEmpty();
     }
 
     /// <summary>
-    /// A trace of two moves: each move's mark (at 1 s and 3 s), the host's frame requests every 16 ms from 1 s to 4 s (none
+    /// A trace of two moves: each move's mark (at 1 s and 3 s, an instant event as the live trace has it), the host's frame requests every 16 ms from 1 s to 4 s (none
     /// for the gap given, from the first mark), and, when given, a CrGpuMain task posted from the GPU channel 100 ms after
     /// the first mark with a Dawn worker task beside it.
     /// </summary>
@@ -135,8 +134,8 @@ public sealed class TraceSummaryTests
             JsonNode.Parse("""{ "ph": "M", "name": "thread_name", "pid": 1, "tid": 2, "args": { "name": "CrGpuMain" } }"""),
             JsonNode.Parse("""{ "ph": "M", "name": "thread_name", "pid": 1, "tid": 3, "args": { "name": "ThreadPoolForegroundWorker" } }"""),
             JsonNode.Parse("""{ "ph": "M", "name": "thread_name", "pid": 2, "tid": 4, "args": { "name": "VizCompositorThread" } }"""),
-            JsonNode.Parse($$"""{ "ph": "R", "cat": "blink.user_timing", "name": "{{TraceSummary.MotionMark}}", "pid": 3, "tid": 5, "ts": {{Mark}} }"""),
-            JsonNode.Parse($$"""{ "ph": "R", "cat": "blink.user_timing", "name": "{{TraceSummary.MotionMark}}", "pid": 3, "tid": 5, "ts": {{Mark + 2_000_000}} }"""));
+            JsonNode.Parse($$"""{ "ph": "I", "s": "t", "cat": "blink.user_timing", "name": "{{TraceSummary.MotionMark}}", "pid": 3, "tid": 5, "ts": {{Mark}} }"""),
+            JsonNode.Parse($$"""{ "ph": "I", "s": "t", "cat": "blink.user_timing", "name": "{{TraceSummary.MotionMark}}", "pid": 3, "tid": 5, "ts": {{Mark + 2_000_000}} }"""));
         for (int at = Mark; at < Mark + 3_000_000; at += 16_000)
         {
             if (at < Mark + (hostGapFrom * 1000) || at >= Mark + ((hostGapFrom + hostGapMilliseconds) * 1000))

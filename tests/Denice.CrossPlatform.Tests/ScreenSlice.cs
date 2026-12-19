@@ -113,7 +113,11 @@ internal static class ScreenSlice
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
         var flash = new StrongBox<AvSync.Flash?>();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, stop.Token));
+
+        // Each move's jumps and their causes, held beside the states, never in them: the states are printed by other checks'
+        // failures, which must not carry a jump's cause.
+        var jumps = new List<IReadOnlyDictionary<int, string>>();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, jumps, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
@@ -134,7 +138,7 @@ internal static class ScreenSlice
         }
 
         Assert.Equal(0, exit);
-        AssertSlice(states);
+        AssertSlice(states, jumps);
         Assert.True(flashEvidence is not null, "The run ended before the page flashed with the tone for the sync check.");
         return BootSeenIn(states[0], timeline) with { FlashEvidence = flashEvidence };
     }
@@ -276,34 +280,35 @@ internal static class ScreenSlice
 
     /// <summary>
     /// Explains each column of a move that jumped (fewer than <see cref="GlideFrames"/> frames between its two ends) from the
-    /// move's trace (<see cref="TraceSummary.JumpCause"/>), into the state's <c>jumps</c>, by column; a column that glided or
-    /// did not move has none.
+    /// move's trace (<see cref="TraceSummary.JumpCause"/>); a column that glided or did not move has none. The state is
+    /// left as it was.
     /// </summary>
     /// <param name="state">A pressed state, with its move's samples as its <c>motion</c>.</param>
     /// <param name="trace">The trace of the moves.</param>
     /// <param name="move">Which move of the trace the state's is, from 0.</param>
-    internal static void ExplainJumps(JsonNode state, IReadOnlyList<JsonNode> trace, int move)
+    /// <returns>Each jumped column's cause, by column.</returns>
+    internal static IReadOnlyDictionary<int, string> ExplainJumps(JsonNode state, IReadOnlyList<JsonNode> trace, int move)
     {
         ArgumentNullException.ThrowIfNull(state);
         double[][] samples = Samples(state);
-        var jumps = new JsonObject();
+        var jumps = new Dictionary<int, string>();
         foreach (int column in (int[])[1, 2])
         {
             if (samples.Length > 1 && Math.Abs(samples[^1][column] - samples[0][column]) > 1 && Glide(samples, column).Length < GlideFrames)
             {
                 JumpTimes jump = Jump(samples, column);
-                jumps[column.ToString(CultureInfo.InvariantCulture)] = TraceSummary.JumpCause(trace, move, jump.From, jump.To);
+                jumps[column] = TraceSummary.JumpCause(trace, move, jump.From, jump.To);
             }
         }
 
-        state["jumps"] = jumps;
+        return jumps;
     }
 
     /// <summary>
     /// Checks the three states: None with the display away and no speech region; Golden Right with the display in, on the
     /// right, and the orb moved left; None again with the display away and the orb back.
     /// </summary>
-    private static void AssertSlice(List<JsonNode> states)
+    private static void AssertSlice(List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps)
     {
         Assert.True(states.Count == 3, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
         JsonNode none = states[0];
@@ -324,8 +329,8 @@ internal static class ScreenSlice
         Assert.Equal("false", (string?)closed["pressed"]);
         Assert.True((bool)closed["away"]!, "Diagnostics again moves the display away, back to None.");
         Assert.Equal((double)none["orb"]!["x"]!, (double)closed["orb"]!["x"]!);
-        AssertGlideTogether(open, "Opening");
-        AssertGlideTogether(closed, "Closing");
+        AssertGlideTogether(open, "Opening", jumps.ElementAtOrDefault(0));
+        AssertGlideTogether(closed, "Closing", jumps.ElementAtOrDefault(1));
     }
 
     /// <summary>
@@ -341,13 +346,13 @@ internal static class ScreenSlice
     /// their two ends, and their glides overlap in time, so the orb and the display move together. A failure gives the move's
     /// samples and the host's frame loop after the press, which says whether the host held the page's frames.
     /// </summary>
-    private static void AssertGlideTogether(JsonNode state, string name)
+    private static void AssertGlideTogether(JsonNode state, string name, IReadOnlyDictionary<int, string>? jumps)
     {
         double[][] samples = Samples(state);
         string seen = name + " move: " + state["motion"]!.ToJsonString() + " " + (string?)state["host"];
         Assert.True(samples.Length > GlideFrames, seen);
-        double[] orb = Between(samples, 1, seen, state);
-        double[] display = Between(samples, 2, seen, state);
+        double[] orb = Between(samples, 1, seen, jumps);
+        double[] display = Between(samples, 2, seen, jumps);
         Assert.True(orb[0] <= display[^1] && display[0] <= orb[^1], "The orb and the display do not move together. " + seen);
     }
 
@@ -355,7 +360,7 @@ internal static class ScreenSlice
     /// The times of the frames in which a column is strictly between its first and last values. A column that jumped fails
     /// with the jump's size, when it happened and its cause, which <see cref="ExplainJumps"/> found in the trace.
     /// </summary>
-    private static double[] Between(double[][] samples, int column, string seen, JsonNode state)
+    private static double[] Between(double[][] samples, int column, string seen, IReadOnlyDictionary<int, string>? jumps)
     {
         double start = samples[0][column];
         double end = samples[^1][column];
@@ -363,7 +368,7 @@ internal static class ScreenSlice
         if (Math.Abs(end - start) > 1 && times.Length < GlideFrames)
         {
             double from = Jump(samples, column).From;
-            string cause = (string?)state["jumps"]?[column.ToString(CultureInfo.InvariantCulture)] ?? "no cause found: the trace did not arrive";
+            string cause = jumps?.GetValueOrDefault(column) ?? "no cause found: the trace did not arrive";
             Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped {Math.Abs(end - start):F0} px at {from:F0} ms: {cause}. It went from {start} to {end} in {times.Length} frames between. {seen}"));
         }
 
@@ -400,7 +405,7 @@ internal static class ScreenSlice
     /// the run's end stops it.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, List<IReadOnlyDictionary<int, string>> jumps, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -417,13 +422,14 @@ internal static class ScreenSlice
                 {
                     try
                     {
-                        await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
+                        await StepThroughAsync(session, clock, stage, states, jumps, stop).ConfigureAwait(false);
                         flash.Value = await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), stage, clock, stop).ConfigureAwait(false);
                     }
                     catch (WebSocketException)
                     {
                         // The page navigated or the browser closed the session; start again while the run lasts.
                         states.Clear();
+                        jumps.Clear();
                     }
                 }
             }
@@ -436,7 +442,7 @@ internal static class ScreenSlice
         return states;
     }
 
-    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
+    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps, CancellationToken stop)
     {
         JsonNode ready = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
         stage("ready: " + ready.ToJsonString());
@@ -481,7 +487,7 @@ internal static class ScreenSlice
         // Each move's jumps, explained from the trace while it is at hand: the glide check names the cause it fails with.
         for (int move = 0; move + 1 < states.Count; move++)
         {
-            ExplainJumps(states[move + 1], trace ?? [], move);
+            jumps.Add(ExplainJumps(states[move + 1], trace ?? [], move));
         }
     }
 

@@ -84,11 +84,11 @@ try {
     $failedTrx | Set-Content $trxPath
     Assert-Rejected 'failed fixture without a rerun' $readHardware
     $reruns = Join-Path $directory 'unstable-reruns.json'
-    '{"exit_code": 1, "passed": false, "failures": [{"test": "SecondBrowserInstanceRunsInItsOwnRequestContext", "rerun": {"outcome": "Passed"}}]}' | Set-Content $reruns
+    '{"exit_code": 1, "accepted": []}' | Set-Content $reruns
     Assert-Rejected 'failed fixture whose run did not pass its reruns' $readHardware
-    '{"exit_code": 1, "passed": true, "failures": [{"test": "TheOrbsCostIsMeasuredPartByPart", "rerun": {"outcome": "Passed"}}]}' | Set-Content $reruns
+    '{"exit_code": 1, "accepted": ["TheOrbsCostIsMeasuredPartByPart"]}' | Set-Content $reruns
     Assert-Rejected 'failed fixture that was not the one rerun' $readHardware
-    '{"exit_code": 1, "passed": true, "failures": [{"test": "SecondBrowserInstanceRunsInItsOwnRequestContext", "rerun": {"outcome": "Passed"}}]}' | Set-Content $reruns
+    '{"exit_code": 1, "accepted": ["SecondBrowserInstanceRunsInItsOwnRequestContext"]}' | Set-Content $reruns
     $null = & $readHardware
     $passed++
     Remove-Item -LiteralPath $reruns

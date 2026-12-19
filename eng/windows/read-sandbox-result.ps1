@@ -27,16 +27,14 @@ function Read-DeniceSandboxResult {
 
 
 # Both direct execution and Sandbox completion use the same required-fixture checks.
-# The failed tests eng/rerun-unstable-tests.py reran alone and that passed, when every failure of the run beside this
-# directory's report was a known unstable cause and passed its rerun (unstable-reruns.json); none otherwise.
+# The failed tests the run beside this directory's report is passed with, as eng/rerun-unstable-tests.py decided them
+# (its unstable-reruns.json "accepted"); none without that report.
 function Get-DeniceRerunPassed {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Directory)
     $path = Join-Path $Directory 'unstable-reruns.json'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
-    $report = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-    if ($report.exit_code -eq 0 -or -not $report.passed) { return @() }
-    return @($report.failures | Where-Object { $_.rerun -and $_.rerun.outcome -eq 'Passed' } | ForEach-Object { $_.test })
+    return @((Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).accepted)
 }
 
 # Whether a run's results passed: every result passed, or failed and passed its rerun (Get-DeniceRerunPassed), and the

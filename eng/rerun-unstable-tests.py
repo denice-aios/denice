@@ -47,6 +47,9 @@ COMPLETED = {"Completed", "Failed"}
 # The counters of a run that went wrong beyond failed tests: a test host that crashed, a test that hung, a run aborted.
 RUN_PROBLEMS = ("error", "timeout", "aborted")
 EXCERPT = 400
+# The limit of one `dotnet test` rerun: the blame collector's 10 minutes for a hung test (Directory.Build.props), and
+# the time `dotnet test` takes to start and end around it.
+DOTNET_TEST_RERUN_SECONDS = 15 * 60
 # xUnit's notice of a failed test, as VSTest records it among a run's messages: "[xUnit.net 00:01:36.93]     <test> [FAIL]".
 XUNIT_FAIL = re.compile(r"^\[xUnit\.net [\d:.]+\]\s+(.+) \[FAIL\]$")
 
@@ -59,8 +62,9 @@ class Cause:
 
 
 def signature_line(failure, cause):
-    """The line of the failure's own output that carries the cause's signature, or None."""
-    for line in failure["output"].splitlines():
+    """The line of the failure's own message that carries the cause's signature, or None. Only the message the failing
+    check wrote counts: the test's other output (its log, what other checks printed) never qualifies a failure."""
+    for line in failure["message"].splitlines():
         if cause.signature in line:
             return line.strip()
     return None
@@ -101,7 +105,6 @@ def read_trx(path):
             "full_name": method.get("className") + "." + method.get("name") if method is not None else None,
             "assembly": method.get("codeBase") if method is not None else None,
             "message": text_of(result.find(f"{NS}Output/{NS}ErrorInfo/{NS}Message")),
-            "output": text_of(result),
             "trx": str(path),
         }
         if outcome != "Failed":
@@ -273,7 +276,8 @@ def summarize(report):
 
 def decide(args, command):
     """The report of one test run: its failures, whether each was eligible and rerun, and the verdict."""
-    report = {"label": args.label, "exit_code": args.exit_code, "failures": [], "problems": [], "passed": args.exit_code == 0}
+    report = {"label": args.label, "exit_code": args.exit_code, "failures": [], "problems": [], "passed": args.exit_code == 0,
+              "accepted": []}
     if args.exit_code == 0:
         report["verdict"] = "The test run passed: nothing to rerun."
         return report
@@ -334,6 +338,8 @@ def decide(args, command):
                 shutil.move(str(moved), str(work / str(number) / "fixture-output"))
     failed = [failure for failure in report["failures"] if failure["rerun"]["outcome"] != "Passed"]
     report["passed"] = not failed
+    # The one verdict the GPU result checks read: the failed tests the run is passed with.
+    report["accepted"] = [failure["test"] for failure in report["failures"]] if not failed else []
     report["verdict"] = (f"Passes: every one of the {len(report['failures'])} failure(s) had a known unstable cause and passed its rerun."
                          if not failed else f"Fails with exit code {args.exit_code}: {len(failed)} rerun(s) did not pass.")
     return report
@@ -371,7 +377,7 @@ def dotnet_test(argv):
     sys.stdout.flush()
     exit_code = subprocess.call(command + logger)
     generic = ["--label", args.label, "--exit-code", str(exit_code), "--results", results, "--trx-name", args.trx_name,
-               "--report", f"evidence/unstable-reruns/{args.label}.json"]
+               "--report", f"evidence/unstable-reruns/{args.label}.json", "--timeout", str(DOTNET_TEST_RERUN_SECONDS)]
     if Path(target).suffix in (".sln", ".slnf"):
         generic += ["--solution", target]
     return main(generic + ["--"] + rerun_command)

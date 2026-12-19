@@ -36,8 +36,8 @@ internal static class TraceSummary
     internal const string PressCategories = Categories + ",devtools.timeline";
 
     /// <summary>
-    /// What <see cref="JumpCause"/> says when Chromium's GPU process stalled through a jump (#250): the Unstable signature
-    /// of the screen fixtures' failure from that cause, which no other cause's failure carries.
+    /// What <see cref="JumpCause"/> says when Chromium's GPU process stalled through a jump (#250). No Unstable flag uses it
+    /// yet: neither #250 failure in CI was this stall, so the flag waits for a proven cause.
     /// </summary>
     internal const string GpuProcessStalled = "Chromium's GPU process stalled";
 

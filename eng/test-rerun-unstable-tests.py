@@ -61,13 +61,15 @@ FAKE_RERUN = textwrap.dedent("""\
 
 
 def trx(results, summary="Failed", counters="", errors=()):
-    """A TRX report: results is [(test, outcome, output)]; errors, the run's error messages."""
+    """A TRX report: results is [(test, outcome, message)] or [(test, outcome, message, log)], the failure's message and
+    the test's other output; errors, the run's error messages."""
+    rows = [result if len(result) == 4 else (*result, "") for result in results]
     units = "".join(f'<UnitTest id="u{i}"><TestMethod className="{name.split("(")[0].rsplit(".", 1)[0]}" name="{name.split("(")[0].rsplit(".", 1)[1]}" codeBase="{{assembly}}" /></UnitTest>'
-                    for i, (name, _, _) in enumerate(results))
-    rows = "".join(f'<UnitTestResult testId="u{i}" testName="{html.escape(name)}" outcome="{outcome}"><Output><StdOut>{output}</StdOut>'
-                   f'<ErrorInfo><Message>{output.splitlines()[0] if output else ""}</Message></ErrorInfo></Output></UnitTestResult>'
-                   for i, (name, outcome, output) in enumerate(results))
-    return (f'<TestRun xmlns="{NS}"><TestDefinitions>{units}</TestDefinitions><Results>{rows}</Results>'
+                    for i, (name, _, _, _) in enumerate(rows))
+    results = "".join(f'<UnitTestResult testId="u{i}" testName="{html.escape(name)}" outcome="{outcome}"><Output><StdOut>{html.escape(log)}</StdOut>'
+                      f'<ErrorInfo><Message>{html.escape(message)}</Message></ErrorInfo></Output></UnitTestResult>'
+                      for i, (name, outcome, message, log) in enumerate(rows))
+    return (f'<TestRun xmlns="{NS}"><TestDefinitions>{units}</TestDefinitions><Results>{results}</Results>'
             f'<ResultSummary outcome="{summary}"><Counters {counters} /><RunInfos>'
             + "".join(f'<RunInfo outcome="Error"><Text>{html.escape(error)}</Text></RunInfo>' for error in errors)
             + '</RunInfos></ResultSummary></TestRun>')
@@ -128,6 +130,7 @@ class RerunTests(unittest.TestCase):
         self.assertEqual(failure["matched"]["signature"], ABORT + " at 0x1")
         self.assertEqual(failure["rerun"]["outcome"], "Passed")
         self.assertIn("FullyQualifiedName=" + CEF, failure["rerun"]["argv"])
+        self.assertEqual(report["accepted"], [CEF])
         self.assertIn("::warning title=Unstable test passed its rerun::", out)
         self.assertIn("| " + CEF + " | cef#4384", out)
 
@@ -138,6 +141,16 @@ class RerunTests(unittest.TestCase):
         self.assertEqual(code, 7)
         self.assertEqual(report["failures"][0]["rerun"]["outcome"], "Failed")
         self.assertIn("::error title=Test run failed::", out)
+
+    def test_a_signature_only_in_the_tests_other_output_is_not_its_failures(self):
+        # A layout check that failed after a stalled jump: the stall is in the test's log, not in the failing check's message.
+        self.flag((SCREEN, "#250", "Chromium's GPU process stalled"))
+        self.first_run([(SCREEN, "Failed", "The display is Golden Right's, on the right: {\"display\":{\"x\":12}}",
+                         "Column 1 jumped 364 px at 150 ms: Chromium's GPU process stalled 387 ms")])
+        code, report, _ = self.run_step(reruns={SCREEN: "Passed"})
+        self.assertEqual(code, 1)
+        self.assertIn("matches none of its causes", report["failures"][0]["reason"])
+        self.assertEqual(report["accepted"], [])
 
     def test_a_flagged_failure_without_its_signature_is_not_rerun(self):
         self.flag((CEF, "cef#4384", ABORT))
