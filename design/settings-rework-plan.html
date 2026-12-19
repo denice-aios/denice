@@ -1,0 +1,348 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Settings rework: plan for approval</title>
+<style>
+body{font:20px/1.5 -apple-system,system-ui,sans-serif;margin:0;background:#f6f6f4;color:#1b1b1b}
+main{max-width:1180px;margin:0 auto;padding:28px 32px 60px}
+h1{font-size:32px;margin:0 0 10px}
+h2.sec{font-size:28px;margin:40px 0 14px;border-bottom:3px solid #1b1b1b;padding-bottom:6px}
+.intro{margin:0 0 22px}
+.card{background:#fff;border:1px solid #ddd;border-radius:12px;padding:22px 26px;margin:0 0 22px}
+.card h3{font-size:24px;margin:0 0 12px;line-height:1.3}
+.n{display:inline-block;min-width:44px;text-align:center;background:#1b1b1b;color:#fff;border-radius:8px;margin-right:8px}
+.rec{background:#eef6ee;border-left:6px solid #3a7d44;padding:12px 16px;border-radius:6px;margin-top:12px}
+.warn{background:#fff4e5;border-left:6px solid #c77700;padding:12px 16px;border-radius:6px;margin:12px 0}
+.quote{background:#f0f0f7;border-left:6px solid #4b4b9a;padding:12px 16px;border-radius:6px;margin:12px 0}
+code{font:18px ui-monospace,Menlo,monospace;background:#efefef;padding:1px 5px;border-radius:4px}
+.file{font-size:17px;color:#555;margin:14px 0 4px}
+pre.code{background:#1e1e1e;color:#e8e8e8;font:17px/1.45 ui-monospace,Menlo,monospace;padding:12px 14px;border-radius:8px;overflow-x:auto;margin:0 0 8px;white-space:pre}
+pre.code .c{color:#8fbf7f}
+table{border-collapse:collapse;width:100%;font-size:18px;margin:10px 0}
+th,td{border:1px solid #ccc;padding:7px 10px;text-align:left;vertical-align:top}
+th{background:#eee}
+td code,th code{font-size:16px}
+ul{margin:6px 0 6px 0;padding-left:26px}
+li{margin:3px 0}
+.vote{display:flex;gap:12px;align-items:flex-start;margin-top:16px;flex-wrap:wrap}
+.vote button{font:inherit;font-size:20px;padding:10px 20px;border-radius:10px;border:2px solid #888;background:#fff;cursor:pointer}
+.vote button.recb{border-color:#3a7d44}
+.vote button.on{background:#1b1b1b;color:#fff;border-color:#1b1b1b}
+.vote textarea{font:inherit;font-size:18px;flex:1 1 100%;min-height:70px;padding:10px;border-radius:8px;border:1px solid #bbb}
+.card.done{border:2px solid #3a7d44}
+.bar{position:sticky;top:0;background:#1b1b1b;color:#fff;padding:12px 32px;display:flex;gap:20px;align-items:center;z-index:2;font-size:20px}
+.bar a{color:#fff}
+.bar button{font:inherit;font-size:18px;padding:8px 18px;border-radius:8px;border:0;cursor:pointer}
+</style></head><body>
+<div class="bar"><span id="progress"></span><a href="#s1">1 Interfaces</a><a href="#s2">2 Features</a><a href="#s3">3 Goes away</a><a href="#s4">4 Tests</a><a href="#s5">5 PRs</a><a href="#s6">6 Questions</a><button id="export">Export answers</button></div>
+<main>
+<h1>Settings rework: plan for approval</h1>
+<p class="intro">A plan only. No code has changed. Everything below was read from <code>origin/working</code> at <code>08b80163</code> and from the open pull requests on Dec 19.</p>
+
+<div class="quote"><b>Your design, as recorded today</b> (quoted from the request that started this plan; I found no copy of it in any repo file):<br>
+"ISettings (how code reads settings), ISettingsManager (how settings are managed), ISettingsProvider (a provider), with providers assigned at their levels inside the SettingsManager class. The service locator holds only the settings service. Providers, setting declarations and listeners are never registered on the service locator."</div>
+
+<div class="card"><h3>What this plan does, in one paragraph</h3>
+Today the settings code puts its parts on the service locator: 3 providers, 2 lists of setting declarations and 1 listener go in with <code>r.Add</code>, and 4 more settings services go in with <code>r.Shared</code>. The settings code then asks the locator for "every provider" and "every listener" at each read. In the plan, the locator holds one settings service. One class, <code>SettingsManager</code>, owns the providers at fixed levels, the declarations and the listeners. Once nothing else uses them, the locator's "many items" feature (<code>Registrar.Add</code>, <code>Resolver.All</code>, <code>ServiceLookup.All</code>, and <code>IServiceLookup.ResolveAll</code> from #305) is deleted. The places your design doesn't cover are listed in section 6 as questions. Each has one recommendation, and none is decided here.</div>
+
+<div class="warn"><b>Found while reading. These change the plan:</b>
+<ul>
+<li><b>#287 adds a fourth production provider.</b> It is open and not mentioned in the request. Its <code>Denice.Settings/Registration.cs</code> adds <code>r.Add&lt;ISettingsProvider&gt;(new ScriptSettingsProvider())</code> between the settings file and the command line. Its code comment quotes you: "Tim, Dec 16: shipped &lt; settings file &lt; diagnostics script &lt; command line". It also adds <code>IScriptSettings</code>, which is one more locator service like <code>ICommandLineSettings</code>, and an internal <code>INoticingSettingsProvider</code>. If #287 lands first, the manager gets a diagnostics-script level and <code>IScriptSettings</code> goes too.</li>
+<li><b>The count of <code>All</code> calls is slightly different from the request.</b> <code>ServiceLookup.All&lt;ISettingsProvider&gt;()</code> is called in 6 places in <code>src</code>. The 7th <code>ServiceLookup.All</code> call is <code>All&lt;ISettingsListener&gt;()</code>. There are also 2 <code>Resolver.All</code> calls in <code>Denice.Settings/Registration.cs</code> and 5 in tests. Every call is listed in section 3.</li>
+<li><b>Desktop and Updates have no way to reach the manager without the locator.</b> <code>Denice.Settings</code> doesn't reference Desktop or Updates, and Desktop and Updates don't reference <code>Denice.Settings</code>. Their only hook today is their <code>Register(Registrar r)</code> method, and that hands things to the locator. Question 1 is about this.</li>
+<li><b>#297's PR description is an older copy of #305's</b> (the Landorphan locator text). #297's commits are about disposing services at shutdown.</li>
+</ul></div>
+
+<!-- ============================== 1 ============================== -->
+<h2 class="sec" id="s1">1. The interfaces as C# code</h2>
+
+<div class="card"><h3>ISettings: how code reads settings</h3>
+<div class="file">src/Denice.Abstractions/Contracts/ISettings.cs (existing file; it shrinks to one member)</div>
+<pre class="code">public interface ISettings
+{
+    <span class="c">// The providers that hold the setting are asked from the top level down; the first answer that is not
+    // pass through decides. Unchanged from today's Read.</span>
+    T Read&lt;T&gt;(Setting&lt;T&gt; setting);
+}</pre>
+Why only <code>Read</code>: every caller outside the <code>denice settings</code> command only reads. There are 16 <code>Read</code> calls in <code>src</code>, in Desktop, CrossPlatform.Linux, CrossPlatform.Windows, Updates and Runtime. Program.cs alone calls <code>Change</code>, <code>Reset</code>, <code>Describe</code>, <code>Versioned</code>, <code>Versions</code>, <code>Restore</code> and <code>Provider</code>, all inside the <code>settings</code> command. Moving them is question 3.
+</div>
+
+<div class="card"><h3>ISettingsManager: how settings are managed</h3>
+<div class="file">src/Denice.Abstractions/Contracts/ISettingsManager.cs (new). Each group says where it comes from today.</div>
+<pre class="code">public interface ISettingsManager
+{
+    <span class="c">// Every declared setting. Today: ISettingsCatalog (All, Find, UnknownNameProblem).</span>
+    IReadOnlyList&lt;Setting&gt; All { get; }
+    Setting? Find(string name);
+    string UnknownNameProblem(string name);
+
+    <span class="c">// A setting's value and where it came from, and saving it. Today: ISettings.Describe, Change, Reset.</span>
+    SettingValue Describe(Setting setting);
+    Result&lt;SettingValue&gt; Change(Setting setting, string text);
+    Result&lt;SettingValue&gt; Reset(Setting setting);
+
+    <span class="c">// The providers, lowest level first. Today: ServiceLookup.All&lt;ISettingsProvider&gt;() in 'denice settings sources',
+    // and ISettings.Provider.</span>
+    IReadOnlyList&lt;SettingsProviderId&gt; Providers { get; }
+    SettingsProviderInfo Provider(SettingsProviderId id);
+
+    <span class="c">// History and restore. Today: ISettings.Versioned, Versions, Restore (the settings.yaml provider keeps 20 copies).</span>
+    IReadOnlyList&lt;SettingsProviderId&gt; Versioned { get; }
+    IReadOnlyList&lt;SettingsVersion&gt; Versions(SettingsProviderId provider);
+    Result&lt;SettingsVersion&gt; Restore(SettingsProviderId provider, int number);
+
+    <span class="c">// This run's command-line values. Today: ICommandLineSettings.OptionName and Apply (question 5).</span>
+    string OptionName(Setting setting);
+    IReadOnlyList&lt;string&gt; ApplyCommandLine(IReadOnlyDictionary&lt;Setting, string&gt; values);
+
+    <span class="c">// A provider reports that some of its values changed; the manager calls each listener for each setting whose
+    // read value changed. Today: the internal ISettingsChanges.Changed (question 4).</span>
+    void Changed(SettingsProviderId provider, IReadOnlyDictionary&lt;string, SettingAnswer&gt; before);
+}</pre>
+If #287 lands first, the diagnostics-script members of <code>IScriptSettings</code> (<code>Noticed</code>, <code>Problem</code>, <code>Apply</code>) join the command-line group the same way (question 5).
+</div>
+
+<div class="card"><h3>ISettingsProvider: a provider</h3>
+<div class="file">src/Denice.Abstractions/Contracts/ISettingsProvider.cs (existing; the members stay the same, and the doc comment loses "registered with r.Add")</div>
+<pre class="code">public interface ISettingsProvider
+{
+    SettingsProviderId Id { get; }
+    bool Holds(Setting setting);               <span class="c">// which settings this provider may answer, from the setting's own facts</span>
+    SettingAnswer Answer(Setting setting);     <span class="c">// a value, pass through, or halt</span>
+}</pre>
+The internal sub-interfaces in <code>Denice.Settings</code> stay as they are. <code>IWritableSettingsProvider</code> has <code>Change</code>, <code>Reset</code> and <code>Pending</code>. <code>IVersionedSettingsProvider</code> has <code>Versions</code> and <code>Restore</code>, and only the settings.yaml provider implements it. #287 adds <code>INoticingSettingsProvider</code>.
+</div>
+
+<div class="card"><h3>The SettingsManager class: providers at their levels</h3>
+<div class="file">src/Denice.Settings/SettingsManager.cs (new). It replaces ProvidedSettings.cs, SettingsCatalog.cs, SettingsChanges.cs and CommandLineValues.cs. The resolve, write and change logic moves over as it is.</div>
+<pre class="code">internal sealed class SettingsManager : ISettings, ISettingsManager
+{
+    <span class="c">// The levels, lowest first. A higher level's answer wins. The class makes production's providers itself, here,
+    // in this order (question 7). This replaces "the order of the r.Add lines".</span>
+    private readonly ShippedSettingsProvider shipped;          <span class="c">// level 1: shipped defaults (every setting's own default)</span>
+    private readonly SettingsFileProvider settingsFile;        <span class="c">// level 2: settings.yaml (writable, keeps history)</span>
+    <span class="c">//  (#287 if it lands first)  ScriptSettingsProvider diagnosticsScript;   level 3: the diagnostics script's values</span>
+    private readonly CommandLineSettingsProvider commandLine;  <span class="c">// level 3: this run's --&lt;setting&gt; values, never saved</span>
+    private readonly IReadOnlyList&lt;ISettingsProvider&gt; test;    <span class="c">// level 4: the test level, one per open test layer; empty in production</span>
+
+    private readonly IReadOnlyList&lt;Setting&gt; declared;              <span class="c">// every feature's declarations</span>
+    private readonly IReadOnlyList&lt;ISettingsListener&gt; listeners;   <span class="c">// every feature's listeners</span>
+
+    <span class="c">// Production: the class makes its own providers; the features' declarations and listeners are handed in (question 1).
+    // Two settings with one name stop the start, naming both; the same Setting declared twice is one setting (as today).</span>
+    internal SettingsManager(IEnumerable&lt;ISettingDeclarations&gt; declarations, IEnumerable&lt;ISettingsListener&gt; listeners);
+
+    <span class="c">// Tests only (Denice.TestHelpers already has InternalsVisibleTo on Denice.Settings): a manager for one test layer.
+    // It keeps this manager's provider objects, declarations and listeners, and adds the layer's own on top (question 6).</span>
+    internal SettingsManager ForTestLayer(
+        ISettingsProvider testProvider, IEnumerable&lt;ISettingDeclarations&gt; declarations, IEnumerable&lt;ISettingsListener&gt; listeners);
+
+    <span class="c">// The levels as one list, lowest first. Every read, write and change report walks this list where today it calls
+    // ServiceLookup.All&lt;ISettingsProvider&gt;().</span>
+    private IReadOnlyList&lt;ISettingsProvider&gt; Levels =&gt; [shipped, settingsFile, commandLine, .. test];
+
+    <span class="c">// ISettings.Read and every ISettingsManager member, as listed above.</span>
+}</pre>
+<div class="file">src/Denice.Settings/Registration.cs (existing; changed)</div>
+<pre class="code">public static void Register(Registrar r)
+{
+    ArgumentNullException.ThrowIfNull(r);
+    r.Shared&lt;SettingsManager&gt;(_ =&gt; new SettingsManager(<span class="c">/* the features' declarations and listeners: question 1 */</span>));
+    r.Shared&lt;ISettings&gt;(l =&gt; l.Get&lt;SettingsManager&gt;());          <span class="c">// one object under two interfaces (question 2),</span>
+    r.Shared&lt;ISettingsManager&gt;(l =&gt; l.Get&lt;SettingsManager&gt;());   <span class="c">// the way IMixer is registered from MixerCore today</span>
+}</pre>
+</div>
+
+<div class="card"><h3>Today's behavior, and where it lives afterwards</h3>
+<table>
+<tr><th>Today</th><th>Where it is today</th><th>In the plan</th></tr>
+<tr><td>Provider order is the order of the <code>r.Add</code> lines; a later one wins</td><td>Settings/Registration.cs:24-26</td><td>The order of the level fields in <code>SettingsManager</code></td></tr>
+<tr><td>Two providers with one id stop the start</td><td>ProvidedSettings constructor</td><td><code>SettingsManager</code> constructor and <code>ForTestLayer</code></td></tr>
+<tr><td>Versioned providers are found by <code>OfType&lt;IVersionedSettingsProvider&gt;()</code>; lookup by id</td><td>ProvidedSettings.cs:35, 86, 222</td><td>The same filters over <code>Levels</code></td></tr>
+<tr><td>History and restore: 20 copies, version 0 = every default, a broken file is restored from the last good copy</td><td>SettingsFileProvider, SettingsHistory</td><td>Unchanged (only <code>ServiceLookup.Get&lt;ISettingsCatalog&gt;()</code> at :184 and <code>Get&lt;ISettingsChanges&gt;()</code> at :286 change; see question 4)</td></tr>
+<tr><td>Writes go to the highest writable provider that holds the setting; the pending value waits for restart</td><td>ProvidedSettings.Write, Describe</td><td>Moves over unchanged</td></tr>
+<tr><td>Change listeners: called for each setting whose read value changed (not restart settings, not when a higher provider overrides)</td><td>SettingsChanges.cs:28-47 (<code>All&lt;ISettingsProvider&gt;</code>, <code>All&lt;ISettingsListener&gt;</code>)</td><td><code>SettingsManager.Changed</code> over <code>Levels</code> and <code>listeners</code></td></tr>
+<tr><td>Declarations from each feature, gathered with <code>l.All&lt;ISettingDeclarations&gt;()</code></td><td>Settings/Registration.cs:28</td><td>Handed to the <code>SettingsManager</code> constructor (question 1)</td></tr>
+<tr><td>A setting nobody declared fails when it is used</td><td>SettingsCatalog.UnregisteredProblem (<code>Get&lt;ISettingsCatalog&gt;</code> :56)</td><td>A check inside <code>SettingsManager</code> against <code>declared</code></td></tr>
+<tr><td>A test layer's listener is called only while its layer is open</td><td>locator layers</td><td>One manager per test layer (question 6)</td></tr>
+</table></div>
+
+<!-- ============================== 2 ============================== -->
+<h2 class="sec" id="s2">2. How each feature gives its parts to the manager</h2>
+<div class="card">
+<table>
+<tr><th>Feature</th><th>Today (on the locator)</th><th>In the plan</th></tr>
+<tr><td><b>Settings</b></td><td><code>Registration.cs:24-30</code>: 3 <code>r.Add&lt;ISettingsProvider&gt;</code>, plus <code>r.Shared</code> for <code>ICommandLineSettings</code>, <code>ISettingsCatalog</code>, <code>ISettings</code>, <code>ISettingsChanges</code></td><td><code>SettingsManager</code> makes the providers itself. The locator gets one object, as <code>ISettings</code> and <code>ISettingsManager</code>.</td></tr>
+<tr><td><b>Desktop</b></td><td><code>Registration.cs:54</code>: <code>r.Add&lt;ISettingDeclarations&gt;(new DesktopSettingDeclarations())</code>. Its list covers Browser, WebEngine, Recording and the three <code>RunSettings</code>.</td><td>Hands <code>DesktopSettingDeclarations</code> to the manager the way question 1 settles</td></tr>
+<tr><td><b>Updates</b></td><td><code>Registration.cs:20</code>: <code>r.Add&lt;ISettingDeclarations&gt;(new UpdateSettingDeclarations())</code>; <code>:22</code>: <code>r.Add&lt;ISettingsListener&gt;(new UpdateSettingsListener())</code></td><td>Hands both to the manager the same way. <code>UpdateSettingsListener</code> keeps fetching <code>UpdateWaits</code> at use.</td></tr>
+<tr><td><b>Runtime</b></td><td>Declares nothing and listens to nothing. <code>Registration.cs</code> calls <code>Settings.Registration.Register</code>. Program.cs uses <code>ISettingsCatalog</code> (:189, :356, :429, :431), <code>ICommandLineSettings</code> (:180, :208, :220) and <code>ServiceLookup.All&lt;ISettingsProvider&gt;()</code> (:366).</td><td>Program.cs uses <code>ISettingsManager</code> for the <code>settings</code> command and the command-line options. Reads stay on <code>ISettings</code> (Program.cs 1 read, DiagnosticsLaunch.cs 2). If question 1 is answered with option A, Runtime passes the settings parts down the Register chain.</td></tr>
+<tr><td><b>Scripting</b> (only if #287 lands)</td><td>#287's <code>ScriptProgram</code> uses <code>IScriptSettings</code> and <code>ISettingsCatalog</code></td><td>Uses <code>ISettingsManager</code> (question 5)</td></tr>
+<tr><td><b>Tests</b></td><td><code>t.Add&lt;ISettingDeclarations&gt;</code>, <code>t.Add(listener)</code>, <code>t.Add(provider)</code>, plus the test provider added by <code>TestLayer.WithTestSettings</code></td><td>Section 4</td></tr>
+</table>
+<p><b>Why Desktop and Updates can't simply call the manager:</b> Desktop is registered from each OS's <code>PlatformServices.Register</code>, which <code>Engine.Registration</code> reaches through one per-OS assembly. Updates is registered from <code>Runtime.Registration</code>. Neither references <code>Denice.Settings</code>. <code>Denice.Settings</code> can't name their declaration classes, which are <code>internal sealed</code>. The analyzer rule in <code>analyzers/Denice.Analyzers/RegisterMethod.cs</code> recognises a Register method only when it is "static, named Register, taking exactly one Denice.Composition.Registrar". Question 1 asks which way to open.</p>
+</div>
+
+<!-- ============================== 3 ============================== -->
+<h2 class="sec" id="s3">3. What goes away, with every call site (read from origin/working)</h2>
+
+<div class="card"><h3>Registrar.Add&lt;T&gt;: used only for settings in production</h3>
+<div class="file">src/Denice.Composition/Registrar.cs:52 (public <code>Add&lt;T&gt;</code>), :64 (<code>abstract AddItem</code>); Layer.cs:313 (<code>AddItem</code> override, the <code>items</code> dictionary)</div>
+<table><tr><th>Caller</th><th>What it adds</th></tr>
+<tr><td>src/Denice.Settings/Registration.cs:24, 25, 26</td><td>ShippedSettingsProvider, SettingsFileProvider, CommandLineSettingsProvider</td></tr>
+<tr><td>src/Denice.Desktop/Registration.cs:54</td><td>DesktopSettingDeclarations</td></tr>
+<tr><td>src/Denice.Updates/Registration.cs:20, 22</td><td>UpdateSettingDeclarations, UpdateSettingsListener</td></tr>
+<tr><td>tests/Denice.TestHelpers/TestLayer.cs:37 (<code>TestLayer.Add&lt;T&gt;</code>), :161, :166</td><td>production's declarations on a fail layer; the layer's test provider</td></tr>
+<tr><td>tests: SettingsCliTests:264, BeginRealTests:44, 55, FailLayerSettingsTests:22, 46, SettingsTestBed:66, ProvidedSettingsTests:243, 252, 253, CommandLineSettingsTests:68</td><td>test declarations</td></tr>
+<tr><td>tests: ProvidedSettingsTests:151, 170, 190, 207, 211 (listeners); :225, :236 and ServiceLookupAllTests:25 (provider stubs)</td><td>test listeners and providers</td></tr>
+<tr><td>tests/Denice.Tests/Composition/AllTests.cs (whole file)</td><td>the locator's own tests of the feature, with <code>IDep</code></td></tr>
+<tr><td>#287 (open): Settings/Registration.cs</td><td>ScriptSettingsProvider</td></tr>
+</table>
+No other production type is added with <code>Add</code>. Every <code>r.Add</code> in <code>src</code> is a settings provider, a declaration list or a listener.</div>
+
+<div class="card"><h3>ServiceLookup.All&lt;T&gt;, Resolver.All&lt;T&gt;, and the code behind them</h3>
+<div class="file">src/Denice.Composition/ServiceLookup.cs:55; Resolver.cs:40 and :48 (<code>ResolveAll</code>); Lookup.cs:226 (<code>AllOf</code>), :250 (<code>ResolveAll</code>); Layer.cs:178 (<code>All(Type)</code>); Resolution.cs:69; Scope.cs:42; Items.cs (whole file)</div>
+<table><tr><th>Caller</th><th>Call</th></tr>
+<tr><td>src/Denice.Settings/ProvidedSettings.cs:35</td><td><code>ServiceLookup.All&lt;ISettingsProvider&gt;().OfType&lt;IVersionedSettingsProvider&gt;()</code> (Versioned)</td></tr>
+<tr><td>ProvidedSettings.cs:86</td><td><code>All&lt;ISettingsProvider&gt;().FirstOrDefault(each =&gt; each.Id == id)</code> (Provider by id)</td></tr>
+<tr><td>ProvidedSettings.cs:134</td><td><code>All&lt;ISettingsProvider&gt;()</code> (ProvidersFor: every read and write)</td></tr>
+<tr><td>ProvidedSettings.cs:222</td><td><code>All&lt;ISettingsProvider&gt;().OfType&lt;IVersionedSettingsProvider&gt;().FirstOrDefault(... Id == id)</code></td></tr>
+<tr><td>src/Denice.Settings/SettingsChanges.cs:28</td><td><code>All&lt;ISettingsProvider&gt;()</code></td></tr>
+<tr><td>SettingsChanges.cs:43</td><td><code>All&lt;ISettingsListener&gt;()</code></td></tr>
+<tr><td>src/Denice.Runtime/Program.cs:366</td><td><code>All&lt;ISettingsProvider&gt;()</code> (<code>denice settings sources</code>)</td></tr>
+<tr><td>src/Denice.Settings/Registration.cs:28</td><td><code>l.All&lt;ISettingDeclarations&gt;()</code> (Resolver.All)</td></tr>
+<tr><td>Settings/Registration.cs:29</td><td><code>l.All&lt;ISettingsProvider&gt;()</code> (Resolver.All)</td></tr>
+<tr><td>tests/Denice.Tests/Settings/ProvidedSettingsTests.cs:35</td><td>provider order check</td></tr>
+<tr><td>tests/Denice.Tests/Composition/ServiceLookupAllTests.cs:24, 28, 32, 33</td><td>the feature's own test (the whole file goes)</td></tr>
+<tr><td>tests/Denice.Tests/Composition/AllTests.cs</td><td><code>lookup.AllOf</code> / <code>lookup.All</code> (the whole file goes)</td></tr>
+</table></div>
+
+<div class="card"><h3>IServiceLookup.ResolveAll&lt;T&gt; (#305, not merged)</h3>
+#305 adds <code>IReadOnlyList&lt;T&gt; ResolveAll&lt;T&gt;()</code> to the new <code>IServiceLookup</code>, makes <code>ServiceLookup.All</code> a one-line forward to it, and renames <code>Lookup.AllOf</code> to the explicit <code>IServiceLookup.ResolveAll</code>. Its DN0120 fixed public surface lists <code>Registrar.Add``1</code>, <code>Registrar.AddItem</code>, <code>Resolver.ResolveAll</code> and <code>IServiceLookup.ResolveAll``1</code>, plus the forward pair <code>"All" → "ResolveAll"</code>. All of those entries go when the feature goes. Question 8 asks when.</div>
+
+<div class="card"><h3>ISettingsCatalog, ISettingsChanges, ICommandLineSettings as locator services</h3>
+<table><tr><th>Service</th><th>Registered</th><th>Every <code>ServiceLookup.Get</code> / <code>Use</code></th></tr>
+<tr><td><code>ISettingsCatalog</code> (public, Abstractions)</td><td>Settings/Registration.cs:28</td><td>src: SettingsCatalog.cs:56, SettingsChanges.cs:29, SettingsFileProvider.cs:184, Program.cs:189, 356, 429, 431. tests: DesktopCliTests:179, UpdateSettingsTests:25, RegisteredSettingsTests:278, UpdateServiceTests:183, ProvidedSettingsTests:244, 255, FailLayerSettingsTests:29, TestLayer.cs:161 (<code>Production&lt;ISettingsCatalog&gt;</code>)</td></tr>
+<tr><td><code>ISettingsChanges</code> (internal, Settings)</td><td>Settings/Registration.cs:30</td><td>src: CommandLineValues.cs:60, SettingsFileProvider.cs:286. tests: TestSettings.cs:71, SettingsProviderStub.cs:22</td></tr>
+<tr><td><code>ICommandLineSettings</code> (public, Abstractions)</td><td>Settings/Registration.cs:27</td><td>src: CommandLineSettingsProvider.cs:39, Program.cs:180, 208, 220. tests: CommandLineSettingsTests:45, 59, DesktopCliTests:192 (<code>t.Use&lt;ICommandLineSettings&gt;(new CommandLineValues())</code>)</td></tr>
+<tr><td><code>IScriptSettings</code> (only in #287)</td><td>#287 Settings/Registration.cs</td><td>#287: ScriptSettingsProvider, ScriptProgram, its tests</td></tr>
+</table>
+The interfaces <code>ISettingsCatalog</code>, <code>ICommandLineSettings</code> and <code>ISettingsChanges</code> are deleted, and their members move onto <code>ISettingsManager</code> (section 1). The classes <code>SettingsCatalog</code>, <code>SettingsChanges</code>, <code>CommandLineValues</code> and <code>ProvidedSettings</code> fold into <code>SettingsManager</code>. The command-line provider keeps its own values.</div>
+
+<div class="card"><h3>Analyzer and build text that names the feature</h3>
+<ul>
+<li><code>analyzers/Denice.Analyzers/LocatedRegistrations.cs</code>: its <code>Add</code> case (<code>AddMethodName</code>, lines 14-16, 30, 56-65, 87-89). Tests: LocatedRegistrationsTests:41, 42, 44, 54, 55 and RegistrationOnlyInRegistrationFilesAnalyzerTests:58, 74.</li>
+<li><code>eng/binary-categories.targets:34</code>: comment naming <code>Registrar.Add&lt;T&gt;</code>.</li>
+<li>#266 (open) DN0111 treats <code>ServiceLookup.All</code> and <code>Resolver.All</code> as lookups. Those cases go once the methods go.</li>
+</ul></div>
+
+<!-- ============================== 4 ============================== -->
+<h2 class="sec" id="s4">4. How tests set their settings</h2>
+<div class="card"><h3>Today</h3>
+<ul>
+<li><code>TestLookup.Begin</code>, <code>BeginForProcess</code> and <code>BeginReal</code> each call <code>TestLayer.WithTestSettings</code>. That puts one empty <code>TestSettingsProvider</code> (id <code>test N</code>, N = the layer depth) on top of production's providers with <code>layer.Add</code>.</li>
+<li>A test gives it instructions: <code>t.Settings(s =&gt; s.Override(...).Halt(...).PassThrough(...))</code>. There are 52 such calls in 23 files. An instruction reports the change through <code>ISettingsChanges</code>, so listeners hear it.</li>
+<li>A layer that fails what it doesn't fake runs <code>Denice.Settings.Registration.Register</code> on itself and declares all of production's settings. It sees no production listener.</li>
+<li>Nested layers stack: a layer inside another adds <code>test 3</code> over <code>test 2</code>. A listener on the outer layer hears a change made on the inner one, and the inner layer's listener is gone when that layer ends (ProvidedSettingsTests:201).</li>
+<li>Extra parts: <code>t.Add&lt;ISettingDeclarations&gt;</code> (10 sites), listener stubs (5), provider stubs (3), and <code>t.Use&lt;ICommandLineSettings&gt;(new CommandLineValues())</code> for a test's own command line (1).</li>
+</ul></div>
+<div class="card"><h3>In the plan (following question 6's recommendation)</h3>
+<ul>
+<li><code>WithTestSettings</code> builds the layer's own manager and puts it on the layer as the settings service. It does that with <code>Use</code>, which the layer already has for faking any service. The settings service is the one thing your design leaves on the locator, so the test layer swaps it like any other service.
+<pre class="code">SettingsManager below = <span class="c">/* falls-through layer: the manager the layer below answers;
+                          fail layer: a new production SettingsManager with production's declarations, no listeners */</span>;
+SettingsManager mine = below.ForTestLayer(new TestSettingsProvider(id, settings), declarations, listeners);
+layer.Use&lt;ISettings&gt;(mine);
+layer.Use&lt;ISettingsManager&gt;(mine);</pre></li>
+<li><code>t.Settings(s =&gt; s.Override(...))</code> stays exactly as it is. All 52 calls stay unchanged. <code>TestSettings</code> reports through <code>ServiceLookup.Get&lt;ISettingsManager&gt;().Changed(...)</code>.</li>
+<li>Every test-level provider shares production's provider objects (one settings.yaml provider, as today on fall-through layers). Each layer adds its test provider on top of the layer below's, so nesting behaves as today.</li>
+<li>The extra parts move from <code>t.Add</code> to calls on the test layer that hand them to the layer's manager. The names are a recommendation in question 6: <code>t.Declare(...)</code>, <code>t.Listen(...)</code>, <code>t.Provide(...)</code>, and <code>t.OwnCommandLine()</code> in place of <code>Use&lt;ICommandLineSettings&gt;</code>.</li>
+<li>Reads in tests stay on <code>ISettings</code> (56 calls). The 74 test calls to <code>Change</code>, <code>Reset</code>, <code>Describe</code>, <code>Versions</code>, <code>Restore</code>, <code>Provider</code> and <code>Versioned</code> move to <code>ISettingsManager</code> if question 3 is answered as recommended.</li>
+</ul></div>
+
+<!-- ============================== 5 ============================== -->
+<h2 class="sec" id="s5">5. Work order as pull requests</h2>
+<div class="card">
+<table>
+<tr><th>PR</th><th>What it changes</th><th>In-flight PRs it touches</th></tr>
+<tr><td><b>A. The settings manager</b></td><td>Adds <code>ISettingsManager</code>. <code>ISettings</code> shrinks to <code>Read</code>. <code>SettingsManager</code> owns the providers at their levels. <code>ISettingsCatalog</code>, <code>ICommandLineSettings</code> and <code>ISettingsChanges</code> are deleted. Settings/Registration.cs registers one object as <code>ISettings</code> and <code>ISettingsManager</code>, and providers are no longer <code>r.Add</code>ed. Program.cs moves to <code>ISettingsManager</code>. TestHelpers build each test layer's manager (section 4), and the settings tests move over. Declarations and listeners still come in through <code>l.All</code> in the factory until PR B.</td><td>#297 (Program.cs); #287 (Settings/Registration.cs, ProvidedSettings.cs, Program.cs, settings tests: whichever lands second takes the diagnostics-script level into the manager)</td></tr>
+<tr><td><b>B. Features hand their parts to the manager</b></td><td>Opens the way question 1 settles. Desktop/Registration.cs:54 and Updates/Registration.cs:20, 22 hand their parts to the manager. The factory stops using <code>l.All</code>. The test-side <code>t.Add</code> calls for declarations, listeners and providers become the test-layer calls from question 6. The Register-method analyzer rule changes if question 1 needs it.</td><td>#297, #302, #264, #266, #287 all edit Desktop/Registration.cs (other lines)</td></tr>
+<tr><td><b>C. The locator loses "many items"</b></td><td>Deletes <code>Registrar.Add</code>/<code>AddItem</code>, <code>Resolver.All</code>/<code>ResolveAll</code>, <code>ServiceLookup.All</code>, <code>IServiceLookup.ResolveAll</code>, <code>Lookup.AllOf</code>/<code>ResolveAll</code>, <code>Layer.All</code> and its <code>items</code>, <code>Resolution.ResolveAll</code>, <code>Scope.ResolveAll</code>, <code>Items&lt;T&gt;</code>, <code>TestLayer.Add</code>, AllTests.cs and ServiceLookupAllTests.cs. Also removes the analyzer's <code>Add</code> case and its tests, the DN0120 surface entries and the binary-categories comment.</td><td>#305 (Lookup.cs, Items.cs, Answered.cs, ServiceLookup.cs, IServiceLookup.cs, DN0120 list, AllTests.cs); #297 (Lookup.cs <code>AllOf</code>/<code>ResolveAll</code> now go through <code>Open(layer, type)</code>, Layer.cs, Resolution.cs); #266 (DN0111's <code>All</code> cases)</td></tr>
+</table>
+<p><b>#277 touches none of this.</b> Its only <code>Denice.Composition</code> file is <code>AllocationFreeAttribute.cs</code>, and its <code>TestLayerTests.cs</code> change doesn't use <code>Add</code> or <code>All</code>. An earlier version of #277 added <code>ServiceLookup.Remembered&lt;T&gt;</code>, which #305's text mentions, but the current diff no longer has it.</p>
+<p>Order, given what's open: #305 and #297 first, because both rewrite <code>Lookup.cs</code>'s <code>AllOf</code>/<code>ResolveAll</code>, which PR C deletes. Then A, B and C in that order. #287 can land before or after A. Whichever goes second takes the diagnostics-script level.</p>
+</div>
+
+<!-- ============================== 6 ============================== -->
+<h2 class="sec" id="s6">6. Questions for you</h2>
+
+<div class="card q" id="q1"><h3><span class="n">1</span>How do Desktop and Updates hand their declarations and listener to the manager?</h3>
+Desktop declares 8 settings (browser profile, debug port, GPU copy timeout, GPU process, recording size, and the three run settings). Updates declares 3 settings and has one listener, which restarts the update wait when the interval or the on/off switch changes. Today they hand these over in their <code>Register(Registrar r)</code> method with <code>r.Add</code>, which puts them on the locator. Your design says they never go there. They can't call the settings code directly: neither references <code>Denice.Settings</code>, and <code>Denice.Settings</code> can't see them. The parts also have to arrive before anything runs, because <code>denice settings</code> and the <code>--&lt;setting&gt;</code> command-line options need every setting at start. That rules out "each feature declares when it starts".
+<ul>
+<li><b>A.</b> The Register methods that own or pass on settings parts take a second parameter, one object that collects the parts and is handed to <code>SettingsManager</code>. Those methods are Runtime (which makes the object), Engine, the three per-OS PlatformServices, Desktop, Updates, and Settings (which hands the parts to <code>SettingsManager</code>). The Register-method rule (<code>RegisterMethod.cs</code>, "exactly one Registrar") is widened to allow that one second parameter.
+<pre class="code"><span class="c">// src/Denice.Updates/Registration.cs (existing; changed). SettingsParts is a new class in Denice.Abstractions.</span>
+public static void Register(Registrar r, SettingsParts settings)
+{
+    r.Shared(_ =&gt; new UpdateWaits());
+    settings.Declare(new UpdateSettingDeclarations());
+    settings.Listen(new UpdateSettingsListener());
+}</pre></li>
+<li><b>A-wide.</b> The same, but all 21 Register methods take the second parameter, so there is still only one Register shape. That changes 21 signatures and about 124 call references, including tests' <code>t.Register(...)</code>.</li>
+<li><b>B.</b> Runtime lists every feature's declarations and listeners where it builds the manager. Runtime would then have to name Desktop's classes. Today it reaches Desktop only through Engine and one per-OS PlatformServices, and the classes are internal.</li>
+</ul>
+<div class="rec">Recommendation: A. It keeps "each assembly hands over its own parts in its own Register method", as today. Only the eight methods on the path change.</div></div>
+
+<div class="card q" id="q2"><h3><span class="n">2</span>Is "only the settings service" one object registered under two interfaces?</h3>
+Code that reads asks for <code>ISettings</code>, and the <code>denice settings</code> command asks for <code>ISettingsManager</code>. Both are the same <code>SettingsManager</code> object. On the locator that takes three registration lines: the class, and the two interfaces pointing at it. That is how <code>IMixer</code> points at <code>MixerCore</code> today. The other way is to register only <code>ISettingsManager</code> and have code that reads get <code>ISettings</code> from it. Every one of the 16 reads in <code>src</code> and 56 in tests would then go through the manager.
+<div class="rec">Recommendation: one object, registered as both interfaces (the IMixer pattern), and nothing else settings-related on the locator.</div></div>
+
+<div class="card q" id="q3"><h3><span class="n">3</span>Which members stay on ISettings and which move to ISettingsManager?</h3>
+Today <code>ISettings</code> has <code>Read</code>, <code>Describe</code>, <code>Change</code>, <code>Reset</code>, <code>Versioned</code>, <code>Versions</code>, <code>Restore</code> and <code>Provider</code>. Your words: ISettings is "how code reads settings", and ISettingsManager is "how settings are managed". <code>Read</code> is clearly reading, and <code>Change</code>, <code>Reset</code> and <code>Restore</code> are clearly managing. <code>Describe</code> (a value plus where it came from) is in between. It is used only by the <code>denice settings</code> listing, and by tests.
+<div class="rec">Recommendation: <code>ISettings</code> keeps only <code>Read</code>, and everything else, <code>Describe</code> included, moves to <code>ISettingsManager</code> (section 1).</div></div>
+
+<div class="card q" id="q4"><h3><span class="n">4</span>How does a provider tell the manager its values changed?</h3>
+When settings.yaml is written or restored, when command-line values are applied, or when a test changes an instruction, the provider reports which settings changed. The manager then calls the listeners. Today the provider fetches the internal <code>ISettingsChanges</code> service from the locator at that moment. That service goes away. A provider can't keep the manager in a field, because the no-stored-service rule forbids it.
+<div class="rec">Recommendation: <code>Changed(...)</code> becomes a member of <code>ISettingsManager</code>. The provider fetches <code>ServiceLookup.Get&lt;ISettingsManager&gt;()</code> at the moment of the change, as it fetches <code>ISettingsChanges</code> today. On a test layer that returns the layer's manager, so the right listeners run.</div></div>
+
+<div class="card q" id="q5"><h3><span class="n">5</span>Where do the command line's values (and #287's diagnostics-script values) go in?</h3>
+Today Program.cs hands the parsed <code>--&lt;setting&gt;</code> values to the <code>ICommandLineSettings</code> service, and the command-line provider reads them back from that service. #287 adds the same pair for a diagnostics script's <code>settings</code>: <code>IScriptSettings</code> and its provider. Both services are on the locator, and both exist only to feed one provider.
+<div class="rec">Recommendation: both services go. The provider keeps its own values, and the manager exposes <code>OptionName</code> and <code>ApplyCommandLine</code>, plus, with #287, <code>ScriptProblem</code> and <code>ApplyScript</code>. Program.cs and Scripting call those on <code>ISettingsManager</code>.</div></div>
+
+<div class="card q" id="q6"><h3><span class="n">6</span>How does the test level work, with nested test layers?</h3>
+Each test gets a test provider on top, which it steers with <code>t.Settings(s =&gt; s.Override(...))</code>. Test layers can nest. Today each nested layer adds its own test provider above the outer one's, outer listeners hear inner changes, and an inner layer's additions vanish when it ends. Your design puts the test provider at a level inside <code>SettingsManager</code> but doesn't say how a layer gets one, or what happens with nesting.
+<div class="rec">Recommendation: each test layer gets its own <code>SettingsManager</code> from <code>ForTestLayer</code>. It shares the layer below's provider objects, declarations and listeners, adds the layer's own test provider and parts on top, and goes on the layer with <code>Use</code> as the settings service. The test level holds one provider per open layer, in layer order. The test calls are <code>t.Settings(...)</code> (unchanged), <code>t.Declare(...)</code>, <code>t.Listen(...)</code>, <code>t.Provide(...)</code>, and <code>t.OwnCommandLine()</code> (section 4).</div></div>
+
+<div class="card q" id="q7"><h3><span class="n">7</span>How are the production providers assigned to their levels inside SettingsManager?</h3>
+Your words are "providers assigned at their levels inside the SettingsManager class". One way: the class makes the shipped, settings.yaml and command-line providers itself, in named fields in level order, and only the test level is filled from outside. The other way: a <code>SettingsLevel</code> list of names (Shipped, SettingsFile, CommandLine, Test) and an <code>Assign(level, provider)</code> method that something outside calls.
+<div class="rec">Recommendation: the class makes its production providers itself, in named fields in level order. The test level is the only one set from outside, through the internal <code>ForTestLayer</code> that only TestHelpers can see.</div></div>
+
+<div class="card q" id="q8"><h3><span class="n">8</span>When does #305's IServiceLookup.ResolveAll go?</h3>
+#305 is open and mergeable. It adds <code>ResolveAll</code> to the new locator interface and lists it in DN0120's fixed public surface. The settings code needs it until PR B is done. Removing it from #305 now would break the settings code. Holding #305 until after PRs A and B would delay the locator interface.
+<div class="rec">Recommendation: merge #305 as it is. PR C deletes <code>ResolveAll</code> and its DN0120 entries together with the rest of the feature.</div></div>
+
+</main><script>
+const KEY="denice.settings-rework-plan.answers";
+const answers=JSON.parse(localStorage.getItem(KEY)??"{}");
+const cards=[...document.querySelectorAll(".card.q")];
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(answers));render();};
+function render(){
+  let done=0;
+  for(const c of cards){
+    const a=answers[c.id]??{};
+    c.classList.toggle("done",!!a.choice);
+    if(a.choice) done++;
+    for(const b of c.querySelectorAll(".vote button")) b.classList.toggle("on",b.dataset.v===a.choice);
+  }
+  document.getElementById("progress").textContent=`${done} of ${cards.length} questions answered`;
+}
+for(const c of cards){
+  const v=document.createElement("div"); v.className="vote";
+  for(const label of ["Yes, as recommended","No","Something else"]){
+    const b=document.createElement("button"); b.textContent=label; b.dataset.v=label;
+    if(label.startsWith("Yes")) b.classList.add("recb");
+    b.onclick=()=>{const a=answers[c.id]??{}; a.choice=a.choice===label?undefined:label; answers[c.id]=a; save();};
+    v.append(b);
+  }
+  const t=document.createElement("textarea"); t.placeholder="Comments (optional)"; t.value=answers[c.id]?.note??"";
+  t.oninput=()=>{const a=answers[c.id]??{}; a.note=t.value; answers[c.id]=a; localStorage.setItem(KEY,JSON.stringify(answers));};
+  v.append(t); c.append(v);
+}
+document.getElementById("export").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(answers,null,1)],{type:"application/json"}));a.download="settings-rework-plan-answers.json";a.click();};
+render();
+</script></body></html>
