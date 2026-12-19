@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -22,5 +23,6 @@ internal abstract class RedirectedStream
     /// <param name="right">The right channel of the cycle.</param>
     /// <param name="hostNanoseconds">The cycle's host time in nanoseconds.</param>
     /// <param name="cycle">The cycle number.</param>
+    [AllocationFree]
     internal abstract void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle);
 }

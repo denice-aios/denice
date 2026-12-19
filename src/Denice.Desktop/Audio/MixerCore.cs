@@ -138,8 +138,10 @@ internal sealed class MixerCore : IMixer
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        // Got here, off the real-time thread, so the render reaches it with ServiceLookup.Remembered and never builds it.
+        // Got here, off the real-time thread, so the render reaches them with ServiceLookup.Remembered and never builds them:
+        // the sources' mixing, and the clock it stamps a mix with.
         _ = ServiceLookup.Get<IRedirectedSource>();
+        _ = ServiceLookup.Get<TimeProvider>();
         lock (_gate)
         {
             MixerClaim? existing = Array.Find(_claims, claim => ReferenceEquals(claim.Source, source));

@@ -65,6 +65,7 @@ public class AllocationFreeAnalyzerTests
     [InlineData("try { Clean(); } catch (System.Exception e) when (e.Message.Length > 0) { _ = e.ToString() + text; }")]
     [InlineData("Clean();")]
     [InlineData("int[] none = [];")]
+    [InlineData("long now = clock.GetTimestamp();")]
     public async Task CodeThatAllocatesNothing_IsNotReported(string statement)
     {
         Assert.Empty(await RunAsync(Marked(statement)));
@@ -239,6 +240,7 @@ public class AllocationFreeAnalyzerTests
                 private readonly int number = 1;
                 private readonly int[] span = new int[2];
                 private readonly Holder holder = new();
+                private readonly System.TimeProvider clock = System.TimeProvider.System;
 
                 [Denice.Composition.AllocationFree]
                 public void Frame()

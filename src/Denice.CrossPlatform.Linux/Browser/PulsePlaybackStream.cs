@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Audio;
 using Denice.Desktop.Audio;
 
@@ -100,6 +101,7 @@ internal sealed class PulsePlaybackStream : RedirectedStream
     internal ulong LatencyMicroseconds => (ulong)((_ring.Pending + 240) * 1_000_000 / IMixer.SampleRate);
 
     /// <inheritdoc />
+    [AllocationFree]
     internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!_corked)

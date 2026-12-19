@@ -49,7 +49,7 @@ internal sealed class WindowsRedirectedMixing : IRedirectedSource
     // The QPC time in 100 ns units from the lookup's clock (on Windows its timestamps are QPC ticks).
     private static long Counter100ns()
     {
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        TimeProvider clock = ServiceLookup.Remembered<TimeProvider>();
         return (long)(ulong)(clock.GetTimestamp() * (10_000_000.0 / clock.TimestampFrequency));
     }
 }

@@ -122,16 +122,20 @@ internal sealed class AllocationFreeCheck
             return Problem(root, fact.Location, "invokes a delegate, whose target is not known" + where);
         }
 
+        bool ours = SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, _context.Compilation.Assembly);
+        if (!ours && AllocationFreeLibrary.Allows(target))
+        {
+            return null;
+        }
+
         if (fact.Dispatched)
         {
             return Problem(root, fact.Location, "calls " + called + ", which is chosen at run time and not marked [AllocationFree]" + where);
         }
 
-        if (!SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, _context.Compilation.Assembly))
+        if (!ours)
         {
-            return AllocationFreeLibrary.Allows(target)
-                ? null
-                : Problem(root, fact.Location, "calls " + called + ", which is in another assembly, not marked [AllocationFree] and not on the list of library members that allocate nothing" + where);
+            return Problem(root, fact.Location, "calls " + called + ", which is in another assembly, not marked [AllocationFree] and not on the list of library members that allocate nothing" + where);
         }
 
         if (_bodies.ContainsKey(target))

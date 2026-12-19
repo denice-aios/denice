@@ -144,13 +144,17 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
         RemoveStaleSinks();
         LoadSink();
         StartMonitor();
+
+        // Got here, off the mixer's real-time thread, so its mixes reach it with ServiceLookup.Remembered and never build it.
+        _ = ServiceLookup.Get<ISpeechCaptureObserver>();
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         _ = _ring.MixInto(left, right);
-        ServiceLookup.Get<ISpeechCaptureObserver>().OnMixed(_ring.Mixed, hostNanoseconds);
+        ServiceLookup.Remembered<ISpeechCaptureObserver>().OnMixed(_ring.Mixed, hostNanoseconds);
     }
 
     /// <summary>

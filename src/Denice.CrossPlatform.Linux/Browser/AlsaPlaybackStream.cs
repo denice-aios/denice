@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Audio;
 using Denice.Desktop.Audio;
 
@@ -87,6 +88,7 @@ internal sealed class AlsaPlaybackStream : RedirectedStream
     internal long Delay => PcmMath.Delay(_ring.Pending, PeriodFrames);
 
     /// <inheritdoc />
+    [AllocationFree]
     internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (_state == Running)

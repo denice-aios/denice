@@ -10,7 +10,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// DN0118's one list of members outside our own code that allocate no managed memory, so code marked
 /// <c>[AllocationFree]</c> may call them: each entry names its type (metadata name), its members and why they allocate
-/// nothing. Nothing is allowed by namespace; a member not listed here is reported where it is called.
+/// nothing, for every implementation the app runs when the member is virtual. Nothing is allowed by namespace; a member not
+/// listed here is reported where it is called.
 /// </summary>
 internal static class AllocationFreeLibrary
 {
@@ -48,6 +49,8 @@ internal static class AllocationFreeLibrary
         ("System.Nullable`1", ["get_HasValue", "get_Value", "GetValueOrDefault"], "reads a value type"),
         ("System.Collections.Concurrent.ConcurrentQueue`1", ["TryDequeue", "TryPeek", "get_IsEmpty"], "reads or takes an item already queued; only Enqueue makes the queue's segments"),
         ("System.Threading.SemaphoreSlim", ["Release", "Wait"], "the synchronous wait and release count under the lock object the semaphore makes in its constructor, and Monitor's wait and pulse are native in CoreCLR (a thread's first blocking wait measured 0 bytes)"),
+        ("System.Threading.EventWaitHandle", ["Set", "Reset"], "signals or clears an event that already exists"),
+        ("System.TimeProvider", ["GetTimestamp", "get_TimestampFrequency"], "TimeProvider.System's read the monotonic clock, and the app's only other clock is the tests' fake, which is not checked"),
         ("System.Threading.AsyncLocal`1", ["get_Value"], "reads the value the flow's execution context already holds"),
     ];
 
