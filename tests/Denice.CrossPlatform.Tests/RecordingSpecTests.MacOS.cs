@@ -4,8 +4,8 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -38,7 +38,7 @@ public sealed class RecordingSpecTests : IDisposable
             return;
         }
 
-        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        using TestLayer cleanup = TestLookup.BeginReal();
         ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(_directory, recursive: true);
     }
 
@@ -49,7 +49,7 @@ public sealed class RecordingSpecTests : IDisposable
         string path = Path.Combine(_directory, "existing.mp4");
         ServiceLookup.Get<IFileWriter>().WriteAllText(path, "existing data");
         using var encoder = new MacVideoEncoder();
-        Assert.Throws<RecordingException>(() => encoder.Start(path, new SKSizeI(64, 64)));
+        Assert.Throws<RecordingException>(() => encoder.Start(path, new SKSizeI(64, 64), FrameClock.DefaultFramesPerSecond));
         Assert.Equal("existing data", ServiceLookup.Get<IFileReader>().ReadAllText(path));
     }
 
@@ -104,8 +104,8 @@ public sealed class RecordingSpecTests : IDisposable
     public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
         // Real time: the hardware encoder is paced and measured on the real clock.
+        using TestLayer layer = Begin();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using TestLayer layer = Begin(clock);
         string path = Path.Combine(_directory, $"encoder-fixture-{width}x{height}-{totalFrames}-{audioBeforeVideo}.mp4");
         var left = new float[800];
         var right = new float[800];
@@ -167,8 +167,8 @@ public sealed class RecordingSpecTests : IDisposable
     [Trait("Category", "GpuHardware")]
     public void NativeEncoderKeepsUnevenFrameTimes()
     {
+        using TestLayer layer = Begin();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using TestLayer layer = Begin(clock);
         string path = Path.Combine(_directory, "uneven-frame-times.mp4");
         using MacGpuWindow window = Window(layer, new WindowGeometry(256, 256, 1));
         using CapturedPixels video = CapturedPixels.Fill(layer, 256, 256);
@@ -229,7 +229,7 @@ public sealed class RecordingSpecTests : IDisposable
         _ = layer.Use<IVideoEncoder>(encoder);
         return () =>
         {
-            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize);
+            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize, FrameClock.DefaultFramesPerSecond);
             return encoder;
         };
     }
@@ -256,11 +256,18 @@ public sealed class RecordingSpecTests : IDisposable
 
     /// <summary>
     /// Begins the test's layer over production, which gives the real writer, pool buffers, Core Media and AAC input, with
-    /// the given clock, and makes the test's fresh temporary directory.
+    /// the given clock or production's own real one, and makes the test's fresh temporary directory. It sits directly on
+    /// production (real-platform-tests): the encoder writes a real file, so the directory is on the real disk. The real
+    /// clock is taken inside the layer: no lookup may be started before it, when this test runs first in its process.
     /// </summary>
-    private TestLayer Begin(TimeProvider clock)
+    private TestLayer Begin(TimeProvider? clock = null)
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Production).Use(clock);
+        TestLayer layer = TestLookup.BeginReal();
+        if (clock is not null)
+        {
+            _ = layer.Use(clock);
+        }
+
         _directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-recording-spec-");
         return layer;
     }
@@ -273,7 +280,7 @@ public sealed class RecordingSpecTests : IDisposable
     {
         _gpu.CurrentGeometry = geometry ?? new WindowGeometry(64, 64, 1);
         MacGpuWindow window = _gpu.OpenWindow(layer, _cocoa);
-        _ = layer.Use<IDesktopWindow>(window);
+        _ = layer.Use(window).Use<IDesktopWindow>(window).Use<IWindowFrames>(window);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
         SKSizeI size = window.PixelSize;
         window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);

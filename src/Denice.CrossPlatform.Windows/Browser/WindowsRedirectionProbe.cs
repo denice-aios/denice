@@ -1,25 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Desktop.Audio;
+using Denice.CrossPlatform.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
-/// <summary>The production redirection probe: it patches nothing more, uses the system's endpoints, and observes no client.</summary>
+/// <summary>The production client probe: it observes no client.</summary>
 internal sealed class WindowsRedirectionProbe : IWindowsRedirectionProbe
 {
     /// <summary>Initializes a new instance of the <see cref="WindowsRedirectionProbe"/> class.</summary>
     internal WindowsRedirectionProbe()
     {
     }
-
-    /// <inheritdoc />
-    public void OnInstalled(PeImports cef)
-    {
-        // Production patches only the redirection's own slots.
-    }
-
-    /// <inheritdoc />
-    public IMMDeviceEnumerator Endpoints(IMMDeviceEnumerator system) => system;
 
     /// <inheritdoc />
     public void OnClientCreated(string device, RedirectedRing client)

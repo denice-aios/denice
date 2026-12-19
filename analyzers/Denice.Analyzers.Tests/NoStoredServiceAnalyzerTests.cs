@@ -11,7 +11,9 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// DN0044, never store a service: an instance field, an auto-property or a captured primary-constructor parameter whose
-/// type's tree holds a service is reported; the code calls ServiceLookup.Get where it uses the service.
+/// type's tree holds a service is reported; the code calls ServiceLookup.Get where it uses the service. A service is a
+/// located type: registered through Registrar.Shared or Registrar.Each, or made with new by such a registration's factory,
+/// in any project of the solution, as the binary categories file lists them.
 /// </summary>
 public class NoStoredServiceAnalyzerTests
 {
@@ -63,13 +65,72 @@ public class NoStoredServiceAnalyzerTests
     [InlineData("Denice.CrossPlatform.Tests")]
     [InlineData("Denice.TestHelpers")]
     [InlineData("Denice.Composition")]
-    [InlineData("Other.Library")]
-    public async Task TestAssembliesTheLookupAndNonDeniceCode_AreNotAnalysed(string assembly)
+    public async Task TestAssembliesAndTheLookup_AreNotAnalysed(string assembly)
     {
         Assert.Empty(await RunAsync(Holder("private readonly IFoo _foo = new Foo();"), assembly));
     }
 
-    private static string Holder(string members) => ServiceRuleSources.Types + $$"""
+    [Fact]
+    public async Task ALocatedInterface_IsAService()
+    {
+        ImmutableArray<AdditionalText> file = ServiceRuleSources.Locating("Denice.Engine", "App.IFoo", string.Empty);
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync(Holder("private readonly IFoo? _foo; private readonly Foo? _made;"), file));
+
+        Assert.StartsWith("'_foo' keeps a service (App.IFoo?)", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALocatedImplementation_IsAService()
+    {
+        ImmutableArray<AdditionalText> file = ServiceRuleSources.Locating("Denice.Engine", string.Empty, "App.Foo");
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync(Holder("private readonly IFoo? _foo; private readonly Foo? _made;"), file));
+
+        Assert.StartsWith("'_made' keeps a service (App.Foo?)", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADeniceClassImplementingADeniceInterface_ThatIsNotLocated_IsNotAService()
+    {
+        ImmutableArray<AdditionalText> file = ServiceRuleSources.Locating("Denice.Engine", "App.IOther", "App.Other");
+
+        Assert.Empty(await RunAsync(Holder("private readonly IFoo _foo = new Foo(); private readonly Foo _concrete = new Foo();"), file));
+    }
+
+    [Fact]
+    public async Task ATypeLocatedByABinaryThisAssemblyDoesNotReference_IsAService()
+    {
+        // Denice.Desktop is not referenced by the compilation under analysis (Denice.Engine): the whole solution counts.
+        ImmutableArray<AdditionalText> file = ServiceRuleSources.Locating("Denice.Desktop", "App.IFoo", string.Empty);
+
+        Assert.Single(await RunAsync(Holder("private readonly IFoo? _foo;"), file));
+    }
+
+    [Fact]
+    public async Task ALocatedTypeDeclaredInAReferencedAssembly_IsAService()
+    {
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<NoStoredServiceAnalyzer>(
+            HolderOf("private readonly IFoo? _foo;"), ServiceRuleSources.DeniceAssembly, ServiceRuleSources.Types, "Denice.Settings", ServiceRuleSources.FooAndClock));
+
+        Assert.StartsWith("'_foo' keeps a service (App.IFoo?)", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACompilationGivenNoCategoriesFile_SeesNoService()
+    {
+        Assert.Empty(await RunAsync(Holder("private readonly IFoo _foo = new Foo();"), ImmutableArray<AdditionalText>.Empty));
+    }
+
+    [Fact]
+    public async Task ALocatedTypeOutsideADeniceAssembly_IsStillAService()
+    {
+        Assert.Single(await RunAsync(Holder("private readonly IFoo _foo = new Foo();"), "Other.Library"));
+    }
+
+    private static string Holder(string members) => ServiceRuleSources.Types + HolderOf(members);
+
+    private static string HolderOf(string members) => $$"""
         namespace App
         {
             internal sealed class Holder
@@ -80,5 +141,8 @@ public class NoStoredServiceAnalyzerTests
         """;
 
     private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assembly = ServiceRuleSources.DeniceAssembly) =>
-        AnalyzerRunner.RunAsync<NoStoredServiceAnalyzer>(source, assembly);
+        AnalyzerRunner.RunAsync<NoStoredServiceAnalyzer>(source, assembly, ServiceRuleSources.FooAndClock);
+
+    private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, ImmutableArray<AdditionalText> file) =>
+        AnalyzerRunner.RunAsync<NoStoredServiceAnalyzer>(source, ServiceRuleSources.DeniceAssembly, file);
 }

@@ -1,0 +1,187 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Numerics;
+using System.Text.Json;
+using Denice.Desktop.Frames;
+using FluentAssertions;
+using SkiaSharp;
+using Xunit;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// The shape model (on every OS): every object is a base (a point, a path or a 2D outline) plus one way of giving it
+/// depth plus a material; bases come from data; each depth places the base's plane as it should; transparency at any level
+/// is drawn on every material, and an opacity outside 0 to 1 is refused; a face is drawn whole through its plane's
+/// perspective; and a jerk draws a whole object in its slices.
+/// </summary>
+public sealed class ShapeTests
+{
+    private const int Size = 96;
+    private static readonly SKColor Ground = new(20, 20, 20);
+
+    [Fact]
+    public void EveryKindOfBase_ComesFromData()
+    {
+        string[] data =
+        [
+            """{"kind": "point"}""",
+            """{"kind": "line", "points": [0, 0, 1, 1]}""",
+            """{"kind": "curve", "svg": "M0 0 C1 0 1 1 0 1"}""",
+            """{"kind": "string", "count": 12}""",
+            """{"kind": "circle", "radius": 1}""",
+            """{"kind": "rectangle", "width": 2, "height": 1}""",
+            """{"kind": "polygon", "points": [0, 0, 1, 0, 0, 1]}""",
+            """{"kind": "curveOutline", "svg": "M0 0 C1 0 1 1 0 1 Z"}""",
+            """{"kind": "symbol", "svg": "M-1 -1 H1 V1 H-1 Z M-0.5 -0.5 H0.5 V0.5 H-0.5 Z"}""",
+        ];
+        ShapeKind[] kinds = [.. data.Select(entry => ShapeBase.FromData(JsonDocument.Parse(entry).RootElement, SKMatrix.Identity).Kind)];
+
+        kinds.Should().Equal(Enum.GetValues<ShapeKind>());
+        ShapeBase.FromData(JsonDocument.Parse(data[8]).RootElement, SKMatrix.Identity).Rings.Should().HaveCount(2, "a symbol keeps its holes");
+        ShapeBase.Rectangle(2, 1).Rings[0].Should().HaveCount(4, "a straight run is kept as its ends only");
+        FluentActions.Invoking(() => ShapeBase.FromData(JsonDocument.Parse("""{"kind": "torus"}""").RootElement, SKMatrix.Identity)).Should().Throw<InvalidDataException>();
+    }
+
+    [Fact]
+    public void EachDepth_PlacesTheBasesPlane()
+    {
+        ShapeDepth.None.Placements().Should().HaveCount(1);
+        Matrix4x4[] coin = ShapeDepth.Extrude(2).Placements();
+        coin.Select(at => at.M43).Should().Equal([1f, -1f], "an extrusion's faces lie half its thickness in front and behind");
+        new ShapeDepth(ShapeDepthKind.Taper, 2, 0.5f).Placements()[1].M11.Should().Be(0.5f, "a taper's back face is narrowed");
+        Matrix4x4[] turned = new ShapeDepth(ShapeDepthKind.Revolve, Steps: 8).Placements();
+        turned.Should().HaveCount(9);
+        turned[^1].Should().Be(turned[0], "a revolution comes round to where it began");
+        new ShapeDepth(ShapeDepthKind.Sweep, Path: [Vector3.Zero, Vector3.UnitZ, 2 * Vector3.UnitZ]).Placements().Should().HaveCount(3);
+
+        var square = new ShapeObject("square", ShapeBase.Rectangle(1, 1), ShapeDepth.Extrude(1), Material(ShapeMaterialKind.Solid, 1), ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.Turns);
+        square.Faces.Should().Equal([0, 1], "an extruded outline has a front face and a back face");
+        new ShapeObject("vase", ShapeBase.Rectangle(1, 1), new ShapeDepth(ShapeDepthKind.Revolve, Steps: 6), Material(ShapeMaterialKind.Glass, 1), ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None)
+            .Faces.Should().BeEmpty("a revolution closes on itself");
+    }
+
+    [Fact]
+    public void TransparencyAtAnyLevel_IsDrawnOnEveryMaterial()
+    {
+        // Tim: "Transparancy levels will not be an option... THEY ARE A MANDATE".
+        foreach (ShapeMaterialKind kind in Enum.GetValues<ShapeMaterialKind>())
+        {
+            int[] levels = [.. new[] { 0, 0.25, 0.5, 0.75, 1 }.Select(opacity => Brightness(Draw(Material(kind, opacity))))];
+            levels[0].Should().Be(Brightness(Ground) * Size * Size, $"{kind} at no opacity leaves what is behind it");
+            levels.Should().BeInAscendingOrder($"{kind} shows more at each higher opacity");
+            levels.Distinct().Should().HaveCount(levels.Length, $"{kind} takes every level between");
+        }
+
+        FluentActions.Invoking(() => Material(ShapeMaterialKind.Solid, 1.2)).Should().Throw<ArgumentOutOfRangeException>();
+        FluentActions.Invoking(() => Material(ShapeMaterialKind.Glow, -0.1)).Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public void AFace_IsDrawnWholeThroughItsPlanesPerspective_AndAJerkDrawsItInItsSlices()
+    {
+        var view = new ShapeView(new SKPoint(Size / 2f, Size / 2f), Size, 10);
+        SKPoint corner = view.Project(new Vector3(1, 1, 0));
+        SKMatrix plane = view.Plane(Matrix4x4.CreateRotationY(0.7f));
+        var turned = Vector3.Transform(new Vector3(1, 1, 0), Matrix4x4.CreateRotationY(0.7f));
+        SKPoint through = plane.MapPoint(1, 1);
+        SKPoint projected = view.Project(turned);
+        through.X.Should().BeApproximately(projected.X, 1e-3f, "the plane's transform shows a point where projecting it does");
+        through.Y.Should().BeApproximately(projected.Y, 1e-3f);
+        corner.X.Should().BeGreaterThan(Size / 2f);
+
+        ShapeMaterial solid = Material(ShapeMaterialKind.Solid, 1);
+        using SKBitmap still = Draw(solid);
+        using SKBitmap jerked = Draw(solid, OrbJerk.Of(new OrbDegradedLook(1, 5, 0.3), 1));
+        Difference(still, jerked).Should().BeGreaterThan(0, "a jerk shoves the face's slices");
+    }
+
+    [Fact]
+    public void ALine_BreaksWhereItCrossesASliceEdgeWhileAShoveIsNotZero_AndIsWholeAtZero()
+    {
+        var centre = new SKPoint(Size / 2f, Size / 2f);
+        SKPoint[] across = [.. Enumerable.Range(0, 9).Select(at => new SKPoint(centre.X + ((at - 4) * 3), centre.Y + ((at - 4) * 40)))];
+        float[] widths = [.. across.Select(_ => 1f)];
+        SKColor[] colors = [.. across.Select(_ => SKColors.White)];
+        var shoving = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1), centre, 4);
+        var still = new OrbSlices(null, centre, 4);
+        shoving.Cutting.Should().BeTrue();
+        still.Cutting.Should().BeFalse("no jerk once Degraded has come out");
+
+        OrbLines broken = OrbLines.Create(64, across.Length);
+        broken.Add(across, widths, colors, shoving);
+        OrbLines whole = OrbLines.Create(64, across.Length);
+        whole.Add(across, widths, colors, still);
+        OrbLines link = OrbLines.Create(64);
+        link.Add(across[0], across[^1], 1, SKColors.White, shoving);
+
+        int differing = Enumerable.Range(0, across.Length - 1).Count(at => Differ(shoving, across[at], across[at + 1]));
+        differing.Should().BePositive("the line crosses slices shoved apart");
+        broken.Count.Should().BeGreaterThan(1, "a piece for each run of slices, each moved by its own slice's shove");
+        whole.Count.Should().Be(1, "at zero the pieces line up and the line is whole");
+        link.Count.Should().BeGreaterThan(1, "a crust link breaks the same way");
+        across.Should().Contain(point => shoving.Shoved(point) != point, "some of the line's pieces are shoved");
+    }
+
+    internal static ShapeMaterial Material(ShapeMaterialKind kind, double opacity) => new(kind, new SKColor(200, 160, 120), opacity);
+
+    private static SKBitmap Draw(ShapeMaterial material, OrbJerk? jerk = null)
+    {
+        var shape = new ShapeObject("tile", ShapeBase.Rectangle(1.2f, 1.2f), ShapeDepth.Extrude(0.3f), material, ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None);
+        var bitmap = new SKBitmap(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(Ground);
+        OrbLines lines = OrbLines.Create(16, 64);
+        using (var painter = new ShapePainter(lines))
+        {
+            ShapeView view = new ShapeView(new SKPoint(Size / 2f, Size / 2f), Size * 2, 10).TornBy(jerk);
+            painter.Draw(canvas, shape, Matrix4x4.CreateRotationY(0.3f) * Matrix4x4.CreateScale(3), view, 1, 1.5f, 0, 0);
+        }
+
+        using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
+        lines.Draw(canvas, paint);
+        canvas.Flush();
+        return bitmap;
+    }
+
+    // Whether two points' slices, or any between them, are shoved differently.
+    private static bool Differ(OrbSlices slices, SKPoint from, SKPoint to)
+    {
+        int a = (int)Math.Floor(slices.Across(from));
+        int b = (int)Math.Floor(slices.Across(to));
+        return Enumerable.Range(Math.Min(a, b), Math.Abs(b - a) + 1).Select(slices.Shove).Distinct().Count() > 1;
+    }
+
+    private static int Brightness(SKBitmap bitmap)
+    {
+        using (bitmap)
+        {
+            int total = 0;
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    total += Brightness(bitmap.GetPixel(x, y));
+                }
+            }
+
+            return total;
+        }
+    }
+
+    private static int Brightness(SKColor color) => color.Red + color.Green + color.Blue;
+
+    private static long Difference(SKBitmap a, SKBitmap b)
+    {
+        long total = 0;
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                total += Math.Abs(Brightness(a.GetPixel(x, y)) - Brightness(b.GetPixel(x, y)));
+            }
+        }
+
+        return total;
+    }
+}

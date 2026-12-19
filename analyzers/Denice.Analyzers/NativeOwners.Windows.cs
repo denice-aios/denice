@@ -53,8 +53,8 @@ internal static partial class NativeOwners
     /// <summary>The advanced Windows services library, whose registry reads the system-information owner makes.</summary>
     internal const string Advapi32 = "advapi32.dll";
 
-    private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Desktop";
-    private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
+    private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareNamespace + ".Desktop";
+    private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareNamespace + ".Recording";
     private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
 
     // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows is enforced like every assembly: every
@@ -64,10 +64,12 @@ internal static partial class NativeOwners
     // borrowed COM memory and libcef.dll's activation replacements); kernel32's module lookup, page protection and ordinal
     // lookup, and mmdevapi.dll's exports, are IImagePatcher's (with libcef.dll's mapped image and slot rewrite); and winmm
     // is IWaveOutHooks' (libcef.dll's wave-out replacements, which call no real WINMM function). The kernel32.dll file
-    // calls and wintrust.dll are the filesystem owner's (WindowsFileSystem, IPlatformFileSystem), and kernel32.dll's
+    // calls are IKernelFiles' and wintrust.dll is IAuthenticode's (the Windows file system reaches both); kernel32.dll's
     // GetSystemFirmwareTable (the machine model), IsWow64Process2 (the machine's architecture) and
     // GetLogicalProcessorInformationEx (the cores), and advapi32.dll's RegGetValueW (the OS and processor registry values),
-    // are the system-information owner's (WindowsSystem, IPlatformSystem), both in Denice.CrossPlatform.Windows.
+    // are ISystemInformation's (the Windows system information reaches it); and kernel32.dll's process calls are the exit
+    // signal of a watched process (WindowsProcessExits, the shared desktop core's IProcessExits). All are in
+    // Denice.CrossPlatform.Windows.Native; no row names Denice.CrossPlatform.Windows.
     // ANGLE is imported directly, so its whole library is IAngle's. Direct3D 11, DXGI and Media Foundation are reached
     // through the managed Vortice bindings, which call each library's exports and its COM objects' methods; a family's
     // symbols are the exports an owner calls and the COM interface of the object that owner wraps (creates, holds and
@@ -82,15 +84,12 @@ internal static partial class NativeOwners
         OwnerRow win32Window = OwnerRow.Of(WindowsNativeNamespace, "IWin32Window", inWindowsNative);
         OwnerRow comRuntime = OwnerRow.Of(WindowsNativeNamespace, "IComRuntime", inWindowsNative);
         OwnerRow imagePatcher = OwnerRow.Of(WindowsNativeNamespace, "IImagePatcher", inWindowsNative);
+        OwnerRow kernelFiles = OwnerRow.Of(WindowsNativeNamespace, "IKernelFiles", inWindowsNative);
+        OwnerRow authenticode = OwnerRow.Of(WindowsNativeNamespace, "IAuthenticode", inWindowsNative);
+        OwnerRow systemInformation = OwnerRow.Of(WindowsNativeNamespace, "ISystemInformation", inWindowsNative);
 
-        // Denice.CrossPlatform.Windows: the pre-existing filesystem owner.
-        OwnerRow fileSystem = OwnerRow.Of(
-            ContractInterfaces.PlatformFileSystem[0].Namespace,
-            ContractInterfaces.PlatformFileSystem[0].Name,
-            OwnerClass.InAssembly(CrossPlatformBoundary.WindowsName));
-
-        // Denice.CrossPlatform.Windows: the system-information owner.
-        OwnerRow platformSystem = PlatformSystemIn(CrossPlatformBoundary.WindowsName);
+        // The exit signal of a watched process (its handle): the shared desktop core's IProcessExits, implemented here.
+        OwnerRow processExits = OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, inWindowsNative);
 
         return ImmutableArray.Create(
             NativeOwnerEntry.WholeLibrary(User32, win32Window),
@@ -100,26 +99,25 @@ internal static partial class NativeOwners
             NativeOwnerEntry.Family(Kernel32, imagePatcher, "GetModuleHandleW", "VirtualProtect", "GetProcAddress"),
             NativeOwnerEntry.WholeLibrary(MMDevApi, imagePatcher),
             NativeOwnerEntry.WholeLibrary(WinMM, OwnerRow.Of(WindowsNativeNamespace, "IWaveOutHooks", inWindowsNative)),
-            NativeOwnerEntry.Family(Kernel32Dll, fileSystem, "CreateFileW", "DeviceIoControl", "LockFileEx", "GetFileInformationByHandleEx"),
-            NativeOwnerEntry.WholeLibrary(WinTrust, fileSystem),
+            NativeOwnerEntry.Family(Kernel32Dll, kernelFiles, "CreateFileW", "DeviceIoControl", "LockFileEx", "GetFileInformationByHandleEx"),
+            NativeOwnerEntry.WholeLibrary(WinTrust, authenticode),
             NativeOwnerEntry.Family(
                 Kernel32Dll,
-                platformSystem,
+                systemInformation,
                 "GetSystemFirmwareTable",
                 "IsWow64Process2",
                 "GetLogicalProcessorInformationEx"),
-            NativeOwnerEntry.Family(Advapi32, platformSystem, "RegGetValueW"))
-            .AddRange(WindowsHardwareEntries());
+            NativeOwnerEntry.Family(Advapi32, systemInformation, "RegGetValueW"),
+            NativeOwnerEntry.Family(Kernel32Dll, processExits, "OpenProcess", "WaitForSingleObject", "GetExitCodeProcess", "CloseHandle"))
+            .AddRange(WindowsHardwareEntries(inWindowsNative));
     }
 
-    // Denice.CrossPlatform.Windows.Hardware's rows (built in a method for the same reason as WindowsEntries).
-    private static ImmutableArray<NativeOwnerEntry> WindowsHardwareEntries()
+    // Denice.CrossPlatform.Windows.Native's hardware rows (built in a method for the same reason as WindowsEntries): the
+    // GPU, graphics and video-encode owners (DN0104's Windows library).
+    private static ImmutableArray<NativeOwnerEntry> WindowsHardwareEntries(Func<Compilation, bool> inWindowsNative)
     {
-        Func<Compilation, bool> inWindowsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsHardwareName);
-
-        // Denice.CrossPlatform.Windows.Hardware: the GPU, graphics and video-encode owners (DN0104's Windows library).
-        OwnerRow Desktop(string name) => OwnerRow.Of(HardwareDesktopNamespace, name, inWindowsHardware);
-        OwnerRow Recording(string name) => OwnerRow.Of(HardwareRecordingNamespace, name, inWindowsHardware);
+        OwnerRow Desktop(string name) => OwnerRow.Of(HardwareDesktopNamespace, name, inWindowsNative);
+        OwnerRow Recording(string name) => OwnerRow.Of(HardwareRecordingNamespace, name, inWindowsNative);
         OwnerRow graphicsAdapters = Desktop("IGraphicsAdapters");
         OwnerRow sinkWriter = Recording("ISinkWriter");
 

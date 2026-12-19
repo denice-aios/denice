@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The macOS browser-audio redirection proof (core-layering design §7): test code, not part of the application. The probe that keeps the event log, the render-cycle ring and each redirected stream's pulls, and writes
+       them to the system log after CEF shutdown. Only the test project
+       references it; a proof test references this assembly and calls its Registration.Register in a layer above the platform's, which replaces the
+       normal run's probe before the desktop host is created. It has no
+       native code of its own (the log line is IObjectiveCRuntime's) and no unsafe code: the render thread hands it spans. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.MacOS.Proof</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.MacOS.Proof</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Denice.CrossPlatform.MacOS/Denice.CrossPlatform.MacOS.csproj" />
+  </ItemGroup>
+
+  <!-- Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

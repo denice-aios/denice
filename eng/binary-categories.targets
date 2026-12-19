@@ -1,0 +1,450 @@
+<Project>
+
+  <!--
+    Binary categories: every assembly and Rust crate the repository builds gets exactly one category, worked out by the
+    build itself from the facts of the build (never a hand-kept list, never a per-project tag) and written to
+    eng/obj/binary-categories.yaml, which every C# compilation receives as an AdditionalFiles item
+    (Directory.Build.targets) so the analyzers can give each category different rights.
+
+      binaries:
+        - name: <.NET assembly name, or Rust package name>
+          type: production | test | analyzer
+          language: dotnet | rust
+          references: [<names of the binaries this one references directly>]
+          internalsVisibleTo: [<names this binary's InternalsVisibleTo grants open its internals to>]
+          located: [<metadata names of the types this binary's registrations locate>]
+          locatedImplementations: [<metadata names of the classes its registrations' factories make with new>]
+
+    The rule:
+      analyzer    a .NET project referenced as an analyzer (OutputItemType="Analyzer", ReferenceOutputAssembly="false"),
+                  or a Rust crate that is a dylint library (a cdylib that depends on dylint_linting);
+      production  everything the packaging pulls in: Denice Runtime (published by eng/build-install-layout.sh) with its
+                  transitive project references, chosen per OS by src/Denice.CrossPlatform/PlatformImplementation.targets
+                  and so taken as the union over every OS; and the Rust programs the packaging builds
+                  (eng/build-install-layout.sh, eng/build-browser-helper.sh) with their local (path) dependencies;
+      test        every other built binary.
+
+    The language: rust for a package cargo metadata reports, dotnet for an assembly a .NET project builds.
+    The references: a .NET project's direct ProjectReferences that it compiles against (analyzer references, whose
+    ReferenceOutputAssembly is false, are not included) and its file references to a built assembly, taken as the union over every OS because the per-OS references
+    are chosen by RID; a Rust package's local (path) normal and build dependencies.
+    The internalsVisibleTo: a .NET project's InternalsVisibleTo items, as written (a name that is not a built binary is kept,
+    so a stale grant shows), taken as the union over every OS; empty for a Rust package.
+    The located and locatedImplementations: what each .NET project's Registrar.Shared<T> and Registrar.Each<T> calls locate
+    and Registrar.Add<T> calls locate, read only from files named Registration.cs or PlatformServices.cs (Denice.Analyzers'
+    LocatedRegistrations decides: T is located; the class the factory makes with new as its result, or Add's item made with
+    new, is a located implementation; any other shape locates only T), read by the located-types pass (eng/located-types),
+    which loads every project with resolved symbols once per OS and takes the union over every OS; empty for a Rust package.
+    A registration the pass cannot resolve on any OS is named in the build log, never guessed.
+
+    DeniceWriteBinaryCategories runs after restore and before compile, in the one shared project eng/binary-categories.proj
+    (DeniceWriteBinaryCategoriesOnce): once before the projects of a solution build (Directory.Solution.targets), and
+    before CoreCompile of each project for a build of a single project (Directory.Build.targets), where MSBuild runs the
+    shared request once for all of them, and its inputs and outputs make it run only when a project, Cargo or roots file,
+    or what the located-types pass found, changed. The located-types pass runs first, only when a project or build file, a
+    Registration.cs or PlatformServices.cs file, or the pass's own source (eng/located-types, Denice.Analyzers) changed,
+    and rewrites its own file only when what it found changed. Each build computes the whole file itself, for every OS, so
+    a CI job that restores only its own OS still writes the same file as every other job.
+  -->
+
+  <PropertyGroup>
+    <DeniceRepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</DeniceRepoRoot>
+    <DeniceBinaryCategoriesFile>$(MSBuildThisFileDirectory)obj/binary-categories.yaml</DeniceBinaryCategoriesFile>
+    <!-- The packaging roots, in the one file the packaging scripts also read. -->
+    <_DeniceShippedRootsFile>$(MSBuildThisFileDirectory)shipped-roots.conf</_DeniceShippedRootsFile>
+    <!-- One target RID per OS: PlatformImplementation.targets picks the per-OS projects by the RID's OS prefix alone. -->
+    <_DeniceShippedOsRids>osx-arm64;win-x64;linux-x64</_DeniceShippedOsRids>
+    <!-- The Rust workspaces: the product's (rust/, where the packaging scripts run cargo) and each dylint library's own
+         (rust/lints/<library>, excluded from the product workspace and built on its own nightly). -->
+    <_DeniceCargoManifests>$(DeniceRepoRoot)rust/Cargo.toml;$(DeniceRepoRoot)rust/lints/*/Cargo.toml</_DeniceCargoManifests>
+    <_DeniceCargo>$(CARGO)</_DeniceCargo>
+    <_DeniceCargo Condition="'$(_DeniceCargo)' == ''">cargo</_DeniceCargo>
+    <!-- Every query below runs in project instances of its own, never in one the build is building, so a project that
+         writes the file while its references build can never wait on itself. -->
+    <_DeniceBinaryQuery>DeniceBinaryCategoryQuery=true</_DeniceBinaryQuery>
+    <!-- The located-types pass: its project, the folder it is built into (Release, so it never shares output with a Debug
+         build of the analyzers it uses), the project list it is given, what it writes, and the stamp of its last run. -->
+    <_DeniceLocatedTypesProject>$(MSBuildThisFileDirectory)located-types/LocatedTypes.csproj</_DeniceLocatedTypesProject>
+    <_DeniceLocatedTypesToolDir>$(MSBuildThisFileDirectory)obj/located-types/tool/</_DeniceLocatedTypesToolDir>
+    <_DeniceLocatedTypesProjects>$(MSBuildThisFileDirectory)obj/located-types/projects.txt</_DeniceLocatedTypesProjects>
+    <_DeniceLocatedTypesFile>$(MSBuildThisFileDirectory)obj/located-types/located.tsv</_DeniceLocatedTypesFile>
+    <_DeniceLocatedTypesStamp>$(MSBuildThisFileDirectory)obj/located-types/located.stamp</_DeniceLocatedTypesStamp>
+    <_DeniceDotnet>$(DOTNET_HOST_PATH)</_DeniceDotnet>
+    <_DeniceDotnet Condition="'$(_DeniceDotnet)' == ''">dotnet</_DeniceDotnet>
+  </PropertyGroup>
+
+  <!-- The pass runs in one shared project, eng/binary-categories.proj, asked the same way from every place that needs the
+       file (Directory.Solution.targets before a solution build, Directory.Build.targets before each project's compile).
+       MSBuild runs a project once per set of global properties in a build, and every other request waits for that one and
+       gets its result, so concurrent projects never start the located-types build twice. The request sets one fixed
+       property and drops the global properties that differ from project to project in a build (the RID, the per-OS
+       reference RID, the target framework, the solution's own), so every request from one build has the same set. -->
+  <Target Name="DeniceWriteBinaryCategoriesOnce">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)binary-categories.proj" Targets="DeniceWriteBinaryCategories"
+             Properties="DeniceBinaryCategoriesHost=true"
+             RemoveProperties="RuntimeIdentifier;SelfContained;DenicePlatformRid;TargetFramework;Platform;BuildingSolutionFile;CurrentSolutionConfigurationContents;SolutionDir;SolutionExt;SolutionFileName;SolutionName;SolutionPath;_DeniceReferenceRid" />
+  </Target>
+
+  <!-- Query: this project's assembly name and those of its transitive assembly references (the shipped closure when
+       asked of the packaged project). Analyzer references (ReferenceOutputAssembly="false") are not followed. -->
+  <Target Name="DeniceShippedBinaryNames" Returns="@(_DeniceShippedBinaryName)">
+    <ItemGroup>
+      <_DeniceAssemblyReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false'" />
+    </ItemGroup>
+    <MSBuild Projects="@(_DeniceAssemblyReference)" Targets="DeniceShippedBinaryNames" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceShippedBinaryName" />
+    </MSBuild>
+    <ItemGroup>
+      <_DeniceShippedBinaryName Include="$(AssemblyName)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Query: this project's direct assembly references, as the referenced assembly names with this project's assembly name
+       as From: its project references (analyzer references, whose ReferenceOutputAssembly is false, are not included) and
+       its file references to a built assembly (a Reference with a HintPath, as eng/release-probe compiles against a
+       release's own assemblies). -->
+  <Target Name="DeniceBinaryReferences" Returns="@(_DeniceBinaryReference)">
+    <ItemGroup>
+      <_DeniceDirectReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false'" />
+    </ItemGroup>
+    <MSBuild Projects="@(_DeniceDirectReference)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceDirectReferencePath" />
+    </MSBuild>
+    <ItemGroup>
+      <_DeniceBinaryReference Include="@(_DeniceDirectReferencePath->'%(Filename)')" From="$(AssemblyName)" />
+      <_DeniceBinaryReference Include="@(Reference->HasMetadata('HintPath')->'%(Identity)')" From="$(AssemblyName)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Query: the names this project's InternalsVisibleTo items open its internals to, with this project's assembly name as From. -->
+  <Target Name="DeniceInternalsVisibleTo" Returns="@(_DeniceInternalsVisibleTo)">
+    <ItemGroup>
+      <_DeniceInternalsVisibleTo Include="@(InternalsVisibleTo->'%(Identity)')" From="$(AssemblyName)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Query: the assembly names of the projects this project references as analyzers. -->
+  <Target Name="DeniceAnalyzerBinaryNames" Returns="@(_DeniceAnalyzerBinaryName)">
+    <ItemGroup>
+      <_DeniceAnalyzerReference Include="@(ProjectReference)"
+                                Condition="'%(ProjectReference.OutputItemType)' == 'Analyzer' and '%(ProjectReference.ReferenceOutputAssembly)' == 'false'" />
+    </ItemGroup>
+    <MSBuild Projects="@(_DeniceAnalyzerReference)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceAnalyzerTargetPath" />
+    </MSBuild>
+    <ItemGroup>
+      <_DeniceAnalyzerBinaryName Include="@(_DeniceAnalyzerTargetPath->'%(Filename)')" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The inputs: every .NET project in the repository (hidden folders, such as nested worktrees, and build output
+       excluded), the build files that can change their references, and the Cargo manifests. -->
+  <Target Name="_DeniceFindBinaryCategoryInputs">
+    <ItemGroup>
+      <_DeniceDotnetProject Include="$(DeniceRepoRoot)**/*.csproj"
+                            Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
+      <_DeniceBuildFile Include="$(DeniceRepoRoot)**/*.props;$(DeniceRepoRoot)**/*.targets"
+                        Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
+      <_DeniceCargoManifest Include="$(_DeniceCargoManifests)" />
+      <!-- What the located-types pass reads (the registration files) and the pass's own source. -->
+      <_DeniceLocatedTypesInput Include="$(DeniceRepoRoot)**/Registration.cs;$(DeniceRepoRoot)**/PlatformServices.cs;$(DeniceRepoRoot)eng/located-types/**/*.cs;$(DeniceRepoRoot)analyzers/Denice.Analyzers/**/*.cs"
+                                Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The located-types pass: builds eng/located-types (in a process of its own, so it restores and builds apart from this
+       build) and runs it over every .NET project for every OS. It runs when a project or build file, a registration file
+       (Registration.cs, PlatformServices.cs) or its own source is newer than its last run, and rewrites its file only when
+       what it found changed, so the categories file below is rewritten only then. Its result depends only on those files,
+       so every machine, local or CI, writes the same list. -->
+  <Target Name="DeniceWriteLocatedTypes"
+          DependsOnTargets="_DeniceFindBinaryCategoryInputs"
+          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceLocatedTypesInput)"
+          Outputs="$(_DeniceLocatedTypesStamp)">
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; build &quot;$(_DeniceLocatedTypesProject)&quot; -c Release -o &quot;$(_DeniceLocatedTypesToolDir)&quot; -nologo -v q"
+          StandardOutputImportance="low" />
+    <WriteLinesToFile File="$(_DeniceLocatedTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; &quot;$(_DeniceLocatedTypesFile)&quot; &quot;$(_DeniceShippedOsRids)&quot; &quot;$(_DeniceLocatedTypesProjects)&quot;"
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" />
+    <Touch Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <!-- The packaging roots from eng/shipped-roots.conf (KEY=value lines; '#' starts a comment): the .NET project the
+       packaging publishes (SHIPPED_DOTNET_PROJECT) and the Rust packages it builds (every *_CRATE key). -->
+  <Target Name="_DeniceReadShippedRoots">
+    <ReadLinesFromFile File="$(_DeniceShippedRootsFile)">
+      <Output TaskParameter="Lines" ItemName="_DeniceShippedRootsLine" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_DeniceShippedRootsLine Remove="@(_DeniceShippedRootsLine)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('#'))" />
+      <_DeniceShippedRoot Include="$([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').Substring($([MSBuild]::Add($([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').IndexOf('=')), 1))))">
+        <Key>$([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').Substring(0, $([System.String]::Copy('%(_DeniceShippedRootsLine.Identity)').IndexOf('='))))</Key>
+      </_DeniceShippedRoot>
+      <_DeniceShippedProject Include="@(_DeniceShippedRoot->WithMetadataValue('Key', 'SHIPPED_DOTNET_PROJECT')->'$(DeniceRepoRoot)%(Identity)')" />
+      <_DeniceShippedCrate Include="@(_DeniceShippedRoot)" Condition="$([System.String]::Copy('%(Key)').EndsWith('_CRATE'))" />
+    </ItemGroup>
+    <Error Condition="'@(_DeniceShippedProject->Count())' != '1' or '@(_DeniceShippedCrate)' == ''"
+           Text="Binary categories: $(_DeniceShippedRootsFile) must name one SHIPPED_DOTNET_PROJECT and at least one *_CRATE." />
+  </Target>
+
+  <Target Name="DeniceWriteBinaryCategories"
+          DependsOnTargets="_DeniceFindBinaryCategoryInputs;_DeniceReadShippedRoots;DeniceWriteLocatedTypes"
+          Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCargoManifest);$(_DeniceShippedRootsFile);$(_DeniceLocatedTypesFile)"
+          Outputs="$(DeniceBinaryCategoriesFile)">
+    <!-- .NET: every project's assembly name, the analyzers they reference, and the packaged project's closure per OS. -->
+    <MSBuild Projects="@(_DeniceDotnetProject)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceDotnetTargetPath" />
+    </MSBuild>
+    <MSBuild Projects="@(_DeniceDotnetProject)" Targets="DeniceAnalyzerBinaryNames" Properties="$(_DeniceBinaryQuery)"
+             SkipNonexistentTargets="true" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryAnalyzer" />
+    </MSBuild>
+    <ItemGroup>
+      <_DeniceShippedOsRid Include="$(_DeniceShippedOsRids)" />
+      <_DeniceBinary Include="@(_DeniceDotnetTargetPath->'%(Filename)')" />
+    </ItemGroup>
+    <MSBuild Projects="@(_DeniceShippedProject)" Targets="DeniceShippedBinaryNames"
+             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryShipped" />
+    </MSBuild>
+    <MSBuild Projects="@(_DeniceDotnetProject)" Targets="DeniceBinaryReferences"
+             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryReference" />
+    </MSBuild>
+    <MSBuild Projects="@(_DeniceDotnetProject)" Targets="DeniceInternalsVisibleTo"
+             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryInternalsVisibleTo" />
+    </MSBuild>
+
+    <!-- Rust: each workspace's packages as cargo reports them (no dependency resolution, so no network). Run from rust/
+         so cargo is the pinned toolchain the desktop build already uses for the browser helper. -->
+    <ItemGroup>
+      <_DeniceCargoMetadata Include="$(MSBuildThisFileDirectory)obj/cargo-metadata/$(MSBuildProjectName)-$([MSBuild]::StableStringHash('%(_DeniceCargoManifest.FullPath)')).json">
+        <Manifest>%(_DeniceCargoManifest.FullPath)</Manifest>
+      </_DeniceCargoMetadata>
+    </ItemGroup>
+    <MakeDir Directories="$(MSBuildThisFileDirectory)obj/cargo-metadata" />
+    <Exec Command="&quot;$(_DeniceCargo)&quot; metadata --format-version 1 --no-deps --offline --manifest-path &quot;%(_DeniceCargoMetadata.Manifest)&quot; &gt; &quot;%(_DeniceCargoMetadata.FullPath)&quot;"
+          WorkingDirectory="$(DeniceRepoRoot)rust" StandardOutputImportance="low" />
+    <DeniceReadCargoBinaries MetadataFiles="@(_DeniceCargoMetadata)" ShippedPackages="@(_DeniceShippedCrate)">
+      <Output TaskParameter="Binaries" ItemName="_DeniceBinary" />
+      <Output TaskParameter="Binaries" ItemName="_DeniceRustBinary" />
+      <Output TaskParameter="Shipped" ItemName="_DeniceBinaryShipped" />
+      <Output TaskParameter="Analyzers" ItemName="_DeniceBinaryAnalyzer" />
+      <Output TaskParameter="References" ItemName="_DeniceBinaryReference" />
+    </DeniceReadCargoBinaries>
+    <Delete Files="@(_DeniceCargoMetadata)" />
+
+    <!-- Written beside, then moved over the file, so a compilation running in parallel never reads a torn file. -->
+    <DeniceWriteBinaryCategoriesFile OutputFile="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp"
+                                     Binaries="@(_DeniceBinary)" RustBinaries="@(_DeniceRustBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
+                                     References="@(_DeniceBinaryReference)" InternalsVisibleTo="@(_DeniceBinaryInternalsVisibleTo)"
+                                     LocatedFile="$(_DeniceLocatedTypesFile)" />
+    <Move SourceFiles="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp" DestinationFiles="$(DeniceBinaryCategoriesFile)" OverwriteReadOnlyFiles="true" />
+    <Message Importance="high" Text="Denice binary categories written: $(DeniceBinaryCategoriesFile)" />
+  </Target>
+
+  <!-- Reads `cargo metadata - -no-deps` output. Binaries: every package. Shipped: the packaging's packages and their
+       local (path) normal and build dependencies, transitively. Analyzers: every dylint library, a package with a
+       cdylib target that depends on dylint_linting. References: each package's local (path) normal and build dependencies,
+       as the dependency's name with the package's name as From. -->
+  <UsingTask TaskName="DeniceReadCargoBinaries" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <MetadataFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <ShippedPackages ParameterType="System.String[]" Required="true" />
+      <Binaries ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      <Shipped ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      <Analyzers ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+      <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Runtime.Serialization.Json" />
+      <Using Namespace="System.Xml" />
+      <Using Namespace="System.Xml.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // cargo metadata is JSON; the JSON reader of the base library presents it as XML (objects and arrays as
+        // elements, array entries as <item>), which needs no package beyond what MSBuild already loads.
+        var packages = new List<XElement>();
+        foreach (ITaskItem file in MetadataFiles)
+        {
+            using (var reader = JsonReaderWriterFactory.CreateJsonReader(File.ReadAllBytes(file.ItemSpec), XmlDictionaryReaderQuotas.Max))
+            {
+                packages.AddRange(XElement.Load(reader).Element("packages").Elements("item"));
+            }
+        }
+
+        Func<string, string> directoryOf = path => Path.GetFullPath(path).TrimEnd('/', '\\');
+        var nameByDirectory = packages.ToDictionary(p => directoryOf(Path.GetDirectoryName((string)p.Element("manifest_path"))), p => (string)p.Element("name"));
+        var localDependencies = packages.ToDictionary(
+            p => (string)p.Element("name"),
+            p => p.Element("dependencies").Elements("item")
+                .Where(d => d.Element("path") != null && (string)d.Element("kind") != "dev")
+                .Select(d => nameByDirectory[directoryOf((string)d.Element("path"))])
+                .ToList());
+
+        var shipped = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>(ShippedPackages);
+        while (pending.Count > 0)
+        {
+            string name = pending.Pop();
+            if (!localDependencies.ContainsKey(name))
+            {
+                Log.LogError("Binary categories: the packaged Rust package '" + name + "' is not in any Cargo workspace read.");
+                return false;
+            }
+
+            if (shipped.Add(name))
+            {
+                localDependencies[name].ForEach(pending.Push);
+            }
+        }
+
+        Binaries = packages.Select(p => (ITaskItem)new TaskItem((string)p.Element("name"))).ToArray();
+        Shipped = shipped.Select(name => (ITaskItem)new TaskItem(name)).ToArray();
+        Analyzers = packages
+            .Where(p => p.Element("targets").Elements("item").Any(t => t.Element("crate_types").Elements("item").Any(c => (string)c == "cdylib"))
+                && p.Element("dependencies").Elements("item").Any(d => (string)d.Element("name") == "dylint_linting" && (string)d.Element("kind") != "dev"))
+            .Select(p => (ITaskItem)new TaskItem((string)p.Element("name")))
+            .ToArray();
+        References = localDependencies
+            .SelectMany(entry => entry.Value.Select(dependency =>
+            {
+                var item = new TaskItem(dependency);
+                item.SetMetadata("From", entry.Key);
+                return (ITaskItem)item;
+            }))
+            .ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- Applies the rule (analyzer, else production, else test) and writes the file, sorted so it is byte-identical on
+       every OS. A name that is not one binary, or a shipped, analyzer, referenced or locating name that is not a built
+       binary, fails the build rather than being guessed. The located-types file's lines are tab-separated: the assembly,
+       then located, implementation, other or unresolved, then the text; each unresolved line is logged. -->
+  <UsingTask TaskName="DeniceWriteBinaryCategoriesFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <OutputFile ParameterType="System.String" Required="true" />
+      <Binaries ParameterType="System.String[]" Required="true" />
+      <RustBinaries ParameterType="System.String[]" Required="true" />
+      <Shipped ParameterType="System.String[]" Required="true" />
+      <Analyzers ParameterType="System.String[]" Required="true" />
+      <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <InternalsVisibleTo ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="false" />
+      <LocatedFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        string duplicate = Binaries.GroupBy(name => name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).FirstOrDefault();
+        if (duplicate != null)
+        {
+            Log.LogError("Binary categories: more than one built binary is named '" + duplicate + "'.");
+            return false;
+        }
+
+        string unknown = Shipped.Concat(Analyzers).FirstOrDefault(name => !Binaries.Contains(name, StringComparer.Ordinal));
+        if (unknown != null)
+        {
+            Log.LogError("Binary categories: '" + unknown + "' is shipped or an analyzer but is not a built binary.");
+            return false;
+        }
+
+        ITaskItem strayReference = References.FirstOrDefault(r =>
+            !Binaries.Contains(r.ItemSpec, StringComparer.Ordinal) || !Binaries.Contains(r.GetMetadata("From"), StringComparer.Ordinal));
+        if (strayReference != null)
+        {
+            Log.LogError("Binary categories: the reference '" + strayReference.GetMetadata("From") + "' -> '" + strayReference.ItemSpec + "' names a binary that is not built.");
+            return false;
+        }
+
+        var referencesOf = References
+            .GroupBy(r => r.GetMetadata("From"), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.ItemSpec).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+
+        var grantsOf = (InternalsVisibleTo ?? new ITaskItem[0])
+            .GroupBy(g => g.GetMetadata("From"), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(i => i.ItemSpec).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+
+        var located = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var implementations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (string line in File.ReadAllLines(LocatedFile))
+        {
+            string[] parts = line.Split('\t');
+            if (parts.Length != 3)
+            {
+                continue;
+            }
+
+            if (parts[1] == "unresolved")
+            {
+                Log.LogMessage(MessageImportance.High, "Denice located types: " + parts[0] + " could not be resolved: " + parts[2]);
+                continue;
+            }
+
+            Dictionary<string, List<string>> into = parts[1] == "located" ? located : parts[1] == "implementation" ? implementations : null;
+            if (into == null)
+            {
+                continue;
+            }
+
+            if (!Binaries.Contains(parts[0], StringComparer.Ordinal))
+            {
+                Log.LogError("Binary categories: '" + parts[0] + "' locates types but is not a built binary.");
+                return false;
+            }
+
+            List<string> names;
+            if (!into.TryGetValue(parts[0], out names))
+            {
+                into[parts[0]] = names = new List<string>();
+            }
+
+            names.Add(parts[2]);
+        }
+
+        Func<Dictionary<string, List<string>>, string, string> listOf = (lists, name) =>
+        {
+            List<string> names;
+            return lists.TryGetValue(name, out names)
+                ? string.Join(", ", names.Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal))
+                : string.Empty;
+        };
+
+        var shipped = new HashSet<string>(Shipped, StringComparer.Ordinal);
+        var analyzers = new HashSet<string>(Analyzers, StringComparer.Ordinal);
+        Func<string, string> typeOf = name => analyzers.Contains(name) ? "analyzer" : shipped.Contains(name) ? "production" : "test";
+        string[] order = { "production", "test", "analyzer" };
+        var rust = new HashSet<string>(RustBinaries, StringComparer.Ordinal);
+
+        var yaml = new StringBuilder("binaries:\n");
+        foreach (string name in Binaries.OrderBy(name => Array.IndexOf(order, typeOf(name))).ThenBy(name => name, StringComparer.Ordinal))
+        {
+            yaml.Append("  - name: ").Append(name).Append('\n');
+            yaml.Append("    type: ").Append(typeOf(name)).Append('\n');
+            yaml.Append("    language: ").Append(rust.Contains(name) ? "rust" : "dotnet").Append('\n');
+            List<string> references;
+            yaml.Append("    references: [")
+                .Append(referencesOf.TryGetValue(name, out references) ? string.Join(", ", references) : string.Empty)
+                .Append("]\n");
+            List<string> grants;
+            yaml.Append("    internalsVisibleTo: [")
+                .Append(grantsOf.TryGetValue(name, out grants) ? string.Join(", ", grants) : string.Empty)
+                .Append("]\n");
+            yaml.Append("    located: [").Append(listOf(located, name)).Append("]\n");
+            yaml.Append("    locatedImplementations: [").Append(listOf(implementations, name)).Append("]\n");
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));
+        File.WriteAllText(OutputFile, yaml.ToString(), new UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+</Project>

@@ -11,10 +11,10 @@ namespace Denice.Desktop.Frames;
 /// finished). Only a picture's owner touches it. It is plain state: the caller holds its lock around every member, and no
 /// member calls the GPU or waits.
 /// </summary>
-internal sealed class LayerPictures
+public sealed class LayerPictures
 {
     /// <summary>The pictures per layer: one being written, one on screen and one retiring.</summary>
-    internal const int Count = 3;
+    public const int Count = 3;
 
     private readonly Picture[] _pictures = [new(), new(), new()];
     private int _ready = -1;

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -22,7 +23,7 @@ internal sealed class FakeGpuSharedFence
     }
 
     /// <summary>Gets the state the shared fence service hands out for this reference.</summary>
-    internal GpuSharedFenceState State { get; } = new(null!, null!);
+    internal Handle State { get; } = new SharedFence(new GpuSharedFenceState(null!, null!));
 
     /// <summary>Gets the values signalled through this reference, in order.</summary>
     internal List<ulong> Signals { get; } = [];

@@ -1,7 +1,8 @@
 # Test-only container for the Linux browser-audio redirection proof (stage L1). Nothing here ships.
-# Build: docker build --build-arg SERVER=pipewire -t denice-audio-proof:pipewire eng/audio-proof/linux
-#        docker build --build-arg SERVER=pulseaudio -t denice-audio-proof:pulseaudio eng/audio-proof/linux
-#        docker build --build-arg SERVER=none -t denice-audio-proof:alsa eng/audio-proof/linux
+# Build (from the repository root; eng is a second build context, for the pinned .NET installer):
+#        docker build --build-context eng=eng --build-arg SERVER=pipewire -t denice-audio-proof:pipewire eng/audio-proof/linux
+#        docker build --build-context eng=eng --build-arg SERVER=pulseaudio -t denice-audio-proof:pulseaudio eng/audio-proof/linux
+#        docker build --build-context eng=eng --build-arg SERVER=none -t denice-audio-proof:alsa eng/audio-proof/linux
 FROM ubuntu:24.04
 ARG SERVER=pipewire
 ENV DEBIAN_FRONTEND=noninteractive
@@ -18,7 +19,9 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       none) true ;; \
     esac \
  && rm -rf /var/lib/apt/lists/*
-RUN curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
+# dotnet-install.sh at its eng/dev-tools.json pin, through eng/download-pinned.sh (our copy first, SHA-256 checked).
+COPY --from=eng download-pinned.sh dev-tools.json /tmp/eng/
+RUN bash /tmp/eng/download-pinned.sh --tool dotnet-install.sh /tmp/dotnet-install.sh \
  && bash /tmp/dotnet-install.sh --version 10.0.400 --install-dir /dotnet >/dev/null
 # gcc links the browser helper's Rust build scripts (the helper itself links through Zig); Rust and Zig come from the host.
 ENV PATH=/dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DENICE_AUDIO_SERVER=$SERVER

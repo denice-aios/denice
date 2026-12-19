@@ -1,0 +1,8 @@
+<Project>
+
+  <!-- The one project the binary categories pass runs in (eng/binary-categories.targets, DeniceWriteBinaryCategoriesOnce).
+       It has no SDK, so the repository's Directory.Build.props and Directory.Build.targets (which ask for the pass before
+       each compile) do not apply to it, and it builds nothing itself. -->
+  <Import Project="binary-categories.targets" />
+
+</Project>

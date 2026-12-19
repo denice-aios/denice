@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using SkiaSharp;
 
@@ -15,7 +17,7 @@ namespace Denice.Desktop.Browser;
 internal sealed class BrowserState
 {
     private const string OrbReport = "denice:orb ";
-    private const string MotionReport = "denice:motion ";
+    private readonly Queue<string> _answers = new();
     private int _popupX;
     private int _popupY;
     private int _popupWidth;
@@ -52,14 +54,22 @@ internal sealed class BrowserState
     /// <summary>Gets the orb's slot the main page last reported, in page points; null before its first report.</summary>
     internal SKRect? OrbSlot { get; private set; }
 
-    /// <summary>Gets whether the main page last reported that its reader prefers reduced motion; null before its first report.</summary>
-    internal bool? ReducedMotion { get; private set; }
-
     /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
     internal Uri? Requested { get; set; }
 
     /// <summary>Gets or sets a value indicating whether the requested navigation has not started loading yet.</summary>
     internal bool Pending { get; set; }
+
+    /// <summary>Gets or sets the clock timestamp probe lines count from (probe).</summary>
+    internal long ProbeZero { get; set; }
+
+    /// <summary>Writes one probe line, with the milliseconds since the browser started (probe).</summary>
+    /// <param name="text">The line.</param>
+    internal void ProbeLine(string text)
+    {
+        long ms = (long)ServiceLookup.Get<TimeProvider>().GetElapsedTime(ProbeZero).TotalMilliseconds;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"probe {text} browser-ms={ms}"));
+    }
 
     /// <summary>Whether a main-frame load result belongs to the requested navigation; fragments are ignored.</summary>
     /// <param name="url">The frame URL CEF reported.</param>
@@ -143,11 +153,11 @@ internal sealed class BrowserState
 
     /// <summary>
     /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
-    /// points, and its reader's motion preference as "denice:motion reduce" or "denice:motion full". A report the host acts
-    /// on is consumed; any other message is left to Chromium's log.
+    /// points; a page answers a question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until
+    /// taken. A report the host acts on is consumed; any other message is left to Chromium's log.
     /// </summary>
     /// <param name="message">The console message.</param>
-    /// <returns><see langword="true"/> when the message was a valid orb or motion report.</returns>
+    /// <returns><see langword="true"/> when the message was a valid orb report, or an answer.</returns>
     internal bool OnConsoleMessage(string message)
     {
         if (message is null)
@@ -155,9 +165,10 @@ internal sealed class BrowserState
             return false;
         }
 
-        if (message.StartsWith(MotionReport, StringComparison.Ordinal))
+        if (message.StartsWith(PageQuestions.Answer, StringComparison.Ordinal))
         {
-            return OnMotionReport(message[MotionReport.Length..]);
+            _answers.Enqueue(message[PageQuestions.Answer.Length..]);
+            return true;
         }
 
         if (!message.StartsWith(OrbReport, StringComparison.Ordinal))
@@ -178,6 +189,11 @@ internal sealed class BrowserState
         OrbSlot = SKRect.Create((float)x, (float)y, (float)size, (float)size);
         return true;
     }
+
+    /// <summary>Takes the page's oldest answer not yet taken.</summary>
+    /// <param name="answer">The answer, without its prefix.</param>
+    /// <returns>Whether there was one.</returns>
+    internal bool TakeAnswer([NotNullWhen(true)] out string? answer) => _answers.TryDequeue(out answer);
 
     /// <summary>CEF created a browser: it is the live one.</summary>
     /// <param name="browser">The created browser.</param>
@@ -211,6 +227,16 @@ internal sealed class BrowserState
     {
         _popupVisible = show;
         Contain(() => sink.OnPopup(show, _popupX, _popupY, _popupWidth, _popupHeight));
+    }
+
+    /// <summary>Hides the popup layer if it is shown: the browser that showed it is being replaced.</summary>
+    /// <param name="sink">The frame sink.</param>
+    internal void HidePopup(IPlatformBrowserFrameSink sink)
+    {
+        if (_popupVisible)
+        {
+            OnPopupShow(sink, false);
+        }
     }
 
     /// <summary>Moves or resizes the popup layer, keeping its visibility.</summary>
@@ -255,19 +281,4 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
-
-    private bool OnMotionReport(string preference)
-    {
-        switch (preference)
-        {
-            case "reduce":
-                ReducedMotion = true;
-                return true;
-            case "full":
-                ReducedMotion = false;
-                return true;
-            default:
-                return false;
-        }
-    }
 }

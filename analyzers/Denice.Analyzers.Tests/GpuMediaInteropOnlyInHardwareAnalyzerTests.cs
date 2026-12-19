@@ -11,16 +11,16 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// DN0104: an operating system's GPU, graphics and video-encode native code — P/Invoke declarations and calls naming its
 /// GPU/media libraries, its managed GPU types (SkiaSharp GR*), and its export resolvers — lives only in that OS's
-/// <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> assembly. macOS, Windows and Linux are enforced.
+/// <c>Denice.CrossPlatform.&lt;OS&gt;.Native</c> assembly. macOS, Windows and Linux are enforced.
 /// </summary>
 public class GpuMediaInteropOnlyInHardwareAnalyzerTests
 {
     private const string MacOs = "Denice.CrossPlatform.MacOS";
-    private const string MacOsHardware = "Denice.CrossPlatform.MacOS.Hardware";
+    private const string MacOsNative = "Denice.CrossPlatform.MacOS.Native";
     private const string Windows = "Denice.CrossPlatform.Windows";
-    private const string WindowsHardware = "Denice.CrossPlatform.Windows.Hardware";
+    private const string WindowsNative = "Denice.CrossPlatform.Windows.Native";
     private const string Linux = "Denice.CrossPlatform.Linux";
-    private const string LinuxHardware = "Denice.CrossPlatform.Linux.Hardware";
+    private const string LinuxNative = "Denice.CrossPlatform.Linux.Native";
 
     // A stand-in for the Vortice Direct3D 11, DXGI and Media Foundation bindings and the Skia GPU context: the rule matches
     // the namespaces and the GR prefix, never the packages.
@@ -108,13 +108,13 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     [InlineData("/System/Library/Frameworks/IOSurface.framework/IOSurface")]
     [InlineData("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")]
     [InlineData("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")]
-    public async Task AMacGpuOrMediaImport_OutsideTheHardwareAssembly_IsReported(string library)
+    public async Task AMacGpuOrMediaImport_OutsideTheNativeAssembly_IsReported(string library)
     {
         Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), MacOs));
 
         Assert.Equal("DN0104", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-        Assert.Contains(MacOsHardware, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+        Assert.Contains(MacOsNative, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
 
     [Theory]
@@ -163,7 +163,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOs, hardware, MacOsHardware));
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOs, hardware, MacOsNative));
 
         Assert.Contains("MetalNative.MTLCreateSystemDefaultDevice", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
@@ -172,7 +172,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     [InlineData("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")]
     [InlineData("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
     [InlineData("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")]
-    public async Task ARuntimeLoadOfAMacGpuOrMediaLibrary_OutsideTheHardwareAssembly_IsReported(string library)
+    public async Task ARuntimeLoadOfAMacGpuOrMediaLibrary_OutsideTheNativeAssembly_IsReported(string library)
     {
         string source = $$"""
             using System.Runtime.InteropServices;
@@ -239,7 +239,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Fact]
-    public async Task ARuntimeLoadInTheMacOsHardwareAssembly_IsNotReported()
+    public async Task ARuntimeLoadInTheMacOsNativeAssembly_IsNotReported()
     {
         const string source = """
             using System.Runtime.InteropServices;
@@ -252,7 +252,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOsHardware));
+        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOsNative));
     }
 
     [Fact]
@@ -313,7 +313,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Fact]
-    public async Task GpuCodeInTheMacOsHardwareAssembly_IsNotReported()
+    public async Task GpuCodeInTheMacOsNativeAssembly_IsNotReported()
     {
         const string source = """
             using System.Runtime.InteropServices;
@@ -330,7 +330,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOsHardware, SkiaStubs, "SkiaSharp"));
+        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOsNative, SkiaStubs, "SkiaSharp"));
     }
 
     [Theory]
@@ -374,12 +374,12 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Fact]
-    public void EveryOsProfileIsEnforced_AndEachOsNamesItsHardwareAssembly()
+    public void EveryOsProfileIsEnforced_AndEachOsNamesItsNativeAssembly()
     {
         ImmutableArray<HardwareInteropProfile> profiles = HardwareInteropProfile.All;
 
         Assert.Equal(
-            new[] { ("Denice.CrossPlatform.MacOS", MacOsHardware, true), (Windows, WindowsHardware, true), (Linux, LinuxHardware, true) },
+            new[] { ("Denice.CrossPlatform.MacOS", MacOsNative, true), (Windows, WindowsNative, true), (Linux, LinuxNative, true) },
             profiles.Select(profile => (profile.OperatingSystemAssembly, profile.HardwareAssembly, profile.IsEnforced)));
     }
 
@@ -397,8 +397,8 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
         Assert.Contains(("System.Runtime.InteropServices", "NativeLibrary", "GetExport"), linux.ExportResolvers);
     }
 
-    // Linux (step 2 of Option A): the Linux profile is enforced, with Denice.CrossPlatform.Linux.Hardware as its hardware
-    // assembly.
+    // Linux (step 2 of Option A): the Linux profile is enforced, with Denice.CrossPlatform.Linux.Native as the assembly its
+    // GPU/media native code lives in.
     [Theory]
     [InlineData("libEGL.so.1")]
     [InlineData("libGLESv2.so.2")]
@@ -408,12 +408,12 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     [InlineData("libgstvideo-1.0.so.0")]
     [InlineData("libgstapp-1.0.so.0")]
     [InlineData("libgstreamer-1.0.so.0")]
-    public async Task ALinuxGpuOrMediaImport_OutsideTheLinuxHardwareAssembly_IsReported(string library)
+    public async Task ALinuxGpuOrMediaImport_OutsideTheLinuxNativeAssembly_IsReported(string library)
     {
         Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), Linux));
 
         Assert.Equal("DN0104", diagnostic.Id);
-        Assert.Contains(LinuxHardware, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+        Assert.Contains(LinuxNative, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
 
     [Theory]
@@ -443,7 +443,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Linux, hardware, LinuxHardware));
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Linux, hardware, LinuxNative));
 
         Assert.Contains("EglNative.eglGetError", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
@@ -517,7 +517,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Fact]
-    public async Task GpuCodeInTheLinuxHardwareAssembly_IsNotReported()
+    public async Task GpuCodeInTheLinuxNativeAssembly_IsNotReported()
     {
         const string source = """
             using System.Runtime.InteropServices;
@@ -541,7 +541,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, LinuxHardware, SkiaStubs, "SkiaSharp"));
+        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, LinuxNative, SkiaStubs, "SkiaSharp"));
     }
 
     [Theory]
@@ -549,12 +549,12 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     [InlineData("Denice.Engine")]
     [InlineData("Denice.CrossPlatform.Tests")]
     [InlineData("Denice.CrossPlatform")]
-    public async Task AnAngleImport_OutsideTheWindowsHardwareAssembly_IsReported(string assembly)
+    public async Task AnAngleImport_OutsideTheWindowsNativeAssembly_IsReported(string assembly)
     {
         Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport("av_libglesv2"), assembly));
 
         Assert.Equal("DN0104", diagnostic.Id);
-        Assert.Contains(WindowsHardware, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+        Assert.Contains(WindowsNative, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
 
     [Fact]
@@ -576,7 +576,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Windows, hardware, WindowsHardware));
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Windows, hardware, WindowsNative));
 
         Assert.Contains("AngleNative.GetError", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
@@ -588,7 +588,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
         string[] messages = diagnostics.Select(diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
 
         Assert.All(diagnostics, diagnostic => Assert.Equal("DN0104", diagnostic.Id));
-        Assert.All(messages, message => Assert.Contains(WindowsHardware, message, System.StringComparison.Ordinal));
+        Assert.All(messages, message => Assert.Contains(WindowsNative, message, System.StringComparison.Ordinal));
         foreach (string type in new[] { "Vortice.Direct3D11.ID3D11Device", "Vortice.DXGI.Format", "Vortice.MediaFoundation.MediaFactory", "SkiaSharp.GRContext" })
         {
             Assert.Contains(messages, message => message.Contains(type, System.StringComparison.Ordinal));
@@ -614,7 +614,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Fact]
-    public async Task GpuCodeInTheWindowsHardwareAssembly_IsNotReported()
+    public async Task GpuCodeInTheWindowsNativeAssembly_IsNotReported()
     {
         const string source = """
             using System.Runtime.InteropServices;
@@ -635,7 +635,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
             }
             """;
 
-        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, WindowsHardware, VorticeStubs, "Vortice"));
+        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, WindowsNative, VorticeStubs, "Vortice"));
     }
 
     [Fact]

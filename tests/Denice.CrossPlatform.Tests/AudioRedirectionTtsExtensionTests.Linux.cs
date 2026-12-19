@@ -14,7 +14,7 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Linux page speech proof of the production speech bridge on DENICE's application server (linux-speech-route),
-/// compiled only with DeniceAudioRedirectionProof and run alone (Category=AudioRedirectionTtsExtension) by
+/// run only when selected by category (Category=Proof) and run alone (Category=AudioRedirectionTtsExtension) by
 /// eng/audio-proof/linux/run-pass.sh in a container whose sinks are all null sinks. A real application session
 /// (<see cref="RestartingApplication"/> over the real supervisor) serves the production page speech, attached as the
 /// WebSocket endpoint "speech" with the test-only stub engine after the mixer starts and before the browser starts, as the
@@ -52,6 +52,7 @@ public sealed class AudioRedirectionTtsExtensionTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionTtsExtension")]
+    [Trait("Category", "Proof")]
     public void ExtensionTtsEngineSpeaksThroughTheMixerOverTheApplicationServerAndReconnectsAfterARestart()
     {
         // The whole process's layer: PulseAudio and ALSA callbacks and Chromium's audio threads see what the run puts on it.
@@ -91,7 +92,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         finally
         {
             // After the browser has shut down (the driver's last step): page speech is detached, then the mixer released.
-            speech.Stop();
+            speech.Shutdown();
             application.Session.RequestStop();
             audio.Dispose();
             _ = watchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -201,7 +202,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
 
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        return AudioProofDriver.Drive(browser, ServiceLookup.Get<MixerCore>(), Path.Combine(directory, "cache"), first, text => Stage(directory, text), null, driving => Steps(driving, application, observer));
+        return AudioProofDriver.Drive(browser, ServiceLookup.Get<MixerCore>(), first, text => Stage(directory, text), null, null, driving => Steps(driving, application, observer));
     }
 
     private void Steps(AudioProofDriver.Driving driving, RestartingApplication application, RecordingSpeechObserver observer)

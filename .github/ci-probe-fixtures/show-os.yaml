@@ -1,0 +1,6 @@
+language: denice-script/1
+run:
+  - call:
+      action: diagnostics.show
+      with: { card: os }
+  - end:

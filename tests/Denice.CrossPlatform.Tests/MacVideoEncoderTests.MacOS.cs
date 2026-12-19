@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -270,7 +270,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         _ = pipeline.Start(
             () =>
             {
-                encoder.Start(Destination, Size);
+                encoder.Start(Destination, Size, FrameClock.DefaultFramesPerSecond);
                 return encoder;
             },
             _ => { });
@@ -307,7 +307,7 @@ public sealed class MacVideoEncoderTests : IDisposable
     private static MacVideoEncoder Start()
     {
         var encoder = new MacVideoEncoder();
-        encoder.Start(Destination, Size);
+        encoder.Start(Destination, Size, FrameClock.DefaultFramesPerSecond);
         return encoder;
     }
 
@@ -330,7 +330,7 @@ public sealed class MacVideoEncoderTests : IDisposable
     private MacGpuWindow Window(TestLayer layer, bool present = true)
     {
         MacGpuWindow window = _gpu.OpenWindow(layer, _cocoa);
-        _ = layer.Use<IDesktopWindow>(window);
+        _ = layer.Use(window).Use<IDesktopWindow>(window).Use<IWindowFrames>(window);
         if (present)
         {
             using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));

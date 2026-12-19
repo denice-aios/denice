@@ -33,7 +33,7 @@ internal readonly record struct RealHost(
     /// </summary>
     private static RealHost Read()
     {
-        TestLookup.StartProduction();
+        TestLookup.StartLookup();
         using (ExecutionContext.SuppressFlow())
         {
             return Task.Run(ReadProduction).GetAwaiter().GetResult();

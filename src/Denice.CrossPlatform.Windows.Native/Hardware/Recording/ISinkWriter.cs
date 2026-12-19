@@ -1,0 +1,105 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+
+namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording;
+
+/// <summary>
+/// The Windows hardware H.264/AAC encoder: one Media Foundation MP4 sink writer, with GPU video samples (DXGI surface
+/// buffers on tracked samples) and PCM audio samples. Each member is one native step; Media Foundation failures surface as
+/// its exceptions. The recorder that holds the writer owns every decision (stream order, frame timing,
+/// sample capacity and its timeout, error wording), so that logic runs against a fake on any machine. It is the behaviour
+/// half of a writer: the writer is an <see cref="Mp4Writer"/> handle its owner holds.
+/// </summary>
+public interface ISinkWriter
+{
+    /// <summary>
+    /// Creates a hardware-transform MP4 writer for a new file on the compositor's device, with <paramref name="capacity"/>
+    /// NV12 slots, each with its own tracked-sample allocator callback.
+    /// </summary>
+    /// <param name="path">The new MP4 destination; an existing file fails the call.</param>
+    /// <param name="device">The compositor's multithread-protected hardware device.</param>
+    /// <param name="capacity">The recorder's NV12 slots.</param>
+    /// <returns>The writer, released by <see cref="Release"/>.</returns>
+    Handle Create(string path, Handle device, int capacity);
+
+    /// <summary>
+    /// Creates an MP4 writer with no GPU video input, for a recording's audio alone: the AAC track creation and sample
+    /// writes are the ones the recorder uses, on machines without a graphics adapter.
+    /// </summary>
+    /// <param name="path">The MP4 destination.</param>
+    /// <returns>The writer, released by <see cref="Release"/>.</returns>
+    Handle CreateForAudio(string path);
+
+    /// <summary>
+    /// Gets how many video samples Media Foundation still holds on each NV12 slot: <see cref="WriteVideo"/> counts one on its
+    /// slot, and the slot's allocator callback counts it off when the sink writer releases the sample. The writer owns it;
+    /// the holder only reads it.
+    /// </summary>
+    /// <param name="writer">The writer.</param>
+    /// <returns>The slots.</returns>
+    VideoSampleSlots SampleSlots(Handle writer);
+
+    /// <summary>Adds the H.264 video stream (12 Mbit/s, progressive, BT.709) with NV12 input, before writing starts.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="width">The even encoded width.</param>
+    /// <param name="height">The even encoded height.</param>
+    /// <param name="framesPerSecond">The frame rate.</param>
+    /// <returns>The video stream index.</returns>
+    int AddVideoStream(Handle writer, uint width, uint height, int framesPerSecond);
+
+    /// <summary>Adds the AAC audio stream (128 kbit/s) with 16-bit interleaved PCM input, before writing starts.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="sampleRate">The sample rate.</param>
+    /// <param name="channels">The channel count.</param>
+    /// <returns>The audio stream index.</returns>
+    int AddAudioStream(Handle writer, int sampleRate, int channels);
+
+    /// <summary>Starts writing.</summary>
+    /// <param name="writer">The writer.</param>
+    void BeginWriting(Handle writer);
+
+    /// <summary>Describes the transform Media Foundation selected for a stream.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="stream">The stream index.</param>
+    /// <returns>The selection.</returns>
+    EncoderSelection DescribeEncoder(Handle writer, int stream);
+
+    /// <summary>
+    /// Writes one NV12 slot's texture as a video sample, tracked by the slot's allocator callback: the sample counts on the
+    /// slot in <see cref="SampleSlots"/> until the encoder releases it, or not at all when it could not be tracked.
+    /// </summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="stream">The video stream index.</param>
+    /// <param name="slot">The NV12 slot, 0 to the writer's capacity - 1.</param>
+    /// <param name="texture">The slot's NV12 texture, read by the encoder until it releases the sample.</param>
+    /// <param name="time">The sample time in 100 ns units.</param>
+    /// <param name="duration">The sample duration in 100 ns units.</param>
+    void WriteVideo(Handle writer, int stream, int slot, Handle texture, long time, long duration);
+
+    /// <summary>Writes interleaved 16-bit PCM as an audio sample.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="stream">The audio stream index.</param>
+    /// <param name="samples">The interleaved samples, copied during the call.</param>
+    /// <param name="count">The number of leading samples written.</param>
+    /// <param name="time">The sample time in 100 ns units.</param>
+    /// <param name="duration">The sample duration in 100 ns units.</param>
+    void WriteAudio(Handle writer, int stream, short[] samples, int count, long time, long duration);
+
+    /// <summary>Marks the end of a stream's segment.</summary>
+    /// <param name="writer">The writer.</param>
+    /// <param name="stream">The stream index.</param>
+    void EndSegment(Handle writer, int stream);
+
+    /// <summary>Drains the encoders and finalizes the MP4 container.</summary>
+    /// <param name="writer">The writer.</param>
+    void FinalizeFile(Handle writer);
+
+    /// <summary>
+    /// Releases the writer, its byte stream and device manager; each slot's allocator callback is disposed once native
+    /// ownership of it has ended.
+    /// </summary>
+    /// <param name="writer">The writer.</param>
+    void Release(Handle writer);
+}

@@ -33,7 +33,7 @@ internal sealed class LinuxRecordingDecoder : IRecordingDecoder
 
     /// <inheritdoc />
     public float[] DecodeLeftChannel(string recording) =>
-        AudioProofScore.Channel(Decode(["-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", RecordingAudioTimeline.SampleRate.ToString(CultureInfo.InvariantCulture), "-"], "audio"), 0);
+        AudioProofScore.Channel(Decode(["-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", IAudioTrackInput.SampleRate.ToString(CultureInfo.InvariantCulture), "-"], "audio"), 0);
 
     /// <inheritdoc />
     public LumaFrame DecodeFrame(string recording, double seconds)

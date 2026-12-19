@@ -9,13 +9,13 @@ namespace Denice.CrossPlatform.Linux.Proof;
 /// services and its <see cref="ISpeechCaptureObserver"/>; the Linux platform services cannot, as this assembly is built on
 /// theirs.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<PulseSpeechCapture>(_ => new PulseSpeechCapture());

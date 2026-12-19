@@ -17,11 +17,9 @@
     <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
          contracts. -->
     <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
-    <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
-         through their interfaces. -->
-    <ProjectReference Include="../Denice.CrossPlatform.Linux.Hardware/Denice.CrossPlatform.Linux.Hardware.csproj" />
-    <!-- The non-GPU native owners (the X11 display, DENICE's own PulseAudio client, the ALSA playback PCM and the
-         loaded-image patcher): this assembly reaches libX11, libpulse, libasound and libc's image family only through them,
+    <!-- The native owners (the X11 display, DENICE's own PulseAudio client, the ALSA playback PCM and the loaded-image
+         patcher) and the GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic, reaches libX11,
+         libpulse, libasound, libc's image family and the GPU/media libraries only through their interfaces,
          and holds no unsafe code (the browser audio redirection answers the owners' replacements with no pointers). The
          browser-audio redirection proof's speech sink is the test-only Denice.CrossPlatform.Linux.Proof. -->
     <ProjectReference Include="../Denice.CrossPlatform.Linux.Native/Denice.CrossPlatform.Linux.Native.csproj" />
@@ -39,14 +37,11 @@
     </Content>
   </ItemGroup>
 
-  <!-- PlatformServices.Register is internal (platform-create-internal); Denice.Engine reaches this one door
-       through the grant, and only from its Registration.Register (DN0029); the grant moved here from
-       Denice.Boundaries with the container itself. Keyless in source; the signing target injects the public key
-       on a signed build. -->
+  <!-- PlatformServices.Register is public, so Denice.Engine calls this one door without a grant, and only from its
+       Registration.Register (DN0029). Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.Engine" />
-    <!-- The test-only redirection proof's speech sink opens its server connection through PulseConnection and is a
-         RedirectedStream. -->
+    <!-- The test-only redirection proof's speech sink is a RedirectedStream (its server connection is the native library's
+         PulseConnection, through that library's own grant to the proof). -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>

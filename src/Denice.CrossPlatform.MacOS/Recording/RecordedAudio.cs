@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
@@ -45,7 +45,7 @@ internal sealed class RecordedAudio : IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public void End() => ServiceLookup.Get<IAudioInput>().Finish(_state.Input);
+    public void Complete() => ServiceLookup.Get<IAudioInput>().Finish(_state.Input);
 
     /// <summary>Creates the AAC input and adds it to the writer before writing begins.</summary>
     /// <param name="writer">The owning MP4 writer.</param>

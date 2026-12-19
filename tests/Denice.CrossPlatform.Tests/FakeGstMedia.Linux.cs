@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Microsoft.Win32.SafeHandles;
 
@@ -181,7 +181,7 @@ internal sealed class FakeGstMedia : IGstMedia
     }
 
     /// <inheritdoc />
-    public int PushSamples(nint source, float[] interleaved, nuint bytes, ulong timestamp, ulong duration) => 0;
+    public int PushSamples(nint source, ReadOnlySpan<float> interleaved, ulong timestamp, ulong duration) => 0;
 
     /// <inheritdoc />
     public int EndStream(nint source)

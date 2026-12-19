@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace Denice.Composition;
 
@@ -28,6 +30,22 @@ public abstract class Resolver
     /// </exception>
     public T Get<T>()
         where T : class => (T)Resolve(typeof(T));
+
+    /// <summary>
+    /// Gets every item added for a type with <see cref="Registrar.Add{T}"/>, in the order they were added: production's
+    /// first, then each test layer's on top. The same object added twice is handed out once.
+    /// </summary>
+    /// <typeparam name="T">The type the items were added as.</typeparam>
+    /// <returns>The items; empty when none were added.</returns>
+    public IReadOnlyList<T> All<T>()
+        where T : class => [.. ResolveAll(typeof(T)).Cast<T>()];
+
+    /// <summary>
+    /// Resolves every item added for a type.
+    /// </summary>
+    /// <param name="type">The type the items were added as.</param>
+    /// <returns>The items, lowest layer first, each layer's in the order they were added.</returns>
+    protected abstract IReadOnlyList<object> ResolveAll(Type type);
 
     /// <summary>
     /// Resolves a registered service.

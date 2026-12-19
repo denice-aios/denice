@@ -13,14 +13,15 @@ namespace Denice.Scripting.Actions;
 /// <summary>
 /// One action a script may <c>call</c>: its name, its parameters, the C# method the call becomes
 /// (<c>Expression.Call</c> to its <see cref="MethodInfo"/> with constant arguments), and its stage lines. The method's
-/// last parameter is the run's stop token; it returns when the action is done.
+/// last parameter is the run's stop token; it returns when the action is done. A parameter that goes only with one word of
+/// another (<see cref="ActionParameter.Condition"/>) is <see langword="null"/> when the call is without that word.
 /// </summary>
 internal sealed class ScriptAction
 {
     private readonly Delegate _method;
-    private readonly Func<IReadOnlyList<object>, StepWords> _words;
+    private readonly Func<IReadOnlyList<object?>, StepWords> _words;
 
-    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Delegate method, Func<IReadOnlyList<object>, StepWords> words)
+    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Delegate method, Func<IReadOnlyList<object?>, StepWords> words)
     {
         Name = name;
         Parameters = parameters;
@@ -40,6 +41,14 @@ internal sealed class ScriptAction
     /// <summary>Gets the method a call becomes.</summary>
     internal MethodInfo Method => _method.Method;
 
+    /// <summary>Makes an action that takes no parameter.</summary>
+    /// <param name="name">The action's name.</param>
+    /// <param name="method">The method: the run's stop token.</param>
+    /// <param name="words">The stage lines.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of(string name, Action<CancellationToken> method, StepWords words) =>
+        new(name, [], method, _ => words);
+
     /// <summary>Makes an action that takes one parameter.</summary>
     /// <typeparam name="T">The parameter's C# type.</typeparam>
     /// <param name="name">The action's name.</param>
@@ -48,30 +57,70 @@ internal sealed class ScriptAction
     /// <param name="words">The stage lines for a value.</param>
     /// <returns>The action.</returns>
     internal static ScriptAction Of<T>(string name, ActionParameter parameter, Action<T, CancellationToken> method, Func<T, StepWords> words)
-        where T : notnull => new(name, [parameter], method, arguments => words((T)arguments[0]));
+        where T : notnull => new(name, [parameter], method, arguments => words((T)arguments[0]!));
+
+    /// <summary>Makes an action that takes two parameters, the second going only with one word of the first.</summary>
+    /// <typeparam name="T">The first parameter's C# type.</typeparam>
+    /// <param name="name">The action's name.</param>
+    /// <param name="first">The first parameter.</param>
+    /// <param name="second">The second parameter, whose condition names the first.</param>
+    /// <param name="method">The method: the two values, then the run's stop token.</param>
+    /// <param name="words">The stage lines for the two values.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of<T>(string name, ActionParameter first, ActionParameter second, Action<T, string?, CancellationToken> method, Func<T, string?, StepWords> words)
+        where T : notnull => new(name, [first, second], method, arguments => words((T)arguments[0]!, (string?)arguments[1]));
 
     /// <summary>Checks a call's arguments against the parameters (gate 3) and turns them into the method's values.</summary>
     /// <param name="call">The call.</param>
     /// <returns>The bound call.</returns>
-    /// <exception cref="ScriptException">An argument is not a parameter, a parameter has no argument, or a value is not
-    /// one the parameter accepts.</exception>
+    /// <exception cref="ScriptException">An argument is not a parameter, a parameter it needs has no argument, a parameter
+    /// is given without the word it goes with, or a value is not one the parameter accepts.</exception>
     internal BoundCall Bind(CallStep call)
     {
         string[] names = [.. Parameters.Select(parameter => parameter.Name)];
         CallArgument? stranger = call.With.FirstOrDefault(argument => !names.Contains(argument.Name, StringComparer.Ordinal));
         if (stranger is not null)
         {
-            throw new ScriptException(ScriptGate.Meaning, stranger.Line, $"{Name} takes {Words.And(names)}, not {stranger.Name}.");
+            throw new ScriptException(ScriptGate.Meaning, stranger.Line, $"{Name} takes {Takes()}, not {stranger.Name}:.");
         }
 
-        object[] values = [.. Parameters.Select(parameter => Value(call, parameter))];
+        var values = new List<object?>(Parameters.Count);
+        foreach (ActionParameter parameter in Parameters)
+        {
+            values.Add(Value(call, parameter, values));
+        }
+
         return new BoundCall(this, values, _words(values));
     }
 
-    private object Value(CallStep call, ActionParameter parameter)
+    // The parameter's value; one that goes only with another's word is needed with it, refused without it, and null then.
+    private object? Value(CallStep call, ActionParameter parameter, List<object?> bound)
     {
-        CallArgument argument = call.With.FirstOrDefault(item => string.Equals(item.Name, parameter.Name, StringComparison.Ordinal))
-            ?? throw new ScriptException(ScriptGate.Meaning, call.Line, $"{Name} needs {parameter.Name}.");
-        return parameter.Convert(argument.Value, argument.Line);
+        CallArgument? argument = call.With.FirstOrDefault(item => string.Equals(item.Name, parameter.Name, StringComparison.Ordinal));
+        string needing = Name;
+        if (parameter.Condition is { } condition)
+        {
+            int other = Parameters.Select(item => item.Name).ToList().IndexOf(condition.Parameter);
+            if (!Equals(bound[other], condition.Value))
+            {
+                return argument is null
+                    ? null
+                    : throw new ScriptException(ScriptGate.Meaning, argument.Line, $"{parameter.Called} is only for {Name} {condition.With}.");
+            }
+
+            needing = $"{Name} {condition.With}";
+        }
+
+        return argument is null
+            ? throw new ScriptException(ScriptGate.Meaning, call.Line, $"{needing} needs {parameter.Called}.")
+            : parameter.Convert(argument.Value, argument.Line);
     }
+
+    // The parameters the action takes, as a refusal of a stranger names them: "parameters card: and message:".
+    private string Takes() => Parameters.Count switch
+    {
+        0 => "no parameters",
+        1 => Parameters[0].Called,
+        _ => $"parameters {Words.And([.. Parameters.Select(parameter => parameter.Key)])}",
+    };
 }

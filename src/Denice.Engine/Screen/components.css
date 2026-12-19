@@ -390,8 +390,14 @@
 .dn-dg-head[data-density="golden"] .dn-dg-head-logo img, .dn-dg-head[data-density="golden"] .dn-dg-head-logo svg { width: 80px; height: 80px; }
 .dn-dg-head[data-density="golden"] .dn-dg-head-text > b { font-size: var(--dn-text-xl); line-height: 32px; }
 .dn-dg-head[data-density="golden"] .dn-dg-head-text > span { font-size: var(--dn-text-l); line-height: 24px; }
+/* MessageCard (Tim, 2026-12-06): the OS card's Golden frame and size (1px divider, radius 16, padding 16, 112 tall); the
+   message centred, weight 600, sized by MessageCard to fit (18 to 48), wrapping between words. */
+.dn-dg-msg { flex: none; box-sizing: border-box; height: 112px; padding: var(--dn-space-4); display: flex;
+  border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-msg-text { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  text-align: center; font-weight: 600; line-height: 1.15; overflow: hidden; }
 /* A card comes in the way the display does: from the right, fading in; once shown it stays. Reduced motion: it only fades. */
-.dn-dg-head[data-enter="true"] { animation: dn-dg-enter var(--dn-motion-display) ease-out both; }
+.dn-dg-head[data-enter="true"], .dn-dg-msg[data-enter="true"] { animation: dn-dg-enter var(--dn-motion-display) ease-out both; }
 @keyframes dn-dg-enter { from { opacity: 0; transform: translateX(var(--dn-space-6)); } to { opacity: 1; transform: none; } }
 @keyframes dn-dg-fade { from { opacity: 0; } to { opacity: 1; } }
 
@@ -440,10 +446,10 @@
   .dn-display, .dn-sample-page, .dn-progress, .dn-shell.is-animated .dn-region, .dn-transcript { transition: none !important; }
   .dn-field.is-listening .dn-field-listen { animation: none; }
   .dn-dg-credits { transition: none; }
-  .dn-dg-head[data-enter="true"] { animation-name: dn-dg-fade; }
+  .dn-dg-head[data-enter="true"], .dn-dg-msg[data-enter="true"] { animation-name: dn-dg-fade; }
 }
 .dn-reduce-motion .dn-display, .dn-reduce-motion .dn-sample-page, .dn-reduce-motion .dn-progress,
 .dn-reduce-motion.dn-shell.is-animated .dn-region, .dn-reduce-motion .dn-region, .dn-reduce-motion .dn-transcript { transition: none !important; }
 .dn-reduce-motion .dn-field.is-listening .dn-field-listen { animation: none; }
 .dn-reduce-motion .dn-dg-credits { transition: none; }
-.dn-reduce-motion .dn-dg-head[data-enter="true"] { animation-name: dn-dg-fade; }
+.dn-reduce-motion .dn-dg-head[data-enter="true"], .dn-reduce-motion .dn-dg-msg[data-enter="true"] { animation-name: dn-dg-fade; }

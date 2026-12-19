@@ -3,7 +3,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.WebSockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -13,17 +12,19 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Denice.Updates;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -86,6 +87,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     // The fixture child starts without the inherited DYLD_LIBRARY_PATH.
     private static readonly string[] RemovedEnvironment = ["DYLD_LIBRARY_PATH"];
 
+    /// <summary>The colours the compositor page's button shows: red at first, blue once it sees the pointer, green once clicked.</summary>
+    private enum ButtonColor
+    {
+        Red,
+        Blue,
+        Green,
+    }
+
     // GPU: CEF's GPU process needs a Metal device that passes ANGLE's checks. Only the osx-arm64 leg runs it until Intel Mac
     // GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and linux-x64 until we have hardware").
     [Theory]
@@ -98,12 +107,11 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData(SecondBrowserScenario.Name)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
-        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        using TestLayer layer = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts", "desktop-" + scenario);
         string browserLibrary = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), LoaderProtocol.BrowserLibraryMacOS);
         Dictionary<string, string> addedEnvironment = new(StringComparer.Ordinal) { [InsertLibrariesVariable] = browserLibrary };
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, RemovedEnvironment, CaptureHangSampleAsync, addedEnvironment);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(output, scenario, directory, RemovedEnvironment, CaptureHangSampleAsync, addedEnvironment);
     }
 
     /// <summary>
@@ -149,67 +157,30 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
     /// throws, it always stops and drains the sampler within its bound, and a failure is written beside the report.</summary>
-    private static async Task CaptureHangSampleAsync(int processId, string directory)
-    {
-        string? failure = null;
-        try
-        {
-            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-            string[] arguments =
+    private static Task CaptureHangSampleAsync(int processId, string directory) =>
+        FixtureChildProcess.RunCaptureToolAsync(
+            SamplerPath,
             [
                 processId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 SampleSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-file",
                 Path.Combine(directory, "hang-sample.txt"),
-            ];
-            using ITestProcess sampler = TestProcess.Start(new TestProcessStart(SamplerPath, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
-            Task<string> samplerOutput = FixtureChildProcess.ReadTextAsync(sampler.StandardOutput);
-            Task<string> samplerError = FixtureChildProcess.ReadTextAsync(sampler.StandardError);
-            try
-            {
-                _ = await sampler.WaitForExitAsync(SamplerTimeout, clock).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-                failure = $"The sampler did not finish within {SamplerTimeout.TotalSeconds} s and was stopped.";
-            }
-            finally
-            {
-                if (!sampler.HasExited)
-                {
-                    sampler.Kill(entireTree: true);
-                    _ = await sampler.WaitForExitAsync(FixtureChildProcess.CleanupTimeout, clock).ConfigureAwait(false);
-                }
-
-                _ = await Task.WhenAll(samplerOutput, samplerError).WaitAsync(FixtureChildProcess.CleanupTimeout, clock).ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException or TimeoutException)
-        {
-            // The sampler's start, its bounded wait and its output each fail only in these ways; anything else is a fixture bug.
-            failure = "Sampling failed: " + exception.Message;
-        }
-
-        if (failure is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await ServiceLookup.Get<IFileWriter>().WriteAllBytesAsync(Path.Combine(directory, "hang-sample-status.txt"), Encoding.UTF8.GetBytes(failure), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // The status note is diagnostic only; the timeout failure and fixture cleanup proceed without it.
-        }
-    }
+            ],
+            SamplerTimeout,
+            "The sampler",
+            Path.Combine(directory, "hang-sample-status.txt"));
 
     /// <summary>Runs only a selected native fixture, on the OS main thread.</summary>
-    private static int Main(string[] args)
+    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
+    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+
+    /// <summary>The fixture child's Main body.</summary>
+    private static int RunFixture(string[] args)
     {
         // The fixture child's one scenario runs on a process-wide layer, which the threads CEF, AppKit and Core Audio start see.
-        using TestLayer layer = TestLookup.BeginForProcess(Unfaked.Production);
+        // Its home is its scenario's folder in the fixture's output folder, so the browser's cache and chromium.log stay with
+        // the fixture's evidence. The offline audio verdict reads recorded evidence from its folder, which is never a home.
+        using TestLayer layer = TestLookup.BeginForProcess(Unfaked.Production, args is ["audio-verdict", _] ? null : FixtureChildProcess.Home(args));
         FixtureChildProcess.Begin(layer);
         if (args.Length == 2 && string.Equals(args[0], "audio-verdict", StringComparison.Ordinal))
         {
@@ -250,21 +221,21 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
         else if (string.Equals(scenario, SecondBrowserScenario.Name, StringComparison.Ordinal))
         {
-            BrowserAudioFixture.RunSecondBrowser(layer, directory, FixtureChildProcess.Stage);
+            BrowserAudioFixture.RunSecondBrowser(layer, FixtureChildProcess.Stage);
         }
         else if (string.Equals(scenario, "compositor", StringComparison.Ordinal))
         {
-            AssertCompositor(layer, directory);
+            AssertCompositor(layer);
         }
         else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
         {
             // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
-            RecordScreen(directory, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+            RecordScreen(layer, directory, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
         }
         else if (string.Equals(scenario, DiagnosticsSlice.Scenario, StringComparison.Ordinal))
         {
             // The Diagnostics display driven by the core, recorded on the Mac GPU (TestArtifacts/desktop-diagnostics/diagnostics-macos-*.mp4).
-            RecordScreen(directory, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
+            RecordScreen(layer, directory, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
@@ -277,19 +248,19 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
         else
         {
-            AssertDesktop(directory);
+            AssertDesktop(layer, directory);
         }
     }
 
-    private static void AssertDesktop(string directory)
+    private static void AssertDesktop(TestLayer layer, string directory)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string recording = Path.Combine(directory, "desktop-" + NewId() + ".mp4");
-        string cache = Path.Combine(directory, "cache-" + NewId());
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2, new RunControl(), clock, cache, 0, TimeSpan.FromSeconds(10), recordingSize: null));
+        _ = layer.Settings(s => s.Run(recording, 2));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock)));
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -301,14 +272,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
     /// TestArtifacts/desktop-{name}/{name}-macos-*.mp4.
     /// </summary>
-    private static void RecordScreen(string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
+    private static void RecordScreen(TestLayer layer, string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string id = NewId();
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        string cache = Path.Combine(directory, "cache-" + id);
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
+        _ = layer.Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
 
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
@@ -322,7 +293,6 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IConsole console = ServiceLookup.Get<IConsole>();
         string recording = Path.Combine(directory, "recovery-" + NewId() + ".mp4");
-        string cache = Path.Combine(directory, "cache-" + NewId());
         string html = tone ? RecoveryTonePage : "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recovery fixture</button></body></html>";
         IApplicationSession session = ScriptedOutageSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html)), clock, OutageAt, RestartAt);
 
@@ -330,7 +300,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using FakeMixerOutput? silent = tone ? MixerHarness.SilentCoreAudioOutput() : null;
         if (silent is not null)
         {
-            _ = layer.Use<IMixerOutput>(silent);
+            _ = layer.Use<IMixerOutput>(silent).Settings(s => s.Override(BrowserSettings.DebugPort, RecoveryAudioDebugPort));
         }
 
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
@@ -338,7 +308,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage("recovery run");
         long started = clock.GetTimestamp();
-        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6, new RunControl(), clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10), recordingSize: null));
+        _ = layer.Settings(s => s.Run(recording, 6));
+        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock)));
         double seconds = clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
@@ -468,13 +439,13 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     private static bool IsPage(JsonNode target) => string.Equals((string?)target["type"], "page", StringComparison.Ordinal);
 
-    private static void AssertCompositor(TestLayer layer, string directory)
+    private static void AssertCompositor(TestLayer layer)
     {
         // The registered window, which the frames present to.
         using var window = (MacGpuWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures());
         FixtureChildProcess.Stage("application and GPU window created");
-        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null, TimeSpan.FromSeconds(10));
+        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
 
         // This thread is both the main thread, which imports, and the frames thread, which draws.
         frames.BeginDrawing();
@@ -496,7 +467,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
                 first.AsSpan(center, 3).SequenceEqual(first.AsSpan(0, 3)),
                 "The center of the rendered orb must differ from the background.");
             FixtureChildProcess.Stage("native frames rendered");
-            AssertBrowserContent(layer, window, frames, directory);
+            AssertBrowserContent(layer, window, frames);
             ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {recorded.Width}x{recorded.Height}.");
         }
         finally
@@ -505,19 +476,19 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
     }
 
-    private static void AssertBrowserContent(TestLayer layer, MacGpuWindow window, DesktopFrames frames, string directory)
+    private static void AssertBrowserContent(TestLayer layer, MacGpuWindow window, DesktopFrames frames)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        const string html = "<html><body style='margin:0;background:transparent'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
+        const string html = "<html><body style='margin:0;background:transparent'><button onmousemove=\"if(this.style.background==='red')this.style.background='blue'\" onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
         FixtureChildProcess.Stage("browser create");
         var frameStats = new FrameLog();
         IPlatformBrowserFrameSink sink = RecordingFrameSink.Create(
             frameStats,
-            (scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup) =>
+            (Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup) =>
             {
                 if (DesktopFrames.TryVisible(width, height, visibleX, visibleY, visibleWidth, visibleHeight, out SkiaSharp.SKRect visible))
                 {
-                    frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, in buffer, format, width, height, visible);
+                    frames.Import(popup ? BrowserLayer.Popup : BrowserLayer.Page, frame, format, width, height, visible);
                 }
             },
             frames.Popup);
@@ -529,18 +500,21 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using BrowserMixer mixer = ServiceLookup.Get<BrowserMixer>();
         mixer.Start(clock);
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        string cache = Path.Combine(directory, "browser-" + NewId());
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height, cache, 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height);
             FixtureChildProcess.Stage("browser started");
-            WaitForColor(browser, window, frames, frameStats, red: true);
+            WaitForColor(browser, window, frames, frameStats, ButtonColor.Red);
             FixtureChildProcess.Stage("browser content rendered");
             Assert.True(browser.IsReady);
-            browser.MouseMove(40, 40, false);
+
+            // Chromium drops input without notice until the page is ready for it, which can be after the first frame is
+            // painted. The button turns blue when it sees the pointer, so moves are sent until it does; then the click
+            // cannot be lost.
+            WaitForColor(browser, window, frames, frameStats, ButtonColor.Blue, () => browser.MouseMove(40, 40, false));
             browser.MouseClick(40, 40, 0, false, 1);
             browser.MouseClick(40, 40, 0, true, 1);
-            WaitForColor(browser, window, frames, frameStats, red: false);
+            WaitForColor(browser, window, frames, frameStats, ButtonColor.Green);
         }
         finally
         {
@@ -561,8 +535,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Assert.False(silent.IsStarted, "stopping the mixer releases its output");
     }
 
-    private static void WaitForColor(IPlatformBrowser browser, MacGpuWindow window, DesktopFrames frames, FrameLog frameStats, bool red)
+    private static void WaitForColor(IPlatformBrowser browser, MacGpuWindow window, DesktopFrames frames, FrameLog frameStats, ButtonColor color, Action? eachRead = null)
     {
+        string name = color switch
+        {
+            ButtonColor.Blue => "blue",
+            ButtonColor.Green => "green",
+            _ => "red",
+        };
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long start = clock.GetTimestamp();
         int bestMatches = 0;
@@ -574,25 +554,17 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
             if (!sawFrame && frameStats.Frames > 0)
             {
                 sawFrame = true;
-                FixtureChildProcess.Stage($"{(red ? "red" : "green")} wait: accelerated frame seen, {frameStats.Frames} so far, last {frameStats.LastWidth}x{frameStats.LastHeight}");
+                FixtureChildProcess.Stage($"{name} wait: accelerated frame seen, {frameStats.Frames} so far, last {frameStats.LastWidth}x{frameStats.LastHeight}");
             }
 
             if (!sawReady && browser.IsReady)
             {
                 sawReady = true;
-                FixtureChildProcess.Stage($"{(red ? "red" : "green")} wait: page ready");
+                FixtureChildProcess.Stage($"{name} wait: page ready");
             }
 
-            byte[] pixels = ReadRenderedFrame(window, frames, 1);
-            int matches = 0;
-            for (int index = 0; index < pixels.Length; index += 4)
-            {
-                if (pixels[index] < 35 && pixels[index + (red ? 2 : 1)] > 220 && pixels[index + (red ? 1 : 2)] < 35)
-                {
-                    matches++;
-                }
-            }
-
+            eachRead?.Invoke();
+            int matches = CountMatching(ReadRenderedFrame(window, frames, 1), color);
             bestMatches = Math.Max(bestMatches, matches);
             if (matches > 500)
             {
@@ -602,8 +574,36 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
             Task.Delay(TimeSpan.FromMilliseconds(5), clock).GetAwaiter().GetResult();
         }
 
-        Assert.Fail((red ? "The composed browser button never became red." : "Clicking the browser button did not render green pixels.")
+        string failure = color switch
+        {
+            ButtonColor.Red => "The composed browser button never became red.",
+            ButtonColor.Blue => "Moving the pointer over the browser button never turned it blue.",
+            _ => "Clicking the browser button did not render green pixels.",
+        };
+
+        Assert.Fail(failure
             + $" Accelerated frames received: {frameStats.Frames} (last {frameStats.LastWidth}x{frameStats.LastHeight}, format {frameStats.LastFormat}, popup {frameStats.LastPopup}); page ready: {browser.IsReady}; most matching pixels in one read: {bestMatches}.");
+    }
+
+    // Counts the pixels of a colour in a frame whose bytes are blue, green, red, alpha: one channel full, the other two empty.
+    private static int CountMatching(byte[] pixels, ButtonColor color)
+    {
+        (int full, int emptyA, int emptyB) = color switch
+        {
+            ButtonColor.Blue => (0, 1, 2),
+            ButtonColor.Green => (1, 0, 2),
+            _ => (2, 0, 1),
+        };
+        int matches = 0;
+        for (int index = 0; index < pixels.Length; index += 4)
+        {
+            if (pixels[index + full] > 220 && pixels[index + emptyA] < 35 && pixels[index + emptyB] < 35)
+            {
+                matches++;
+            }
+        }
+
+        return matches;
     }
 
     private static byte[] ReadRenderedFrame(MacGpuWindow window, DesktopFrames frames, double seconds)
@@ -611,21 +611,13 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         SKSizeI size = frames.Composition;
         int stride = checked(size.Width * 4);
         byte[] pixels = new byte[checked(stride * size.Height)];
-        GCHandle storage = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
+        using (window.BeginIteration())
         {
-            using (window.BeginIteration())
-            {
-                frames.Present(seconds);
-                window.ReadFrame(storage.AddrOfPinnedObject(), stride, size);
-            }
+            frames.Present(seconds);
+            window.ReadFrame(pixels, stride, size);
+        }
 
-            return pixels;
-        }
-        finally
-        {
-            storage.Free();
-        }
+        return pixels;
     }
 
     /// <summary>A new random identifier for an artifact or cache name.</summary>

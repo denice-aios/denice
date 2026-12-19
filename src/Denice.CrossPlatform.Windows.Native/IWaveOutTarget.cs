@@ -1,54 +1,57 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
-/// What the replacements for libcef.dll's WINMM wave-out imports hand each call to (<see cref="IWaveOutHooks"/>). The
-/// replacements translate the WAVEHDR and the out handle; the per-OS redirection implements this target with no pointers.
-/// It must not let an exception escape, because Chromium calls it across the native ABI.
+/// What answers libcef.dll's redirected WINMM wave-out calls (<see cref="ICefAudioImports.Redirect"/>), with no pointers.
+/// The owner gives each wave-out handle Chromium opens one <see cref="Handle"/>, made for the open and kept until the close;
+/// every call on that handle reaches this target with the same handle, so the target may key by it. The owner keeps the
+/// handle number Chromium holds, reads the WAVEHDR, marks a written header done, and signals the handle's completion event
+/// (<c>CALLBACK_EVENT</c>) after each write; a call on a handle Chromium never opened is answered by the owner. Members run
+/// on Chromium's threads.
 /// </summary>
-internal interface IWaveOutTarget
+public interface IWaveOutTarget
 {
     /// <summary><c>waveOutGetNumDevs</c>.</summary>
     /// <returns>The device count.</returns>
     uint DeviceCount();
 
-    /// <summary><c>waveOutOpen</c>.</summary>
-    /// <param name="handle">Receives the new handle; zero when the call opens nothing (a format query or a refusal).</param>
+    /// <summary>
+    /// <c>waveOutOpen</c>. The stream is open, and later calls name it, only when the result is <c>MMSYSERR_NOERROR</c> and
+    /// <paramref name="flags"/> holds no <c>WAVE_FORMAT_QUERY</c>; otherwise the handle is dropped.
+    /// </summary>
+    /// <param name="stream">The handle the owner made for this open.</param>
     /// <param name="device">The device.</param>
-    /// <param name="format">The WAVEFORMATEX, borrowed for the call.</param>
-    /// <param name="callback">The callback (an event handle with CALLBACK_EVENT).</param>
+    /// <param name="format">The format Chromium asks for.</param>
     /// <param name="flags">The open flags.</param>
     /// <returns>The MMRESULT.</returns>
-    uint Open(out nint handle, uint device, nint format, nint callback, uint flags);
+    uint Open(Handle stream, uint device, WaveFormat format, uint flags);
 
     /// <summary><c>waveOutWrite</c>: the header's data, borrowed for the call.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <param name="stream">The stream.</param>
     /// <param name="data">The header's bytes.</param>
-    /// <returns>The MMRESULT; only MMSYSERR_NOERROR marks the header done.</returns>
-    uint Write(nint handle, ReadOnlySpan<byte> data);
-
-    /// <summary>A written header was marked done (WHDR_DONE); its completion can be signalled now.</summary>
-    /// <param name="handle">The handle.</param>
-    void Done(nint handle);
+    /// <returns>The MMRESULT; only <c>MMSYSERR_NOERROR</c> marks the header done.</returns>
+    uint Write(Handle stream, ReadOnlySpan<byte> data);
 
     /// <summary><c>waveOutReset</c>.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <param name="stream">The stream.</param>
     /// <returns>The MMRESULT.</returns>
-    uint Reset(nint handle);
+    uint Reset(Handle stream);
 
     /// <summary><c>waveOutPause</c>.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <param name="stream">The stream.</param>
     /// <returns>The MMRESULT.</returns>
-    uint Pause(nint handle);
+    uint Pause(Handle stream);
 
     /// <summary><c>waveOutRestart</c>.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <param name="stream">The stream.</param>
     /// <returns>The MMRESULT.</returns>
-    uint Restart(nint handle);
+    uint Restart(Handle stream);
 
-    /// <summary><c>waveOutClose</c>.</summary>
-    /// <param name="handle">The handle.</param>
+    /// <summary><c>waveOutClose</c>. The handle is not used again.</summary>
+    /// <param name="stream">The stream.</param>
     /// <returns>The MMRESULT.</returns>
-    uint Close(nint handle);
+    uint Close(Handle stream);
 }

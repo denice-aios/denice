@@ -3,7 +3,7 @@
   <!-- macOS per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
        link-shared); this assembly supplies its macOS half, MacPosixVariant under Posix/ (the user data folder, the
        pathconf case query, the Apple code-signature check), and PlatformServices.Register, which registers every macOS
-       service with the native, hardware and POSIX assemblies' own Registration.Register.
+       service with the native and POSIX assemblies' own Registration.Register.
        The [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries
        the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
@@ -18,21 +18,19 @@
     <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
          contracts. -->
     <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
-    <!-- The GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
-         through their interfaces. -->
-    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Hardware/Denice.CrossPlatform.MacOS.Hardware.csproj" />
+    <!-- The native owners and the GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and
+         reaches them only through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Native/Denice.CrossPlatform.MacOS.Native.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
   </ItemGroup>
 
 
-  <!-- PlatformServices.Register is internal; Denice.Engine reaches this one door through the grant, and only from
-       its own Register method (DN0029). Keyless in source; the signing target injects the public key on a signed
-       build. -->
+  <!-- PlatformServices.Register is public, so Denice.Engine calls this one door without a grant, and only from its
+       Registration.Register (DN0029). Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
-    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), registered by a run that wants it. -->
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
+    <!-- The browser-audio redirection proof's probe (ICoreAudioProbe), registered by a proof test. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Proof" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -2,4 +2,7 @@
 # "dylint now"). This pin is the one to move on a Rust upgrade; the product itself stays on rust/rust-toolchain.toml.
 [toolchain]
 channel = "nightly-2026-08-20"
+# Only what the rules build and test with (Tim, Dec 17: "install with rustup's minimal profile ... plus only the
+# components the build uses"); the default profile's docs, rustfmt and clippy are not used on this nightly.
+profile = "minimal"
 components = ["llvm-tools-preview", "rustc-dev"]

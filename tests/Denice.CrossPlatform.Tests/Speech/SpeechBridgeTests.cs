@@ -303,7 +303,7 @@ public sealed class SpeechBridgeTests
         var core = new MixerCore();
         using var engine = new StubSpeechEngine();
         var observer = new RecordingSpeechObserver();
-        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<TimeProvider>(clock).Use(core).Use<ISpeechEngine>(engine).Use<ISpeechBridgeObserver>(observer);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<TimeProvider>(clock).Use(core).Shared<IMixer>(l => l.Get<MixerCore>()).Use<ISpeechEngine>(engine).Use<ISpeechBridgeObserver>(observer);
         var bridge = new SpeechBridge();
         var connection = MemoryConnection.Create(clock);
         Task running = bridge.RunAsync(connection.Connection, CancellationToken.None);
@@ -341,7 +341,7 @@ public sealed class SpeechBridgeTests
         // The bridge's pump steps and the test's polls end at once on a clock that stands still, so no deadline passes on a slow host.
         InstantWaitClock clock = InstantWaitClock.Create();
         using var engine = new StubSpeechEngine();
-        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<TimeProvider>(clock).Use(new MixerCore()).Use<ISpeechEngine>(engine).Use<ISpeechBridgeObserver>(new NoSpeechBridgeObserver());
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<TimeProvider>(clock).Use(new MixerCore()).Shared<IMixer>(l => l.Get<MixerCore>()).Use<ISpeechEngine>(engine).Use<ISpeechBridgeObserver>(new NoSpeechBridgeObserver());
         var bridge = new SpeechBridge();
         var connection = MemoryConnection.Create(clock);
         using var detach = new CancellationTokenSource();
@@ -408,7 +408,7 @@ public sealed class SpeechBridgeTests
         internal Rig(ISpeechEngine? engine = null)
         {
             EngineUnderTest = engine ?? Engine;
-            _layer = TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<TimeProvider>(Clock).Use(Core).Use(EngineUnderTest).Use<ISpeechBridgeObserver>(Observer);
+            _layer = TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<TimeProvider>(Clock).Use(Core).Shared<IMixer>(l => l.Get<MixerCore>()).Use(EngineUnderTest).Use<ISpeechBridgeObserver>(Observer);
             Link = Bridge.Open();
         }
 

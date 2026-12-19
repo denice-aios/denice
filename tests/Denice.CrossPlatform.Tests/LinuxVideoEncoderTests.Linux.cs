@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
@@ -30,6 +30,8 @@ public sealed class LinuxVideoEncoderTests
     private readonly FakeCudaDriver _driver = new();
     private readonly FakeGstMedia _media = new();
     private readonly List<string> _files = [];
+    private readonly List<string> _skips = [];
+    private Exception? _skipFailure;
 
     [Fact]
     public void StartUpBuildsTheVideoAndAudioGraphAndPlaysItOnTheSharedContext()
@@ -46,8 +48,8 @@ public sealed class LinuxVideoEncoderTests
             "Create fdsink from libgstcoreelements.so as recording-output",
             "Create appsrc from libgstapp.so as browser-audio-input",
             "Create aacparse from libgstaudioparsers.so as audio-parser",
-            "Configure compositor-input 3: " + GstHardwareEncoder.InputCaps(64, 48),
-            "Configure browser-audio-input 0: " + RecordingAudioBranch.Caps,
+            "Configure compositor-input 3: " + GstHardwareEncoder.InputCaps(64, 48, 60),
+            "Configure browser-audio-input 0: " + GstAudioBranch.Caps(48_000, 2),
             "Set hardware-video-encoder bframes=0",
             "Set hardware-video-encoder rc-lookahead=0",
             "Set recording-output sync=False",
@@ -170,6 +172,23 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
+    public void ACudaTeardownFailureFailsTheCloseAndKeepsTheContextForTheNextClose()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        _driver.Statuses["DestroyStream"] = 4;
+
+        Action close = encoder.Close;
+
+        close.Should().Throw<InvalidOperationException>().WithMessage("The recording's CUDA context could not be torn down; it remains retained.")
+            .WithInnerException<InvalidOperationException>().WithMessage("CUDA could not destroy the copy stream; driver status 4.");
+        _driver.ContextsReleased.Should().Be(0);
+        _driver.Statuses.Clear();
+        encoder.Close();
+        _driver.ContextsReleased.Should().Be(1);
+    }
+
+    [Fact]
     public void AFrameOfAnotherSizeIsRefused()
     {
         using EncoderLayer layer = Begin();
@@ -189,9 +208,9 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
         encoder.IsReadyForVideo.Should().BeTrue();
-        _media.QueuedVideoBuffers = GstRecordingGraph.MaximumQueuedFrames;
+        _media.QueuedVideoBuffers = LinuxVideoEncoder.MaximumQueuedFrames;
         encoder.IsReadyForVideo.Should().BeFalse();
-        _media.QueuedVideoBuffers = GstRecordingGraph.MaximumQueuedFrames - 1;
+        _media.QueuedVideoBuffers = LinuxVideoEncoder.MaximumQueuedFrames - 1;
         encoder.IsReadyForVideo.Should().BeTrue();
 
         for (long frame = 0; frame < LinuxVideoEncoder.MaximumOutstandingFrames; frame++)
@@ -202,7 +221,7 @@ public sealed class LinuxVideoEncoderTests
         encoder.IsReadyForVideo.Should().BeFalse("six device frames are still retained");
         _media.ReleaseFrames();
         encoder.IsReadyForVideo.Should().BeTrue();
-        GstRecordingGraph.MaximumQueuedFrames.Should().Be(3);
+        LinuxVideoEncoder.MaximumQueuedFrames.Should().Be(3);
         LinuxVideoEncoder.MaximumOutstandingFrames.Should().Be(6);
     }
 
@@ -290,11 +309,12 @@ public sealed class LinuxVideoEncoderTests
 
         encoder.EndVideo();
         encoder.EndVideo();
-        encoder.Audio.End();
+        encoder.Audio.Complete();
         encoder.FinishWriting().Should().BeTrue();
 
-        _media.Calls.Should().ContainInOrder("EndStream compositor-input", "EndStream browser-audio-input", "SetState 1");
+        _media.Calls.Should().ContainInOrder("EndStream compositor-input", "EndStream browser-audio-input", "SetState 1", "Skip audio priming");
         _media.Calls.Count(call => string.Equals(call, "EndStream compositor-input", StringComparison.Ordinal)).Should().Be(1);
+        _skips.Should().Equal("skip 1024 frames at 48000 Hz, file open True, pipeline released True");
         _media.PopTimeouts.Should().Contain(GstRecordingGraph.Unbounded);
         GstRecordingGraph.Unbounded.Should().Be(ulong.MaxValue, "the recording pipeline's thirty-second timeout bounds the wait");
         _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
@@ -302,6 +322,43 @@ public sealed class LinuxVideoEncoderTests
         _driver.Live.Should().ContainSingle("the released frame's storage stays pooled until the encoder closes");
         Action capture = () => CaptureAndSubmit(encoder, 1);
         capture.Should().Throw<RecordingException>().WithMessage("The Linux recording stream has ended.");
+    }
+
+    [Fact]
+    public void AFinishedFileWhoseEncoderDelayCannotBeSkippedFailsFinalizationAndIsStillClosed()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        CaptureAndSubmit(encoder, 0);
+        _media.ReleaseFrames();
+        _media.MessagesOnlyWhenWaiting = true;
+        _media.Post(GstRecordingGraph.EndMessage);
+        encoder.EndVideo();
+        _skipFailure = new InvalidOperationException("The recording's MP4 has no audio track to skip the encoder's start delay in.");
+
+        Action finish = () => encoder.FinishWriting();
+
+        finish.Should().Throw<RecordingException>().WithMessage("The recording's MP4 has no audio track to skip the encoder's start delay in.");
+        layer.File!.IsClosed.Should().BeTrue();
+        _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
+    }
+
+    [Fact]
+    public void AFailedRecordingIsNotEditedAndReportsItsOwnFailure()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        CaptureAndSubmit(encoder, 0);
+        _media.MessagesOnlyWhenWaiting = true;
+        _media.Post(GstRecordingGraph.EndMessage);
+        encoder.EndVideo();
+        ((LinuxCudaContext.DeviceFrame)_media.Frames[0].Frame).RecordReleaseFailure(new InvalidOperationException("release failed"));
+
+        Action finish = () => encoder.FinishWriting();
+
+        finish.Should().Throw<RecordingException>().WithMessage("Linux recording failed.");
+        _skips.Should().BeEmpty();
+        layer.File!.IsClosed.Should().BeTrue();
     }
 
     [Fact]
@@ -358,6 +415,7 @@ public sealed class LinuxVideoEncoderTests
         encoder.Cancel();
 
         _media.Calls.Should().Contain("SetState 1").And.NotContain(call => call.StartsWith("EndStream", StringComparison.Ordinal));
+        _skips.Should().BeEmpty("a cancelled recording has no finished file to edit");
         _media.Released.Should().Contain("pipeline:denice-video-recording");
         layer.File!.IsClosed.Should().BeTrue();
     }
@@ -462,6 +520,15 @@ public sealed class LinuxVideoEncoderTests
             layer.File = new SafeFileHandle(5, ownsHandle: false);
             return layer.File;
         });
+        t.Use<AudioPrimingSkip>((file, frames, sampleRate) =>
+        {
+            _skips.Add($"skip {frames} frames at {sampleRate} Hz, file open {!file.IsClosed}, pipeline released {_media.Released.Contains("pipeline:denice-video-recording")}");
+            _media.Calls.Add("Skip audio priming");
+            if (_skipFailure is not null)
+            {
+                throw _skipFailure;
+            }
+        });
         t.Use<IVideoEncoder>(layer.Encoder);
         return layer;
     }
@@ -493,7 +560,7 @@ public sealed class LinuxVideoEncoderTests
         // Starts the encoder at the window's size and presents one frame for it to record.
         internal LinuxVideoEncoder Start()
         {
-            Encoder.Start(Destination, new SKSizeI(64, 48));
+            Encoder.Start(Destination, new SKSizeI(64, 48), FrameClock.DefaultFramesPerSecond);
             FakeEglGraphics.Present(Window, 0);
             return Encoder;
         }

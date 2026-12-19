@@ -54,14 +54,13 @@ internal sealed class LinuxChromiumHost : IChromiumHost
             throw new InvalidOperationException("CEF supplied an invalid DMA-BUF plane count.");
         }
 
-        Span<BrowserGpuPlane> planes = stackalloc BrowserGpuPlane[info.PlaneCount];
+        Span<DmaBufferPlane> planes = stackalloc DmaBufferPlane[info.PlaneCount];
         for (int index = 0; index < planes.Length; index++)
         {
             CefAcceleratedPaintNativePixmapPlane plane = info.Planes[index];
-            planes[index] = new BrowserGpuPlane(plane.FileDescriptor, plane.Stride, plane.Offset, plane.Size);
+            planes[index] = new DmaBufferPlane(plane.FileDescriptor, plane.Stride, plane.Offset, plane.Size);
         }
 
-        var buffer = new BrowserGpuBuffer(planes, info.Modifier);
-        ChromiumFrames.Forward(sink, type, info, in buffer);
+        ChromiumFrames.Forward(sink, type, info, new LinuxBrowserFrame(new DmaBuffer(planes, info.Modifier)));
     }
 }

@@ -44,9 +44,6 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets or sets the orb slot the page reports, if it has reported one.</summary>
     internal SKRect? OrbSlot { get; set; }
 
-    /// <summary>Gets or sets the motion preference the page reports, if it has reported one.</summary>
-    internal bool? ReducedMotion { get; set; }
-
     /// <summary>Gets or sets a value indicating whether the page the browser shows has loaded.</summary>
     internal bool Ready { get; set; }
 

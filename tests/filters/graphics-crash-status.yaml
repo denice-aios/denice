@@ -1,0 +1,10 @@
+version: 1
+filters:
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.CefPlatformBrowserTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.GraphicsProcessReporterTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.GraphicsAnnouncementsTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.OrbDegradedTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.RecordingPipelineTests
+  - FullyQualifiedName~Denice.Tests.PartStatusTests
+  - FullyQualifiedName~Denice.Tests.ScriptRunnerTests
+  - FullyQualifiedName~Denice.Tests.GraphicsCrashScriptTests

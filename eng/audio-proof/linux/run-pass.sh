@@ -1,5 +1,6 @@
 #!/bin/bash
-# Host side of stages L1/L2: copies the checkout (no bin/obj/.git) and runs one pass in the test-only container.
+# Host side of stages L1/L2: copies the checkout (no bin/obj/.git), computes the version, and runs one pass in the
+# test-only container.
 # Usage (from the repository root): bash eng/audio-proof/linux/run-pass.sh <pipewire|pulseaudio|alsa> <out-dir> [baseline 0|1] [media reference .f32]
 # The optional media reference is an unredirected baseline sink capture; the media-element row is judged against its fade.
 # DENICE_AUDIO_PROOF_CATEGORY selects the test category (default AudioRedirectionProof); AudioRedirectionTtsExtension runs
@@ -17,6 +18,11 @@ rsync -a --exclude bin --exclude obj --exclude .git --exclude TestResults --excl
 mkdir -p "$SRC/eng/obj" && cp -R "$ROOT/eng/obj/cefglue" "$SRC/eng/obj/cefglue"
 chmod 777 "$OUT/run"
 cp -R "$ROOT/eng/audio-proof/linux" "$OUT/p"
+# The version is computed here, on the checkout with its history (eng/compute-build-id.sh), and handed to the container's
+# build as the -p:Denice* values every CI build gets, so the container (no .git, no git) never computes one.
+VERSION_ID=$(GITHUB_OUTPUT='' "$ROOT/eng/compute-build-id.sh" "${DENICE_CHANNEL:-local}") || { echo "run-pass.sh: no version" >&2; exit 2; }
+field() { sed -n "s/^$1=//p" <<< "$VERSION_ID"; }
+echo "-p:DeniceHeight=$(field height) -p:DenicePatch=$(field patch) -p:DeniceHash=$(field hash) -p:DeniceChannel=$(field channel) -p:DeniceTag=$(field tag) -p:DeniceVersion=$(field version)" >"$OUT/p/version.args"
 docker volume create denice-audio-proof-nuget >/dev/null
 # The test build builds the browser helper (eng/build-browser-helper.sh), so the container gets this machine's pinned
 # Rust, cargo-zigbuild and Zig, read-only, exactly as eng/devsetup.sh installed them (no second pin; CI installs them with
@@ -32,11 +38,8 @@ if [ -n "$REFERENCE" ]; then
   REF_ARGS=(-v "$OUT/media-reference.f32":/ref/media-reference.f32:ro -e DENICE_AUDIO_PROOF_MEDIA_REFERENCE=/ref/media-reference.f32)
   REF_ENV="DENICE_AUDIO_PROOF_MEDIA_REFERENCE=/ref/media-reference.f32"
 fi
-# The ALSA pass reaches the host's kernel loopback card (snd-aloop) when one is loaded; other passes use null sinks only.
-DEV_ARGS=()
-if [ "$PASS" = alsa ] && [ -d /dev/snd ]; then DEV_ARGS=(--device /dev/snd); fi
-perl -e 'alarm 2400; exec @ARGV' docker run --rm --shm-size=1g ${DEV_ARGS[@]+"${DEV_ARGS[@]}"} \
+perl -e 'alarm 2400; exec @ARGV' docker run --rm --shm-size=1g \
   -e DENICE_AUDIO_SERVER=$SERVER -e DENICE_AUDIO_PROOF_BASELINE=$BASELINE -e DENICE_AUDIO_PROOF_CATEGORY=$CATEGORY -e REF_ENV="$REF_ENV" ${REF_ARGS[@]+"${REF_ARGS[@]}"} \
   "${TOOL_ARGS[@]}" -v "$SRC":/src -v "$OUT/run":/out -v "$OUT/p":/p:ro -v denice-audio-proof-nuget:/nuget \
-  denice-audio-proof:$PASS bash -c 'chmod 777 /nuget; [ -d /dev/snd ] && chmod a+rw /dev/snd/*; useradd -m -u 1500 tester; chown -R tester /src; su tester -c "$REF_ENV DENICE_AUDIO_SERVER=$DENICE_AUDIO_SERVER DENICE_AUDIO_PROOF_BASELINE=$DENICE_AUDIO_PROOF_BASELINE DENICE_AUDIO_PROOF_CATEGORY=$DENICE_AUDIO_PROOF_CATEGORY bash /p/inner.sh"'
+  denice-audio-proof:$PASS bash -c 'chmod 777 /nuget; useradd -m -u 1500 tester; chown -R tester /src; su tester -c "$REF_ENV DENICE_AUDIO_SERVER=$DENICE_AUDIO_SERVER DENICE_AUDIO_PROOF_BASELINE=$DENICE_AUDIO_PROOF_BASELINE DENICE_AUDIO_PROOF_CATEGORY=$DENICE_AUDIO_PROOF_CATEGORY bash /p/inner.sh"'
 echo "container exit=$?"

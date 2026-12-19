@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Numerics;
+using Denice.Abstractions.Contracts;
 
 namespace Denice.CrossPlatform.Windows;
 

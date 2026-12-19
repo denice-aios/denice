@@ -18,34 +18,38 @@ namespace Denice.CrossPlatform;
 /// <summary>
 /// Registers macOS's platform services: its file system and system information, the shared desktop core's services, and
 /// the macOS window, encoder, mixer output, browser host and audio redirection the desktop gets from the lookup, with the
-/// native, hardware and POSIX assemblies' own registrations (Tim's "keep-platformservices": PlatformServices.Register
+/// native (with its hardware adapters) and POSIX assemblies' own registrations (Tim's "keep-platformservices": PlatformServices.Register
 /// replaces PlatformServices.Create()). <c>Denice.Engine</c>'s Register method is the one caller (DN0029), so the type
 /// is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
-internal static class PlatformServices
+public static class PlatformServices
 {
     /// <summary>
     /// Registers macOS's platform services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IPosixVariant>(_ => new MacPosixVariant());
         Posix.Registration.Register(r);
         r.Shared<IPlatformSystem>(_ => new PosixSystem());
         MacOS.Native.Registration.Register(r);
-        MacOS.Hardware.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
 
         // The desktop's window and its H.264/AAC encoder.
-        r.Shared<IDesktopWindow>(_ => new MacGpuWindow());
+        r.Shared<MacGpuWindow>(_ => new MacGpuWindow());
+        r.Shared<IDesktopWindow>(l => l.Get<MacGpuWindow>());
+        r.Shared<IWindowFrames>(l => l.Get<MacGpuWindow>());
         r.Shared<IVideoEncoder>(_ => new MacVideoEncoder());
         r.Shared<RecordedAudioMaker>(_ => state => new RecordedAudio(state));
 
         // The browser: CEF's macOS host and no page speech service, since page speech travels with the redirected audio.
         r.Shared<IChromiumHost>(_ => new MacChromiumHost());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
+
+        // The OS's Reduce Motion setting and its change notification, which the orb follows.
+        r.Shared<IReduceMotionSetting>(_ => new MacReduceMotion());
 
         // The browser audio: Chromium's HAL output units and page speech redirected into the mixer, which plays on the
         // default output device on the Core Audio cycle every redirected stream reads. A normal run's audio diagnostics

@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -8,7 +10,7 @@ namespace Denice.Desktop.Audio;
 /// normal runs register <see cref="NoRedirectionProbe"/>, which is off, and a proof or diagnostics run swaps in its own.
 /// It is never called from the mixer's real-time thread.
 /// </summary>
-internal interface IRedirectionProbe
+public interface IRedirectionProbe
 {
     /// <summary>Gets a value indicating whether the probe observes anything; when off, no trace message is formatted.</summary>
     bool IsOn => true;
@@ -22,13 +24,13 @@ internal interface IRedirectionProbe
     /// <param name="amount">The amount.</param>
     void Count(string name, long amount);
 
-    /// <summary>Receives one call on a native stream handle, for the handle's call sequence.</summary>
-    /// <param name="handle">The handle.</param>
-    /// <param name="call">The call.</param>
+    /// <summary>Receives one call on a native stream, for the stream's call sequence.</summary>
+    /// <param name="stream">The stream, as the OS code that owns it hands it on; only that OS's code reads it back.</param>
+    /// <param name="name">The function called.</param>
     /// <param name="detail">Its arguments, or null for a call that repeats run-length encoded.</param>
-    void Call(nint handle, string call, string? detail);
+    void RecordCall(Handle stream, string name, string? detail);
 
-    /// <summary>Marks a native stream handle as one DENICE opened.</summary>
-    /// <param name="handle">The handle.</param>
-    void OwnHandle(nint handle);
+    /// <summary>Marks a native stream as one DENICE opened.</summary>
+    /// <param name="stream">The stream.</param>
+    void OwnHandle(Handle stream);
 }

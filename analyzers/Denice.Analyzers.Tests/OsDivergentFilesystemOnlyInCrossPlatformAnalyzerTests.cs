@@ -63,19 +63,16 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
         }
         """;
 
-    // The system-information owner proof: the class implementing IPlatformSystem and a sibling in the same Posix area,
-    // each making one native call.
+    // The system-information owner proof: the class implementing ISystemControl, libc sysctlbyname's owner in the native
+    // owner table, and a sibling in the same area, each making one native call.
     private const string PlatformSystemOwnerAndSiblingSource = """
         using System.Runtime.InteropServices;
 
-        namespace Denice.Abstractions.Contracts
+        namespace Denice.CrossPlatform.MacOS.Native
         {
-            public interface IPlatformSystem { }
-        }
+            public interface ISystemControl { }
 
-        namespace Denice.CrossPlatform.Posix
-        {
-            public sealed class PosixSystem : Denice.Abstractions.Contracts.IPlatformSystem
+            public sealed class SystemControl : ISystemControl
             {
                 public int Model() => OwnerSysctl("hw.model");
 
@@ -93,7 +90,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
         }
         """;
 
-    // The shared helper class Denice.CrossPlatform.PlatformFileSystemShared — NOT an owner under
+    // The shared helper class Denice.CrossPlatform.PortableFileSystem — NOT an owner under
     // ag0101-one-owner-per-os. Its static OS-divergent call (File.SetUnixFileMode) is RED everywhere, including inside a
     // CrossPlatform.* platform library: the shared-helper carve-out is gone, so its divergent logic must move into the
     // one per-OS class. Uses a static member DN0101 still owns after the shrink (the *Info instance members and
@@ -103,7 +100,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
 
         namespace Denice.CrossPlatform
         {
-            public static class PlatformFileSystemShared
+            public static class PortableFileSystem
             {
                 public static void Chmod(string path) => File.SetUnixFileMode(path, UnixFileMode.UserRead);
             }
@@ -201,13 +198,12 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task PlatformSystemOwner_MayMakeItsNativeCall_ASiblingInTheSameArea_IsStillReported()
+    public async Task SystemControlOwner_MayMakeItsNativeCall_ASiblingInTheSameArea_IsStillReported()
     {
-        // The class implementing IPlatformSystem owns its own native system calls (the macOS sysctlbyname machine-model
-        // read, its row in the native owner table); another class in the same Posix area declaring and making the same
-        // call is RED at both.
+        // The class implementing ISystemControl owns libc sysctlbyname (the macOS system-information reads, its row in the
+        // native owner table); another class in the same area declaring and making the same call is RED at both.
         ImmutableArray<Diagnostic> diagnostics =
-            await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, "Denice.CrossPlatform.MacOS");
+            await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, "Denice.CrossPlatform.MacOS.Native");
         Assert.Equal(2, diagnostics.Length);
         Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
         Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("SiblingSysctl(\"hw.model\")", System.StringComparison.Ordinal));
@@ -215,13 +211,13 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS")]
     [InlineData("Denice.Engine")]
     [InlineData("Denice.CrossPlatform")]
-    public async Task PlatformSystemOwner_OutsideAPerOsLibrary_IsReported_SelfGrantBlocked(string assembly)
+    public async Task SystemControlOwner_OutsideTheMacOsNativeAssembly_IsReported_SelfGrantBlocked(string assembly)
     {
-        // The same conjunction as the filesystem owner: implementing IPlatformSystem grants nothing outside the three
-        // per-OS implementation libraries, so both native calls are RED (an assembly under the native owner table also
-        // reports the declarations).
+        // The row's conjunction: implementing ISystemControl grants nothing outside Denice.CrossPlatform.MacOS.Native, so
+        // both native calls are RED (with their declarations).
         ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, assembly);
         Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
         Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("OwnerSysctl(\"hw.model\")", System.StringComparison.Ordinal));
@@ -284,7 +280,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     {
         // ag0101-one-owner-per-os: the owner exemption is the THREE per-OS implementation libraries
         // (.MacOS/.Linux/.Windows), NOT the core Denice.CrossPlatform contract assembly — home of
-        // PlatformFileSystemShared. A class implementing IPlatformFileSystem compiled into the CORE assembly (name
+        // PortableFileSystem. A class implementing IPlatformFileSystem compiled into the CORE assembly (name
         // exactly "Denice.CrossPlatform") does NOT self-grant: its raw File.SetUnixFileMode is RED. This closes the
         // latent hole where the earlier four-library assembly gate (IsCrossPlatformLibrary) exempted a core-assembly
         // implementer, reopening the shared-helper escape this work closed.
@@ -297,12 +293,12 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task PlatformFileSystemShared_InCrossPlatformLibrary_IsReported_NoSharedHelperCarveOut()
+    public async Task PortableFileSystem_InCrossPlatformLibrary_IsReported_NoSharedHelperCarveOut()
     {
-        // ag0101-one-owner-per-os: the shared helper PlatformFileSystemShared is no longer an owner. Even compiled into
+        // ag0101-one-owner-per-os: the shared helper PortableFileSystem is no longer an owner. Even compiled into
         // a real CrossPlatform.* platform library, its File.SetUnixFileMode call is RED — the shared-helper carve-out is
         // gone, so its divergent logic must move into the one per-OS class implementing IPlatformFileSystem. This is the
-        // RED that forces PlatformFileSystemShared's divergent calls out.
+        // RED that forces PortableFileSystem's divergent calls out.
         Diagnostic diagnostic = Assert.Single(
             await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(
                 SharedHelperOnlySource, "Denice.CrossPlatform.MacOS"));
@@ -312,7 +308,7 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task PlatformFileSystemShared_InNonCrossPlatformAssembly_IsReported()
+    public async Task PortableFileSystem_InNonCrossPlatformAssembly_IsReported()
     {
         // The same helper is RED in any non-platform assembly too — it is never exempt.
         Diagnostic diagnostic = Assert.Single(

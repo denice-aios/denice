@@ -12,7 +12,8 @@
 # Integrity, what is actually checked:
 #   SDK   the tarball's SHA-512 against Microsoft's release metadata before extraction; on every use, every installed
 #         file against the SHA-256 manifest written at extraction, and `dotnet --version` against global.json.
-#   Rust  rustup checks each component's SHA-256 from the dist manifest when installing; on every use, every file of
+#   Rust  rustup's installer is the eng/dev-tools.json pin (eng/download-pinned.sh, our copy first); rustup checks
+#         each component's SHA-256 from the dist manifest when installing; on every use, every file of
 #         the pinned toolchain against the SHA-256 manifest written after installation, `rustc --version` against
 #         rust/rust-toolchain.toml, and every target the toml names.
 #   NuGet each cached package's .nupkg against its recorded SHA-512 (.nupkg.sha512) and the presence of NuGet's
@@ -23,7 +24,6 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P); repo=$(cd "$here/../.." && pwd -P)
 MARKER_TEXT="denice self-hosted osx-x64 runner (eng/mac-runner/start.sh)"
 METADATA_URL="${DENICE_CACHE_SDK_METADATA_URL:-https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json}"
-RUSTUP_INIT_URL="${DENICE_CACHE_RUSTUP_INIT_URL:-https://sh.rustup.rs}"
 TOML_DIR="${DENICE_CACHE_RUST_TOML_DIR:-$repo/rust}"
 SDK_RID="${DENICE_CACHE_SDK_RID:-osx-x64}"
 log() { echo "cache.sh: $*" >&2; }
@@ -110,9 +110,7 @@ cmd_rust() {
   rm -rf -- "$RUSTUP_HOME" "$CARGO_HOME" "$cache/rust.verified" "$cache/rust.manifest"
   mkdir -p "$cache"
   local init; init=$(mktemp)
-  local proto=(--proto '=https' --tlsv1.2)
-  [[ "$RUSTUP_INIT_URL" == https://* ]] || proto=()   # only test-cache.sh's file:// stand-in
-  curl ${proto[@]+"${proto[@]}"} -sSf --retry 3 "$RUSTUP_INIT_URL" -o "$init"
+  bash "$repo/eng/download-pinned.sh" --tool rustup-init.sh "$init" >&2
   sh "$init" -y --no-modify-path --profile minimal --default-toolchain none > /dev/null
   rm -f "$init"
   ( cd "$TOML_DIR" && "$bin/rustup" toolchain install ) > /dev/null   # rustup verifies every component's SHA-256

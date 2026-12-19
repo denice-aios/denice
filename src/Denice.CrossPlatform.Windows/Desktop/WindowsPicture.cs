@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 
@@ -17,7 +18,7 @@ internal sealed class WindowsPicture
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
     /// <param name="format">The pixel format.</param>
-    internal WindowsPicture(GpuTextureState import, GpuTextureState drawn, uint width, uint height, GpuFormat format)
+    internal WindowsPicture(Handle import, Handle drawn, uint width, uint height, GpuFormat format)
     {
         Import = import;
         Drawn = drawn;
@@ -27,10 +28,10 @@ internal sealed class WindowsPicture
     }
 
     /// <summary>Gets the shareable texture on the import device, which the main thread copies into.</summary>
-    internal GpuTextureState Import { get; }
+    internal Handle Import { get; }
 
     /// <summary>Gets the draw device's reference to the same texture, which the frames thread draws.</summary>
-    internal GpuTextureState Drawn { get; }
+    internal Handle Drawn { get; }
 
     /// <summary>Gets the pixel width.</summary>
     internal uint Width { get; }

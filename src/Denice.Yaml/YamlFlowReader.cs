@@ -69,7 +69,7 @@ internal sealed class YamlFlowReader
             keys.Add(key, isQuoted, _line);
             if (AtEnd || _text[_position] != ':' || !EndsFlowWord(_position + 1))
             {
-                throw new YamlException(_line, $"Expected ':' after the key “{key}”.");
+                throw new YamlException(_line, $"Expected : after the key {key}.");
             }
 
             _position = YamlScalars.SkipSpaces(_text, _position + 1);

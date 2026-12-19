@@ -11,7 +11,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <see cref="CoreFoundation"/> calls <c>CFRelease</c>. Only those two owners construct it, so the release kind always
 /// matches how the reference was retained.
 /// </summary>
-internal sealed class RetainedObject : SafeHandle
+public sealed class RetainedObject : SafeHandle
 {
     private readonly Release _release;
 

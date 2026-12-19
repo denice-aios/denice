@@ -1,40 +1,44 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 
 /// <summary>
-/// The recording's audio track input: the audio branch's appsrc, fed timestamped interleaved float32 buffers. It keeps the
-/// queue bound, the timestamps and the error wording, and reaches the appsrc only through <see cref="IGstMedia"/>.
+/// The recording's audio track input: the graph's audio appsrc, fed timestamped interleaved float32 buffers. It keeps the
+/// queue bound, the timestamps and the error wording, and reaches the graph only through <see cref="IGstRecorder"/>.
 /// </summary>
 internal sealed class GstAudioInput : IAudioTrackInput
 {
     /// <summary>The appsrc queue depth the track keeps below.</summary>
     internal const ulong MaximumQueuedBuffers = 32;
 
-    private readonly nint _source;
+    private readonly IGstRecording _recording;
 
     /// <summary>Initializes a new instance of the <see cref="GstAudioInput"/> class; made only by the
     /// <see cref="AudioInputMaker"/> registered in <see cref="Registration.Register"/>.</summary>
-    /// <param name="source">The audio appsrc, configured by <see cref="Configure"/>.</param>
-    internal GstAudioInput(nint source)
+    /// <param name="recording">The recording whose audio input this feeds.</param>
+    internal GstAudioInput(IGstRecording recording)
     {
-        _source = source;
+        _recording = recording;
     }
 
     /// <inheritdoc />
-    public bool IsReady => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source) < MaximumQueuedBuffers;
+    public bool IsReady => QueuedBuffers < MaximumQueuedBuffers;
+
+    /// <summary>Gets the available GStreamer appsrc queue's current buffer count.</summary>
+    internal ulong QueuedBuffers => _recording.QueuedAudioBuffers;
 
     /// <inheritdoc />
     public void Write(float[] interleaved, int frames, long samplePosition)
     {
         ArgumentNullException.ThrowIfNull(interleaved);
-        nuint bytes = checked((nuint)frames * AudioTrack.Channels * sizeof(float));
-        int flow = ServiceLookup.Get<IGstMedia>().PushSamples(_source, interleaved, bytes, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
+        int samples = checked(frames * IAudioTrackInput.Channels);
+        int flow = ServiceLookup.Get<IGstRecorder>().WriteAudio(_recording, interleaved.AsSpan(0, samples), RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
         if (flow != 0)
         {
             throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not queue recorded audio; flow status {flow}."));
@@ -42,26 +46,12 @@ internal sealed class GstAudioInput : IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public void End()
+    public void Complete()
     {
-        int flow = ServiceLookup.Get<IGstMedia>().EndStream(_source);
+        int flow = ServiceLookup.Get<IGstRecorder>().EndAudio(_recording);
         if (flow != 0)
         {
             throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not end the recorded audio stream; flow status {flow}."));
         }
-    }
-
-    /// <summary>Configures the audio branch's appsrc for the track's caps.</summary>
-    /// <param name="source">The audio appsrc.</param>
-    /// <returns>The configured appsrc.</returns>
-    internal static nint Configure(nint source)
-    {
-        // The track bounds the queue itself (IsReady), so the appsrc holds whatever it is given.
-        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(source, RecordingAudioBranch.Caps, 0))
-        {
-            throw new InvalidOperationException("GStreamer could not parse the recording audio caps.");
-        }
-
-        return source;
     }
 }

@@ -1,15 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
-/// The browser engine's redirected libpulse calls (<see cref="IPulseRedirectionHost"/>): the replacement functions a
-/// patched <c>dlsym</c> hands the engine. Each replacement only translates its arguments: a call on a stream the
-/// <see cref="IPulseRedirectionTarget"/> does not hold goes to the real function the engine looked up, and everything
-/// else is the target's, with no pointers. The operations handed back for a held stream's cork and flush, and the buffers
-/// <c>pa_stream_begin_write</c> hands out, are the owner's own memory.
+/// The browser engine's redirected audio output (<see cref="IPulseRedirectionHost"/>): the install that patches the
+/// image's dlsym slot (and hands its snd_pcm_* slots to the ALSA owner), and the libpulse replacement functions the patched
+/// <c>dlsym</c> hands the engine. Each replacement only translates its arguments and asks the redirection's bookkeeping
+/// (<see cref="PulseEngineRedirection"/>): a call on a stream the target did not take goes to the real function the engine
+/// looked up, and everything else is the <see cref="IPulseRedirectionTarget"/>'s, with handles and no pointers. The calls
+/// through the engine's own functions (<see cref="IPulseEngineCalls"/>), the operations handed back for a taken stream's
+/// cork and flush, and the buffers <c>pa_stream_begin_write</c> hands out are the owner's own.
 /// </summary>
 internal sealed unsafe partial class PulseAudio
 {
@@ -35,8 +38,8 @@ internal sealed unsafe partial class PulseAudio
     private static readonly HashSet<nint> Operations = [];
     private static readonly Dictionary<nint, WriteBuffer> WriteBuffers = [];
 
-    // Written once by Redirect, before the engine can call a replacement.
-    private static IPulseRedirectionTarget? redirection;
+    // Written once by Install, before the engine can call a replacement.
+    private static PulseEngineRedirection? redirection;
 
     private static IReadOnlyDictionary<string, nint> Replacements { get; } = new Dictionary<string, nint>(StringComparer.Ordinal)
     {
@@ -63,15 +66,19 @@ internal sealed unsafe partial class PulseAudio
     };
 
     /// <inheritdoc />
-    public IReadOnlyDictionary<string, nint> Redirect(IPulseRedirectionTarget target)
+    public PatchedImage Install(string imageSuffix, IPulseRedirectionTarget pulse, IAlsaRedirectionTarget alsa, PulseRequestPacing pacing)
     {
-        ArgumentNullException.ThrowIfNull(target);
-        if (Interlocked.CompareExchange(ref redirection, target, null) is not null)
+        ArgumentException.ThrowIfNullOrEmpty(imageSuffix);
+        ArgumentNullException.ThrowIfNull(pulse);
+        ArgumentNullException.ThrowIfNull(alsa);
+        ElfJumpSlots image = ElfJumpSlots.Find(imageSuffix);
+        var engine = new PulseEngineRedirection(image.Path, Replacements, pulse, pacing);
+        if (Interlocked.CompareExchange(ref redirection, engine, null) is not null)
         {
             throw new InvalidOperationException("Browser PulseAudio redirection is already installed in this process.");
         }
 
-        return Replacements;
+        return Patch(image, engine, alsa);
     }
 
     /// <inheritdoc />
@@ -117,6 +124,23 @@ internal sealed unsafe partial class PulseAudio
         ((delegate* unmanaged<nint, void>)(*(nint*)(api + TimeFreeOffset)))(timeEvent);
     }
 
+    /// <summary>
+    /// Patches an image for an installed redirection: its dlsym slot, so its lookups reach <paramref name="engine"/>
+    /// (the replacements are in place before the slot is patched, so every redirected lookup finds them), then its
+    /// snd_pcm_* slots through the ALSA owner.
+    /// </summary>
+    /// <param name="image">The image's jump slots.</param>
+    /// <param name="engine">The PulseAudio redirection's bookkeeping.</param>
+    /// <param name="alsa">What answers the redirected ALSA playback calls.</param>
+    /// <returns>What was patched.</returns>
+    internal static PatchedImage Patch(ElfJumpSlots image, PulseEngineRedirection engine, IAlsaRedirectionTarget alsa)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ServiceLookup.Get<IImagePatcher>().RedirectSymbolLookups(engine, replacement => image.Patch("dlsym", replacement));
+        _ = ServiceLookup.Get<IAlsaRedirectionHost>().Redirect(image, alsa);
+        return image.Describe();
+    }
+
     private static string? Text(byte* text) => text == null ? null : Marshal.PtrToStringUTF8((nint)text);
 
     private static bool IsOwnOperation(HashSet<nint> operations, nint operation)
@@ -148,26 +172,26 @@ internal sealed unsafe partial class PulseAudio
     [UnmanagedCallersOnly]
     private static nint ContextNewReplacement(nint api, byte* name)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        nint context = ((delegate* unmanaged<nint, byte*, nint>)target.Real("pa_context_new"))(api, name);
-        target.ContextCreated(context, api, Text(name));
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        nint context = ((delegate* unmanaged<nint, byte*, nint>)engine.Real("pa_context_new"))(api, name);
+        engine.ContextCreated(context, api, Text(name));
         return context;
     }
 
     [UnmanagedCallersOnly]
     private static nint GetServerInfo(nint context, nint callback, nint userdata)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        target.ServerInfoRequested();
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        engine.Target.ServerInfoRequested();
         GCHandle box = GCHandle.Alloc(new PulseCallback(callback, userdata));
-        return ((delegate* unmanaged<nint, nint, nint, nint>)target.Real("pa_context_get_server_info"))(
+        return ((delegate* unmanaged<nint, nint, nint, nint>)engine.Real("pa_context_get_server_info"))(
             context, (nint)(delegate* unmanaged<nint, byte*, nint, void>)&ServerInfoArrived, GCHandle.ToIntPtr(box));
     }
 
     [UnmanagedCallersOnly]
     private static void ServerInfoArrived(nint context, byte* info, nint userdata)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
+        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!.Target;
         var box = GCHandle.FromIntPtr(userdata);
         var original = (PulseCallback)box.Target!;
         box.Free();
@@ -187,18 +211,18 @@ internal sealed unsafe partial class PulseAudio
     [UnmanagedCallersOnly]
     private static nint StreamNewReplacement(nint context, byte* name, PulseSampleSpec* spec, nint map)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        nint stream = ((delegate* unmanaged<nint, byte*, PulseSampleSpec*, nint, nint>)target.Real("pa_stream_new"))(context, name, spec, map);
-        target.StreamCreated(stream, context, Text(name), *spec);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        nint stream = ((delegate* unmanaged<nint, byte*, PulseSampleSpec*, nint, nint>)engine.Real("pa_stream_new"))(context, name, spec, map);
+        engine.StreamCreated(stream, context, Text(name), *spec);
         return stream;
     }
 
     [UnmanagedCallersOnly]
     private static nint StreamNewWithProplist(nint context, byte* name, PulseSampleSpec* spec, nint map, nint properties)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        nint stream = ((delegate* unmanaged<nint, byte*, PulseSampleSpec*, nint, nint, nint>)target.Real("pa_stream_new_with_proplist"))(context, name, spec, map, properties);
-        target.StreamCreated(stream, context, Text(name), *spec);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        nint stream = ((delegate* unmanaged<nint, byte*, PulseSampleSpec*, nint, nint, nint>)engine.Real("pa_stream_new_with_proplist"))(context, name, spec, map, properties);
+        engine.StreamCreated(stream, context, Text(name), *spec);
         return stream;
     }
 
@@ -210,48 +234,48 @@ internal sealed unsafe partial class PulseAudio
     private static void SetWriteCallback(nint stream, nint callback, nint userdata) =>
         SetCallback(Volatile.Read(ref redirection)!, stream, new PulseCallback(callback, userdata), write: true);
 
-    private static void SetCallback(IPulseRedirectionTarget target, nint stream, PulseCallback callback, bool write)
+    private static void SetCallback(PulseEngineRedirection engine, nint stream, PulseCallback callback, bool write)
     {
-        if (!target.TakeCallback(stream, callback, write))
+        if (!engine.TakeCallback(stream, callback, write))
         {
             // Until the stream connects its direction is unknown, so the real stream gets the callback too.
             string name = write ? "pa_stream_set_write_callback" : "pa_stream_set_state_callback";
-            ((delegate* unmanaged<nint, nint, nint, void>)target.Real(name))(stream, callback.Procedure, callback.Userdata);
+            ((delegate* unmanaged<nint, nint, nint, void>)engine.Real(name))(stream, callback.Procedure, callback.Userdata);
         }
     }
 
     [UnmanagedCallersOnly]
     private static int ConnectPlayback(nint stream, byte* device, PulseBufferAttributes* attributes, uint flags, nint volume, nint sync)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.ConnectPlayback(stream, Text(device), attributes == null ? null : *attributes, flags) ?? ((delegate* unmanaged<nint, byte*, PulseBufferAttributes*, uint, nint, nint, int>)target.Real("pa_stream_connect_playback"))(stream, device, attributes, flags, volume, sync);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.ConnectPlayback(stream, Text(device), attributes == null ? null : *attributes, flags) ?? ((delegate* unmanaged<nint, byte*, PulseBufferAttributes*, uint, nint, nint, int>)engine.Real("pa_stream_connect_playback"))(stream, device, attributes, flags, volume, sync);
     }
 
     [UnmanagedCallersOnly]
     private static int ConnectRecord(nint stream, byte* device, nint attributes, uint flags)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        target.RecordConnecting(stream, Text(device));
-        return ((delegate* unmanaged<nint, byte*, nint, uint, int>)target.Real("pa_stream_connect_record"))(stream, device, attributes, flags);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        engine.RecordConnecting(stream, Text(device));
+        return ((delegate* unmanaged<nint, byte*, nint, uint, int>)engine.Real("pa_stream_connect_record"))(stream, device, attributes, flags);
     }
 
     [UnmanagedCallersOnly]
     private static int GetState(nint stream)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Holds(stream) ? target.State(stream) : ((delegate* unmanaged<nint, int>)target.Real("pa_stream_get_state"))(stream);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Taken(stream) is { } taken ? engine.Target.State(taken) : ((delegate* unmanaged<nint, int>)engine.Real("pa_stream_get_state"))(stream);
     }
 
     [UnmanagedCallersOnly]
     private static int BeginWrite(nint stream, nint* data, nuint* bytes)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.Holds(stream))
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Taken(stream) is not { } taken)
         {
-            return ((delegate* unmanaged<nint, nint*, nuint*, int>)target.Real("pa_stream_begin_write"))(stream, data, bytes);
+            return ((delegate* unmanaged<nint, nint*, nuint*, int>)engine.Real("pa_stream_begin_write"))(stream, data, bytes);
         }
 
-        int size = *bytes == nuint.MaxValue ? target.RequestBytes(stream) : (int)*bytes;
+        int size = *bytes == nuint.MaxValue ? engine.Target.RequestBytes(taken) : (int)*bytes;
         lock (RedirectionGate)
         {
             WriteBuffer buffer = WriteBuffers.GetValueOrDefault(stream);
@@ -272,13 +296,13 @@ internal sealed unsafe partial class PulseAudio
     [UnmanagedCallersOnly]
     private static int Write(nint stream, nint data, nuint bytes, nint free, long offset, int seek)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.Holds(stream))
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Taken(stream) is not { } taken)
         {
-            return ((delegate* unmanaged<nint, nint, nuint, nint, long, int, int>)target.Real("pa_stream_write"))(stream, data, bytes, free, offset, seek);
+            return ((delegate* unmanaged<nint, nint, nuint, nint, long, int, int>)engine.Real("pa_stream_write"))(stream, data, bytes, free, offset, seek);
         }
 
-        int result = target.Write(stream, new ReadOnlySpan<byte>((void*)data, (int)bytes), offset, seek);
+        int result = engine.Target.Write(taken, new ReadOnlySpan<byte>((void*)data, (int)bytes), offset, seek);
         if (result == 0 && free != 0)
         {
             ((delegate* unmanaged<nint, void>)free)(data);
@@ -290,39 +314,39 @@ internal sealed unsafe partial class PulseAudio
     [UnmanagedCallersOnly]
     private static nint Cork(nint stream, int corked, nint callback, nint userdata)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.Holds(stream))
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Taken(stream) is not { } taken)
         {
-            return ((delegate* unmanaged<nint, int, nint, nint, nint>)target.Real("pa_stream_cork"))(stream, corked, callback, userdata);
+            return ((delegate* unmanaged<nint, int, nint, nint, nint>)engine.Real("pa_stream_cork"))(stream, corked, callback, userdata);
         }
 
-        target.Cork(stream, corked != 0);
+        engine.Target.Cork(taken, corked != 0);
         return Complete(Operations, stream, callback, userdata);
     }
 
     [UnmanagedCallersOnly]
     private static nint Flush(nint stream, nint callback, nint userdata)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.Holds(stream))
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Taken(stream) is not { } taken)
         {
-            return ((delegate* unmanaged<nint, nint, nint, nint>)target.Real("pa_stream_flush"))(stream, callback, userdata);
+            return ((delegate* unmanaged<nint, nint, nint, nint>)engine.Real("pa_stream_flush"))(stream, callback, userdata);
         }
 
-        target.Flush(stream);
+        engine.Target.Flush(taken);
         return Complete(Operations, stream, callback, userdata);
     }
 
     [UnmanagedCallersOnly]
     private static int GetLatency(nint stream, ulong* microseconds, int* negative)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.Holds(stream))
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Taken(stream) is not { } taken)
         {
-            return ((delegate* unmanaged<nint, ulong*, int*, int>)target.Real("pa_stream_get_latency"))(stream, microseconds, negative);
+            return ((delegate* unmanaged<nint, ulong*, int*, int>)engine.Real("pa_stream_get_latency"))(stream, microseconds, negative);
         }
 
-        *microseconds = target.LatencyMicroseconds(stream);
+        *microseconds = engine.Target.LatencyMicroseconds(taken);
         if (negative != null)
         {
             *negative = 0;
@@ -334,28 +358,22 @@ internal sealed unsafe partial class PulseAudio
     [UnmanagedCallersOnly]
     private static uint GetDeviceIndex(nint stream)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Holds(stream) ? target.DeviceIndex(stream) : ((delegate* unmanaged<nint, uint>)target.Real("pa_stream_get_device_index"))(stream);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Taken(stream) is { } taken ? engine.Target.DeviceIndex(taken) : ((delegate* unmanaged<nint, uint>)engine.Real("pa_stream_get_device_index"))(stream);
     }
 
     [UnmanagedCallersOnly]
     private static int Disconnect(nint stream)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.Holds(stream))
-        {
-            return ((delegate* unmanaged<nint, int>)target.Real("pa_stream_disconnect"))(stream);
-        }
-
-        target.Disconnect(stream);
-        return 0;
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Disconnect(stream) ? 0 : ((delegate* unmanaged<nint, int>)engine.Real("pa_stream_disconnect"))(stream);
     }
 
     [UnmanagedCallersOnly]
     private static void Unref(nint stream)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        target.Release(stream);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        engine.Release(stream);
         WriteBuffer buffer;
         lock (RedirectionGate)
         {
@@ -363,20 +381,20 @@ internal sealed unsafe partial class PulseAudio
         }
 
         NativeMemory.Free((void*)buffer.Address);
-        ((delegate* unmanaged<nint, void>)target.Real("pa_stream_unref"))(stream);
+        ((delegate* unmanaged<nint, void>)engine.Real("pa_stream_unref"))(stream);
     }
 
     [UnmanagedCallersOnly]
     private static int OwnOrRealOperationState(nint operation)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return IsOwnOperation(Operations, operation) ? OperationDone : ((delegate* unmanaged<nint, int>)target.Real("pa_operation_get_state"))(operation);
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return IsOwnOperation(Operations, operation) ? OperationDone : ((delegate* unmanaged<nint, int>)engine.Real("pa_operation_get_state"))(operation);
     }
 
     [UnmanagedCallersOnly]
     private static void OwnOrRealOperationUnref(nint operation)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
         bool own;
         lock (RedirectionGate)
         {
@@ -389,24 +407,23 @@ internal sealed unsafe partial class PulseAudio
             return;
         }
 
-        ((delegate* unmanaged<nint, void>)target.Real("pa_operation_unref"))(operation);
+        ((delegate* unmanaged<nint, void>)engine.Real("pa_operation_unref"))(operation);
     }
 
     [UnmanagedCallersOnly]
     private static void OwnOrRealOperationCancel(nint operation)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
+        PulseEngineRedirection engine = Volatile.Read(ref redirection)!;
         if (!IsOwnOperation(Operations, operation))
         {
-            ((delegate* unmanaged<nint, void>)target.Real("pa_operation_cancel"))(operation);
+            ((delegate* unmanaged<nint, void>)engine.Real("pa_operation_cancel"))(operation);
         }
     }
 
     [UnmanagedCallersOnly]
     private static void TimerFired(nint api, nint timeEvent, PulseTimeValue* time, nint userdata)
     {
-        IPulseRedirectionTarget target = Volatile.Read(ref redirection)!;
-        ulong next = target.TimerFired(timeEvent, userdata);
+        ulong next = Volatile.Read(ref redirection)!.TimerFired(timeEvent, userdata);
         if (next != 0 && TryNow(next, out PulseTimeValue due))
         {
             ((delegate* unmanaged<nint, PulseTimeValue*, void>)(*(nint*)(api + TimeRestartOffset)))(timeEvent, &due);

@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// </summary>
 internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
 {
-    private AudioOutputUnit? _unit;
+    private IDisposable? _unit;
     private long _cycles;
 
     /// <summary>
@@ -27,7 +27,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     }
 
     /// <inheritdoc />
-    public void Start(IMixerRender render, TimeProvider clock)
+    public void Open(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -41,14 +41,14 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         _ = ServiceLookup.Get<CoreAudioCycle>();
         _ = ServiceLookup.Get<ICoreMedia>();
         _ = ServiceLookup.Get<ICoreAudioProbe>();
-        _ = ServiceLookup.Get<MixerCore>();
+        _ = ServiceLookup.Get<IMixer>();
         _ = Interlocked.Exchange(ref _cycles, 0);
-        _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, MixerCore.SampleRate);
+        _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, IMixer.SampleRate);
         MixerOutputStart.WaitForFirstCycle(() => Interlocked.Read(ref _cycles), clock);
     }
 
     /// <inheritdoc />
-    public void Stop()
+    public void Close()
     {
         if (_unit is null)
         {
@@ -59,17 +59,17 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         _unit = null;
 
         // After CEF shutdown and the unit's last cycle: the diagnostics report covers the whole run.
-        ServiceLookup.Get<ICoreAudioProbe>().Report(ServiceLookup.Get<MixerCore>());
+        ServiceLookup.Get<ICoreAudioProbe>().Report(ServiceLookup.Get<IMixer>());
     }
 
     /// <inheritdoc />
-    public void Dispose() => Stop();
+    public void Dispose() => Close();
 
     /// <inheritdoc />
-    void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)
+    void IAudioRenderTarget.Render(AudioCycleTime time, Span<float> left, Span<float> right)
     {
         // Core Audio's real-time thread: the render is the registered mixer core, the one that started this output.
-        MixerCore render = ServiceLookup.Get<MixerCore>();
+        IMixer render = ServiceLookup.Get<IMixer>();
         try
         {
             ServiceLookup.Get<CoreAudioCycle>().Render(render, time, left, right);

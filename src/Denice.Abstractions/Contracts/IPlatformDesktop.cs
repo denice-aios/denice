@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Drawing;
-
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>Owns the native desktop window, graphics composition, and recording lifetime.</summary>
@@ -20,25 +18,28 @@ public interface IPlatformDesktop
     string LastFrameStatistics { get; }
 
     /// <summary>
+    /// Describes the latest run's frame loop from a moment for a length: its stalls, naming the step each was in, then each
+    /// rendered frame's parts, each frame request sent to the browser and each browser frame imported, so a check of a moment
+    /// it pressed says whether the host held the page's frames then. The run's latest minute or so of frames is kept.
+    /// </summary>
+    /// <param name="from">The moment, a timestamp of the run's clock (<see cref="TimeProvider"/> from the lookup).</param>
+    /// <param name="length">How long after it to describe.</param>
+    /// <returns>The description.</returns>
+    string FrameTimeline(long from, TimeSpan length);
+
+    /// <summary>
     /// Runs the desktop on the calling application main thread until its window closes or code ends it, then closes the
     /// browser and finishes the recording. The browser engine is still up: call <see cref="Shutdown"/> once the run's results
-    /// are written, also when this throws.
+    /// are written, also when this throws. The run's inputs (run.record: the optional MP4 destination, which
+    /// must not already exist; run.duration: how long after the first application page the run closes and finalizes the
+    /// recording) and the desktop's settings (browser, web engine and recording) are read through
+    /// <see cref="ISettings"/>, and the run control (<see cref="IRunControl"/>) and clock (<see cref="TimeProvider"/>) got
+    /// from the lookup, at each use.
     /// </summary>
     /// <param name="application">The supervised application server; the desktop shows its startup page, then follows its state.</param>
     /// <param name="startup">The start's timeline: the run records its first frame, ready, a fallback and a failure.</param>
-    /// <param name="recordingPath">The optional MP4 destination, which must not already exist.</param>
-    /// <param name="durationSeconds">An optional duration, counted from the first application page, after which to close and finalize recording.</param>
-    /// <param name="control">Ends the run from code: on its next tick the run stops as when its window closes, and finalizes the recording.</param>
-    /// <param name="clock">The host clock used for frame scheduling and bounded waits.</param>
-    /// <param name="browserCachePath">The selected browser profile directory.</param>
-    /// <param name="browserDebugPort">The optional localhost debugging port, or zero.</param>
-    /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
-    /// <param name="recordingSize">
-    /// The fixed size a recorded run draws and records at off-screen, the window showing it fitted (setting recording.size),
-    /// or <see langword="null"/> to follow the window; a run that is not recorded always follows the window.
-    /// </param>
     /// <returns>Zero once the run has ended; a failure throws.</returns>
-    int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, Size? recordingSize);
+    int Run(IApplicationSession application, IStartupTimeline startup);
 
     /// <summary>
     /// Ends the latest run after its results are written: shuts the browser engine down, whose own shutdown can end the

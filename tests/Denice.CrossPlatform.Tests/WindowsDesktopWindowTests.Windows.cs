@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
@@ -87,7 +87,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
         using TestLayer t = Fake();
         Open();
 
-        Action import = () => _window.ImportBrowserFrame(BrowserLayer.Page, 0, new BrowserGpuBuffer(BrowserTexture), 99, 64, 48);
+        Action import = () => _window.ImportBrowserFrame(BrowserLayer.Page, 0, new BorrowedTexture(BrowserTexture), (CefColorType)99, 64, 48);
 
         import.Should().Throw<BrowserFrameException>().WithMessage("CEF supplied an unsupported Windows GPU color format.");
         Import.OpenedHandles.Should().BeEmpty();
@@ -126,7 +126,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
         nint first = _angle.Images.Single();
 
         Import.SharedLayout = new GpuTextureLayout(80, 60, GpuFormat.Bgra8, 1, 1, 1);
-        _window.ImportBrowserFrame(BrowserLayer.Page, 0, new BrowserGpuBuffer(BrowserTexture), (int)CefColorType.Bgra8888, 80, 60);
+        _window.ImportBrowserFrame(BrowserLayer.Page, 0, new BorrowedTexture(BrowserTexture), CefColorType.Bgra8888, 80, 60);
         Present(toScreen: false);
 
         _angle.DestroyedImages.Should().Equal(first);
@@ -185,10 +185,10 @@ public sealed class WindowsDesktopWindowTests : IDisposable
 
     private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Production)).Use<IAngle>(_angle).Use<ISkiaGpu>(_skia);
 
-    private void Open() => _window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(10));
+    private void Open() => _window.Open(64, 48, new CallbackFailures());
 
     private void ImportPage(int picture) =>
-        _window.ImportBrowserFrame(BrowserLayer.Page, picture, new BrowserGpuBuffer(BrowserTexture), (int)CefColorType.Bgra8888, 64, 48);
+        _window.ImportBrowserFrame(BrowserLayer.Page, picture, new BorrowedTexture(BrowserTexture), CefColorType.Bgra8888, 64, 48);
 
     private void Present(bool toScreen)
     {

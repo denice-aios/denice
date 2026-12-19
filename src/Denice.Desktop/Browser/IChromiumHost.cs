@@ -11,7 +11,7 @@ namespace Denice.Desktop.Browser;
 /// WindowsChromiumHost, LinuxChromiumHost). A test may wrap a host to add Chromium switches of its own (software
 /// graphics, for one): the browser reads no environment variable or setting to choose them.
 /// </summary>
-internal interface IChromiumHost
+public interface IChromiumHost
 {
     /// <summary>
     /// Gets the browser helper's path in the version folder on this OS (eng/loader-protocol.json, <c>browser.helper</c>):

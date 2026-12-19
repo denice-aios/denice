@@ -66,13 +66,7 @@ internal sealed unsafe partial class ComRuntime : IComRuntime
     }
 
     /// <inheritdoc />
-    public void FreeTaskMemory(nint memory)
-    {
-        if (memory != 0)
-        {
-            CoTaskMemFree(memory);
-        }
-    }
+    public void FreeTaskMemory(nint memory) => FreeOwnedTaskMemory(memory);
 
     /// <inheritdoc />
     public nint Expose(object instance, in Guid iid)
@@ -164,6 +158,19 @@ internal sealed unsafe partial class ComRuntime : IComRuntime
             (nint)(delegate* unmanaged<nint, nint, int>)&ActivateInstanceReplacement,
             (nint)(delegate* unmanaged<nint, nint, nint, int>)&GetActivationFactoryReplacement,
             activateAudioInterface == 0 ? 0 : (nint)(delegate* unmanaged<nint, nint, nint, nint, nint, int>)&ActivateAudioInterfaceReplacement);
+    }
+
+    /// <summary>
+    /// Frees memory from the COM task allocator (<c>CoTaskMemFree</c>); zero is ignored. A <see cref="TaskMemoryHandle"/>
+    /// calls it when it is disposed or finalized, when no lookup may be at hand.
+    /// </summary>
+    /// <param name="memory">The memory.</param>
+    internal static void FreeOwnedTaskMemory(nint memory)
+    {
+        if (memory != 0)
+        {
+            CoTaskMemFree(memory);
+        }
     }
 
     /// <summary>

@@ -17,6 +17,15 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
   </ItemGroup>
 
+  <!-- The real CA2000 (DisposeObjectsBeforeLosingScope), copied beside the tests and loaded at run time as an analyzer
+       file, never referenced or run as an analyzer of this project, so the DN0109 equivalence tests can run it over the
+       same sources and compare reported locations. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+    <None Include="$(PkgMicrosoft_CodeAnalysis_NetAnalyzers)/analyzers/dotnet/cs/Microsoft.CodeAnalysis.NetAnalyzers.dll"
+          Link="ca2000/Microsoft.CodeAnalysis.NetAnalyzers.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../Denice.Analyzers/Denice.Analyzers.csproj" />
   </ItemGroup>

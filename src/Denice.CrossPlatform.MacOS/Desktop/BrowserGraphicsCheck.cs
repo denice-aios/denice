@@ -3,7 +3,7 @@
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.MacOS.Desktop;
 

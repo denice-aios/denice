@@ -5,8 +5,11 @@
 #   1. check finds .NET and rustup where their installers put them by default, even off PATH, reads the pins from
 #      global.json, both rust-toolchain.toml files and eng/dev-tools.json, and names each gap and the steps it blocks.
 #   2. Git for Windows, Python and the C++ build tools are checked only, with the exact winget command printed.
-#   3. install adds only what is missing: .NET through dotnet-install.ps1 with only -JsonFile (its default folder), the
-#      toolchains and cargo tools at their pins; a second install skips everything; in GitHub Actions it publishes PATH.
+#   3. install adds only what is missing: .NET through the pinned dotnet-install.ps1 (our copy, through
+#      eng/download-pinned.sh under Git Bash) with only -JsonFile (its default folder), the
+#      toolchains, and the cargo tools as their prebuilt programs (eng/install-cargo-tool.sh under this machine's Git
+#      Bash, from a scratch copy of our mirror), each checked against its pin; a second install skips everything; in
+#      GitHub Actions it publishes PATH.
 #   4. run is refused while the real app cannot be built.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -14,7 +17,7 @@ Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $work = Join-Path ([IO.Path]::GetTempPath()) ('denice-devsetup-test-' + [Guid]::NewGuid())
 $saved = @{}
-foreach ($name in 'PATH', 'PATHEXT', 'USERPROFILE', 'LOCALAPPDATA', 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'CARGO_HOME', 'RUSTUP_HOME', 'GITHUB_PATH', 'DEVSETUP_TEST_CALLS') {
+foreach ($name in 'PATH', 'PATHEXT', 'USERPROFILE', 'LOCALAPPDATA', 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'CARGO_HOME', 'RUSTUP_HOME', 'GITHUB_PATH', 'DEVSETUP_TEST_CALLS', 'DENICE_DOWNLOAD_MIRROR', 'DENICE_DOWNLOAD_PAUSE') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 function Fail([string]$Message) { throw "test-devsetup.ps1: FAIL $Message" }
@@ -29,7 +32,7 @@ try {
     # The scratch repository: devsetup and the real pin files.
     $fixture = Join-Path $work 'repo'
     New-Item -ItemType Directory (Join-Path $fixture 'eng'), (Join-Path $fixture 'rust/lints/denice_rules') | Out-Null
-    Copy-Item (Join-Path $repo 'eng/devsetup.ps1'), (Join-Path $repo 'eng/dev-tools.json') (Join-Path $fixture 'eng')
+    Copy-Item (Join-Path $repo 'eng/devsetup.ps1'), (Join-Path $repo 'eng/dev-tools.json'), (Join-Path $repo 'eng/install-cargo-tool.sh'), (Join-Path $repo 'eng/download-pinned.sh') (Join-Path $fixture 'eng')
     Copy-Item (Join-Path $repo 'global.json') $fixture
     Copy-Item (Join-Path $repo 'rust/rust-toolchain.toml') (Join-Path $fixture 'rust')
     Copy-Item (Join-Path $repo 'rust/lints/denice_rules/rust-toolchain.toml') (Join-Path $fixture 'rust/lints/denice_rules')
@@ -38,6 +41,47 @@ try {
     $dotnetPin = (Get-Content -Raw (Join-Path $repo 'global.json') | ConvertFrom-Json).sdk.version
     $productChannel = if ((Get-Content -Raw (Join-Path $repo 'rust/rust-toolchain.toml')) -match '(?m)^channel\s*=\s*"([^"]*)"') { $Matches[1] }
     $rulesChannel = if ((Get-Content -Raw (Join-Path $repo 'rust/lints/denice_rules/rust-toolchain.toml')) -match '(?m)^channel\s*=\s*"([^"]*)"') { $Matches[1] }
+    $tools = 'cargo-llvm-cov', 'cargo-dylint', 'dylint-link'
+    $triple = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+    # This machine's Git for Windows, which the cargo tools install under.
+    $realGit = @($saved['ProgramW6432'], $saved['ProgramFiles']) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Git\bin\bash.exe')) } | Select-Object -First 1
+    if (-not $realGit) { Fail 'no Git for Windows on this machine to install the cargo tools under' }
+    $realGit = Join-Path $realGit 'Git'
+    # The scratch mirror: per tool, a stand-in program in an archive laid out as its project's, named as our copy, with
+    # the fixture's pin for this machine set to its SHA-256.
+    $mirror = New-Item -ItemType Directory (Join-Path $work 'mirror')
+    $fixturePins = Join-Path $fixture 'eng/dev-tools.json'
+    $pinText = Get-Content -Raw $fixturePins
+    foreach ($tool in $tools) {
+        $source = New-Item -ItemType Directory (Join-Path $work "tool-src/$tool-$triple")
+        Set-Content (Join-Path $source "$tool.exe") "stand-in $tool"
+        $copy = "$tool-$($pins.$tool)-$triple.tar.gz"
+        & (Join-Path $realGit 'bin\bash.exe') -c "cd '$((Join-Path $work 'tool-src').Replace('\', '/'))' && tar -czf '../mirror/$copy' '$tool-$triple'"
+        if ($LASTEXITCODE -ne 0) { Fail "could not make the stand-in archive $copy" }
+        $sum = (Get-FileHash -Algorithm SHA256 (Join-Path $mirror $copy)).Hash.ToLowerInvariant()
+        $key = "$tool-$triple-sha256"
+        if ($pinText -match "`"$([regex]::Escape($key))`"") {
+            $pinText = $pinText -replace "`"$([regex]::Escape($key))`": `"[^`"]*`"", "`"$key`": `"$sum`""
+        } else {
+            $pinText = $pinText -replace "(?m)^(  `"$([regex]::Escape($tool))`": `"[^`"]*`",)", "`$1`n  `"$key`": `"$sum`","
+        }
+    }
+    # The stand-in dotnet-install.ps1 as our copy (named as eng/download-pinned.sh --tool-plan names it), with the
+    # fixture's pin set to its SHA-256. It runs inside devsetup.ps1, so the paths it needs are written into it.
+    $dotnetTemplateForTest = Join-Path $work 'dotnet-template\dotnet.ps1'
+    $plan = & (Join-Path $realGit 'bin\bash.exe') (Join-Path $repo 'eng/download-pinned.sh').Replace('\', '/') --tool-plan
+    if ($LASTEXITCODE -ne 0) { Fail 'eng/download-pinned.sh --tool-plan failed' }
+    $installerCopy = ($plan | Where-Object { $_ -like '* https://*/dotnet-install.ps1' } | Select-Object -First 1) -split ' ' | Select-Object -First 1
+    if (-not $installerCopy) { Fail "no dotnet-install.ps1 in the pinned tool files: $plan" }
+    Set-Content -LiteralPath (Join-Path $mirror $installerCopy) @"
+Add-Content (Join-Path `$env:DEVSETUP_TEST_CALLS 'installers') "dotnet-install.ps1 `$(`$args -join ' ')"
+Copy-Item '$dotnetTemplateForTest' (New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet'))
+New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet\sdk\$dotnetPin') | Out-Null
+"@
+    $sum = (Get-FileHash -Algorithm SHA256 (Join-Path $mirror $installerCopy)).Hash.ToLowerInvariant()
+    $pinText = $pinText -replace '"dotnet-install\.ps1-sha256": "[^"]*"', "`"dotnet-install.ps1-sha256`": `"$sum`""
+    Set-Content -LiteralPath $fixturePins -Value $pinText -NoNewline
+    $env:DENICE_DOWNLOAD_PAUSE = '0'
 
     # Stand-in programs are PowerShell scripts, found through PATHEXT like any program.
     function Write-Stub([string]$Path, [string]$Body) {
@@ -79,15 +123,21 @@ switch ("$($arguments[0]) $($arguments[1])") {
 exit 0
 '@
         Write-Stub (Join-Path $bin 'cargo.ps1') @'
-if ($args[0] -ne 'install' -or $args[2] -ne '--version' -or $args[4] -ne '--locked') { exit 3 }
-Add-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'cargo') "cargo install $($args[1]) $($args[3]) in $((Get-Location).Path)"
-Add-Content (Join-Path $env:USERPROFILE '.cargo/.crates.toml') "`"$($args[1]) $($args[3]) (registry+https://github.com/rust-lang/crates.io-index)`" = [`"$($args[1])`"]"
-Set-Content (Join-Path $PSScriptRoot "$($args[1]).ps1") 'exit 0'
-exit 0
+Add-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'cargo') "cargo $($args -join ' ')"
+exit 3
 '@
+    }
+    # The link to this machine's Git is removed as a link (never recursed into) before any scratch folder is deleted.
+    function Remove-GitLink {
+        $link = Join-Path $work 'machine\programs\Git'
+        if ((Test-Path -LiteralPath $link) -and (Get-Item -LiteralPath $link -Force).LinkType) {
+            cmd /c rmdir "$link"
+            if ($LASTEXITCODE -ne 0) { throw "could not remove the link $link" }
+        }
     }
     # A clean machine for each test: empty user and program folders, only Windows itself on PATH.
     function Reset-Machine {
+        Remove-GitLink
         if (Test-Path (Join-Path $work 'machine')) { Remove-Item -Recurse -Force (Join-Path $work 'machine') }
         $machine = New-Item -ItemType Directory (Join-Path $work 'machine')
         foreach ($dir in 'user', 'local', 'programs', 'programs86', 'calls') { New-Item -ItemType Directory (Join-Path $machine $dir) | Out-Null }
@@ -113,8 +163,9 @@ exit 0
         $bin = Join-Path $env:USERPROFILE '.cargo/bin'
         Push-Location (Join-Path $fixture 'rust'); & (Join-Path $bin 'rustup.ps1') toolchain install; Pop-Location
         Push-Location (Join-Path $fixture 'rust/lints/denice_rules'); & (Join-Path $bin 'rustup.ps1') toolchain install; Pop-Location
-        foreach ($tool in 'cargo-llvm-cov', 'cargo-dylint', 'dylint-link') {
-            Push-Location (Join-Path $fixture 'rust'); & (Join-Path $bin 'cargo.ps1') install $tool --version $pins.$tool --locked; Pop-Location
+        foreach ($tool in $tools) {
+            Set-Content (Join-Path $bin "$tool.ps1") 'exit 0'
+            Add-Content (Join-Path $env:USERPROFILE '.cargo/.denice-cargo-tools') "$tool $($pins.$tool)"
         }
         Get-ChildItem $env:DEVSETUP_TEST_CALLS | Remove-Item
     }
@@ -148,8 +199,8 @@ exit 0
     # 3. What is wrong is named: a missing target, a cargo tool at another version.
     $targets = Join-Path $env:USERPROFILE ".rustup/state/$productChannel/targets"
     Set-Content $targets @(Get-Content $targets | Where-Object { $_ -ne 'x86_64-pc-windows-msvc' })
-    $crates = Join-Path $env:USERPROFILE '.cargo/.crates.toml'
-    Set-Content $crates @(Get-Content $crates | ForEach-Object { $_ -replace '^"cargo-dylint [^ ]*', '"cargo-dylint 0.0.1' })
+    $record = Join-Path $env:USERPROFILE '.cargo/.denice-cargo-tools'
+    Set-Content $record @(Get-Content $record | ForEach-Object { $_ -replace '^cargo-dylint [^ ]*', 'cargo-dylint 0.0.1' })
     $result = Invoke-Devsetup check
     if ($result.Code -eq 0) { Fail "check passed with a target missing: $($result.Output)" }
     if ((Line 'Rust (product)' $result.Output) -notmatch 'MISSING .*lacks: x86_64-pc-windows-msvc') { Fail "the missing target is not named: $($result.Output)" }
@@ -159,28 +210,25 @@ exit 0
     # 4. install: .NET through dotnet-install.ps1 into its default folder; the toolchains and cargo tools at their pins.
     Reset-Machine
     New-Rust
-    # The stand-in runs inside devsetup.ps1, whose own variables (e.g. its $work) hide this script's: it reads only
-    # this uniquely named one.
-    $dotnetTemplateForTest = Join-Path $work 'dotnet-template\dotnet.ps1'
-    function Invoke-WebRequest([string]$Uri, [string]$OutFile) {
-        if ($Uri -ne 'https://dot.net/v1/dotnet-install.ps1') { throw "unexpected download $Uri" }
-        Set-Content -LiteralPath $OutFile @"
-Add-Content (Join-Path `$env:DEVSETUP_TEST_CALLS 'installers') "dotnet-install.ps1 `$(`$args -join ' ')"
-Copy-Item '$dotnetTemplateForTest' (New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet'))
-New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet\sdk\$dotnetPin') | Out-Null
-"@
-    }
+    # Git for Windows where its installer puts it (this machine's own, linked into the scratch Program Files), and our
+    # mirror replaced by the scratch one.
+    New-Item -ItemType Junction -Path (Join-Path $env:ProgramFiles 'Git') -Target $realGit | Out-Null
+    $env:DENICE_DOWNLOAD_MIRROR = 'file:///' + $mirror.FullName.Replace('\', '/')
     New-Dotnet (Join-Path $work 'dotnet-template') $dotnetPin
     $result = Invoke-Devsetup install
     $installers = Get-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'installers')
     if ($installers -ne "dotnet-install.ps1 -JsonFile $(Join-Path $fixture 'global.json')") { Fail "dotnet-install.ps1 is not run with only -JsonFile: $installers" }
     $rustup = @(Get-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'rustup'))
     if (($rustup -join '|') -ne "toolchain install $productChannel in $(Join-Path $fixture 'rust')|toolchain install $rulesChannel in $(Join-Path $fixture 'rust/lints/denice_rules')") { Fail "the toolchains are installed as $rustup" }
-    $cargo = @(Get-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'cargo'))
-    $expected = @('cargo-llvm-cov', 'cargo-dylint', 'dylint-link' | ForEach-Object { "cargo install $_ $($pins.$_) in $(Join-Path $fixture 'rust')" })
-    if (($cargo -join '|') -ne ($expected -join '|')) { Fail "the cargo tools are installed as $cargo" }
+    if (Test-Path (Join-Path $env:DEVSETUP_TEST_CALLS 'cargo')) { Fail "a cargo tool was compiled: $(Get-Content (Join-Path $env:DEVSETUP_TEST_CALLS 'cargo'))" }
+    $recorded = @(Get-Content (Join-Path $env:USERPROFILE '.cargo/.denice-cargo-tools'))
+    foreach ($tool in $tools) {
+        $program = Join-Path $env:USERPROFILE ".cargo/bin/$tool.exe"
+        if (-not (Test-Path -LiteralPath $program) -or (Get-Content -Raw $program).Trim() -ne "stand-in $tool") { Fail "$tool is not the program from its archive: $($result.Output)" }
+        if ($recorded -notcontains "$tool $($pins.$tool)") { Fail "$tool $($pins.$tool) is not recorded: $recorded" }
+    }
     if ((Line '.NET SDK' $result.Output) -notmatch 'ok') { Fail ".NET is not there after install: $($result.Output)" }
-    Ok 'install adds .NET (dotnet-install.ps1 -JsonFile only), both toolchains and the cargo tools at their pins'
+    Ok 'install adds .NET (dotnet-install.ps1 -JsonFile only), both toolchains and the cargo tools (prebuilt, our copy) at their pins'
 
     Get-ChildItem $env:DEVSETUP_TEST_CALLS | Remove-Item
     $env:GITHUB_PATH = Join-Path $work 'github-path'
@@ -190,7 +238,6 @@ New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dot
     if ($result.Output -notmatch 'devsetup: rustup already installed, skipped') { Fail "the second install did not skip rustup: $($result.Output)" }
     if ((Get-Content $env:GITHUB_PATH) -notcontains (Join-Path $env:USERPROFILE '.cargo\bin')) { Fail "`$GITHUB_PATH does not get .cargo\bin: $(Get-Content $env:GITHUB_PATH)" }
     if ($result.Output -match '\.NET SDK') { Fail "install rust reported .NET: $($result.Output)" }
-    Remove-Item Function:Invoke-WebRequest
     Ok 'a second install skips everything; install rust handles only Rust and puts .cargo\bin on $GITHUB_PATH'
 
     # 5. run is refused while the real app cannot be built.
@@ -200,8 +247,12 @@ New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dot
     Ok 'run is refused while the real app cannot be built'
     Write-Output 'test-devsetup.ps1: PASS'
 } finally {
+    $link = Join-Path $work 'machine\programs\Git'
+    if ((Test-Path -LiteralPath $link) -and (Get-Item -LiteralPath $link -Force).LinkType) { cmd /c rmdir "$link" }
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
-    if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+    # Never recurse through a link to this machine's Git: the scratch folder is left behind if the link is still there.
+    $linked = (Test-Path -LiteralPath $link) -and (Get-Item -LiteralPath $link -Force).LinkType
+    if ((Test-Path $work) -and -not $linked) { Remove-Item -Recurse -Force $work }
 }
 # The last devsetup run above exited 1 on purpose; the test itself passed.
 exit 0

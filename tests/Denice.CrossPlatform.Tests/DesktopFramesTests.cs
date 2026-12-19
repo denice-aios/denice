@@ -123,8 +123,31 @@ public sealed class DesktopFramesTests : IDisposable
         host.Window.Signals.Should().HaveCount(7, "every drawn frame is signalled");
     }
 
+    [Fact]
+    public void AFrameItsPresentHeldBackIsReportedWithThePresentsTime()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        FrameStatistics statistics = FrameStatistics.Create();
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
+        frames.Start(encoders: null);
+        NextSlot(frames);
+
+        // One present blocks for 300 ms, as the macOS runner's did in the slide of #250: the next frame comes 317 ms on.
+        host.Window.DuringPresent = () =>
+        {
+            host.Window.DuringPresent = null;
+            _clock.Advance(TimeSpan.FromMilliseconds(300));
+        };
+        NextSlot(frames);
+        NextSlot(frames);
+
+        statistics.Describe(null).Should().Contain(
+            "then posted work + waiting for the next frame): 0.034-0.351 s 317 ms = 0 + 300 to screen + 0 + 0 + 17; ",
+            "the longest interval comes first, and its time is the earlier frame's present followed by the wait for the next slot");
+    }
+
     private static void Import(DesktopFrames frames, SKRect visible) =>
-        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, (int)visible.Width, (int)visible.Height, visible);
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Bgra8888, (int)visible.Width, (int)visible.Height, visible);
 
     private void NextSlot(DesktopFrames frames)
     {

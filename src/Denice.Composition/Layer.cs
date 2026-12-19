@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 namespace Denice.Composition;
@@ -14,6 +15,7 @@ namespace Denice.Composition;
 internal sealed class Layer : Registrar
 {
     private readonly Dictionary<Type, Registration> registrations = [];
+    private readonly Dictionary<Type, List<object>> items = [];
     private readonly List<Registration> inOrder = [];
     private readonly List<string> problems = [];
     private readonly Dictionary<Type, Built> kept = [];
@@ -168,6 +170,58 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
+    /// Gets every item added for a type that a request starting at this layer reaches: the items of each layer from the
+    /// lowest reached up to this one, each layer's in the order they were added, the same object only once.
+    /// </summary>
+    /// <param name="type">The type the items were added as.</param>
+    /// <returns>The items, lowest layer first.</returns>
+    internal IReadOnlyList<object> All(Type type)
+    {
+        lock (Gate)
+        {
+            var reached = new List<Layer>();
+            for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
+            {
+                reached.Add(layer);
+            }
+
+            var all = new List<object>();
+            var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            for (int index = reached.Count - 1; index >= 0; index--)
+            {
+                if (reached[index].items.TryGetValue(type, out List<object>? added))
+                {
+                    all.AddRange(added.Where(seen.Add));
+                }
+            }
+
+            return all;
+        }
+    }
+
+    /// <summary>
+    /// Finds the highest layer a request starting at this layer reaches that answers a type: one that registers it or
+    /// holds items of it. A service built from what it answers is kept no lower than that layer.
+    /// </summary>
+    /// <param name="type">The service type, or the type of the items.</param>
+    /// <returns>The layer, or null when no layer reached from here answers the type.</returns>
+    internal Layer? Answering(Type type)
+    {
+        lock (Gate)
+        {
+            for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
+            {
+                if (layer.registrations.ContainsKey(type) || layer.items.ContainsKey(type))
+                {
+                    return layer;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Gets a value indicating whether a request starting at this layer stops before production: a layer on the way
     /// down fails what it does not register.
     /// </summary>
@@ -238,17 +292,39 @@ internal sealed class Layer : Registrar
     protected override void Add(Type type, Func<Resolver, object> make, bool isShared) =>
         Add(type, make, isShared, isOwned: true);
 
+    /// <inheritdoc />
+    protected override void AddItem(Type type, object item)
+    {
+        lock (Gate)
+        {
+            ThrowIfLocked(type);
+            if (!items.TryGetValue(type, out List<object>? added))
+            {
+                added = [];
+                items.Add(type, added);
+            }
+
+            added.Add(item);
+            _ = Interlocked.Increment(ref changes);
+        }
+    }
+
+    private void ThrowIfLocked(Type type)
+    {
+        if (locked)
+        {
+            string why = disposed
+                ? "registered in a test layer that has ended"
+                : "registered after ServiceLookup.Start returned; production is locked, so register it in a Register method";
+            throw new InvalidOperationException(Problem.About(type, why));
+        }
+    }
+
     private void Add(Type type, Func<Resolver, object> make, bool isShared, bool isOwned)
     {
         lock (Gate)
         {
-            if (locked)
-            {
-                string why = disposed
-                    ? "registered in a test layer that has ended"
-                    : "registered after ServiceLookup.Start returned; production is locked, so register it in a Register method";
-                throw new InvalidOperationException(Problem.About(type, why));
-            }
+            ThrowIfLocked(type);
 
             if (type == typeof(Resolver) || type == typeof(Registrar))
             {

@@ -2,9 +2,10 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -34,10 +35,10 @@ public sealed partial class DesktopGpuTests
         var context = WindowsGpuContext.Create();
         using (context)
         {
-            GpuDeviceState draw = context.Device;
+            Handle draw = context.Device;
             DisplayAdapter adapter = devices.Adapter(draw);
             _output.WriteLine(DescribeAdapter("Draw device (the compositor's, ANGLE's)", adapter));
-            GpuDeviceState import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
+            Handle import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
             try
             {
                 DisplayAdapter importAdapter = devices.Adapter(import);
@@ -60,15 +61,15 @@ public sealed partial class DesktopGpuTests
     private static string DescribeAdapter(string role, DisplayAdapter adapter) =>
         string.Create(CultureInfo.InvariantCulture, $"{role}: {adapter.Description}; vendor=0x{adapter.VendorId:X4}; device=0x{adapter.DeviceId:X4}; luid=0x{adapter.Luid:X16}; software={adapter.IsSoftware}.");
 
-    private void ProveSharedPictureAndFence(WindowsGpuContext context, GpuDeviceState import)
+    private void ProveSharedPictureAndFence(WindowsGpuContext context, Handle import)
     {
         IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState picture = CreateSharedPicture(import);
+        Handle picture = CreateSharedPicture(import);
         try
         {
-            nint handle = textures.CreateSharedHandle(picture);
-            GpuTextureState opened;
+            Handle handle = textures.CreateSharedHandle(picture);
+            Handle opened;
             try
             {
                 opened = devices.OpenSharedTexture(context.Device, handle);
@@ -100,16 +101,16 @@ public sealed partial class DesktopGpuTests
         }
     }
 
-    private GpuTextureState CreateSharedPicture(GpuDeviceState import)
+    private Handle CreateSharedPicture(Handle import)
     {
         IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
         IGpuFence queries = ServiceLookup.Get<IGpuFence>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using SKBitmap pattern = CornerPattern(SKColorType.Rgba8888);
-        GpuTextureState source = devices.CreateTexture(import, 8, 8, GpuFormat.Rgba8, GpuTextureUse.ShaderResource, pattern.GetPixels(), (uint)pattern.RowBytes);
-        GpuFenceState copied = devices.CreateFence(import);
-        GpuTextureState picture = devices.CreateTexture(import, 8, 8, GpuFormat.Rgba8, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
+        Handle source = devices.CreateTexture(import, 8, 8, GpuFormat.Rgba8, GpuTextureUse.ShaderResource, pattern.GetPixels(), (uint)pattern.RowBytes);
+        Handle copied = devices.CreateFence(import);
+        Handle picture = devices.CreateTexture(import, 8, 8, GpuFormat.Rgba8, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
         try
         {
             // The import side waits for its own copy with an event query on its own device, as the main thread will.
@@ -142,15 +143,15 @@ public sealed partial class DesktopGpuTests
         }
     }
 
-    private void SignalFramesThroughSharedFence(GpuDeviceState draw, GpuDeviceState import, GpuTextureState opened)
+    private void SignalFramesThroughSharedFence(Handle draw, Handle import, Handle opened)
     {
         IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
         IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
-        GpuSharedFenceState signalled = devices.CreateSharedFence(draw);
+        Handle signalled = devices.CreateSharedFence(draw);
         try
         {
-            GpuSharedFenceState observed;
-            nint handle = fences.CreateSharedHandle(signalled);
+            Handle observed;
+            Handle handle = fences.CreateSharedHandle(signalled);
             try
             {
                 observed = devices.OpenSharedFence(import, handle);
@@ -180,12 +181,12 @@ public sealed partial class DesktopGpuTests
         }
     }
 
-    private void SignalEachFrame(FencePair fence, GpuTextureState opened)
+    private void SignalEachFrame(FencePair fence, Handle opened)
     {
         IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
         IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        GpuTextureState work = devices.CreateTexture(fence.Draw, 8, 8, GpuFormat.Rgba8, GpuTextureUse.ShaderResource);
+        Handle work = devices.CreateTexture(fence.Draw, 8, 8, GpuFormat.Rgba8, GpuTextureUse.ShaderResource);
         try
         {
             var latencies = new List<double>((int)SignalledFrames);
@@ -228,5 +229,5 @@ public sealed partial class DesktopGpuTests
     /// <param name="Signalled">The fence the draw device created.</param>
     /// <param name="Observed">The fence the import device opened through its handle.</param>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct FencePair(GpuDeviceState Draw, GpuDeviceState Import, GpuSharedFenceState Signalled, GpuSharedFenceState Observed);
+    private readonly record struct FencePair(Handle Draw, Handle Import, Handle Signalled, Handle Observed);
 }

@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Collections.Generic;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.CrossPlatform.Posix;
@@ -12,7 +11,7 @@ namespace Denice.CrossPlatform.Posix;
 /// only into that OS's build and never becomes dead code in the other. The variant is part of the file system's owner:
 /// its native calls are allowed by DN0101 in the macOS and Linux assemblies only.
 /// </summary>
-internal interface IPosixVariant
+public interface IPosixVariant
 {
     /// <summary>Gets the per-user data folder on this OS.</summary>
     UserDataFolder UserDataFolder { get; }

@@ -158,7 +158,7 @@ public sealed class BootSoundTests
     }
 
     /// <summary>A 16-bit stereo WAV at the mixer's rate: samples interleaved left, right; an optional cue point.</summary>
-    private static byte[] Wav(short[] samples, int? cue)
+    internal static byte[] Wav(short[] samples, int? cue)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);

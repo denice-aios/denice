@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -7,20 +9,20 @@ namespace Denice.Desktop.Audio;
 /// apart: either the render thread sees the removal and skips the source, or the remover sees the running call and
 /// waits for it.
 /// </summary>
-internal sealed class MixerClaim
+internal sealed class MixerClaim : IMixerClaim
 {
     private int _inCallback;
     private int _removed;
 
     /// <summary>Initializes a new instance of the <see cref="MixerClaim"/> class.</summary>
     /// <param name="source">The registered source.</param>
-    internal MixerClaim(MixerSource source) => Source = source;
+    internal MixerClaim(Handle source) => Source = source;
+
+    /// <inheritdoc />
+    public bool InCallback => Interlocked.CompareExchange(ref _inCallback, 0, 0) == 1;
 
     /// <summary>Gets the registered source.</summary>
-    internal MixerSource Source { get; }
-
-    /// <summary>Gets a value indicating whether the render thread is inside the source's mix call.</summary>
-    internal bool InCallback => Interlocked.CompareExchange(ref _inCallback, 0, 0) == 1;
+    internal Handle Source { get; }
 
     /// <summary>Render thread: claims the source for one mix call, unless it has been removed.</summary>
     /// <returns>Whether the call may run; if so, <see cref="Exit"/> must follow.</returns>

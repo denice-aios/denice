@@ -18,14 +18,14 @@ namespace Denice.Analyzers.Tests;
 internal static class ProductionOwnerRows
 {
     /// <summary>
-    /// Asserts DN0104's library list for <paramref name="hardwareAssembly"/> against the table: every GPU/media library of
-    /// that OS has rows, and every row of it is gated to the hardware assembly.
+    /// Asserts DN0104's library list for <paramref name="nativeAssembly"/> against the table: every GPU/media library of
+    /// that OS has rows, and every row of it is gated to the OS's native assembly.
     /// </summary>
-    /// <param name="hardwareAssembly">The OS's hardware assembly.</param>
-    internal static void AssertEveryDn0104LibraryIsOwnedOnlyBy(string hardwareAssembly)
+    /// <param name="nativeAssembly">The OS's native assembly, where its GPU/media native code lives.</param>
+    internal static void AssertEveryDn0104LibraryIsOwnedOnlyBy(string nativeAssembly)
     {
-        HardwareInteropProfile profile = HardwareInteropProfile.All.Single(candidate => string.Equals(candidate.HardwareAssembly, hardwareAssembly, StringComparison.Ordinal));
-        Compilation hardware = CSharpCompilation.Create(hardwareAssembly);
+        HardwareInteropProfile profile = HardwareInteropProfile.All.Single(candidate => string.Equals(candidate.HardwareAssembly, nativeAssembly, StringComparison.Ordinal));
+        Compilation hardware = CSharpCompilation.Create(nativeAssembly);
 
         Assert.All(profile.Libraries, library =>
         {

@@ -4,7 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -115,9 +115,9 @@ public sealed class DesktopBehaviorTests
         SKBitmap shown = egl.ShownFrame!;
         shown.Width.Should().Be(64, "the window's drawable keeps the window's size");
         shown.Height.Should().Be(48);
-        shown.GetPixel(32, 2).Should().Be(OrbScene.Ground, "128x72 fits 64x48 as 64x36 from 6 pixels down, with bars of the ground");
-        shown.GetPixel(32, 45).Should().Be(OrbScene.Ground);
-        shown.GetPixel(32, 24).Should().NotBe(OrbScene.Ground, "the composition's centre, its orb, is the window's centre");
+        shown.GetPixel(32, 2).Should().Be(SceneDrawing.Ground, "128x72 fits 64x48 as 64x36 from 6 pixels down, with bars of the ground");
+        shown.GetPixel(32, 45).Should().Be(SceneDrawing.Ground);
+        shown.GetPixel(32, 24).Should().NotBe(SceneDrawing.Ground, "the composition's centre, its orb, is the window's centre");
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public sealed class DesktopBehaviorTests
 
     private static void Import(LinuxDesktopWindow window, BrowserLayer layer, int picture, int width, int height)
     {
-        var buffer = new BrowserGpuBuffer([new BrowserGpuPlane(5, (uint)(width * 4), 0, (ulong)(width * 4 * height))], 0);
-        window.ImportBrowserFrame(layer, picture, in buffer, (int)Xilium.CefGlue.CefColorType.Rgba8888, width, height);
+        var frame = new LinuxBrowserFrame(new DmaBuffer([new DmaBufferPlane(5, (uint)(width * 4), 0, (ulong)(width * 4 * height))], 0));
+        window.ImportBrowserFrame(layer, picture, frame, Xilium.CefGlue.CefColorType.Rgba8888, width, height);
     }
 }

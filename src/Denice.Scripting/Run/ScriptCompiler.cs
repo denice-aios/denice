@@ -80,8 +80,9 @@ internal sealed class ScriptCompiler
         return new CompiledSteps(body, [.. compiled.Select(step => step.Plan)]);
     }
 
-    // One step, wrapped so it reports its states: Begin (Running), then the construct, then Leave (Passed); Fail
-    // (Failed or Stopped, with the reason) when it throws, and the error goes on to the steps around it.
+    // One step, wrapped so it reports its states: Begin (Running, and drawn so on the screen), then the construct, then
+    // Leave (Passed); Fail (Failed or Stopped, with the reason) when either throws, and the error goes on to the steps
+    // around it.
     private CompiledStep Step(ScriptStep step)
     {
         StepParts parts = step switch
@@ -97,12 +98,10 @@ internal sealed class ScriptCompiler
         var plan = new StepPlan(step.Line, parts.Command, parts.Words, parts.Children);
         ConstantExpression planned = Expression.Constant(plan);
         ParameterExpression error = Expression.Variable(typeof(Exception), "error");
-        Expression body = Expression.Block(
-            Expression.Call(_run, BeginMethod, planned),
-            Expression.TryCatchFinally(
-                parts.Body,
-                Expression.Call(_run, LeaveMethod, planned),
-                Expression.Catch(error, Expression.Block(Expression.Call(_run, FailMethod, planned, error), Expression.Rethrow()))));
+        Expression body = Expression.TryCatchFinally(
+            Expression.Block(typeof(void), Expression.Call(_run, BeginMethod, planned), parts.Body),
+            Expression.Call(_run, LeaveMethod, planned),
+            Expression.Catch(error, Expression.Block(Expression.Call(_run, FailMethod, planned, error), Expression.Rethrow())));
         return new CompiledStep(body, plan);
     }
 

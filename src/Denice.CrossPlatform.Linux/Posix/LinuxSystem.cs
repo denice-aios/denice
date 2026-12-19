@@ -44,11 +44,11 @@ internal sealed class LinuxSystem : IPlatformSystem
         return new OperatingSystemReading(
             OperatingSystemType.Linux,
             release.Get(OsRelease.Name),
-            MachineReads.NotApplicable<string>(),
+            MachineFact.NotApplicable<string>(),
             release.Get(OsRelease.VersionCodename),
             release.Get(OsRelease.VersionId),
             release.Get(OsRelease.BuildId),
-            MachineReads.NotApplicable<int>(),
+            MachineFact.NotApplicable<int>(),
             SystemFiles.Read(KernelReleasePath));
     }
 

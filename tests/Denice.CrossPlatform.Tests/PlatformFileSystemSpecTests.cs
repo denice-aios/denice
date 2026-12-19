@@ -14,7 +14,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// Spec for <see cref="IPlatformFileSystem"/>. Every test asserts the spec through the interface and never branches
 /// on OS; scaffolding (temp dirs, target dirs, marker files) is routed through the owned filesystem interfaces the
-/// lookup gives a layer over production (<c>TestLookup.Begin(Unfaked.Production)</c>, begun by each test), never a raw
+/// lookup gives a layer over production (<c>TestLookup.BeginReal()</c>, begun by each test), never a raw
 /// <c>System.IO</c> call, and the impl under test is the real per-OS platform it gives
 /// (<c>ServiceLookup.Get&lt;IPlatformFileSystem&gt;()</c>) — the per-OS assembly selected by the csproj. The same tests therefore prove identical behavior on macOS, Linux, and Windows,
 /// each in its own CI leg.
@@ -289,6 +289,8 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         Justification = "This lone pointed-integration test proves the real PosixFileSystem.MakeExecutable adds only the execute bits and preserves the file's other permission bits — a 0755 replace would leak group/other read onto a private file. That is a real-disk security property the in-memory simulator cannot verify (its exec bit is a single boolean flag), and IPlatformFileSystem exposes no owned raw Unix-mode get/set by design (the engine never needs one). Tim approved this ordinary DN0101 suppression on 2026-08-21 as the interim mechanism: raw-primitive test exceptions are suppressed the existing way and monitored manually until the signed-exception system lands, which will flag every unsigned exception so the backlog can be signed.")]
     public void ExecutableFlag_IsUniformlyProvenByNeedsExecutableFlag()
     {
+        // Its own real-platform layer: the raw mode calls below act on the real disk, so the file must be there too.
+        using TestLayer layer = Begin();
         string file = Path.Combine(root, "denice");
         WriteText(file, "binary");
 
@@ -337,7 +339,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
             return;
         }
 
-        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        using TestLayer cleanup = TestLookup.BeginReal();
         try
         {
             ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(root, recursive: true);
@@ -367,10 +369,11 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
 
     private static bool DirectoryExists(string path) => ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(path);
 
-    /// <summary>Begins the test's layer over production and makes the test's fresh temporary directory.</summary>
+    /// <summary>Begins the test's layer over production and makes the test's fresh temporary directory. It sits
+    /// directly on production (real-platform-tests): this tests the real platform on the real disk.</summary>
     private TestLayer Begin()
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        TestLayer layer = TestLookup.BeginReal();
         root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-platform-spec-");
         return layer;
     }

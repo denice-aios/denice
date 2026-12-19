@@ -82,6 +82,36 @@ internal static class AnalyzerRunner
     }
 
     /// <summary>
+    /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs <typeparamref name="TAnalyzer"/>
+    /// over it with the given additional files, as a build hands a project's AdditionalFiles items, and returns its
+    /// diagnostics. This is how a rule that reads the binary categories file is exercised on one assembly.
+    /// </summary>
+    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="assemblyName">The assembly name to compile the source into.</param>
+    /// <param name="additionalFiles">The additional files the analyzer receives.</param>
+    /// <param name="path">The path the source file has, for a rule that turns on the file's name; none when omitted.</param>
+    /// <param name="allowUnsafe">Whether unsafe code is allowed in the compilation, as <c>AllowUnsafeBlocks</c> does.</param>
+    /// <returns>The diagnostics the analyzer reported.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunAsync<TAnalyzer>(
+        string source,
+        string assemblyName,
+        ImmutableArray<AdditionalText> additionalFiles,
+        string path = "",
+        bool allowUnsafe = false)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
+        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
+        CSharpCompilation compilation = CSharpCompilation.Create(
+            assemblyName: assemblyName,
+            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source, path: path) },
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
+
+        return await RunAnalyzerAsync(new TAnalyzer(), compilation, Array.Empty<string>(), additionalFiles).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Compiles <paramref name="source"/> with the given preprocessor symbols defined for the whole compilation, as a
     /// project's DefineConstants defines them, runs <typeparamref name="TAnalyzer"/> over it, and returns its
     /// diagnostics. Rules that apply only in a compile-selected build turn on these symbols.
@@ -108,9 +138,9 @@ internal static class AnalyzerRunner
     /// Compiles <paramref name="referenceSource"/> into a separate assembly named
     /// <paramref name="referenceAssemblyName"/>, references it from a compilation of <paramref name="source"/> named
     /// <paramref name="assemblyName"/>, runs <typeparamref name="TAnalyzer"/> over the latter, and returns its
-    /// diagnostics. This is how the assembly-crossing rules are exercised — a rule that turns on the assembly a
-    /// referenced type lives in (the test helpers, the boundaries container) needs that type to come from a real
-    /// second assembly, not the compilation under test.
+    /// diagnostics. This is how the assembly-crossing rules are exercised — a rule that turns on the assembly a referenced
+    /// type lives in (the test helpers, the boundaries container) needs that type to come from a real second assembly, not
+    /// the compilation under test.
     /// </summary>
     /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
     /// <param name="source">The C# source to analyze.</param>
@@ -126,6 +156,39 @@ internal static class AnalyzerRunner
         string assemblyName,
         string referenceSource,
         string referenceAssemblyName,
+        params string[] expectedCompilerErrors)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
+        return await RunWithReferenceAsync<TAnalyzer>(
+            source,
+            assemblyName,
+            referenceSource,
+            referenceAssemblyName,
+            ImmutableArray<AdditionalText>.Empty,
+            expectedCompilerErrors).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs <typeparamref name="TAnalyzer"/> exactly as
+    /// <see cref="RunWithReferenceAsync{TAnalyzer}(string, string, string, string, string[])"/> does, with the given
+    /// additional files handed to the analyzer as a build hands a project's AdditionalFiles items. This is how a rule
+    /// that reads the binary categories file is exercised.
+    /// </summary>
+    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="assemblyName">The assembly name to compile the source under analysis into.</param>
+    /// <param name="referenceSource">The C# source of the referenced assembly.</param>
+    /// <param name="referenceAssemblyName">The assembly name of the referenced assembly.</param>
+    /// <param name="additionalFiles">The additional files the analyzer receives.</param>
+    /// <param name="expectedCompilerErrors">The compiler error identifiers the source under analysis is expected to
+    /// produce, one entry per expected occurrence. Empty means it must compile cleanly.</param>
+    /// <returns>The diagnostics the analyzer reported for the source under analysis.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunWithReferenceAsync<TAnalyzer>(
+        string source,
+        string assemblyName,
+        string referenceSource,
+        string referenceAssemblyName,
+        ImmutableArray<AdditionalText> additionalFiles,
         params string[] expectedCompilerErrors)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
@@ -145,7 +208,7 @@ internal static class AnalyzerRunner
             references: references.Add(referenceCompilation.ToMetadataReference()),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        return await RunAnalyzerAsync(new TAnalyzer(), compilation, expectedCompilerErrors).ConfigureAwait(false);
+        return await RunAnalyzerAsync(new TAnalyzer(), compilation, expectedCompilerErrors, additionalFiles).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -205,15 +268,20 @@ internal static class AnalyzerRunner
     /// <param name="compilation">The compilation to analyze.</param>
     /// <param name="expectedCompilerErrors">The compiler error identifiers the compilation is expected to produce,
     /// one entry per expected occurrence.</param>
+    /// <param name="additionalFiles">The additional files the analyzer receives; none when omitted.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
     private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
-        DiagnosticAnalyzer analyzer, CSharpCompilation compilation, string[] expectedCompilerErrors)
+        DiagnosticAnalyzer analyzer,
+        CSharpCompilation compilation,
+        string[] expectedCompilerErrors,
+        ImmutableArray<AdditionalText> additionalFiles = default)
     {
         ThrowOnUnexpectedCompilerErrors(
             compilation, compilation.AssemblyName ?? "<unnamed>", expectedCompilerErrors);
 
         CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
-            ImmutableArray.Create(analyzer));
+            ImmutableArray.Create(analyzer),
+            new AnalyzerOptions(additionalFiles.IsDefault ? ImmutableArray<AdditionalText>.Empty : additionalFiles));
 
         return await withAnalyzers.GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
     }

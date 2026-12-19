@@ -34,12 +34,23 @@ internal sealed class Scope : Resolver
     /// <inheritdoc />
     protected override object Resolve(Type type)
     {
+        ThrowIfClosed(type);
+        return resolution.Resolve(type, needs);
+    }
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<object> ResolveAll(Type type)
+    {
+        ThrowIfClosed(type);
+        return resolution.ResolveAll(type, needs);
+    }
+
+    private void ThrowIfClosed(Type type)
+    {
         if (closed)
         {
             throw new InvalidOperationException(
                 Problem.About(type, "asked for through a resolver whose factory has returned; call ServiceLookup.Get where the service is used instead"));
         }
-
-        return resolution.Resolve(type, needs);
     }
 }

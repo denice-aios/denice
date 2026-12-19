@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
@@ -14,7 +16,7 @@ internal sealed class GlPicture
     /// <param name="texture">The GLES texture name bound to the image; zero when binding failed.</param>
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
-    internal GlPicture(nint image, uint texture, int width, int height)
+    internal GlPicture(Handle image, uint texture, int width, int height)
     {
         Image = image;
         Texture = texture;
@@ -23,7 +25,7 @@ internal sealed class GlPicture
     }
 
     /// <summary>Gets the EGL image of the texture.</summary>
-    internal nint Image { get; }
+    internal Handle Image { get; }
 
     /// <summary>Gets the GLES texture name bound to the image; zero when binding failed.</summary>
     internal uint Texture { get; }

@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -24,6 +24,11 @@ public sealed class ElfJumpSlotsTests
         Assert.True(image.RelroStart <= image.RelroEnd);
         Assert.Equal(0, image.Slot("denice_no_such_import"));
         Assert.Throws<InvalidOperationException>(() => image.Patch("denice_no_such_import", 1));
+        PatchedImage described = image.Describe();
+        Assert.Equal(image.Path, described.Path);
+        Assert.Equal(image.Count, described.JumpSlotCount);
+        Assert.Equal(image.Names, described.ImportNames);
+        Assert.Empty(described.PatchNotes);
     }
 
     [Fact]

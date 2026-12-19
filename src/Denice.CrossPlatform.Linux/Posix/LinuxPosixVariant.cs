@@ -3,8 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.CrossPlatform.Posix;
 using Microsoft.Win32.SafeHandles;
 
@@ -13,18 +14,15 @@ namespace Denice.CrossPlatform.Linux.Posix;
 /// <summary>
 /// The Linux half of the shared POSIX file system (core-layering design, step 13): the per-user data folder
 /// (<c>~/.config/denice/</c>), the Linux open/errno constants, and the exclusive recording-file creation the recorder
-/// uses. Linux has no <c>pathconf</c> case-sensitivity name, so there is no native query — it defers to the shared
+/// uses, whose libc calls are the native assembly's <see cref="ILibcFileCalls"/>. Linux has no <c>pathconf</c> case-sensitivity name, so there is no native query — it defers to the shared
 /// read-only probe — and no operating-system code signature, so every check reports
 /// <see cref="CodeSignatureStatus.NotApplicable"/> (the cosign bundle covers Linux). This is genuinely Linux-specific
 /// behavior, not a copy of the macOS variant; it compiles only into the Linux assembly.
 /// </summary>
-internal sealed partial class LinuxPosixVariant : IPosixVariant
+internal sealed class LinuxPosixVariant : IPosixVariant
 {
     // open(2) O_CLOEXEC on Linux (asm-generic/fcntl.h: 02000000 octal).
     private const int CloseOnExec = 0x80000;
-
-    // openat(2) AT_FDCWD on Linux (fcntl.h: -100): a relative path is resolved against the working directory.
-    private const int WorkingDirectory = -100;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LinuxPosixVariant"/> class. Made only in the assembly's Register
@@ -72,26 +70,28 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
     internal static SafeFileHandle CreateRecordingFile(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
+        const int readWrite = 2;
         const int create = 0x40;
         const int exclusive = 0x80;
 
         // O_CREAT | O_EXCL creates a regular file and rejects existing entries,
         // including final-component symbolic links. No check-then-open race.
-        SafeFileHandle handle = OpenCreate(path, PosixFileSystem.OpenReadWrite | create | exclusive | CloseOnExec, 0x1B6);
+        // openat(2) relative to the working directory with an explicit creation mode (filtered by the process umask):
+        // open(2)'s exact behavior for this path. libc open is the shared PosixFileSystem's, which takes no mode.
+        ILibcFileCalls calls = ServiceLookup.Get<ILibcFileCalls>();
+        SafeFileHandle handle = calls.OpenRelative(path, readWrite | create | exclusive | CloseOnExec, 0x1B6, out int openError);
         if (handle.IsInvalid)
         {
-            int error = Marshal.GetLastPInvokeError();
             handle.Dispose();
-            throw new IOException($"Cannot exclusively create recording '{path}' (errno {error}).");
+            throw new IOException($"Cannot exclusively create recording '{path}' (errno {openError}).");
         }
 
         try
         {
             // Validate the opened descriptor itself, not its pathname. mp4mux
             // needs a seekable destination to rewrite its final headers.
-            if (Seek(handle, 0, 0) != 0)
+            if (calls.Seek(handle, 0, 0, out int error) != 0)
             {
-                int error = Marshal.GetLastPInvokeError();
                 throw new IOException($"The recording destination is not seekable (errno {error}).");
             }
 
@@ -103,18 +103,4 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
             throw;
         }
     }
-
-    // openat(2) relative to the working directory (AT_FDCWD), with an explicit creation mode (filtered by the process
-    // umask): open(2)'s exact behavior for this path. libc open is the shared PosixFileSystem's, which takes no mode. The
-    // owned descriptor, or an invalid handle with errno set.
-    private static SafeFileHandle OpenCreate(string path, int flags, uint mode) => OpenAt(WorkingDirectory, path, flags, mode);
-
-    [LibraryImport("libc", EntryPoint = "openat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial SafeFileHandle OpenAt(int directory, string path, int flags, uint mode);
-
-    // lseek(2): moves the file offset of the opened descriptor. The new position, or minus one with errno set.
-    [LibraryImport("libc", EntryPoint = "lseek", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial long Seek(SafeFileHandle handle, long offset, int origin);
 }

@@ -1,0 +1,6 @@
+version: 1
+filters:
+  - 'FullyQualifiedName~Denice.CrossPlatform.Tests.LinuxBrowserAudioMixerTests'
+  - 'FullyQualifiedName~Denice.CrossPlatform.Tests.MixerCoreTests'
+  - 'FullyQualifiedName~Denice.CrossPlatform.Tests.RecordingAudioTimelineTests'
+  - 'FullyQualifiedName~Denice.CrossPlatform.Tests.RecordingPipelineTests'

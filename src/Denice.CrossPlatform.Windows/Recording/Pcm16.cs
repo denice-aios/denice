@@ -18,7 +18,7 @@ internal static class Pcm16
     internal static int Convert(float[] interleaved, int frames, ref short[] pcm)
     {
         ArgumentNullException.ThrowIfNull(interleaved);
-        int count = checked(frames * AudioTrack.Channels);
+        int count = checked(frames * IAudioTrackInput.Channels);
         if (pcm.Length < count)
         {
             pcm = new short[count];

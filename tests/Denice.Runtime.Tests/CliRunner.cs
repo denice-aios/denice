@@ -28,12 +28,18 @@ internal static class CliRunner
     /// <param name="home">The temporary folder that stands in for the user's home.</param>
     /// <param name="args">The command-line arguments.</param>
     /// <returns>The captured exit code and console output.</returns>
-    public static CliResult RunInHome(string home, params string[] args) =>
-        Run(
-            FakeEnvironment.Create(
-                home: home,
-                variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }),
-            args);
+    public static CliResult RunInHome(string home, params string[] args) => Run(HomeEnvironment(home), args);
+
+    /// <summary>
+    /// Makes a fake environment whose home directory, and <c>LOCALAPPDATA</c>, is <paramref name="home"/>, so the per-user
+    /// Denice folder is inside it on every OS.
+    /// </summary>
+    /// <param name="home">The temporary folder that stands in for the user's home.</param>
+    /// <returns>The environment.</returns>
+    public static IEnvironment HomeEnvironment(string home) =>
+        FakeEnvironment.Create(
+            home: home,
+            variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home });
 
     private static CliResult Run(IEnvironment? environment, string[] args)
     {

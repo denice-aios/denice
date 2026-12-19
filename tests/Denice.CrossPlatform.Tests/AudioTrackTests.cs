@@ -160,7 +160,7 @@ public sealed class AudioTrackTests : IDisposable
     {
         using TestLayer layer = Begin();
         float[] samples = new float[8];
-        Assert.Throws<IOException>(() => _track.Append(samples, 1, 4, RecordingAudioTimeline.SampleRate, default));
+        Assert.Throws<IOException>(() => _track.Append(samples, 1, 4, IAudioTrackInput.SampleRate, default));
         Assert.Throws<IOException>(() => _track.Append(samples, 2, 4, 44_100, default));
 
         Append(0, 100, 0.1f);
@@ -193,7 +193,7 @@ public sealed class AudioTrackTests : IDisposable
     {
         float[] left = Enumerable.Range(1, frames).Select(frame => frame * scale).ToArray();
         float[] planar = [.. left, .. left.Select(sample => -sample)];
-        _track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, trimmed));
+        _track.Append(planar, 2, frames, IAudioTrackInput.SampleRate, new RecordingAudioTimeline.Placement(position, trimmed));
     }
 
     /// <summary>The registered encoder, as far as the audio track uses it: its audio input.</summary>
@@ -205,7 +205,7 @@ public sealed class AudioTrackTests : IDisposable
 
         public bool IsReadyForVideo => throw new NotSupportedException("The audio track does not write video.");
 
-        public void Start(string path, SkiaSharp.SKSizeI size) => throw new NotSupportedException("The audio track does not start the encoder.");
+        public void Start(string path, SkiaSharp.SKSizeI size, int framesPerSecond) => throw new NotSupportedException("The audio track does not start the encoder.");
 
         public void Capture(long frameIndex) => throw new NotSupportedException("The audio track does not write video.");
 
@@ -244,7 +244,7 @@ public sealed class AudioTrackTests : IDisposable
         public void Write(float[] interleaved, int frames, long samplePosition) =>
             Blocks.Add(new Block(interleaved.Length == SilenceLength && interleaved.All(sample => sample == 0f), samplePosition, frames, [.. interleaved]));
 
-        public void End() => Ends++;
+        public void Complete() => Ends++;
 
         /// <summary>One written block.</summary>
         /// <param name="Silent">Whether it is a silence block.</param>

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-//! The Denice product version: `MAJOR.MINOR.COMBINED[-channel]+hash`, ordered by `SemVer` precedence.
+//! The Denice product version: `MAJOR.MINOR.PATCH[-channel]+hash` (eng/compute-build-id.sh), ordered by `SemVer`
+//! precedence.
 
 use std::cmp::Ordering;
 use std::fmt;

@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// browser's audio capture is timed on, converts Core Audio host times to it, and builds the PCM sample buffers the
 /// recording's AAC track appends.
 /// </summary>
-internal interface ICoreMedia
+public interface ICoreMedia
 {
     /// <summary>Reads the host clock (<c>CMClockGetHostTimeClock</c>), the mach-absolute-time clock Chromium's audio capture uses.</summary>
     /// <returns>The host time in nanoseconds.</returns>
