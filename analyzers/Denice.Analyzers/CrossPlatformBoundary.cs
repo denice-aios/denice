@@ -139,7 +139,9 @@ internal static class CrossPlatformBoundary
     /// The exact assembly names of the shared <c>.Native</c> assemblies — the native halves of code that compiles for more
     /// than one OS: <see cref="PosixNativeName"/> (macOS and Linux) and <see cref="DesktopNativeName"/> (every OS). DN0008
     /// lets them declare the native calls their owners make, but they are NOT per-OS: they keep the cross-platform rules,
-    /// so DN0009 bans OS branching in them as in any OS-agnostic assembly. This is the one place that tells a shared
+    /// so DN0009 bans OS branching in them as in any OS-agnostic assembly, and they are no IPlatformFileSystem owner's
+    /// assembly (DN0101, DN0020). DN0029 still reports every reach into them from Boundaries or Engine, as into a per-OS
+    /// <c>.Native</c> assembly, since they have no PlatformServices door. This is the one place that tells a shared
     /// <c>.Native</c> assembly from a per-OS one.
     /// </summary>
     private static readonly ImmutableHashSet<string> SharedNativeAssemblyNames = ImmutableHashSet.Create(
@@ -148,11 +150,12 @@ internal static class CrossPlatformBoundary
         DesktopNativeName);
 
     /// <summary>
-    /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
-    /// the <c>Denice.CrossPlatform</c> contract assembly, its per-OS <c>.MacOS</c>, <c>.Linux</c>, and <c>.Windows</c>
-    /// implementations, the shared <c>.Posix</c> implementation, each OS's <c>.Native</c> assembly and the shared <c>.Native</c>
-    /// ones. The set is matched exactly — a sibling such as <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and
-    /// stays subject to the rules.
+    /// The exact assembly names of the platform libraries where native interop is permitted (DN0008): the
+    /// <c>Denice.CrossPlatform</c> contract assembly, its per-OS <c>.MacOS</c>, <c>.Linux</c>, and <c>.Windows</c>
+    /// implementations, the shared <c>.Posix</c> implementation, each OS's <c>.Native</c> assembly and the shared
+    /// <c>.Native</c> ones. Platform-specific code (OS branching) is permitted in all of them except the shared <c>.Native</c>
+    /// ones, where DN0009 bans it (<see cref="IsSharedNativeAssembly"/>). The set is matched exactly — a sibling such as
+    /// <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and stays subject to the rules.
     /// </summary>
     private static readonly ImmutableHashSet<string> PlatformAssemblyNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,

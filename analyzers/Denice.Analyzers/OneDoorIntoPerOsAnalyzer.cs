@@ -54,8 +54,11 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
     // Cached so no delegate is allocated per analyzed operation, node, or symbol. The BOUNDARIES gate's filter,
     // unchanged: the per-OS assembly set, owned once by CrossPlatformBoundary; a reach into the core CrossPlatform
     // assembly is DN0023's.
+    // A shared .Native assembly (Posix.Native, Desktop.Native) is not per-OS, but it has no PlatformServices either, so
+    // every reach into it from Boundaries or Engine is reported, as into a per-OS .Native one.
     private static readonly Func<INamedTypeSymbol, bool> IsPerOsType =
-        type => CrossPlatformBoundary.IsPerOsImplementationAssembly(type.ContainingAssembly?.Name);
+        type => CrossPlatformBoundary.IsPerOsImplementationAssembly(type.ContainingAssembly?.Name)
+            || CrossPlatformBoundary.IsSharedNativeAssembly(type.ContainingAssembly?.Name);
 
     // The ENGINE-facing filter: a genuine per-OS assembly, OR a foreign-assembly squatter of the shared
     // Denice.CrossPlatform namespace, as the one owner of that partition decides. The squatter half is what makes
