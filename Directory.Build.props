@@ -8,6 +8,14 @@
        target (Directory.Build.targets, eng/version.compute.targets). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.props" />
 
+  <!-- A source-only load (the located-types pass, eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad) restores and
+       loads in intermediate folders of its own, one per target RID: its restore output (no native payload packages,
+       eng/desktop-native.targets) never replaces the build's, and the pass's loads for the target OSes, which run at once,
+       never write the same intermediate file. -->
+  <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
+    <BaseIntermediateOutputPath>obj/located/$(DenicePlatformRid)/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+
   <PropertyGroup Label="Target framework and language">
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
