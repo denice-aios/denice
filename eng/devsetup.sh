@@ -7,6 +7,7 @@
 #   eng/devsetup.sh install [group ...]     adds only what is missing; groups: dotnet, rust (rustup and the product's
 #                                           toolchain: what a build needs), rust-checks (the custom rules' nightly and
 #                                           the cargo tools: what eng/rust-checks.sh needs), zig (Linux); default all.
+#                                           Also writes this machine's build slots (below), except in GitHub Actions.
 #                                           Then checks again and exits 1 if anything is still missing.
 #   eng/devsetup.sh run [args ...]          builds the real app, unsigned, and starts it with the args, e.g. `run gui`:
 #                                           eng/build-install-layout.sh builds both halves (the Rust loader and host,
@@ -35,6 +36,10 @@
 #   rust/rust-toolchain.toml                     the product's Rust, its components and targets
 #   rust/lints/denice_rules/rust-toolchain.toml  the custom rules' nightly
 #   eng/dev-tools.json                           the cargo tools and Zig (with each download's SHA-256)
+#
+# Build slots (eng/build-slots/build-slots.targets): at most N .NET builds run at once on this machine, N =
+# max(1, physical cores / 8), in ${XDG_STATE_HOME:-~/.local/state}/denice/build-slots/count, which every checkout and
+# worktree of the repository reads. install writes it; CI never gets one (no count file means no limit).
 #
 # Test-only environment override (not for users): DENICE_DEVSETUP_SYSTEM_ROOT stands in for / when the fixed system
 # folders (/usr/local/share/dotnet, /usr/share/dotnet, /usr/lib/dotnet) are searched (eng/test-devsetup.sh).
@@ -386,6 +391,35 @@ publish_path_to_github() {
   done
 }
 
+# ---- Build slots --------------------------------------------------------------------------------------------------
+
+BUILD_SLOTS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/denice/build-slots"
+
+physical_cores() {
+  case "$OS" in
+    osx) sysctl -n hw.physicalcpu ;;
+    linux) lscpu -p=Core,Socket | grep -v '^#' | sort -u | wc -l | tr -d ' ' ;;
+  esac
+}
+
+# The machine's number of build slots, max(1, physical cores / 8). Not in GitHub Actions: CI builds have no limit.
+write_build_slots() {
+  local cores slots
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then return 0; fi
+  cores="$(physical_cores)"
+  case "$cores" in '' | *[!0-9]*) die "could not count this machine's physical cores (got '$cores')" ;; esac
+  slots=$((cores / 8))
+  if [ "$slots" -lt 1 ]; then slots=1; fi
+  mkdir -p "$BUILD_SLOTS_DIR"
+  echo "$slots" > "$BUILD_SLOTS_DIR/count"
+  echo
+  echo "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 8, at least 1),"
+  echo "  in $BUILD_SLOTS_DIR/count. A build that finds every slot in use waits and says"
+  echo "  'Waiting for a build slot ($slots in use)'; a slot frees when its build process exits, even a killed one."
+  echo "  An IDE that keeps its build process alive (Visual Studio, Rider, VS Code's C# Dev Kit) holds a slot for as long"
+  echo "  as that process lives: close the IDE (or its build server) when command-line builds wait on it."
+}
+
 # ---- Modes --------------------------------------------------------------------------------------------------------
 
 USAGE="usage: eng/devsetup.sh [check | install [dotnet|rust|rust-checks|zig ...] | install probe | run [args ...]]"
@@ -430,6 +464,7 @@ case "$mode" in
     echo
     report "$groups"
     publish_path_to_github
+    write_build_slots
     [ "$GAPS" -eq 0 ] || exit 1
     ;;
   run)

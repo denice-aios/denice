@@ -8,7 +8,8 @@
 #   eng\devsetup.ps1 install [group ...]   adds only what is missing; groups: dotnet, rust (rustup and the product's
 #                                          toolchain: what a build needs), rust-checks (the custom rules' nightly and
 #                                          the cargo tools: what eng/rust-checks.sh needs); default all. Then checks
-#                                          again and exits 1 if anything is still missing.
+#                                          again and exits 1 if anything is still missing. Also writes this
+#                                          machine's build slots (below), except in GitHub Actions.
 #   eng\devsetup.ps1 run [args ...]        builds the real app, unsigned, and starts it with the args, e.g. `run gui`:
 #                                          eng/build-install-layout.sh (under Git Bash) builds both halves (the Rust
 #                                          loader and host, Denice Runtime) with one version stamp, channel `local`,
@@ -25,6 +26,10 @@
 # PATH, profiles or .env: what it finds goes on PATH for its own child processes only, and, in GitHub Actions, into
 # $env:GITHUB_PATH for the job's later steps. Git for Windows, Python and the Visual Studio C++ build tools need an
 # administrator or their own installer: they are checked only, and devsetup prints the exact command.
+#
+# Build slots (eng/build-slots/build-slots.targets): at most N .NET builds run at once on this machine, N =
+# max(1, physical cores / 8), in %LOCALAPPDATA%\Denice\build-slots\count, which every checkout and worktree of the
+# repository reads. install writes it; CI never gets one (no count file means no limit).
 #
 # The pins, each in ONE file that CI reads too: global.json, rust\rust-toolchain.toml,
 # rust\lints\denice_rules\rust-toolchain.toml and eng\dev-tools.json.
@@ -358,6 +363,24 @@ function Publish-PathToGitHub {
     }
 }
 
+# ---- Build slots ------------------------------------------------------------------------------------------------------
+
+# The machine's number of build slots, max(1, physical cores / 8). Not in GitHub Actions: CI builds have no limit.
+function Write-BuildSlots {
+    if ($env:GITHUB_ACTIONS -eq 'true') { return }
+    $cores = [int](Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum
+    $slots = [Math]::Max(1, [Math]::Floor($cores / 8))
+    $dir = Join-Path $env:LOCALAPPDATA 'Denice\build-slots'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -Path (Join-Path $dir 'count') -Value $slots -Encoding ascii
+    Write-Output ''
+    Write-Output "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 8, at least 1),"
+    Write-Output "  in $(Join-Path $dir 'count'). A build that finds every slot in use waits and says"
+    Write-Output "  'Waiting for a build slot ($slots in use)'; a slot frees when its build process exits, even a killed one."
+    Write-Output '  An IDE that keeps its build process alive (Visual Studio, Rider, VS Code''s C# Dev Kit) holds a slot for as long'
+    Write-Output '  as that process lives: close the IDE (or its build server) when command-line builds wait on it.'
+}
+
 # ---- Modes ------------------------------------------------------------------------------------------------------------
 
 $script:Blocked = @()
@@ -403,6 +426,7 @@ switch ($mode) {
         Write-Output ''
         Show-Report $groups
         Publish-PathToGitHub
+        Write-BuildSlots
         if ($script:Blocked.Count -gt 0) { exit 1 }
         exit 0
     }
