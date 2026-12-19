@@ -1,9 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace Denice.Analyzers.Tests;
@@ -151,5 +149,5 @@ public class NativeValueConfinementAnalyzerTests
     private static Task<string[]> RunAsync(string code) => RunAsync(Natives + code, Production);
 
     private static Task<string[]> RunAsync(string source, string assemblyName) =>
-        ProductionRuleRunner.MessagesAsync(new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table), source, assemblyName);
+        ReportRuleRunner.RunAsync(new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table), NativeValueConfinementAnalyzer.DiagnosticId, source, assemblyName);
 }

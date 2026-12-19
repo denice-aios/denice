@@ -166,5 +166,5 @@ public class CallbackHandoffAnalyzerTests
     private static Task<string[]> RunAsync(string callback) => RunAsync(Source + callback + "\n}\n", Production);
 
     private static Task<string[]> RunAsync(string source, string assemblyName) =>
-        ProductionRuleRunner.MessagesAsync(new CallbackHandoffAnalyzer(), source, assemblyName);
+        ReportRuleRunner.RunAsync(new CallbackHandoffAnalyzer(), CallbackHandoffAnalyzer.DiagnosticId, source, assemblyName);
 }
