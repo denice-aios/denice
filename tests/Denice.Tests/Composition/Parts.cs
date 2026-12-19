@@ -1,13 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
+using Denice.Composition;
+using Denice.TestHelpers;
 
 namespace Denice.Tests.Composition;
 
 /// <summary>
 /// Small services the lookup tests register: a dependency, a consumer of it, and a top service that needs the consumer,
-/// so a chain of three can be built, faked at any level, and broken at any level.
+/// so a chain of three can be built, faked at any level, and broken at any level. Also the two ways these tests reach the
+/// lookup, as Landorphan's tests do: the container behaviours on an isolated layer (<see cref="Production"/>,
+/// <see cref="Answer{T}"/>), and the one real locator, through its test-layer side (<see cref="Locator"/>).
 /// </summary>
 internal static class Parts
 {
@@ -25,6 +31,46 @@ internal static class Parts
     {
         IConsumer Consumer { get; }
     }
+
+    /// <summary>
+    /// Starts the process's production for tests, as every test does through <see cref="TestLookup"/>, and gets the one
+    /// real locator's test-layer side.
+    /// </summary>
+    /// <returns>The process's locator, as its test layers.</returns>
+    internal static ITestLayers Locator()
+    {
+        TestLookup.Begin(Unfaked.Production).Dispose();
+        return ServiceLookup.Process;
+    }
+
+    /// <summary>
+    /// Builds an isolated production layer (<see cref="Layer.TestHookCreateIsolatedLayer()"/>): runs
+    /// <paramref name="register"/> on it, locks it, and runs the startup check, as the locator's start does.
+    /// </summary>
+    /// <param name="register">The registrations.</param>
+    /// <returns>The isolated production layer.</returns>
+    internal static Layer Production(Action<Registrar> register)
+    {
+        Layer layer = Layer.TestHookCreateIsolatedLayer();
+        layer.BuildAsProduction(register);
+        return layer;
+    }
+
+    /// <summary>
+    /// Gets a service from an isolated layer, as the locator answers a request that starts at that layer.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="start">The layer the request starts at.</param>
+    /// <returns>The service.</returns>
+    internal static T Answer<T>(Layer start)
+        where T : class => (T)new Resolution(start).Answer(typeof(T));
+
+    /// <summary>
+    /// Gets the names of the given dependencies, in order.
+    /// </summary>
+    /// <param name="deps">The dependencies.</param>
+    /// <returns>Their names.</returns>
+    internal static List<string> Names(IEnumerable<IDep> deps) => [.. deps.Select(dep => dep.Name)];
 
     internal sealed class Dep(string name) : IDep
     {

@@ -7,7 +7,9 @@ namespace Denice.Analyzers;
 /// <summary>
 /// The service lookup's own members the rules key on, named once: <c>ServiceLookup.Start</c>, which starts production
 /// (DN0017 pins it to <c>Program</c> in Denice.Runtime), and the two ways to get a service, <c>ServiceLookup.Get&lt;T&gt;()</c>
-/// and a factory's <c>Resolver.Get&lt;T&gt;()</c> (DN0042 bans a test getting the clock through either). Each lookup type
+/// (a one-line forward to the locator's <c>IServiceLookup.Resolve&lt;T&gt;()</c>, which is matched too, so a call through
+/// <c>ServiceLookup.Instance</c> is the same get) and a factory's <c>Resolver.Get&lt;T&gt;()</c> (DN0042 bans a test getting
+/// the clock through any of them). Each lookup type
 /// is matched by namespace, name AND the lookup's own assembly through <see cref="WellKnownType.IsInAssembly"/>, so a type
 /// merely named <c>ServiceLookup</c> or <c>Resolver</c> elsewhere is never the lookup.
 /// </summary>
@@ -20,7 +22,7 @@ internal static class LookupMembers
     internal const string StartDescription = ServiceLookupTypeName + "." + StartMethodName;
 
     // The lookup's process-wide entry type, Denice.Composition.ServiceLookup.
-    private const string ServiceLookupTypeName = "ServiceLookup";
+    private const string ServiceLookupTypeName = LocatorSurface.ForwardsTypeName;
 
     // The resolver a registration factory is handed, Denice.Composition.Resolver.
     private const string ResolverTypeName = "Resolver";
@@ -38,25 +40,30 @@ internal static class LookupMembers
     {
         return member is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.Ordinary } method
             && string.Equals(method.Name, StartMethodName, StringComparison.Ordinal)
-            && IsLookupType(method.ContainingType, ServiceLookupTypeName);
+            && LocatorSurface.IsLookupType(method.ContainingType, ServiceLookupTypeName);
     }
 
     /// <summary>
-    /// The service type <paramref name="member"/> gets from the lookup when it is <c>ServiceLookup.Get&lt;T&gt;()</c> or
-    /// <c>Resolver.Get&lt;T&gt;()</c>, called or captured: the <c>T</c> it was given. Otherwise <see langword="null"/>.
+    /// The service type <paramref name="member"/> gets from the lookup when it is <c>ServiceLookup.Get&lt;T&gt;()</c>,
+    /// <c>IServiceLookup.Resolve&lt;T&gt;()</c> or <c>Resolver.Get&lt;T&gt;()</c>, called or captured: the <c>T</c> it was given.
+    /// Otherwise <see langword="null"/>.
     /// </summary>
     /// <param name="member">The referenced member.</param>
     /// <returns>The requested service type, or <see langword="null"/> when the member is not a lookup <c>Get</c>.</returns>
     internal static ITypeSymbol? RequestedType(ISymbol member)
     {
         return member is IMethodSymbol { MethodKind: MethodKind.Ordinary, TypeArguments.Length: 1 } method
-            && string.Equals(method.Name, GetMethodName, StringComparison.Ordinal)
-            && (IsLookupType(method.ContainingType, ServiceLookupTypeName)
-                || IsLookupType(method.ContainingType, ResolverTypeName))
+            && (IsGet(method, ServiceLookupTypeName, GetMethodName)
+                || IsGet(method, LocatorSurface.LookupInterfaceName, LocatorSurface.ResolveMethodName)
+                || IsGet(method, ResolverTypeName, GetMethodName))
                 ? method.TypeArguments[0]
                 : null;
     }
 
-    private static bool IsLookupType(INamedTypeSymbol? type, string typeName) =>
-        WellKnownType.IsInAssembly(type, KnownNamespaces.DeniceComposition, typeName, ServiceType.LookupAssemblyName);
+    // Whether method is the get named getName on the lookup's type named typeName.
+    private static bool IsGet(IMethodSymbol method, string typeName, string getName)
+    {
+        return string.Equals(method.Name, getName, StringComparison.Ordinal)
+            && LocatorSurface.IsLookupType(method.ContainingType, typeName);
+    }
 }

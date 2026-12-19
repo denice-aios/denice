@@ -90,14 +90,69 @@ internal sealed class Layer : Registrar
     internal Lock Gate { get; }
 
     /// <summary>
-    /// Gets this layer's registrations in the order they were made.
-    /// </summary>
-    internal IReadOnlyList<Registration> Registrations => inOrder;
-
-    /// <summary>
     /// Gets the problems found while registering (a type registered twice, or one of the lookup's own types).
     /// </summary>
     internal IReadOnlyList<string> Problems => problems;
+
+    /// <summary>
+    /// Makes an isolated layer for the locator's own tests, as Landorphan's
+    /// <c>IocContainer.TestHookCreateIsolatedContainer</c> makes an isolated container: the bottom layer, in no locator,
+    /// so a test drives the container behaviours (registration, the startup check, Shared and Each, locking) on it
+    /// without a second locator. DN0120 lets only the locator's own test folder call it.
+    /// </summary>
+    /// <returns>A new bottom layer.</returns>
+    internal static Layer TestHookCreateIsolatedLayer() => new();
+
+    /// <summary>
+    /// Makes an isolated layer for the locator's own tests on top of another isolated layer, as Landorphan's tests make
+    /// a child container. DN0120 lets only the locator's own test folder call it.
+    /// </summary>
+    /// <param name="below">The layer the new one sits on.</param>
+    /// <param name="fallsThrough">Whether a type the new layer does not register is answered from below.</param>
+    /// <returns>The new layer.</returns>
+    internal static Layer TestHookCreateIsolatedLayer(Layer below, bool fallsThrough) => new(below, fallsThrough);
+
+    /// <summary>
+    /// Makes this bottom layer production: runs <paramref name="register"/> on it, locks it, and runs the startup check
+    /// (DI design A.4 rule 8), which builds every registration once, in registration order. A
+    /// <see cref="Registrar.Shared{T}"/> is kept; an <see cref="Registrar.Each{T}"/> is disposed if it is disposable.
+    /// Every problem is collected, not only the first, and thrown together. Each problem's chain starts at the
+    /// registration being checked, so no two registrations report the same text.
+    /// </summary>
+    /// <param name="register">Registers every production service.</param>
+    /// <exception cref="ServiceRegistrationException">Something could not be built; every problem is named.</exception>
+    internal void BuildAsProduction(Action<Registrar> register)
+    {
+        ArgumentNullException.ThrowIfNull(register);
+        register(this);
+        Lock();
+        var found = new List<string>(problems);
+        var causes = new List<Exception>();
+        foreach (Registration registration in inOrder)
+        {
+            try
+            {
+                object built = new Resolution(this).Answer(registration.Type);
+                if (!registration.IsShared)
+                {
+                    (built as IDisposable)?.Dispose();
+                }
+            }
+            catch (ServiceRegistrationException failure)
+            {
+                found.AddRange(failure.Problems);
+                if (failure.InnerException is not null)
+                {
+                    causes.Add(failure.InnerException);
+                }
+            }
+        }
+
+        if (found.Count > 0)
+        {
+            throw new ServiceRegistrationException(found, causes.Count == 0 ? null : new AggregateException(causes));
+        }
+    }
 
     /// <summary>
     /// Locks the layer: any later registration throws.
