@@ -60,6 +60,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
 CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
+STACK_WAIT=20
 STALL_SAMPLES="${DENICE_DIAGNOSTICS_STALL_SAMPLES-12 18}"
 TEARDOWN_SAMPLES="${DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES-3 7}"
 COMMIT="${GITHUB_SHA:-}"
@@ -164,27 +165,34 @@ if [ "$OS" = macos ] && [ -n "$STALL_SAMPLES$TEARDOWN_SAMPLES" ]; then
 fi
 
 # Samples the versioned entry's native stacks for 2 s, and lists its managed ones, into <kind>-sample-<mark>s.txt and
-# <kind>-managed-<mark>s.txt.
+# <kind>-managed-<mark>s.txt. Both run in the background, so the next mark is taken on time however long sample takes to
+# symbolicate (a hung teardown's 3 s sample held the loop until Denice had ended); finish_stacks waits for them.
+stack_jobs=()
 take_stacks() {
   local kind="$1" mark="$2" entry
   entry="$(pgrep -P "$pid" | head -1 || true)"
   [ -n "$entry" ] || return 0
-  local stack=""
   if [ -z "$stall_note" ]; then
     (cd "$REPO_ROOT" && dotnet tool run dotnet-stack report -p "$entry") > "$OUT/$kind-managed-${mark}s.txt" 2>&1 &
-    stack=$!
+    stack_jobs+=("$!")
   fi
-  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/$kind-sample-${mark}s.txt" > /dev/null 2>&1 \
-    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at the $kind mark ${mark} s" >> "$LOG"
-  if [ -n "$stack" ]; then
-    # dotnet-stack keeps waiting on a process that has ended.
-    local waited=0
-    while [ "$waited" -lt 10 ] && kill -0 "$stack" 2> /dev/null; do
-      sleep 1
-      waited=$(( waited + 1 ))
-    done
-    kill "$stack" 2> /dev/null || true
-  fi
+  ( /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/$kind-sample-${mark}s.txt" > /dev/null 2>&1 \
+    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at the $kind mark ${mark} s" >> "$LOG" ) &
+  stack_jobs+=("$!")
+}
+
+# Waits up to STACK_WAIT seconds for the stacks still being taken, then stops what is left: dotnet-stack keeps waiting on a
+# process that has ended.
+finish_stacks() {
+  local waited=0
+  while [ "$waited" -lt "$STACK_WAIT" ] && jobs -pr | grep -q .; do
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
+  local job
+  for job in ${stack_jobs[@]+"${stack_jobs[@]}"}; do
+    kill "$job" 2> /dev/null || true
+  done
 }
 
 # Takes the stacks when the start has no interface line by the next stall mark (see the header).
@@ -245,6 +253,7 @@ while kill -0 "$pid" 2> /dev/null; do
   sleep 1
 done
 if wait "$pid"; then exit_code=0; else exit_code=$?; fi
+finish_stacks
 [ -z "$ended" ] || echo "run-diagnostics: Denice ended $(( $(date +%s) - ended )) s after the run ended" >> "$LOG"
 set +m
 
