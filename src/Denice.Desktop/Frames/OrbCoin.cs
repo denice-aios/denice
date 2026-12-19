@@ -64,6 +64,20 @@ internal sealed class OrbCoin
     /// <returns>The turn.</returns>
     internal static Quaternion Turn(double turns) => Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(2 * Math.PI * turns));
 
+    /// <summary>
+    /// Gets this coin with a second coin's mark on its back, for a logo that flips into a second logo: this coin's body and
+    /// parts, then the second's parts (its own body left out, this one's serving both) turned half a turn about the upright
+    /// axis, so they face out of the back and read the right way round once the coin has turned.
+    /// </summary>
+    /// <param name="back">The coin whose mark goes on the back.</param>
+    /// <returns>The coin with two faces.</returns>
+    internal OrbCoin WithBack(OrbCoin back)
+    {
+        ArgumentNullException.ThrowIfNull(back);
+        Quaternion half = Turn(0.5);
+        return new OrbCoin([.. _parts, .. back._parts.Skip(1).Select(part => Turned(part, half))]);
+    }
+
     /// <summary>Creates the room one drawer of the coin sorts its parts in (<see cref="Draw"/>), kept from frame to frame.</summary>
     /// <returns>The room.</returns>
     internal Order NewOrder() => new(_parts.Length);
@@ -93,6 +107,13 @@ internal sealed class OrbCoin
             Matrix4x4 world = _parts[part].Placement.World(Quaternion.Identity) * coin;
             painter.Draw(canvas, _parts[part], world, view, light, lineWidth, amber, part);
         }
+    }
+
+    private static ShapeObject Turned(ShapeObject part, Quaternion turn)
+    {
+        ShapePlacement at = part.Placement;
+        var placement = new ShapePlacement(Vector3.Transform(at.Position, turn), Quaternion.Concatenate(at.Facing, turn), at.Size);
+        return new ShapeObject(part.Name, part.Base, part.Depth, part.Material, placement, part.Facing, part.Moves);
     }
 
     private static SKColor Light(JsonElement light, JsonElement part)

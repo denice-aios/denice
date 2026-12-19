@@ -17,7 +17,7 @@ namespace Denice.Desktop.Frames;
 /// <param name="SceneSize">The scene's size in points: the page's viewport.</param>
 /// <param name="SceneDestination">The scene's rectangle in the composition's pixels: the whole composition.</param>
 /// <param name="WindowSize">The window's drawable size in pixels, which the composition is fitted into.</param>
-/// <param name="OrbSlot">The orb's slot in the scene, or <see langword="null"/> when the scene has no room for one.</param>
+/// <param name="OrbSlot">Where the orb is drawn in the scene: the layout's slot as the main camera shows it, grown about its centre by the camera's zoom (<see cref="MainCamera"/>), or <see langword="null"/> when the scene has no room for one.</param>
 /// <param name="PageSource">The page picture on screen and its visible rectangle, or <see langword="null"/> before the first.</param>
 /// <param name="PopupSource">The popup picture on screen and its visible rectangle while the popup is shown, otherwise <see langword="null"/>.</param>
 /// <param name="PopupDestination">The popup's rectangle in scene coordinates.</param>
@@ -29,7 +29,7 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
     /// <param name="sceneSize">The scene's size in points: the page's viewport.</param>
     /// <param name="sceneDestination">The scene's rectangle in the composition's pixels: the whole composition.</param>
     /// <param name="windowSize">The window's drawable size in pixels, which the composition is fitted into.</param>
-    /// <param name="orbSlot">The orb's slot in the scene, or <see langword="null"/> when the scene has no room for one.</param>
+    /// <param name="orbSlot">Where the orb is drawn in the scene: the layout's slot as the main camera shows it, or <see langword="null"/> when the scene has no room for one.</param>
     /// <param name="pageSource">The page picture on screen and its visible rectangle, or <see langword="null"/> before the first.</param>
     /// <param name="popupSource">The popup picture on screen and its visible rectangle while the popup is shown, otherwise <see langword="null"/>.</param>
     /// <param name="popupDestination">The popup's rectangle in scene coordinates.</param>

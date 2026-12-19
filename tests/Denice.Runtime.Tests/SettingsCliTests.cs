@@ -66,6 +66,7 @@ public sealed class SettingsCliTests : IDisposable
             "Settings sources, lowest first (a later source wins):",
             "shipped",
             "settings.yaml (writable; keeps history)",
+            "diagnostics-script",
             "command-line",
             "test 2",
             "test 3");
@@ -139,6 +140,16 @@ public sealed class SettingsCliTests : IDisposable
 
         result.ExitCode.Should().Be(1);
         result.StandardError.Should().Contain("run.record cannot be saved: no writable settings provider holds it.");
+    }
+
+    [Fact]
+    public void SettingsSet_OfTheOrbZoom_IsRefused_ForItIsNeverSaved()
+    {
+        using TestLayer t = Begin();
+        CliResult result = CliRunner.RunInHome(home!, "settings", "set", "orb.zoom", "200%");
+
+        result.ExitCode.Should().Be(1);
+        result.StandardError.Should().Contain("orb.zoom cannot be saved: no writable settings provider holds it.");
     }
 
     [Fact]

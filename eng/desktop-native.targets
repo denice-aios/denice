@@ -54,6 +54,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Include="$(MSBuildThisFileDirectory)../src/Denice.Desktop/Fonts/*-OFL.txt">
+      <!-- The SIL Open Font Licence of each built-in font the orb writes a text in (Denice.Desktop Fonts/), on every platform. -->
+      <Link>licenses/%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
     <Content Include="$(_DeniceCefPackageRoot)LICENSE.txt">
       <Link>licenses/CEF-LICENSE.txt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

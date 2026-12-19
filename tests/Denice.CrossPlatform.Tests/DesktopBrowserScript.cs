@@ -44,6 +44,9 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets or sets the orb slot the page reports, if it has reported one.</summary>
     internal SKRect? OrbSlot { get; set; }
 
+    /// <summary>Gets or sets the orb area the page reports with the slot, if it has reported one.</summary>
+    internal SKRect? OrbArea { get; set; }
+
     /// <summary>Gets or sets a value indicating whether the page the browser shows has loaded.</summary>
     internal bool Ready { get; set; }
 

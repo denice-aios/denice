@@ -11,7 +11,8 @@ namespace Denice.Settings;
 /// <summary>
 /// The one door for reading and writing settings (<see cref="ISettings"/>). It keeps nothing: at each read it fetches the
 /// registered providers (<c>ServiceLookup.All&lt;ISettingsProvider&gt;()</c>, production's first, then each test layer's on
-/// top) and asks the ones that hold the setting from the top down; the first answer that is not pass through decides.
+/// top) and asks the ones that hold the setting from the top down; the first answer that is not pass through decides. A
+/// read is first told to every provider that notices reads (<see cref="INoticingSettingsProvider"/>), whichever answers.
 /// <see cref="Read{T}"/> and <see cref="Describe(Setting)"/> use that one resolution, so they cannot disagree. A refused
 /// change, reset or restore is returned, never thrown.
 /// </summary>
@@ -39,6 +40,11 @@ internal sealed class ProvidedSettings : ISettings
     {
         ArgumentNullException.ThrowIfNull(setting);
         IReadOnlyList<ISettingsProvider> providers = ProvidersFor(setting);
+        foreach (INoticingSettingsProvider noticing in providers.OfType<INoticingSettingsProvider>())
+        {
+            noticing.Noticed(setting);
+        }
+
         Answered answered = Resolve(setting, providers, providers.Count);
         return setting.Parse(answered.Text).Match(
             value => value,

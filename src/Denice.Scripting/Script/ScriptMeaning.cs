@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Scripting.Actions;
 using Denice.Scripting.Values;
@@ -9,7 +10,8 @@ using Denice.Scripting.Values;
 namespace Denice.Scripting.Script;
 
 /// <summary>
-/// Gate 3 (Meaning): every action is on the closed action list and its arguments are ones it accepts, every fact is
+/// Gate 3 (Meaning): every setting the script gives is one it may give, with a value the setting accepts
+/// (<see cref="Settings"/>), every action is on the closed action list and its arguments are ones it accepts, every fact is
 /// one the facts know, every variable is made by a for-each around it, and every literal is the kind its place needs
 /// (true or false for a test; a number or text to order). <c>Line 5: parameter card: is os, cpu or message, not gpu.</c>.
 /// </summary>
@@ -31,6 +33,31 @@ internal sealed class ScriptMeaning
         var meaning = new ScriptMeaning(actions);
         meaning.Steps(script.Run);
         return meaning._calls;
+    }
+
+    /// <summary>
+    /// Checks the settings a script gives for its run: each is a registered setting, one not read before the script was
+    /// loaded, given a value it accepts (<see cref="IScriptSettings.Problem"/>).
+    /// </summary>
+    /// <param name="script">The script, past gate 2.</param>
+    /// <returns>Each setting with its text, in the order written.</returns>
+    /// <exception cref="ScriptException">A setting the script may not give, or a value it refuses; the message names the line.</exception>
+    internal static IReadOnlyDictionary<Setting, string> Settings(ScriptDocument script)
+    {
+        var settings = new Dictionary<Setting, string>(ReferenceEqualityComparer.Instance);
+        foreach (ScriptSetting given in script.Settings)
+        {
+            Setting setting = ServiceLookup.Get<ISettingsCatalog>().Find(given.Name)
+                ?? throw Meaning(given.Line, $"{ServiceLookup.Get<ISettingsCatalog>().UnknownNameProblem(given.Name)}.");
+            if (ServiceLookup.Get<IScriptSettings>().Problem(setting, given.Text) is { } problem)
+            {
+                throw Meaning(given.Line, $"{problem}.");
+            }
+
+            settings.Add(setting, given.Text);
+        }
+
+        return settings;
     }
 
     private static ScriptException Meaning(int line, string sentence) => new(ScriptGate.Meaning, line, sentence);

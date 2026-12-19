@@ -43,14 +43,17 @@ public sealed partial class DiagnosticsScreenTests
         diagnostics.ShowFacts(Facts());
         ((string?)(await screen.NextAsync())["name"]).Should().Be("diagnostics.facts");
         Task showing = diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
+        await OpensFirst(screen);
         JsonObject show = await screen.NextAsync();
         show["body"]!.ToJsonString().Should().Be("""{"key":"os","card":"os"}""");
         Answer(screen, show);
         await showing;
         (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":true,"cards":[{"key":"os","card":"os"}]}}""");
 
-        // A card shown stays and is not shown again: no request goes out.
-        await diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
+        // A card shown stays and is not shown again: only the open goes out, which the screen answers at once.
+        Task again = diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
+        await OpensFirst(screen);
+        await again;
         diagnostics.ShowRun(new DiagnosticsRun(new RunStatus(StepState.Passed, "Run ended"), []));
         ((string?)(await screen.NextAsync())["name"]).Should().Be("diagnostics.run");
 
@@ -69,28 +72,60 @@ public sealed partial class DiagnosticsScreenTests
         _ = await screen.NextAsync();
 
         Task first = diagnostics.ShowAsync(DiagnosticsCard.Message, "Display Graphics System Crash", CancellationToken.None);
+        await OpensFirst(screen);
         JsonObject show = await screen.NextAsync();
         ((string?)show["name"]).Should().Be("diagnostics.show");
         show["body"]!.ToJsonString().Should().Be("""{"key":"message-1","card":"message","message":"Display Graphics System Crash"}""");
         Answer(screen, show);
         await first;
-        (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":false,"cards":[{"key":"message-1","card":"message","message":"Display Graphics System Crash"}]}}""");
+        (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":true,"cards":[{"key":"message-1","card":"message","message":"Display Graphics System Crash"}]}}""");
 
         diagnostics.ShowFacts(Facts());
         _ = await screen.NextAsync();
         Task os = diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
+        await OpensFirst(screen);
         Answer(screen, await screen.NextAsync());
         await os;
         _ = await screen.NextAsync();
 
         // The same message again is a card of its own, below the ones before it.
         Task again = diagnostics.ShowAsync(DiagnosticsCard.Message, "Display Graphics System Crash", CancellationToken.None);
+        await OpensFirst(screen);
         show = await screen.NextAsync();
         ((string?)show["body"]!["key"]).Should().Be("message-2");
         Answer(screen, show);
         await again;
         JsonObject view = await screen.NextAsync();
         view["body"]!["cards"]!.AsArray().Select(card => (string?)card!["key"]).Should().Equal("message-1", "os", "message-2");
+
+        screen.Close();
+        await run;
+    }
+
+    [Fact]
+    public async Task CloseIsAnsweredByTheScreen_TheCardsStay_AndAShowAfterACloseAlwaysSendsTheOpen()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        ScreenChannel channel = ScreenChannel.Create(Token, null);
+        var diagnostics = DiagnosticsScreen.Create(channel);
+        var screen = new MemoryConnection();
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
+        _ = await screen.NextAsync();
+
+        Task opening = diagnostics.OpenAsync(CancellationToken.None);
+        (await Answered(screen, "diagnostics.open")).Should().Contain("\"open\":true");
+        await opening;
+        Task first = diagnostics.ShowAsync(DiagnosticsCard.Message, "One", CancellationToken.None);
+        (await Answered(screen, "diagnostics.open")).Should().Contain("\"open\":true", "every show asks the screen to open Diagnostics, open or not");
+        (await Answered(screen, "diagnostics.show")).Should().Contain("message-1");
+        await first;
+        Task closing = diagnostics.CloseAsync(CancellationToken.None);
+        (await Answered(screen, "diagnostics.close")).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":false,"cards":[{"key":"message-1","card":"message","message":"One"}]}}""", "the cards stay");
+        await closing;
+        Task second = diagnostics.ShowAsync(DiagnosticsCard.Message, "Two", CancellationToken.None);
+        (await Answered(screen, "diagnostics.open")).Should().Contain("\"open\":true", "a show after a close always opens it again");
+        (await Answered(screen, "diagnostics.show")).Should().Contain("message-2");
+        await second;
 
         screen.Close();
         await run;
@@ -185,6 +220,24 @@ public sealed partial class DiagnosticsScreenTests
     // JSON as the core writes it: the writer escapes some characters (an apostrophe is '), which the screen's
     // JSON.parse reads back as the same text, so the expected JSON goes through the same writer.
     private static string AsWritten(string json) => JsonNode.Parse(json)!.ToJsonString();
+
+    // Every show asks the screen to open Diagnostics first: the open request, answered, then the view it leaves, open.
+    private static async Task OpensFirst(MemoryConnection screen)
+    {
+        JsonObject open = await screen.NextAsync().ConfigureAwait(true);
+        ((string?)open["name"]).Should().Be("diagnostics.open", "a show opens what it needs");
+        Answer(screen, open);
+        (await screen.NextTextAsync().ConfigureAwait(true)).Should().Contain("\"name\":\"diagnostics.view\",\"body\":{\"open\":true");
+    }
+
+    // Takes the next request, which must be the named one, answers it, and gives the view the change leaves.
+    private static async Task<string> Answered(MemoryConnection screen, string name)
+    {
+        JsonObject request = await screen.NextAsync().ConfigureAwait(true);
+        ((string?)request["name"]).Should().Be(name);
+        Answer(screen, request);
+        return await screen.NextTextAsync().ConfigureAwait(true);
+    }
 
     private static void Answer(MemoryConnection screen, JsonObject request) =>
         screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = request["id"]!.DeepClone(), ["body"] = new JsonObject() });

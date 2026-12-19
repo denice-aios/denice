@@ -168,7 +168,7 @@ public sealed class OrbDegradedTests
         ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 started");
         Render(frames, 60);
         host.Window.Presented[^10..].Should().AllSatisfy(shown => shown.Degraded.Should().Be(OrbDegradedLook.Normal), "it comes back out once nothing is Down");
-        host.Console.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().SatisfyRespectively(
+        OrbLines(host).Should().SatisfyRespectively(
             going => going.Should().MatchRegex("^orb state=degraded ms=[0-9]+$"),
             back => back.Should().MatchRegex("^orb state=normal ms=[0-9]+$"));
     }
@@ -213,7 +213,7 @@ public sealed class OrbDegradedTests
         frames.Ready();
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
-        host.Console.Output.Should().BeEmpty("nothing is Down, so the orb is normal and nothing changed");
+        OrbLines(host).Should().BeEmpty("nothing is Down, so the orb is normal and nothing changed");
 
         int beforeDown = host.Window.Presented.Count;
         ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "gpu process 41 exited");
@@ -240,6 +240,10 @@ public sealed class OrbDegradedTests
     }
 
     // The largest shove any point of the orb takes in a frame of a jerk path.
+    // The orb's Degraded lines in the run output: its state lines, the display stack's showing lines left out.
+    private static string[] OrbLines(FakeDesktopHost host) =>
+        [.. host.Console.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(line => line.StartsWith("orb state=", StringComparison.Ordinal))];
+
     private static double Size(OrbJerk jerk) => Grid().Max(point => jerk.Shove(point.X, point.Y).Length);
 
     private static SKPoint[] Grid() => [.. Enumerable.Range(0, 3600).Select(at => new SKPoint(((at % 60) * 1f) - 30, ((at / 60) * 1f) - 30))];
