@@ -337,45 +337,6 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Builds production: runs the registrations, locks the layer and runs the startup check.
-    /// </summary>
-    /// <remarks>
-    /// A check that fails ends the layer before it throws: whatever the check had built and kept is disposed, newest first,
-    /// as at shutdown. Production never became current, so a Dispose that asks for another service fails; each Dispose that
-    /// throws is added to the problems.
-    /// </remarks>
-    private static Layer Build(Action<Registrar> register)
-    {
-        var layer = new Layer();
-        register(layer);
-        layer.Lock();
-        try
-        {
-            Check(layer);
-        }
-        catch (ServiceRegistrationException failure)
-        {
-            ServiceDisposal disposal = layer.End();
-            if (disposal.Failures.Count == 0)
-            {
-                throw;
-            }
-
-            List<Exception> causes = [.. disposal.Failures.Select(undisposed => undisposed.Error)];
-            if (failure.InnerException is { } cause)
-            {
-                causes.Insert(0, cause);
-            }
-
-            throw new ServiceRegistrationException(
-                [.. failure.Problems, .. disposal.Failures.Select(undisposed => Problem.About(undisposed.Service, $"could not be disposed after the failed start: {undisposed.Error.Message}"))],
-                new AggregateException(causes));
-        }
-
-        return layer;
-    }
-
-    /// <summary>
     /// The startup check (DI design A.4 rule 8): every registration is built once, in registration order. A
     /// <see cref="Registrar.Shared{T}"/> is kept; an <see cref="Registrar.Each{T}"/> is disposed if it is disposable.
     /// Every problem is collected, not only the first, and thrown together. Each problem's chain starts at the
@@ -408,6 +369,62 @@ internal sealed class Lookup : Resolver
         if (problems.Count > 0)
         {
             throw new ServiceRegistrationException(problems, causes.Count == 0 ? null : new AggregateException(causes));
+        }
+    }
+
+    /// <summary>
+    /// Builds production: runs the registrations, locks the layer and runs the startup check.
+    /// </summary>
+    /// <remarks>
+    /// A check that fails ends the layer before it throws, exactly as production ends at shutdown: the layer is made current
+    /// for the cleanup, so a Dispose that asks for another service gets it, whatever the check had built and kept is
+    /// disposed newest first, and then production is unset again, so the lookup is left as before the start. Each Dispose
+    /// that throws is added to the problems.
+    /// </remarks>
+    private Layer Build(Action<Registrar> register)
+    {
+        var layer = new Layer();
+        register(layer);
+        layer.Lock();
+        try
+        {
+            Check(layer);
+        }
+        catch (ServiceRegistrationException failure)
+        {
+            ServiceDisposal disposal = EndFailedStart(layer);
+            if (disposal.Failures.Count == 0)
+            {
+                throw;
+            }
+
+            List<Exception> causes = [.. disposal.Failures.Select(undisposed => undisposed.Error)];
+            if (failure.InnerException is { } cause)
+            {
+                causes.Insert(0, cause);
+            }
+
+            throw new ServiceRegistrationException(
+                [.. failure.Problems, .. disposal.Failures.Select(undisposed => Problem.About(undisposed.Service, $"could not be disposed after the failed start: {undisposed.Error.Message}"))],
+                new AggregateException(causes));
+        }
+
+        return layer;
+    }
+
+    /// <summary>
+    /// Ends the layer of a start whose check failed with that layer current, as production at shutdown, then unsets it.
+    /// </summary>
+    private ServiceDisposal EndFailedStart(Layer layer)
+    {
+        Volatile.Write(ref production, layer);
+        try
+        {
+            return layer.End();
+        }
+        finally
+        {
+            Volatile.Write(ref production, null);
         }
     }
 

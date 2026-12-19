@@ -158,13 +158,14 @@ public sealed class ProductionEndTests
     }
 
     [Fact]
-    public void AStartThatFails_DisposesWhatItAlreadyBuilt_NewestFirst_AndNamesEachDisposeThatThrew()
+    public void AStartThatFails_DisposesWhatItAlreadyBuilt_NewestFirst_WithItsLayerCurrent_AndNamesEachDisposeThatThrew()
     {
         var report = new RecordedReport(lookup, events);
 
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Run(
             r =>
             {
+                r.Shared<IStill>(_ => new Still());
                 r.Shared<IThrowing>(_ => new Throwing(FailToRelease));
                 r.Shared<IOlder>(_ => new Recorded(lookup, events, report, "older"));
                 r.Shared<INewer>(_ => new Recorded(lookup, events, report, "newer"));
@@ -173,18 +174,13 @@ public sealed class ProductionEndTests
             () => Ran(0),
             report));
 
-        // Newest first: the two recorded services, then the one registered first. Production never became current, so a
-        // Dispose that asks for another service fails too; each is named.
-        Assert.Empty(events);
+        // Newest first, each Dispose asking for another service and getting it, as at shutdown; the app never ran.
+        Assert.Equal(["newer disposed, seeing still", "older disposed, seeing still"], events);
         Assert.StartsWith("IBroken: its factory threw InvalidOperationException", failure.Problems[0], StringComparison.Ordinal);
-        Assert.Equal(
-            [
-                "Recorded: could not be disposed after the failed start: ServiceLookup.Start has not completed: call it once at the composition point before getting a service.",
-                "Recorded: could not be disposed after the failed start: ServiceLookup.Start has not completed: call it once at the composition point before getting a service.",
-                "Throwing: could not be disposed after the failed start: the throwing service could not be disposed",
-            ],
-            failure.Problems.Skip(1));
-        Assert.Equal(2, report.Threads.Count);
+        Assert.Equal(["Throwing: could not be disposed after the failed start: the throwing service could not be disposed"], failure.Problems.Skip(1));
+
+        // The lookup is left as before the start: nothing is current.
+        Assert.StartsWith("ServiceLookup.Start has not completed", Assert.Throws<InvalidOperationException>(() => lookup.Fast<IStill>()).Message, StringComparison.Ordinal);
     }
 
     [Fact]
