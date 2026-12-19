@@ -13,16 +13,17 @@ after a full build of src/Denice.Runtime for that RID. The findings are the rule
   DN0115 borrow rule (every result),
   DN0117 callback hand-off ((c) kept inside the owner, not converted, and (d) leaks to managed code are findings; (a) and
          (b) are counted apart).
-The pattern, the area and the callers come from DN9113, a local report-only facts pass over the same compilations (each
+The pattern, the area, the callers and the crossings come from DN0118, the native owners report (report only) over the same compilations (each
 production type's kind, IDisposable, service, the T of a Denice Handle it derives from, its native fields; members whose
-signature carries a native value or a Handle; every reference from one production type to another Denice type or member).
+signature carries a native value (a Denice Handle included); every reference from one production type to another Denice type or
+member; every call that hands a native value from one type to another).
 It decides nothing: it reads the repo's own definitions (NativeThings, DisposalTypes, ServiceType, the native owner table).
 An optional second folder (the same build of another branch, e.g. PR #279) is read for its DN0113/DN0114/DN0115 results
 and compared.
 The script fails on any message it cannot read, any finding it cannot place in an area, and a RID with no SARIF logs.
 Run: python3 -I design/tools/native-owners.py <sarif-folder> <repo-root> [<compare-folder> <compare-label>]
 """
-import json, os, re, sys
+import json, os, re, sys, urllib.parse
 from collections import Counter, defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,7 +39,7 @@ PATTERNS = {
     'callback-raw': 'raw native value passed across a callback (DN0117 c/d)',
     'signature': 'native value in a property/parameter/return/record',
     'callback-signature': 'other: a native callback\'s own signature',
-    'handle-native': 'other: a Handle<native value> record',
+    'handle-native': 'other: a Handle<native value> record (becomes an owner class; Handle goes away)',
     'not-disposable': 'other: a Resource that is not IDisposable',
     'not-released': 'other: created here, not released in Dispose',
     'undecided': 'other: ownership the rule cannot decide',
@@ -103,6 +104,7 @@ AREAS = [
     ('cef', 'all', 'CEF runtime (shared Denice.Desktop)', [r'^src/Denice\.Desktop/Browser/']),
     ('desktop-shared', 'all', 'Shared desktop frames and mixer (Denice.Desktop)', [r'^src/Denice\.Desktop/']),
     ('posix', 'all', 'POSIX files (Denice.CrossPlatform.Posix)', [r'^src/Denice\.CrossPlatform\.Posix']),
+    ('abstractions-handle', 'all', 'The Handle contract (Denice.Abstractions, Denice.CrossPlatform)', [r'^src/Denice\.Abstractions/', r'^src/Denice\.CrossPlatform/']),
 ]
 AREA_NAMES = {a[0]: a[2] for a in AREAS}
 
@@ -133,7 +135,7 @@ PLAN = [
      'shape': 'IImagePatcher/INativeMemory pass image headers, slot addresses and IMPs as nint; MethodReplacement/ReboundSlot are records of raw addresses.',
      'owners': [['ReboundSlot (class)', 'rebinds one lazy/non-lazy symbol slot', 'restores the original'],
                 ['MethodReplacement (class)', 'method_setImplementation', 'puts the original IMP back']],
-     'removes': 'raw-address records MethodReplacement/ReboundSlot as values; nint parameters on IImagePatcher/INativeMemory.',
+     'removes': 'the raw-address records MethodReplacement/ReboundSlot (become owner classes); nint parameters on IImagePatcher/INativeMemory.',
      'fit': 'Partly: as on the other OSes the addresses are process-lifetime; the owner is the replacement.'},
     {'area': 'mac-appkit', 'order': 5, 'after': ['mac-patching'],
      'shape': 'IObjectiveCRuntime (114 members) and ICoreFoundation pass every Objective-C and CF object as nint; AppKitApplication keeps NSApplication; Activity keeps a token it was handed; callers retain/release by hand.',
@@ -155,15 +157,15 @@ PLAN = [
                 ['EglWindowContext', 'eglCreateContext + eglCreateWindowSurface on an X11Window', 'eglDestroySurface + eglDestroyContext'],
                 ['EglImportContext', 'import context + pbuffer + Skia GRContext', 'abandons Skia, destroys pbuffer and context'],
                 ['EglImage / GlSync (classes)', 'eglCreateImage from a dmabuf / eglCreateSync', 'eglDestroyImage / eglDestroySync']],
-     'removes': 'EglImportState, EglImport; EglGraphics fields _display/_context/_config/_surface; Handle<nint> EglContext/EglDisplay/EglImage/GlSync as values; LinuxGpuContext._connection becomes the X11Connection owner.',
+     'removes': 'EglImportState, EglImport; EglGraphics fields _display/_context/_config/_surface; the Handle<nint> records EglContext/EglDisplay/EglImage/GlSync (each becomes the owner class above); LinuxGpuContext._connection becomes the X11Connection owner.',
      'fit': 'Fits; the GL function table (process-lifetime) stays a static of the owner.'},
     {'area': 'linux-recording', 'order': 8, 'after': ['linux-egl'],
      'shape': 'ICudaDriver/ICudaCapture are handle-first over Handle<nint> records (CudaStream, CudaEvent, CudaGraphicsResource, CudaArray); IGstMedia passes every GstElement* as nint; LinuxCudaContext keeps a context it was handed; DeviceFrame sits behind CudaRecordingFrame.',
      'owners': [['CudaContext', 'cuCtxCreate', 'cuCtxDestroy'],
                 ['CudaStream / CudaEvent / CudaRegisteredTexture (classes)', 'cuStreamCreate / cuEventCreate / cuGraphicsGLRegisterImage', 'cuStreamDestroy / cuEventDestroy / cuGraphicsUnregisterResource'],
                 ['GstPipeline / GstElement', 'gst_pipeline_new / gst_element_factory_make (+ref_sink)', 'gst_object_unref']],
-     'removes': 'CudaRecordingFrame (Handle of DeviceFrame), the Handle<nint> CUDA records as values, nint element parameters on IGstMedia, LinuxCudaContext._context/_storageBytes, GstHardwareEncoder._element.',
-     'fit': 'Fits. The GL texture id CUDA registers is an owner-to-owner borrow inside one call (see problems).'},
+     'removes': 'CudaRecordingFrame (Handle of DeviceFrame), the Handle<nint> CUDA records CudaStream/CudaEvent/CudaGraphicsResource/CudaArray/CudaDriverContext (each becomes an owner class), nint element parameters on IGstMedia, LinuxCudaContext._context/_storageBytes, GstHardwareEncoder._element.',
+     'fit': 'Fits once CUDA registration of the GL texture happens inside the class that owns the CUDA context (the GL name is a uint, not a native value; the CUDA context and resource never leave their owner): see the owner-to-owner crossings.'},
     {'area': 'linux-audio', 'order': 9, 'after': ['desktop-shared', 'linux-patching'],
      'shape': 'Redirection callbacks hand raw pa_stream*/pa_context*/snd_pcm_t* to PulseEngineRedirection/AlsaEngineRedirection, which key Dictionary<nint, *State> maps; PulseAudio keeps stream handles and write buffers for callers; IPulseAudio passes every Pulse object as nint; IAlsaPcm is handle-first.',
      'owners': [['PulseMainloop / PulseContext / PulseStream (classes)', 'pa_threaded_mainloop_new / pa_context_new / pa_stream_new', 'pa_threaded_mainloop_free / pa_context_unref / pa_stream_unref'],
@@ -191,7 +193,7 @@ PLAN = [
      'owners': [['AudioConverter (exists as AudioConverterHandle, SafeHandle)', 'AudioConverterNew', 'AudioConverterDispose'],
                 ['SpeechSynthesizerHook (IDisposable)', 'its blocks, proxy and listener', 'frees them'],
                 ['RedirectedAudioUnit / RedirectedSpeech', 'stand-ins made when the hook sees a unit or utterance', 'dropped when the hook sees it disposed']],
-     'removes': 'ClientRenderCallback, ConverterReference (Handle records), Handle<nint> AudioUnitReference/Speech*Reference as values, SpeechRedirection Handle fields.',
+     'removes': 'ClientRenderCallback, ConverterReference (Handle records), the Handle<nint> records AudioUnitReference/SpeechSynthesizerReference/SpeechUtteranceReference (become the stand-in owners), SpeechRedirection Handle fields.',
      'fit': 'Mostly; as on Linux, intercepted units belong to the browser and the hook keys stand-ins by pointer.'},
     {'area': 'win-window', 'order': 13, 'after': ['win-patching'],
      'shape': 'IWin32Window is handle-first over Win32WindowState (Win32WindowReference); WindowsWindow keeps the Handle; the window procedure hands HWND to managed code.',
@@ -206,8 +208,8 @@ PLAN = [
                 ['SharedHandle (class)', 'CreateSharedHandle', 'CloseHandle'],
                 ['AngleDisplay / AngleContext / AngleSurface / AngleImage', 'eglGetPlatformDisplay+Initialize / eglCreateContext / eglCreate*Surface / eglCreateImage', 'eglTerminate / eglDestroyContext / eglDestroySurface / eglDestroyImage'],
                 ['SkiaGpuContext', 'GRGlInterface + GRContext', 'abandons and disposes them']],
-     'removes': 'GpuDeviceState, GpuTextureState, GpuFenceState, GpuSharedFenceState, GraphicsAdaptersState, SkiaGpuState; AdapterEnumeration, Direct3DDevice, Direct3DTexture, EventQuery, SharedFence, SkiaContext; Handle<nint> Angle*/FenceShare/TextureShare/Direct3D*Pointer as values.',
-     'fit': 'Fits. ANGLE needs the D3D device pointer and Skia the GL texture id: owner-to-owner borrows inside one call (see problems).'},
+     'removes': 'GpuDeviceState, GpuTextureState, GpuFenceState, GpuSharedFenceState, GraphicsAdaptersState, SkiaGpuState; AdapterEnumeration, Direct3DDevice, Direct3DTexture, EventQuery, SharedFence, SkiaContext; the Handle<nint> records AngleConfig/AngleContext/AngleDevice/AngleDisplay/AngleImage/AngleSurface/BorrowedTexture/Direct3DDevicePointer/Direct3DTexturePointer/FenceShare/TextureShare (each becomes an owner class above, or folds into one: see the crossings)',
+     'fit': 'Fits once the ANGLE device and display are made inside GpuDevice (the D3D device pointer never leaves it) and Skia wraps GL textures inside the ANGLE context owner: see the owner-to-owner crossings.'},
     {'area': 'win-recording', 'order': 15, 'after': ['win-d3d'],
      'shape': 'ISinkWriter/IVideoProcessor/IMediaReader take SinkWriterState/VideoProcessorState/MediaReaderState (Mp4Writer, VideoProcessing Handles); Nv12Pool and WindowsVideoConverter keep device/processor Handles.',
      'owners': [['Mp4Writer (owner object)', 'MFCreateSinkWriter + byte stream + DXGI device manager', 'Finalize, release them'],
@@ -227,15 +229,21 @@ PLAN = [
      'owners': [['RenderStream (owns its device, client, render client)', 'Activate/Initialize/GetService', 'releases them'],
                 ['RedirectedWaveOut (stand-in per HWAVEOUT)', 'made when the hook sees waveOutOpen', 'dropped on waveOutClose'],
                 ['DefaultDeviceWatch', 'registers the notification client', 'unregisters it']],
-     'removes': 'WaveOutStreams Dictionary<nint,...> outside the hook, borrowed COM fields in RenderStream/Redirecting*, BorrowedEvent as a passed value, Handle<nint> WaveOutStream as a value.',
+     'removes': 'WaveOutStreams Dictionary<nint,...> outside the hook, borrowed COM fields in RenderStream/Redirecting*, BorrowedEvent as a passed value, the Handle<nint> record WaveOutStream (becomes RedirectedWaveOut).',
      'fit': 'Mostly: intercepted waveOut handles belong to the browser; the hook keys stand-ins by handle.'},
-    {'area': 'cef', 'order': 18, 'after': [],
-     'shape': 'CefChromiumRuntime, Client and Application own CEF handlers but are not IDisposable; BrowserHandle keeps a CefBrowser it was handed; ICefRuntimeLoader.CopyAudioPlanes takes a float** as nint.',
+    {'area': 'cef', 'order': 18, 'after': ['desktop-shared', 'mac-metal', 'win-d3d', 'linux-egl'],
+     'shape': 'CefChromiumRuntime, Client and Application own CEF handlers but are not IDisposable; BrowserHandle keeps a CefBrowser it was handed; ICefRuntimeLoader.CopyAudioPlanes takes a float** as nint; CefAcceleratedPaintInfo.SharedTexture (nint: an IOSurface on macOS, an NT handle on Windows, dmabuf planes on Linux) reaches Denice.Desktop (OnAcceleratedPaint, ChromiumFrames.Forward, IChromiumHost.ForwardFrame) and each OS ForwardFrame, which turns it into BorrowedSurface/BorrowedTexture Handle<nint> records.',
      'owners': [['CefChromiumRuntime (IDisposable)', 'Application + Client', 'disposes them'],
                 ['BrowserHandle (owner of its CefBrowser reference)', 'takes the browser as [Owned] from OnAfterCreated', 'disposes the proxy'],
-                ['CefRuntimeLoader', 'keeps the plane copy private: the audio handler converts float** to spans before calling on', '-']],
-     'removes': 'the nint parameter of ICefRuntimeLoader.CopyAudioPlanes; the borrowed BrowserHandle.browser field.',
-     'fit': 'Fits; CefGlue objects are reference-counted proxies, so "owner" means disposing the proxy.'},
+                ['CefRuntimeLoader', 'keeps the plane copy private: the audio handler converts float** to spans before calling on', '-'],
+                ['Per-OS accelerated frame owner (MetalImportedSurface / OpenedSharedTexture / DmaBufFrame)', 'made by the per-OS host inside OnAcceleratedPaint from CefAcceleratedPaintInfo: retains the IOSurface / opens the NT handle with OpenSharedResource1 / dups the dmabuf fds', 'releases the IOSurface / the opened texture / closes the fds; Denice.Desktop passes only the IBrowserFrame interface on']],
+     'removes': 'the nint parameter of ICefRuntimeLoader.CopyAudioPlanes; the borrowed BrowserHandle.browser field; CefAcceleratedPaintInfo in IChromiumHost.ForwardFrame and ChromiumFrames.Forward (the render handler asks the per-OS host for the frame owner and hands on IBrowserFrame); BorrowedSurface and BorrowedTexture.',
+     'fit': 'Fits; CefGlue objects are reference-counted proxies, so "owner" means disposing the proxy. The shared texture is CEF\'s for the length of the callback only, so its owner is made and opened inside the callback.'},
+    {'area': 'abstractions-handle', 'order': 19, 'after': ['every area above'],
+     'shape': 'Denice.Abstractions declares Handle and Handle<T>; Denice.CrossPlatform and Denice.Desktop contracts carry them.',
+     'owners': [],
+     'removes': 'Handle and Handle<T> themselves: once every area has replaced its Handle records with owner classes and interfaces, nothing derives from Handle and the two records are deleted. No Handle type remains.',
+     'fit': 'Fits: the last step, after every area.'},
 ]
 
 
@@ -267,7 +275,7 @@ def results(sarif, rules):
 
 
 def relative(uri, repo):
-    path = re.sub(r'^file://', '', uri)
+    path = urllib.parse.unquote(re.sub(r'^file://', '', uri))
     return os.path.relpath(path, repo) if path.startswith('/') else path
 
 
@@ -284,13 +292,13 @@ def read(folder, repo, rules):
 
 
 class Facts:
-    """The DN9113 facts of every RID, joined: types by full name, members, references."""
+    """The DN0118 facts of every RID, joined: types by full name, members, references."""
 
     def __init__(self, rows):
-        self.types, self.members, self.refs = {}, [], defaultdict(set)
+        self.types, self.members, self.refs, self.crossings = {}, [], defaultdict(set), []
         for rid, assembly, text, file, line in rows:
             part = text.split('|')
-            if part[0] == 'T':
+            if part[0] == 'type':
                 (_, name, kind, disposable, service, handle_of, handle_kind, handle_native, native_fields, owner, access,
                  interfaces) = part
                 self.types.setdefault(name, {
@@ -298,12 +306,15 @@ class Facts:
                     'handleOf': None if handle_of == '-' else handle_of, 'handleKind': handle_kind, 'handleNative': handle_native == '1',
                     'nativeFields': int(native_fields), 'owner': owner == 'owner', 'access': access,
                     'interfaces': [i for i in interfaces.split(',') if i], 'at': f'{file}:{line}', 'file': file, 'rids': set()})['rids'].add(rid)
-            elif part[0] == 'M':
-                _, holder, member, kind, access, static, raw, handles, pinvoke = part
+            elif part[0] == 'member':
+                _, holder, member, kind, access, static, pinvoke = part
                 self.members.append({'rid': rid, 'holder': holder, 'member': member, 'kind': kind, 'access': access,
-                                     'static': static == '1', 'raw': raw == '1', 'handles': [h for h in handles.split(',') if h],
-                                     'pinvoke': pinvoke == 'pinvoke', 'at': f'{file}:{line}', 'assembly': assembly})
-            elif part[0] == 'R':
+                                     'static': static == '1', 'pinvoke': pinvoke == 'pinvoke', 'at': f'{file}:{line}', 'assembly': assembly})
+            elif part[0] == 'crossing':
+                _, caller, callee, crosses = part
+                self.crossings.append({'rid': rid, 'assembly': assembly, 'caller': caller, 'callee': callee, 'crosses': crosses,
+                                       'fileLine': f'{file}:{line}'})
+            elif part[0] == 'reference':
                 _, source, target, files = part
                 self.refs[(source, target)].update(f for f in files.split(';') if f)
             else:
@@ -321,6 +332,9 @@ class Facts:
 
     def find(self, short, assembly=None):
         """The type a minimally qualified name names: unique, or the one in the given assembly."""
+        exact = [t for t in self.types.values() if t['name'] == short.rstrip('?') or t['name'].endswith('.' + short.rstrip('?'))]
+        if len(exact) == 1:
+            return exact[0]
         short = re.sub(r'<[^<>]*>', '', short.rstrip('?'))
         found = self.by_short.get(short, [])
         if len(found) > 1 and assembly:
@@ -424,7 +438,7 @@ def m_name(f):
     text = f['member']
     if ' parameter ' in text:
         text = text.split(' parameter ', 1)[0]
-    text = text.split('(', 1)[0]
+    text = re.sub(r'<[^<>]*>', '', text.split('(', 1)[0])
     name = text.rsplit('.', 1)[-1]
     return '.ctor' if name == f['class'].rsplit('.', 1)[-1] else name
 
@@ -501,6 +515,7 @@ def counts(items):
     by = lambda key: dict(sorted(Counter(key(i) for i in d).items()))
     return {
         'findings': len(d),
+        'handleFindings': sum(1 for i in d if i['rule'] == 'DN0113' and re.search(r'\bHandle\b', i['nativeType'] or '')),
         'byPattern': {p: sum(1 for i in d if i['pattern'] == p) for p in PATTERNS},
         'byRule': by(lambda i: i['rule']),
         'byArea': by(lambda i: i['area']),
@@ -512,7 +527,7 @@ def counts(items):
 
 def area_sizes(items, facts):
     """Per area: the types and files the findings sit in, the types that go away (State classes, Handle wrappers), and the
-    callers outside those types that reference them or the area's types with findings (from the DN9113 references)."""
+    callers outside those types that reference them or the area's types with findings (from the DN0118 references)."""
     sizes = {}
     for area_id in AREA_NAMES:
         mine = [i for i in distinct(items) if i['area'] == area_id]
@@ -568,23 +583,124 @@ def area_sizes(items, facts):
     return sizes
 
 
-def handle_first_members(facts):
-    """Members whose signature passes a Denice Handle (not seen by DN0113, which reads only raw native values)."""
+CROSSING_KINDS = {
+    'owner-to-owner': 'between two native owner classes or Resources (or an interface one implements): settled, never',
+    'into-service': 'into or out of a located service: goes away when the service hands out owners',
+    'other': 'between other classes',
+}
+
+
+# How each pair of owner classes that hands a native value across is restructured so the value never crosses (Tim: an owner
+# never hands a raw native value to another owner, even for one call). Keyed by (caller class, callee class), or by the
+# callee class alone when every caller is restructured the same way. The one principle: two native values meet only
+# inside one class, either because one owner owns both, or because both are instances of the same owner class (which
+# reads the other instance's private field).
+RESTRUCTURE = {
+    'IObjectiveCRuntime': 'Every Objective-C object becomes a RetainedObject, the one owner class for ids: messages are sent by RetainedObject\'s own methods, and an id given as an argument is another RetainedObject whose private id is read inside the same class. Classes and selectors are process-lifetime statics of ObjectiveCRuntime, read only there. The caller holds RetainedObjects and never sees an id.',
+    'ObjectiveCRuntime': 'RetainedObject makes itself: alloc/new/copy is called inside a RetainedObject factory, so no id is handed to Own.',
+    'ICoreFoundation': 'Core Foundation objects are RetainedObjects too: dictionary and array reads are RetainedObject methods that return RetainedObjects or managed values, and CFRelease is called inside RetainedObject.',
+    'CoreFoundation': 'RetainedObject calls CFRelease itself in ReleaseHandle (the P/Invoke moves into RetainedObject).',
+    ('RetainedObject', 'ObjectiveCRuntime'): 'RetainedObject calls objc_release itself in ReleaseHandle (the P/Invoke moves into RetainedObject).',
+    'RetainedObject': 'RetainedObject makes itself: the creating call (CF*Create, CMSampleBufferCreate, alloc/new/copy) is made inside a RetainedObject factory, so no id is handed to Own.',
+    'IMetalWindow': 'MacGpuWindow holds the MetalWindow, MetalImport, MetalSignal and MetalPicture owner objects and calls their methods; no Handle is passed.',
+    'IAppKitApplication': 'The autorelease pool is a Pool owner (objc_autoreleasePoolPush in its constructor, Pop in Dispose); events are RetainedObjects; no Handle is passed.',
+    'IPixelBuffer': 'Metal <- IOSurface: the Metal texture is made by the PixelBuffer owner itself, as a nested MetalTexture owner that calls newTextureWithDescriptor:iosurface:plane: on the device RetainedObject with its own IOSurface; IPixelBuffer.Surface goes away.',
+    'INativeMemory': 'PixelBuffer copies its rows itself while it holds the base-address lock; INativeMemory.CopyRows goes away.',
+    'AudioToolbox': 'Each SafeHandle owner calls AudioConverterDispose / AudioComponentInstanceDispose itself in ReleaseHandle.',
+    'AudioConverterHandle': 'AudioConverterHandle makes its converter itself (AudioConverterNew in its factory), so AudioToolbox never hands it a raw converter.',
+    'AudioOutputUnit': 'AudioOutputUnit makes its unit itself (AudioComponentInstanceNew in its factory), so AudioToolbox never hands it a raw unit.',
+    ('AudioToolbox', 'IImagePatcher'): 'AudioToolbox makes its ReboundSlot owners itself: each slot is found and written inside ReboundSlot, with the replacement taken as the hooking class\'s own [UnmanagedCallersOnly] method; no address map is passed to a patcher.',
+    ('Win32Window', 'IImagePatcher'): 'Win32Window gets its own module handle (GetModuleHandle inside Win32Window); IImagePatcher.FindModule goes away.',
+    'IAudioToolbox': 'RedirectedStream holds the render-callback stand-in owner and calls its Render; no Handle is passed to AudioToolbox.',
+    'IAlsaPcm': 'LinuxAlsaOutput holds an AlsaPcm owner (snd_pcm_open in its constructor, snd_pcm_close in Dispose) and calls its methods.',
+    'IEglGraphics': 'LinuxSharedFrame holds an EglImportContext owner; dmabuf images and the GL textures made from them are nested owners of EglImportContext (EglImportContext.Image), made with its private display and context; Skia wraps the GL texture inside the same owner. GL texture names are uint, not native values.',
+    'IGstMedia': 'GstPipeline and GstElement owners: linking, properties and state are GstElement methods that take other GstElements, whose pointers are read inside the same class; CudaDriver no longer releases Gst objects (GstElement releases itself).',
+    'ICudaDriver': 'CUDA <- GL texture: CudaContext owns its streams, events, registered textures and mapped arrays as nested owners (CudaContext.Stream, .Event, .RegisteredTexture) that call the driver with the context\'s private handle; the GL texture name crossing in is a uint. GstMedia gets its GstCudaContext from a CudaContext method (gst_cuda_context_new_wrapped inside CudaContext); no CUcontext or video-info pointer crosses.',
+    'DeviceFrame': 'DeviceFrame makes its own copy event as a nested owner of its CudaContext instead of being handed one.',
+    'IGpuDevice': 'GpuDevice is an owner object: callers hold it and call its methods. Textures, fences and shared fences are nested owners of GpuDevice (GpuDevice.Texture, .Fence, .SharedFence) made with its private device and context; Copy and OpenSharedTexture are GpuDevice methods taking those nested owners, read inside the same class.',
+    'IGpuTexture': 'Textures are nested owners of GpuDevice; their shared NT handle is a nested SharedHandle owner (CreateSharedHandle in its constructor, CloseHandle in Dispose) that the opening GpuDevice reads inside GpuDevice.',
+    'IGpuFence': 'Fences are nested owners of GpuDevice (CreateQuery with the device\'s private context); callers hold the fence object.',
+    'IGpuSharedFence': 'Shared fences are nested owners of GpuDevice; their NT handle is a nested SharedHandle owner opened inside GpuDevice.',
+    'IGraphicsAdapters': 'GraphicsAdapters is an owner object (CreateDXGIFactory1 in its constructor); it makes GpuDevice owners itself, so the factory and adapter never leave it.',
+    'GraphicsAdapters': 'GpuDevice is made by GraphicsAdapters, which reads the adapter description inside itself; GpuDevice no longer passes a native DXGI description back.',
+    'IAngle': 'ANGLE <- D3D device: the ANGLE device and display are made inside GpuDevice (eglCreateDeviceANGLE with its private ID3D11Device) as a nested AngleDisplay owner; contexts, surfaces and images are nested owners of AngleDisplay, and a surface or image made from a texture is made by the GpuDevice that owns both the texture and the display. No device, display, config or texture pointer crosses.',
+    'WindowsGpuContext': 'WindowsDesktopWindow holds the GpuDevice/AngleDisplay owner objects that WindowsGpuContext wraps, and passes the IWin32Window owner (not a Handle) to make its window surface inside AngleDisplay.',
+    'WindowsSharedFrame': 'WindowsSharedFrame takes the GpuDevice owner objects (interfaces), not Handles, and opens the browser texture through GpuDevice.',
+    'Nv12Pool': 'Nv12Pool takes the GpuDevice owner and keeps GpuDevice.Texture owners; it hands out the texture owner, not a Handle.',
+    'ISinkWriter': 'Mp4Writer is an owner object (the sink writer, byte stream and DXGI device manager made in its constructor from a GpuDevice owner, inside GpuDevice\'s video-manager method); WriteVideo takes a GpuDevice.Texture owner read inside the same GpuDevice family.',
+    'IComRuntime': 'RedirectedAudioClient holds RCW owners and a TaskMemory owner; the copies to task memory are TaskMemory methods, and Store/Borrow of interface pointers are replaced by RCWs made by ComWrappers inside ComRuntime.',
+    'TaskMemoryHandle': 'TaskMemory makes itself (CoTaskMemAlloc in its factory) and frees itself (CoTaskMemFree in ReleaseHandle); no address is handed to Own.',
+    'ComRuntime': 'TaskMemory frees itself (CoTaskMemFree in ReleaseHandle); ComRuntime.FreeOwnedTaskMemory goes away.',
+}
+
+
+def crossings_of(facts, owners):
+    """Every call that hands a native value from one type to another (DN0118 crossings), one entry per call site, with the
+    OSes it is built for, its kind and its area."""
+    resources = {o['class'] for o in owners}
+    implementers = defaultdict(set)
+    for name, t in facts.types.items():
+        for i in t['interfaces']:
+            implementers[i].add(name)
+
+    def is_owner(name, seen=frozenset()):
+        """A native owner class (the owner table), a Resource (DN0114), or an interface one of them implements."""
+        t = facts.types.get(name)
+        if t is None or name in seen:
+            return False
+        if t['owner'] or name.split('.')[-1] in resources:
+            return True
+        return t['kind'] == 'Interface' and any(is_owner(i, seen | {name}) for i in implementers[name])
     seen = {}
-    for m in facts.members:
-        if m['handles'] and not m['raw']:
-            key = (m['holder'], m['member'], m['at'])
-            entry = seen.setdefault(key, {**{k: m[k] for k in ('holder', 'member', 'kind', 'access', 'handles', 'at')}, 'os': set()})
-            entry['os'].add(RIDS[m['rid']])
-    out = []
-    for e in seen.values():
-        t = facts.types.get(e['holder'])
+    for c in facts.crossings:
+        callee_type = c['callee'].split('::')[0]
+        key = (c['caller'], c['callee'], c['crosses'], c['fileLine'])
+        entry = seen.setdefault(key, {k: c[k] for k in ('caller', 'callee', 'crosses', 'fileLine')} | {'os': set()})
+        entry['os'].add(RIDS[c['rid']])
+        if 'kind' not in entry:
+            if is_owner(c['caller']) and is_owner(callee_type):
+                entry['kind'] = 'owner-to-owner'
+            elif facts.is_service(facts.types.get(callee_type)):
+                entry['kind'] = 'into-service'
+            else:
+                entry['kind'] = 'other'
+            entry['area'] = area_of(c['fileLine'].rsplit(':', 1)[0]) or fail(f"no area for crossing {c['fileLine']}")
+            entry['handle'] = 'Handle' in c['crosses']
+    out = sorted(seen.values(), key=lambda e: (e['kind'], e['area'], e['callee'], e['caller'], e['fileLine']))
+    for e in out:
         e['os'] = sorted(e['os'])
-        e['service'] = facts.is_service(t)
-        e['managedWrapper'] = sorted(h for h in e['handles'] if re.sub(r'\?$', '', h) in facts.wrappers)
-        e['area'] = area_of(e['at'].rsplit(':', 1)[0])
-        out.append(e)
-    return sorted(out, key=lambda e: (e['area'] or '', e['holder'], e['member']))
+    pairs = defaultdict(lambda: {'crosses': set(), 'sites': []})
+    for e in out:
+        if e['kind'] == 'owner-to-owner':
+            g = pairs[(e['caller'], e['callee'])]
+            g['crosses'].update(e['crosses'].split(' ; '))
+            g['sites'].append(e['fileLine'])
+    def restructure(caller, callee):
+        c, m = caller.split('.')[-1], callee.split('::')[0].split('.')[-1]
+        return RESTRUCTURE.get((c, m)) or RESTRUCTURE.get(m)
+    missing = sorted({(c.split('.')[-1], m.split('::')[0].split('.')[-1]) for c, m in pairs if not restructure(c, m)})
+    if missing:
+        fail('owner-to-owner crossings with no restructuring: ' + '; '.join(f'{c} -> {m}' for c, m in missing))
+    owner_pairs = [{'caller': c, 'callee': m, 'crosses': sorted(g['crosses']), 'sites': sorted(set(g['sites'])),
+                    'restructure': restructure(c, m)} for (c, m), g in sorted(pairs.items())]
+    return {'kinds': CROSSING_KINDS, 'count': len(out), 'byKind': dict(Counter(e['kind'] for e in out)), 'ownerPairs': owner_pairs,
+            'byArea': {a: dict(Counter(e['kind'] for e in out if e['area'] == a)) for a in AREA_NAMES if any(e['area'] == a for e in out)},
+            'items': out}
+
+
+def unreported(facts, items):
+    """Methods and properties whose signature carries a native value (DN0118) that DN0113 does not report: the check that
+    the rule now sees every Handle in a signature. P/Invokes and fields (the owner's own private fields) are left out."""
+    reported = {(i['holderType'], m_name(i)) for i in items if i['rule'] == 'DN0113'}
+    out = set()
+    for m in facts.members:
+        holder = facts.types.get(m['holder'], {})
+        if m['pinvoke'] or m['kind'] == 'Field' or (m['member'] == '.ctor' and 'record' in holder.get('kind', '').lower()):
+            continue
+        name = '.ctor' if m['member'] == '.ctor' else m['member']
+        if (m['holder'], name) not in reported and (m['holder'], re.sub(r'<[^<>]*>', '', m['member'])) not in reported:
+            out.add((m['holder'], m['member'], m['kind'], m['at']))
+    return sorted(out)
 
 
 REPO = '.'
@@ -595,9 +711,9 @@ def main():
     if len(sys.argv) not in (3, 5):
         fail('usage: native-owners.py <sarif-folder> <repo-root> [<compare-folder> <compare-label>]')
     folder, REPO = sys.argv[1], os.path.abspath(os.path.expanduser(sys.argv[2]))
-    raw = read(folder, REPO, RULES + ('DN9113',))
-    facts = Facts([(rid, a, msg, file, line) for rid, rows in raw.items() for a, rule, msg, file, line in rows if rule == 'DN9113'])
-    rows = [(rid, a, rule, msg, file, line) for rid, rs in raw.items() for a, rule, msg, file, line in rs if rule != 'DN9113']
+    raw = read(folder, REPO, RULES + ('DN0118',))
+    facts = Facts([(rid, a, msg, file, line) for rid, rows in raw.items() for a, rule, msg, file, line in rows if rule == 'DN0118'])
+    rows = [(rid, a, rule, msg, file, line) for rid, rs in raw.items() for a, rule, msg, file, line in rs if rule != 'DN0118']
     items, owners, ok = findings_of(rows, facts)
     items.sort(key=lambda i: (i['area'], i['pattern'], i['assembly'], i['class'], i['fileLine'], i['rule'], i['rid']))
     unplaced = [i for i in items if i['holderType'] is None]
@@ -618,20 +734,18 @@ def main():
         'stateClasses': sorted(({'class': n, 'at': t['at'], 'area': area_of(t['file']), 'nativeFields': t['nativeFields'],
                                  'wrappedBy': sorted(w for w, wt in facts.wrappers.items() if wt['handleOf'] == n)}
                                 for n, t in facts.types.items() if facts.is_state(t)), key=lambda s: s['class']),
-        'handleFirstMembers': handle_first_members(facts),
+        'crossings': crossings_of(facts, owners),
+        'unreportedSignatures': unreported(facts, items),
         'owners': owners,
         'callbacksConverted': {'count': len({(c['callback'], c['value'], c['fileLine']) for c in ok}),
                                'byClassification': dict(Counter(c['classification'] for c in
                                                                 {(c['callback'], c['value'], c['fileLine']): c for c in ok}.values()))},
         'holderNotResolved': sorted({(i['class'], i['fileLine']) for i in unplaced}),
         'plan': PLAN,
+        'compareNotes': {'label': 'PR #279 (one-ownership-tracker, 149264f0), from the three-RID build of Dec 18, before DN0113 counted Handle',
+                         'notes': COMPARE_NOTES},
         'items': items,
     }
-    for e in data['handleFirstMembers']:
-        if e['area'] in data['sizes']:
-            s = data['sizes'][e['area']]
-            s['handleFirstMembers'] = s.get('handleFirstMembers', 0) + 1
-            s['handleFirstInterfaceMembers'] = s.get('handleFirstInterfaceMembers', 0) + (facts.types.get(e['holder'], {}).get('kind') == 'Interface')
     missing = set(data['sizes']) - {p['area'] for p in PLAN}
     if missing:
         fail(f'areas with findings and no plan: {sorted(missing)}')

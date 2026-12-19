@@ -13,7 +13,7 @@
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
   th { font-size: 12px; color: #555; font-weight: 600; position: sticky; top: 0; background: #fff; }
-  #byPattern, #bySite, #handleFirst { width: auto; }
+  #byPattern, #bySite, #crossAreas { width: auto; }
   #plan { table-layout: fixed; }
   #plan td { overflow-wrap: anywhere; font-size: 12.5px; }
   td.n, th.n { text-align: right; white-space: nowrap; }
@@ -37,9 +37,12 @@
 <h2>Counts by area and pattern</h2>
 <table id="byArea"><thead></thead><tbody></tbody></table>
 
-<h2>Not seen by the rules: members that pass a Denice <code>Handle</code></h2>
-<p class="small">From the local facts pass (DN9113), not a rule: DN0113 reads only raw native values, DN0114/DN0115 only stored fields, so a <code>Handle</code> parameter or return of a handle-first service is reported by none of them.</p>
-<table id="handleFirst"><thead><tr><th>Area</th><th class="n">Members</th><th class="n">of them interface members</th><th>Interfaces</th></tr></thead><tbody></tbody></table>
+<h2>Owner-to-owner crossings: settled, never (Tim's rule, no exception)</h2>
+<p class="small">An owner never hands a raw native value (or a Handle) to another owner, not even for one call. Every call that hands one between two native owner classes or Resources, from DN0118, with how the pair is restructured so the value never crosses. <span id="crossCount"></span></p>
+<table id="crossOwners"><thead><tr><th>Caller</th><th>Callee</th><th>What crosses</th><th class="n">Sites</th><th>Restructured so it never crosses</th></tr></thead><tbody></tbody></table>
+<h3>All crossings by area and kind</h3>
+<table id="crossAreas"><thead></thead><tbody></tbody></table>
+<p class="small" id="unreported"></p>
 
 <h2>Plan: one PR per area, in this order</h2>
 <table id="plan"><thead><tr><th style="width:2%">#</th><th style="width:9%">Area</th><th style="width:17%">Now</th><th style="width:21%">Owner classes: creates / releases</th><th style="width:14%">Goes away</th><th style="width:13%">Callers that change</th><th class="n" style="width:6%">Size</th><th style="width:8%">After</th><th style="width:10%">Fit</th></tr></thead><tbody></tbody></table>
@@ -70,6 +73,7 @@
     const n = d.all.byPattern[p]; if (!n) continue;
     bp.append(h("tr", null, td(label), td(String(n), "n"), ...OS.map(o => td(String(d.perOs[o].byPattern[p] || 0), "n"))));
   }
+  bp.append(h("tr", null, td("of which DN0113 findings on a Denice Handle"), td(String(d.all.handleFindings), "n"), ...OS.map(o => td(String(d.perOs[o].handleFindings), "n"))));
   bp.append(h("tr", null, td(h("b", null, "Total")), td(h("b", null, String(d.all.findings)), "n"), ...OS.map(o => td(String(d.perOs[o].findings), "n"))));
   const bs = document.querySelector("#bySite tbody");
   for (const [s, label] of Object.entries(d.sites)) if (d.all.bySite[s]) bs.append(h("tr", null, td(label), td(String(d.all.bySite[s]), "n")));
@@ -83,12 +87,14 @@
     ba.tBodies[0].append(h("tr", null, td(area(a)), ...used.map(p => td(row[p] ? String(row[p]) : "", "n")), td(String(d.all.byArea[a] || 0), "n")));
   }
 
-  const hf = document.querySelector("#handleFirst tbody");
-  for (const a of order) {
-    const s = d.sizes[a]; if (!s || !s.handleFirstMembers) continue;
-    const ifaces = [...new Set(d.handleFirstMembers.filter(e => e.area === a && /^I[A-Z]/.test(short(e.holder))).map(e => short(e.holder)))].sort();
-    hf.append(h("tr", null, td(area(a)), td(String(s.handleFirstMembers), "n"), td(String(s.handleFirstInterfaceMembers || 0), "n"), td(ifaces.join(", "))));
-  }
+  const X = d.crossings;
+  document.getElementById("crossCount").textContent = `${X.count} calls hand a native value from one type to another: ` + Object.entries(X.byKind).map(([k, n]) => `${n} ${X.kinds[k]}`).join("; ") + ".";
+  const co = document.querySelector("#crossOwners tbody");
+  for (const g of X.ownerPairs) co.append(h("tr", null, td(code(short(g.caller))), td(code(short(g.callee.split("::")[0]) + "." + g.callee.split("::")[1])), td(g.crosses.join("; "), "small"), td(String(g.sites.length), "n"), td(g.restructure, "small")));
+  const ca = document.getElementById("crossAreas"); const kinds = Object.keys(X.kinds);
+  ca.tHead.append(h("tr", null, h("th", null, "Area"), ...kinds.map(k => h("th", "n", k))));
+  for (const a of order) if (X.byArea[a]) ca.tBodies[0].append(h("tr", null, td(area(a)), ...kinds.map(k => td(String(X.byArea[a][k] || ""), "n"))));
+  document.getElementById("unreported").textContent = `Check: methods and properties whose signature carries a native value or a Handle (DN0118) that DN0113 does not report: ${d.unreportedSignatures.length}.`;
 
   const pl = document.querySelector("#plan tbody");
   for (const p of d.plan) {
@@ -107,6 +113,11 @@
   ht.append(h("tr", null, td(h("b", null, `${d.rawHandles.length} Handle<nint> records`)), td(d.rawHandles.map(r => short(r.record)).join(", "), "small"), td(""), td("")));
   ht.append(h("tr", null, td(h("b", null, `${d.stateClasses.length} State classes`)), td(d.stateClasses.map(s => short(s.class)).join(", "), "small"), td(""), td("")));
 
+  if (!d.compare && d.compareNotes) {
+    const host = document.getElementById("compare");
+    host.append(h("h2", null, `Compared with ${d.compareNotes.label}`));
+    host.append(h("ul", "small", ...d.compareNotes.notes.map(n => h("li", null, n))));
+  }
   if (d.compare) {
     const c = d.compare, host = document.getElementById("compare");
     host.append(h("h2", null, `Compared with ${c.label}`));
