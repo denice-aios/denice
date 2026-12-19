@@ -371,7 +371,7 @@ public sealed partial class ScreenChannelTests
     {
         string script = ScreenAssets.Text(ScreenAssets.ChannelJs);
         string[] codes = [MessageFaults.BadEnvelope, MessageFaults.UnsupportedVersion, MessageFaults.UnknownMessage, MessageFaults.BadBody, MessageFaults.Refused, MessageFaults.UnknownRequest, MessageFaults.Disconnected];
-        Quoted(Between(script, "const FAULTS = Object.freeze({", "});")).Should().BeEquivalentTo(codes);
+        Quoted(FaultsBlock().Match(script).Groups["list"].Value).Should().BeEquivalentTo(codes);
     }
 
     private static DiagnosticsRun Run(StepState state) => new(new RunStatus(state, "Showing the OS"), [new RunStep(3, "diagnostics.show: os", state, "Showing the OS")]);
@@ -380,28 +380,7 @@ public sealed partial class ScreenChannelTests
         new OsFacts(CardFact.Known("macOS 26"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0"), LogoBrand.Apple, Release: CardFact.Known("Tahoe")),
         new CpuFacts(CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), CardFact.Known("8"), CardFact.Known("16"), CardFact.Known("x64"), LogoBrand.Intel));
 
-    // The values in single quotes in the list, in order: every second piece between quotes, an unclosed last quote ignored.
-    // Plain string work, not a regular expression: a regex here needs a match timeout, which is wall-clock time, so on a
-    // loaded runner a descheduled thread failed the test with RegexMatchTimeoutException on a 200-character input.
-    private static IEnumerable<string> Quoted(string list)
-    {
-        string[] pieces = list.Split('\'');
-        return pieces.Where((_, index) => index % 2 == 1 && index < pieces.Length - 1);
-    }
-
-    // The text after the first start and before the next end after it; empty when either is missing.
-    private static string Between(string text, string start, string end)
-    {
-        int from = text.IndexOf(start, StringComparison.Ordinal);
-        if (from < 0)
-        {
-            return string.Empty;
-        }
-
-        from += start.Length;
-        int to = text.IndexOf(end, from, StringComparison.Ordinal);
-        return to < 0 ? string.Empty : text[from..to];
-    }
+    private static IEnumerable<string> Quoted(string list) => QuotedValue().Matches(list).Select(match => match.Groups["value"].Value);
 
     private static void Walk(JsonNode schema, HashSet<string> keywords, HashSet<string> types, string at)
     {
@@ -435,17 +414,23 @@ public sealed partial class ScreenChannelTests
         }
     }
 
-    [GeneratedRegex(@"const KEYWORDS = \[(?<list>[^\]]*)\]", RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const KEYWORDS = \[(?<list>[^\]]*)\]", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex KeywordsLine();
 
-    [GeneratedRegex(@"const TYPES = \{(?<list>.*?)\};", RegexOptions.Singleline | RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const TYPES = \{(?<list>.*?)\};", RegexOptions.Singleline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex TypesBlock();
 
-    [GeneratedRegex(@"(?:^|\s|,)(?<name>\w+):", RegexOptions.Multiline | RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"(?:^|\s|,)(?<name>\w+):", RegexOptions.Multiline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex TypesLine();
 
-    [GeneratedRegex(@"const PROTOCOL = (?<version>\d+);", RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const FAULTS = Object\.freeze\(\{(?<list>.*?)\}\);", RegexOptions.Singleline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
+    private static partial Regex FaultsBlock();
+
+    [GeneratedRegex(@"const PROTOCOL = (?<version>\d+);", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex ProtocolLine();
+
+    [GeneratedRegex("'(?<value>[^']*)'", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
+    private static partial Regex QuotedValue();
 
     private static async Task EndAsync(MemoryConnection screen, Task run)
     {
