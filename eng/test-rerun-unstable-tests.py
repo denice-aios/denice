@@ -316,8 +316,8 @@ class RerunTests(unittest.TestCase):
             (folder / "run.trx").write_text({first!r})
             sys.exit(1)
             """))
-        (self.root / "Denice.sln").write_text('Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.Tests", '
-                                              '"tests\\Denice.CrossPlatform.Tests\\Denice.CrossPlatform.Tests.csproj", "{45010A1A}"\n')
+        (self.root / "Denice.slnx").write_text('<Solution><Folder Name="/src/"><Project Path="tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj" />'
+                                               '<Project Path="src/Denice.Engine/Denice.Engine.csproj" /></Folder></Solution>')
         os.environ["DENICE_COVERAGE_TARGET"] = "linux-x64"
         self.addCleanup(os.environ.pop, "DENICE_COVERAGE_TARGET")
         cwd = os.getcwd()
@@ -327,10 +327,10 @@ class RerunTests(unittest.TestCase):
         with patch.object(rerun, "read_listing", lambda dotnet, assembly: listing(str(self.root / "dotnet"), assembly)), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = rerun.main(["dotnet-test", "--label", "linux-x64", "--trx-name", "run.trx", "--", sys.executable, "launcher.py",
-                               "dotnet", "test", "Denice.sln", "-c", "Release", "-p:A=1", "--filter", "Category!=GpuHardware", "-l", "console"])
+                               "dotnet", "test", "Denice.slnx", "-c", "Release", "-p:A=1", "--filter", "Category!=GpuHardware", "-l", "console"])
         self.assertEqual(code, 0)
         calls = json.loads((self.root / "calls.json").read_text())
-        self.assertEqual(calls[0], ["dotnet", "test", "Denice.sln", "-c", "Release", "-p:A=1", "--filter", "Category!=GpuHardware", "-l", "console",
+        self.assertEqual(calls[0], ["dotnet", "test", "Denice.slnx", "-c", "Release", "-p:A=1", "--filter", "Category!=GpuHardware", "-l", "console",
                                     "--logger", "trx;LogFileName=run.trx"])
         project = str(self.assembly.parent.parent / "Denice.CrossPlatform.Tests.csproj")
         results = str((self.root / "evidence/unstable-reruns/linux-x64/1").resolve())

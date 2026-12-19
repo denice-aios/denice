@@ -130,12 +130,12 @@ def read_trx(path):
 
 
 def solution_projects(solution):
-    """The test projects (*.Tests) a solution or solution filter holds, by name."""
+    """The test projects (*.Tests) a solution (.slnx) or solution filter (.slnf) holds, by name."""
     path = Path(solution)
     if path.suffix == ".slnf":
         projects = json.loads(path.read_text(encoding="utf-8-sig"))["solution"]["projects"]
     else:
-        projects = re.findall(r'^Project\("\{[^}]+\}"\) = "[^"]+", "([^"]+\.csproj)"', path.read_text(encoding="utf-8-sig"), re.MULTILINE)
+        projects = [project.get("Path") for project in ET.parse(path).getroot().iter("Project")]
     names = (Path(project.replace("\\", "/")).stem for project in projects)
     return sorted(name for name in names if name.endswith(".Tests"))
 
@@ -378,7 +378,7 @@ def dotnet_test(argv):
     exit_code = subprocess.call(command + logger)
     generic = ["--label", args.label, "--exit-code", str(exit_code), "--results", results, "--trx-name", args.trx_name,
                "--report", f"evidence/unstable-reruns/{args.label}.json", "--timeout", str(DOTNET_TEST_RERUN_SECONDS)]
-    if Path(target).suffix in (".sln", ".slnf"):
+    if Path(target).suffix in (".slnx", ".slnf"):
         generic += ["--solution", target]
     return main(generic + ["--"] + rerun_command)
 
