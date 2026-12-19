@@ -16,7 +16,9 @@ namespace Denice.Analyzers;
 /// DN0110's view of one type: which of its disposable fields it owns, and, for a disposable type, which of them its
 /// Dispose methods dispose. A disposable type is read as CA2213 reads it, a type that is not disposable as CA1001 reads
 /// it; an <c>[Owned]</c> parameter's object assigned to a field (directly or through a local) makes the type own the
-/// field as an object the type created does.
+/// field as an object the type created does. For a disposable type it also reads which native fields (<c>nint</c>, a
+/// pointer, a Denice <c>Handle</c> record) its Dispose methods release; which native fields the type owns is the
+/// compilation-wide facts' reading (<see cref="OwnershipFacts"/>).
 /// </summary>
 internal sealed class TypeFieldOwnership
 {
@@ -57,12 +59,15 @@ internal sealed class TypeFieldOwnership
     /// </summary>
     /// <param name="context">The symbol start context.</param>
     /// <param name="types">The compilation's types.</param>
-    /// <returns>The view, or null when the type has no disposable fields to own.</returns>
+    /// <returns>The view, or null when the type has no disposable fields to own and, for a disposable type, no native
+    /// fields to release.</returns>
     public static TypeFieldOwnership? Begin(SymbolStartAnalysisContext context, DisposalTypes types)
     {
         var type = (INamedTypeSymbol)context.Symbol;
-        ImmutableHashSet<IFieldSymbol> fields = types.IsDisposable(type) ? DisposableFieldsOf(type, types) : CandidateFieldsOf(type, types);
-        if (fields.IsEmpty)
+        bool disposable = types.IsDisposable(type);
+        ImmutableHashSet<IFieldSymbol> fields = disposable ? DisposableFieldsOf(type, types) : CandidateFieldsOf(type, types);
+        ImmutableHashSet<IFieldSymbol> nativeFields = disposable ? NativeFieldsOf(type, types) : ImmutableHashSet<IFieldSymbol>.Empty;
+        if (fields.IsEmpty && nativeFields.IsEmpty)
         {
             return null;
         }
@@ -81,6 +86,15 @@ internal sealed class TypeFieldOwnership
             .Where(owned => !_disposed.ContainsKey(owned.Key) && HasDisposeMethod(owned.Key.ContainingType))
             .OrderBy(owned => owned.Key.Name, System.StringComparer.Ordinal);
 
+    /// <summary>
+    /// Returns whether the type's Dispose methods dispose a field, or release a native field: at their end the object
+    /// (or native value) the field held on entry is disposed, maybe disposed, handed on, or unknown. Complete once the
+    /// type's analysis has ended.
+    /// </summary>
+    /// <param name="field">The field.</param>
+    /// <returns><see langword="true"/> when they do.</returns>
+    public bool IsDisposed(IFieldSymbol field) => _disposed.ContainsKey(field);
+
     /// <summary>Returns the owned fields of a type that is not disposable, with why each is owned (CA1001's view).</summary>
     /// <returns>The fields.</returns>
     public IEnumerable<KeyValuePair<IFieldSymbol, FieldSource>> Owned() =>
@@ -90,6 +104,14 @@ internal sealed class TypeFieldOwnership
         type.GetMembers()
             .OfType<IFieldSymbol>()
             .Where(field => types.IsDisposable(field.Type) && !types.NeedsNoDispose(field.Type))
+            .ToImmutableHashSet<IFieldSymbol>(SymbolEqualityComparer.Default);
+
+    // The instance fields holding a native value (nint, a pointer, a Denice Handle record), which a disposable type's
+    // Dispose methods release.
+    private static ImmutableHashSet<IFieldSymbol> NativeFieldsOf(INamedTypeSymbol type, DisposalTypes types) =>
+        type.GetMembers()
+            .OfType<IFieldSymbol>()
+            .Where(field => !field.IsStatic && !field.IsConst && types.IsReleasedNative(field.Type))
             .ToImmutableHashSet<IFieldSymbol>(SymbolEqualityComparer.Default);
 
     private static ImmutableHashSet<IFieldSymbol> CandidateFieldsOf(INamedTypeSymbol type, DisposalTypes types) =>
@@ -242,7 +264,7 @@ internal sealed class TypeFieldOwnership
     /// </summary>
     private void MarkDisposedFields(OperationBlockAnalysisContext context, IMethodSymbol method, ControlFlowGraph graph, OwnershipOptions options)
     {
-        ImmutableHashSet<IFieldSymbol> tracked = DisposableFieldsOf(method.ContainingType, _types);
+        ImmutableHashSet<IFieldSymbol> tracked = DisposableFieldsOf(method.ContainingType, _types).Union(NativeFieldsOf(method.ContainingType, _types));
         if (tracked.IsEmpty)
         {
             return;

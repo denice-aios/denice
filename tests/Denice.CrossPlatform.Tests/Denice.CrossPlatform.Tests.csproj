@@ -100,6 +100,8 @@
     <Compile Remove="MacSystemFactsTests.MacOS.cs" />
     <Compile Remove="MacRecordingDecoder.MacOS.cs" />
     <Compile Remove="MacReduceMotionTests.MacOS.cs" />
+    <Compile Remove="RecordingObjectiveCRuntime.MacOS.cs" />
+    <Compile Remove="SpeechSynthesizerHookTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->

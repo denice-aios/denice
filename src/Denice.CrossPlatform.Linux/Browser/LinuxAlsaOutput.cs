@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never blocks (the ALSA null or file plugin with no sound card) would let the writer run unpaced, so the writer also
 /// waits on the clock whenever it is more than <see cref="AheadLimitFrames"/> ahead of real time.
 /// </summary>
-internal sealed class LinuxAlsaOutput
+internal sealed class LinuxAlsaOutput : IDisposable
 {
     private const int Frames = 240;
     private const int FloatLittleEndian = 14;
@@ -35,6 +35,9 @@ internal sealed class LinuxAlsaOutput
 
     /// <summary>Gets the cycles written so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
+
+    /// <summary>Stops the writer thread and closes the device (<see cref="Stop"/>).</summary>
+    public void Dispose() => Stop();
 
     /// <summary>Opens the default device and starts the writer thread, which renders the mixer on the clock.</summary>
     /// <param name="render">The mixer core.</param>

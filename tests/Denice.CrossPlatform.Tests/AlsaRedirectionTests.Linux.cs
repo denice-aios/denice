@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
@@ -124,6 +125,20 @@ public sealed class AlsaRedirectionTests
     }
 
     [Fact]
+    public void APlaybackPcmTheTargetFailsToTake_IsForgottenAgain_SoTheOwnerCanFreeIt()
+    {
+        using TestLayer t = Install();
+        const nint Pcm = 0x7000;
+        var engine = new AlsaEngineRedirection(new FailsOnOpen(_redirection), format => 16);
+
+        Assert.Throws<InvalidOperationException>(() => engine.PlaybackOpened(Pcm, "default", 1));
+
+        Assert.False(engine.Holds(Pcm), "a pcm the target did not take is forgotten, so the owner frees it");
+        Assert.Null(engine.Close(Pcm));
+        Assert.Equal(0, _redirection.OpenStreams);
+    }
+
+    [Fact]
     public void Replacements_AreTheOwnersAndOnlyThePatchedOriginalsAreRemembered()
     {
         using TestLayer t = Install();
@@ -214,5 +229,36 @@ public sealed class AlsaRedirectionTests
         _core.RenderCycle(left, right, 0);
         Assert.Equal(0.1f, left[100], 6);
         Assert.Equal(-0.1f, right[100], 6);
+    }
+
+    // The Linux library's redirection, except that taking a playback pcm fails. (Out of memory, the failure a target can
+    // have, is reserved to the runtime; the redirection forgets the pcm on any failure.)
+    private sealed class FailsOnOpen(IAlsaRedirectionTarget inner) : IAlsaRedirectionTarget
+    {
+        public void PlaybackOpened(Handle pcm, string device, int mode) => throw new InvalidOperationException("The target could not take the pcm.");
+
+        public void CaptureOpened(string device, int mode, int result, Handle? pcm) => inner.CaptureOpened(device, mode, result, pcm);
+
+        public void PassedThrough(Handle pcm, string callName) => inner.PassedThrough(pcm, callName);
+
+        public int SetParams(Handle pcm, AlsaPcmParams requested) => inner.SetParams(pcm, requested);
+
+        public int Control(Handle pcm, string callName) => inner.Control(pcm, callName);
+
+        public long Available(Handle pcm) => inner.Available(pcm);
+
+        public long Write(Handle pcm, ReadOnlySpan<byte> interleaved, long frames) => inner.Write(pcm, interleaved, frames);
+
+        public long Delay(Handle pcm) => inner.Delay(pcm);
+
+        public int Recover(Handle pcm, int failure) => inner.Recover(pcm, failure);
+
+        public AlsaBufferSizes BufferSizes(Handle pcm) => inner.BufferSizes(pcm);
+
+        public int Refuse(Handle pcm, string callName) => inner.Refuse(pcm, callName);
+
+        public int Close(Handle pcm) => inner.Close(pcm);
+
+        public bool Failed(Exception failure) => inner.Failed(failure);
     }
 }

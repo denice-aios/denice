@@ -87,7 +87,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
     /// <inheritdoc />
     public void Dispose()
     {
-        _device?.Stop();
+        _device?.Dispose();
         _device = null;
         if (_connection is not null)
         {

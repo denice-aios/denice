@@ -25,6 +25,19 @@ internal sealed class OwnershipFrame
         Arguments = new Dictionary<IParameterSymbol, CallArgument>(SymbolEqualityComparer.Default);
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="OwnershipFrame"/> class for a lambda or local function analyzed on its
+    /// own, starting from the values the variables it captures may hold.
+    /// </summary>
+    /// <param name="graph">The body's control flow graph.</param>
+    /// <param name="owner">The lambda or local function.</param>
+    /// <param name="captured">The state holding the captured variables' values.</param>
+    public OwnershipFrame(ControlFlowGraph graph, IMethodSymbol owner, OwnershipState captured)
+        : this(graph, owner)
+    {
+        InitialState = captured;
+    }
+
     private OwnershipFrame(ControlFlowGraph graph, IMethodSymbol owner, OwnershipFrame caller, IOperation call, CallBinding binding)
     {
         Graph = graph;

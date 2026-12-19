@@ -73,7 +73,10 @@ internal sealed class RedirectedStream : IDisposable
     /// <summary>Gets the preallocated non-interleaved channel buffers Chromium's render callback fills.</summary>
     internal RenderBufferList Buffers { get; } = new(MaximumChannels, MaximumFrames);
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Leaves the mixer if the stream is still registered in it (its owner leaves first, so this is only for a stream
+    /// disposed without leaving), then disposes the converter.
+    /// </summary>
     public void Dispose()
     {
         if (_disposed)
@@ -82,6 +85,11 @@ internal sealed class RedirectedStream : IDisposable
         }
 
         _disposed = true;
+        if (State == StreamState.Registered)
+        {
+            Leave(ServiceLookup.Get<IMixer>());
+        }
+
         Converter?.Dispose();
     }
 

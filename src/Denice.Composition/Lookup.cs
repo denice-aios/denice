@@ -166,13 +166,14 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Ends a test's layer: the flow of work returns to the layer below it, and everything the test layer built and kept
-    /// is disposed.
+    /// Ends a test's layer: everything the test layer built and kept is disposed while the layer is still current, so a
+    /// service's Dispose gets the same services it was built with, and then the flow of work returns to the layer below it.
     /// </summary>
     /// <param name="layer">The layer <see cref="Begin"/> returned.</param>
     internal void End(Layer layer)
     {
         ArgumentNullException.ThrowIfNull(layer);
+        layer.End();
         if (ReferenceEquals(test.Value, layer))
         {
             // A test layer below this one (a test that began inside another) becomes current again; production and the
@@ -181,7 +182,6 @@ internal sealed class Lookup : Resolver
         }
 
         _ = Interlocked.CompareExchange(ref wholeProcess, null, layer);
-        layer.End();
     }
 
     /// <summary>
