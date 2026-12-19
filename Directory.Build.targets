@@ -1,5 +1,7 @@
 <Project>
 
+  <!-- Build slots, before anything else of the build (eng/build-slots/build-slots.targets). -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/build-slots/build-slots.targets" />
   <!-- The version of a build with no version supplied (the MSBuild mirror of eng/compute-build-id.sh). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.compute.targets" />
   <!-- The patched CefGlue package, before restore (eng/cefglue/README.md). -->
