@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The shared desktop core's native-owner assembly (Tim: "no native code in any production assembly unless it is a
+       .Native assembly"): the native half of Denice.Desktop, the same on every OS. It holds ONLY the CEF library's owner,
+       ICefRuntimeLoader: it loads the libcef each OS deploys and binds the CEF binding's imports to it, and it makes the
+       CEF handlers that receive memory CEF lends for one call (a CPU paint's pixel buffer, an audio packet's per-channel
+       pointers), handing their contents to Denice.Desktop only as managed spans. The owner is internal sealed, made only
+       in this assembly's Registration.Register and handed out as its interface. The native owner table (DN0101) and DN0105
+       are enforced here, as in every assembly. It references nothing of Denice.Desktop (that assembly references this
+       one). -->
+  <PropertyGroup>
+    <RootNamespace>Denice.Desktop.Native</RootNamespace>
+    <AssemblyName>Denice.Desktop.Native</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CefGlue.Next.Core" />
+  </ItemGroup>
+
+  <!-- S6640 (core-layering design §3, option (a)): the *.Native owner assemblies, and only those, configure the hotspot
+       through the one shared file. -->
+  <ItemGroup>
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
+  </ItemGroup>
+
+  <!-- The service lookup: Registration.Register registers the owner, and code gets it with ServiceLookup.Get where it
+       uses it. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
+
+  <!-- Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

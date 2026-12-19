@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Native;
 using Denice.Desktop.Settings;
 using Xilium.CefGlue;
 
@@ -32,7 +34,21 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     internal CefChromiumRuntime() => _application = new Application(_work, _graphics);
 
     /// <inheritdoc />
-    public void Load() => ServiceLookup.Get<ICefRuntimeLoader>().Load();
+    /// <remarks>
+    /// Finds the deployed native CEF library (<see cref="CefRuntimeLocator"/>) and has its owner, <see cref="ICefRuntimeLoader"/>,
+    /// load it and bind the CEF binding to it. Writes how long the load took to the run output as
+    /// <c>browser load ms=&lt;elapsed&gt;</c>: the native library's load and the binding's. Started by the entry for the
+    /// <c>gui</c> command, the library is already loaded (the entry preloads it, running its static initializers), so this
+    /// finds that image; without the preload it includes the initializers. It is not an event of the start's timeline.
+    /// </remarks>
+    public void Load()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
+        string library = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
+        ServiceLookup.Get<ICefRuntimeLoader>().Load(library);
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"browser load ms={clock.GetElapsedTime(started).TotalMilliseconds:F0}"));
+    }
 
     /// <inheritdoc />
     public void Initialize(string? graphicsAnnounce)
@@ -247,7 +263,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
     private sealed class Client : CefClient
     {
-        private readonly Renderer _renderer;
+        private readonly CefRenderHandler _renderer;
         private readonly Lifetime _lifetime;
         private readonly CefAudioHandler? _audio;
         private readonly Loading _loading;
@@ -256,7 +272,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         internal Client(BrowserState state)
         {
-            _renderer = new Renderer(state);
+            _renderer = ServiceLookup.Get<ICefRuntimeLoader>().CreateRenderHandler(new PaintTarget(state));
             _lifetime = new Lifetime(state);
             _audio = ServiceLookup.Get<IChromiumHost>().CreateAudioHandler(ServiceLookup.Get<ContainedAudioSinkMaker>()(state));
             _loading = new Loading(state);
@@ -323,35 +339,25 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             state.OnLoadError(frame.IsMain, errorCode == CefErrorCode.Aborted, errorText, (int)errorCode, failedUrl);
     }
 
-    private sealed class Renderer(BrowserState state) : CefRenderHandler
+    // The render calls of the handler the CEF library's owner makes (ICefRuntimeLoader.CreateRenderHandler), each one call on
+    // the browser's state.
+    private sealed class PaintTarget(BrowserState state) : ICefPaintTarget
     {
-        protected override CefAccessibilityHandler GetAccessibilityHandler() => null!;
+        public CefRectangle GetViewRect() => new(0, 0, state.Width, state.Height);
 
-        protected override void GetViewRect(CefBrowser browser, out CefRectangle rect) => rect = new CefRectangle(0, 0, state.Width, state.Height);
+        public void OnPopupShow(bool show) => state.OnPopupShow(ServiceLookup.Get<IPlatformBrowserFrameSink>(), show);
 
-        protected override bool GetScreenInfo(CefBrowser browser, CefScreenInfo screenInfo) => false;
+        public void OnPopupSize(CefRectangle rect) => state.OnPopupSize(ServiceLookup.Get<IPlatformBrowserFrameSink>(), rect.X, rect.Y, rect.Width, rect.Height);
 
-        protected override void OnPopupShow(CefBrowser browser, bool show) => state.OnPopupShow(ServiceLookup.Get<IPlatformBrowserFrameSink>(), show);
+        public void OnPaint(CefPaintElementType type, ReadOnlySpan<byte> pixels, int width, int height) => state.OnCpuPaint();
 
-        protected override void OnPopupSize(CefBrowser browser, CefRectangle rect) => state.OnPopupSize(ServiceLookup.Get<IPlatformBrowserFrameSink>(), rect.X, rect.Y, rect.Width, rect.Height);
-
-        protected override void OnPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, nint buffer, int width, int height) => state.OnCpuPaint();
-
-        protected override void OnAcceleratedPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, CefAcceleratedPaintInfo info)
+        public void OnAcceleratedPaint(CefPaintElementType type, CefAcceleratedPaintInfo info)
         {
             state.OnPaint();
             if (!state.Closing)
             {
                 state.Contain(static frame => ServiceLookup.Get<IChromiumHost>().ForwardFrame(ServiceLookup.Get<IPlatformBrowserFrameSink>(), frame.Type, frame.Info), (Type: type, Info: info));
             }
-        }
-
-        protected override void OnScrollOffsetChanged(CefBrowser browser, double x, double y)
-        {
-        }
-
-        protected override void OnImeCompositionRangeChanged(CefBrowser browser, CefRange selectedRange, CefRectangle[] characterBounds)
-        {
         }
     }
 }

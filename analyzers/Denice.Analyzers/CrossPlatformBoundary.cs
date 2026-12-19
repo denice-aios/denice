@@ -74,6 +74,11 @@ internal static class CrossPlatformBoundary
     /// of <see cref="PosixName"/>.</summary>
     internal const string PosixNativeName = PosixName + NativeSuffix;
 
+    /// <summary>The exact assembly name of the shared desktop core's native-owner assembly — <c>Denice.Desktop.Native</c>:
+    /// the CEF library's owner (the libcef load and the memory CEF lends its render and audio handlers), the native half of
+    /// <see cref="DesktopName"/>, the same on every OS. It is also the owner's namespace.</summary>
+    internal const string DesktopNativeName = DesktopName + NativeSuffix;
+
     /// <summary>The namespace of the macOS hardware code — <c>Denice.CrossPlatform.MacOS.Native.Hardware</c>, a child of the
     /// native namespace.</summary>
     internal const string MacOsHardwareNamespace = MacOsNativeName + HardwareSuffix;
@@ -119,7 +124,7 @@ internal static class CrossPlatformBoundary
         PosixName);
 
     /// <summary>
-    /// The exact assembly names of the per-OS <c>.Native</c> assemblies and the shared POSIX one (the native owners, among
+    /// The exact assembly names of the per-OS <c>.Native</c> assemblies, the shared POSIX one and the shared desktop core's one (the native owners, among
     /// them the GPU, GPU-window and video-encode owners, DN0104; the only home of unsafe code, DN0105). Each is part of its
     /// OS's implementation, so DN0008 and DN0009/DN0037 treat it as a platform assembly; what native code it may hold is the
     /// native owner table's decision, not an inherited list.
@@ -129,7 +134,8 @@ internal static class CrossPlatformBoundary
         MacOsNativeName,
         WindowsNativeName,
         LinuxNativeName,
-        PosixNativeName);
+        PosixNativeName,
+        DesktopNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
