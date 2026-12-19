@@ -61,12 +61,31 @@ internal sealed class NativeThings
         _ => false,
     };
 
-    /// <summary>Returns whether a type is or carries a raw native value (<see cref="IsRaw"/>): through an array element, a
-    /// pointer target, a generic argument (a tuple's element), or an instance field of a struct. A delegate's signature does
-    /// not count. The native-value confinement rule (DN0113) reads every declaration with it.</summary>
+    /// <summary>Returns whether a type is or carries a raw native value (<see cref="IsRaw"/>), or is a Denice <c>Handle</c>
+    /// (<see cref="IsHandleValue"/>: Tim's ruling, a wrapper holding a raw native value is a raw native value): through an
+    /// array element, a pointer target, a generic argument (a tuple's element), or an instance field of a struct. A
+    /// delegate's signature does not count. The native-value confinement rule (DN0113) reads every declaration with it.</summary>
     /// <param name="type">The type.</param>
     /// <returns><see langword="true"/> when it does.</returns>
     public static bool CarriesRaw(ITypeSymbol type) => CarriesRaw(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    /// <summary>Returns whether a type is Denice's own <c>Handle</c> (<c>Denice.Abstractions.Contracts.Handle</c>) or a
+    /// record derived from it (every <c>Handle&lt;T&gt;</c>, whatever its <c>T</c>). It is read by name, so a compilation
+    /// that only references the contracts sees it too.</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsHandleValue(ITypeSymbol? type)
+    {
+        for (INamedTypeSymbol? current = type as INamedTypeSymbol; current is not null && current.IsReferenceType; current = current.BaseType)
+        {
+            if (current.Arity == 0 && WellKnownType.Is(current, KnownNamespaces.DeniceAbstractionsContracts, "Handle"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Returns whether a call creates a native thing in native code: a P/Invoke (<c>extern</c>, <c>[DllImport]</c> or
@@ -147,7 +166,7 @@ internal sealed class NativeThings
             return false;
         }
 
-        return IsRaw(type) || type switch
+        return IsRaw(type) || IsHandleValue(type) || type switch
         {
             IArrayTypeSymbol array => CarriesRaw(array.ElementType, visited),
             INamedTypeSymbol { TypeKind: TypeKind.Delegate } => false,

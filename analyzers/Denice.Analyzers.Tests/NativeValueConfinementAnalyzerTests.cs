@@ -1,9 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace Denice.Analyzers.Tests;
@@ -41,6 +39,20 @@ public class NativeValueConfinementAnalyzerTests
 
             [DllImport("native")]
             internal static extern void Free(byte* data);
+        }
+
+        """;
+
+    private const string HandleUsing = "using Denice.Abstractions.Contracts;\n";
+
+    // Denice's own Handle records, as Denice.Abstractions declares them.
+    private const string HandleContracts = """
+        namespace Denice.Abstractions.Contracts
+        {
+            public abstract record Handle;
+
+            public abstract record Handle<T>(T Value) : Handle
+                where T : notnull;
         }
 
         """;
@@ -144,34 +156,42 @@ public class NativeValueConfinementAnalyzerTests
         Assert.Empty(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
     }
 
+    [Theory]
+    [InlineData("class C { void Use(Handle h) { } }", "parameter 'h' of 'C.Use(Handle)' carries the native value 'Handle': " + OnlyAPrivateField)]
+    [InlineData("class C { Handle? Get() => null; }", "return type 'C.Get' carries the native value 'Handle?': " + OnlyAPrivateField)]
+    [InlineData("class C { Handle H => null!; }", "property 'C.H' carries the native value 'Handle': " + OnlyAPrivateField)]
+    [InlineData("class C { Dictionary<Handle, int> Map { get; } = new(); }", "property 'C.Map' carries the native value 'Dictionary<Handle, int>': " + OnlyAPrivateField)]
+    [InlineData("interface I { void Use(Handle h); }", "interface member 'h' of 'I.Use(Handle)' carries the native value 'Handle': " + OnlyAPrivateField)]
+    [InlineData("sealed class State { } sealed record StateBox(State Value) : Handle<State>(Value);", "record member 'StateBox' carries the native value 'Handle<State>': " + OnlyAPrivateField)]
+    [InlineData("sealed class C { private Handle? _h; }", "field 'C._h' carries the native value 'Handle?': not created here (no native call in 'C' writes it); not released in Dispose ('C' is not IDisposable)")]
+    public async Task ADeniceHandle_IsANativeValue(string code, string message) =>
+        Assert.Equal(message, Assert.Single(await RunWithHandlesAsync(code)));
+
+    [Fact]
+    public async Task AHandleRecordOfANativeValue_IsReportedOnceThroughItsBase() =>
+        Assert.Equal(
+            "record member 'Box' carries the native value 'Handle<nint>': " + OnlyAPrivateField,
+            Assert.Single(await RunWithHandlesAsync("sealed record Box(nint Value) : Handle<nint>(Value);")));
+
+    [Fact]
+    public async Task TheGenericHandleRecordItself_IsReportedThroughItsBase() =>
+        Assert.Contains(
+            "record member 'Handle<T>' carries the native value 'Handle': " + OnlyAPrivateField,
+            await RunAsync(HandleUsing + Natives + HandleContracts, Production));
+
     [Fact]
     public async Task ANonProductionAssembly_IsNotRead() =>
         Assert.Empty(await RunAsync(Natives + "class C { public nint H; }", "Denice.Product.Tests"));
 
     private static Task<string[]> RunAsync(string code) => RunAsync(Natives + code, Production);
 
-    private static async Task<string[]> RunAsync(string source, string assemblyName)
-    {
-        string yaml = string.Join(
-            "\n",
-            "binaries:",
-            "  - name: " + assemblyName,
-            "    type: " + (assemblyName.EndsWith(".Tests", StringComparison.Ordinal) ? "test" : "production"),
-            "    language: dotnet",
-            "    references: []",
-            "    internalsVisibleTo: []");
-        Compilation compilation = await DisposeOwnedObjectsRunner.CompileAsync(source, assemblyName, allowUnsafe: true).ConfigureAwait(false);
-        ImmutableArray<Diagnostic> diagnostics = await DisposeOwnedObjectsRunner.RunAsync(
-            new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table),
-            compilation,
-            ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, yaml))).ConfigureAwait(false);
-        Assert.DoesNotContain(diagnostics, diagnostic => string.Equals(diagnostic.Id, "AD0001", StringComparison.Ordinal));
-        Diagnostic[] ours = diagnostics.Where(diagnostic => string.Equals(diagnostic.Id, NativeValueConfinementAnalyzer.DiagnosticId, StringComparison.Ordinal)).ToArray();
-        foreach (Diagnostic diagnostic in ours)
-        {
-            diagnostic.AssertReported(NativeValueConfinementAnalyzer.DiagnosticId, DiagnosticSeverity.Info);
-        }
+    private static Task<string[]> RunAsync(string source, string assemblyName) =>
+        ReportRuleRunner.RunAsync(new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table), NativeValueConfinementAnalyzer.DiagnosticId, source, assemblyName);
 
-        return ours.Select(diagnostic => diagnostic.Message()).OrderBy(message => message, StringComparer.Ordinal).ToArray();
-    }
+    // Every Handle case reads the contracts' own declarations too; their findings (the generic record's base) are shown by
+    // TheGenericHandleRecordItself_IsReportedThroughItsBase and left out here.
+    private static async Task<string[]> RunWithHandlesAsync(string code) =>
+        (await RunAsync(HandleUsing + Natives + HandleContracts + code, Production).ConfigureAwait(false))
+            .Where(message => !message.StartsWith("record member 'Handle<T>'", StringComparison.Ordinal))
+            .ToArray();
 }
