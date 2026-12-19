@@ -106,11 +106,13 @@ internal sealed class RecordingAudioHandOff
     {
         ArgumentNullException.ThrowIfNull(receiver);
         HandOver(receiver);
-        if (Interlocked.Exchange(ref _stopWaiting, 0) != 0)
+        if (Volatile.Read(ref _stopWaiting) != 0)
         {
-            // Nothing was taken after the stop that had no room: what is queued now came before it.
+            // Nothing is taken while the stop that had no room waits: what is queued came before it. The writer takes work
+            // again only once the stop has been handed over.
             HandOver(receiver);
             receiver.Stopped();
+            Volatile.Write(ref _stopWaiting, 0);
         }
 
         long packets = _queue.Dropped + Interlocked.Read(ref _packetsRefused);

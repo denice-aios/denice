@@ -107,10 +107,54 @@ public sealed class RecordingAudioHandOffTests
         heard.Said.Should().Equal("started 2 48000", "packet 1 8 8,-8");
     }
 
+    [Fact]
+    public void WhileTheReaderHandsOverAStopThatHadNoRoom_TheWriterOnItsOwnThreadIsRefused_SoNothingComesBeforeTheStop()
+    {
+        var handOff = new RecordingAudioHandOff(64, Blocks, 8);
+        using var inLateStop = new ManualResetEventSlim();
+        using var written = new ManualResetEventSlim();
+        var heard = new Heard();
+
+        // The late stop is the reserve's ninth: the reader holds there while the writer, on this thread, writes a new stream.
+        heard.OnStopped = count =>
+        {
+            if (count == RecordingAudioHandOff.ReservedForMarks + 1)
+            {
+                inLateStop.Set();
+                written.Wait();
+            }
+        };
+        for (int packet = 0; packet < 4; packet++)
+        {
+            handOff.Packet([packet + 1, -(packet + 1)], 1, packet);
+        }
+
+        for (int stop = 0; stop <= RecordingAudioHandOff.ReservedForMarks; stop++)
+        {
+            handOff.Stopped();
+        }
+
+        var reader = new Thread(() => handOff.Drain(heard));
+        reader.Start();
+        inLateStop.Wait();
+        handOff.Started(2, 48_000);
+        handOff.Packet([9f, -9f], 1, 9);
+        written.Set();
+        reader.Join();
+        handOff.Drain(heard);
+
+        heard.Said.Should().NotContain(said => said.StartsWith("started", StringComparison.Ordinal) || said.StartsWith("packet 1 9", StringComparison.Ordinal), "what the writer wrote while the late stop was being handed over was refused, not queued ahead of it");
+        heard.Said.Where(said => string.Equals(said, "stopped", StringComparison.Ordinal)).Should().HaveCount(RecordingAudioHandOff.ReservedForMarks + 1);
+        heard.Said.Should().Contain([OnePacketDropped, OneMarkDropped]);
+    }
+
     // What the recording's side heard, in order.
     private sealed class Heard : IRecordingAudioReceiver
     {
         internal List<string> Said { get; } = [];
+
+        // Called on each stop with how many stops were heard so far, on the reader's thread.
+        internal Action<int>? OnStopped { get; set; }
 
         public void Started(int channels, int sampleRate) => Said.Add(string.Create(CultureInfo.InvariantCulture, $"started {channels} {sampleRate}"));
 
@@ -119,7 +163,11 @@ public sealed class RecordingAudioHandOffTests
 
         public void SilentThrough(long pts) => Said.Add(string.Create(CultureInfo.InvariantCulture, $"silent {pts}"));
 
-        public void Stopped() => Said.Add("stopped");
+        public void Stopped()
+        {
+            Said.Add("stopped");
+            OnStopped?.Invoke(Said.Count(said => string.Equals(said, "stopped", StringComparison.Ordinal)));
+        }
 
         public void Failed(string message) => Said.Add("failed " + message);
     }
