@@ -349,7 +349,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         public void OnPopupSize(CefRectangle rect) => state.OnPopupSize(ServiceLookup.Get<IPlatformBrowserFrameSink>(), rect.X, rect.Y, rect.Width, rect.Height);
 
-        public void OnPaint(CefPaintElementType type, ReadOnlySpan<byte> pixels, int width, int height) => state.OnCpuPaint();
+        public void OnPaint(CefPaintElementType type, int width, int height) => state.OnCpuPaint();
 
         public void OnAcceleratedPaint(CefPaintElementType type, CefAcceleratedPaintInfo info)
         {

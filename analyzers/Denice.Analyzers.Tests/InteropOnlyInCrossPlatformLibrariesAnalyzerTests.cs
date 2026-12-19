@@ -79,6 +79,8 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
     [InlineData("Denice.CrossPlatform.Windows.Native")]
     [InlineData("Denice.CrossPlatform.Linux.Native")]
+    [InlineData("Denice.CrossPlatform.Posix.Native")]
+    [InlineData("Denice.Desktop.Native")]
     public async Task DllImport_InAPerOsNativeLibrary_IsNotReported(string assembly)
     {
         // A per-OS native-owner assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104 narrows the GPU

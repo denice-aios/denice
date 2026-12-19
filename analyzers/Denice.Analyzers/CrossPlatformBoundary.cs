@@ -124,28 +124,39 @@ internal static class CrossPlatformBoundary
         PosixName);
 
     /// <summary>
-    /// The exact assembly names of the per-OS <c>.Native</c> assemblies, the shared POSIX one and the shared desktop core's one (the native owners, among
-    /// them the GPU, GPU-window and video-encode owners, DN0104; the only home of unsafe code, DN0105). Each is part of its
-    /// OS's implementation, so DN0008 and DN0009/DN0037 treat it as a platform assembly; what native code it may hold is the
+    /// The exact assembly names of the per-OS <c>.Native</c> assemblies (the native owners, among them the GPU, GPU-window
+    /// and video-encode owners, DN0104; with the shared ones, the only home of unsafe code, DN0105). Each is part of its OS's
+    /// implementation, so DN0008 and DN0037 treat it as a per-OS platform assembly; what native code it may hold is the
     /// native owner table's decision, not an inherited list.
     /// </summary>
     private static readonly ImmutableHashSet<string> OwnerAssemblyNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         MacOsNativeName,
         WindowsNativeName,
-        LinuxNativeName,
+        LinuxNativeName);
+
+    /// <summary>
+    /// The exact assembly names of the shared <c>.Native</c> assemblies — the native halves of code that compiles for more
+    /// than one OS: <see cref="PosixNativeName"/> (macOS and Linux) and <see cref="DesktopNativeName"/> (every OS). DN0008
+    /// lets them declare the native calls their owners make, but they are NOT per-OS: they keep the cross-platform rules,
+    /// so DN0009 bans OS branching in them as in any OS-agnostic assembly. This is the one place that tells a shared
+    /// <c>.Native</c> assembly from a per-OS one.
+    /// </summary>
+    private static readonly ImmutableHashSet<string> SharedNativeAssemblyNames = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
         PosixNativeName,
         DesktopNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
     /// the <c>Denice.CrossPlatform</c> contract assembly, its per-OS <c>.MacOS</c>, <c>.Linux</c>, and <c>.Windows</c>
-    /// implementations, the shared <c>.Posix</c> implementation, and each OS's <c>.Native</c> assembly. The set is matched exactly — a sibling such as
-    /// <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and stays subject to the rules.
+    /// implementations, the shared <c>.Posix</c> implementation, each OS's <c>.Native</c> assembly and the shared <c>.Native</c>
+    /// ones. The set is matched exactly — a sibling such as <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and
+    /// stays subject to the rules.
     /// </summary>
     private static readonly ImmutableHashSet<string> PlatformAssemblyNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        RootName).Union(OsLibraryNames).Union(OwnerAssemblyNames);
+        RootName).Union(OsLibraryNames).Union(OwnerAssemblyNames).Union(SharedNativeAssemblyNames);
 
     /// <summary>
     /// The exact assembly names of the per-OS implementation libraries — <c>.MacOS</c>, <c>.Linux</c>, and
@@ -155,10 +166,11 @@ internal static class CrossPlatformBoundary
     /// a call from <c>Denice.Boundaries</c> into a per-OS assembly (allowed only as <c>PlatformServices.Register</c>),
     /// which is a different door from DN0023's call into the core assembly; DN0101 and DN0020 use it as the
     /// <c>IPlatformFileSystem</c> owner's assembly gate, which is where the shared <c>PosixFileSystem</c> lives. Derived from
-    /// <see cref="PlatformAssemblyNames"/> by removing the core assembly, so the per-OS suffixes are spelled once.
+    /// <see cref="PlatformAssemblyNames"/> by removing the core assembly and the shared <c>.Native</c> assemblies, which are
+    /// not per-OS, so the per-OS suffixes are spelled once.
     /// </summary>
     private static readonly ImmutableHashSet<string> PerOsImplementationAssemblyNames =
-        PlatformAssemblyNames.Remove(RootName);
+        PlatformAssemblyNames.Remove(RootName).Except(SharedNativeAssemblyNames);
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="compilation"/> is one of the <c>Denice.CrossPlatform</c>
@@ -197,6 +209,16 @@ internal static class CrossPlatformBoundary
     /// <returns><see langword="true"/> when the assembly is exactly one of the per-OS libraries or the shared POSIX one.</returns>
     internal static bool IsOsLibrary(string? assemblyName) =>
         assemblyName is not null && OsLibraryNames.Contains(assemblyName);
+
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="assemblyName"/> is a shared <c>.Native</c> assembly
+    /// (<see cref="SharedNativeAssemblyNames"/>): a platform assembly for its native calls, but OS-agnostic for every other
+    /// rule.
+    /// </summary>
+    /// <param name="assemblyName">The assembly name to test.</param>
+    /// <returns><see langword="true"/> when the assembly is a shared <c>.Native</c> assembly.</returns>
+    internal static bool IsSharedNativeAssembly(string? assemblyName) =>
+        assemblyName is not null && SharedNativeAssemblyNames.Contains(assemblyName);
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="assemblyName"/> is a <c>*.Native</c> assembly — the only kind of

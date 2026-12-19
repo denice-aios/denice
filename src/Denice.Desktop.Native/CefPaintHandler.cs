@@ -5,9 +5,9 @@ using Xilium.CefGlue;
 namespace Denice.Desktop.Native;
 
 /// <summary>
-/// One browser's CEF render handler: forwards each render call to its <see cref="ICefPaintTarget"/>, a CPU paint's pixel
-/// buffer as a span the CEF library's owner reads (<see cref="CefRuntimeLoader.Pixels"/>). Windowless rendering asks for no
-/// accessibility handler or screen information, and the scroll offset and IME composition range are not followed.
+/// One browser's CEF render handler: forwards each render call to its <see cref="ICefPaintTarget"/>; a CPU paint's pixel
+/// buffer is not read and does not leave this class. Windowless rendering asks for no accessibility handler or screen
+/// information, and the scroll offset and IME composition range are not followed.
 /// </summary>
 /// <param name="target">What receives the render calls.</param>
 internal sealed class CefPaintHandler(ICefPaintTarget target) : CefRenderHandler
@@ -29,7 +29,7 @@ internal sealed class CefPaintHandler(ICefPaintTarget target) : CefRenderHandler
 
     /// <inheritdoc />
     protected override void OnPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, nint buffer, int width, int height) =>
-        target.OnPaint(type, CefRuntimeLoader.Pixels(buffer, width, height), width, height);
+        target.OnPaint(type, width, height);
 
     /// <inheritdoc />
     protected override void OnAcceleratedPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, CefAcceleratedPaintInfo info) =>

@@ -7,8 +7,8 @@ namespace Denice.Desktop.Native;
 
 /// <summary>
 /// The <see cref="ICefRuntimeLoader"/> owner: loads the deployed libcef by the path its caller finds, binds the CEF binding's
-/// <c>libcef</c> imports to it, and reads the memory CEF lends its handlers (<see cref="CefPaintHandler"/>,
-/// <see cref="CefPlanarAudioHandler"/>). It is <c>internal</c>, made only in the assembly's Register method and handed out
+/// <c>libcef</c> imports to it, makes the browser's render handler (<see cref="CefPaintHandler"/>), and reads the memory
+/// CEF lends its audio handler (<see cref="CefPlanarAudioHandler"/>). It is <c>internal</c>, made only in the assembly's Register method and handed out
 /// only as its interface.
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
@@ -42,14 +42,6 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
         ArgumentNullException.ThrowIfNull(target);
         return new CefPlanarAudioHandler(target);
     }
-
-    /// <summary>Reads the BGRA pixel buffer CEF lends a CPU paint, for the length of the call.</summary>
-    /// <param name="buffer">CEF's buffer.</param>
-    /// <param name="width">The pixel width.</param>
-    /// <param name="height">The pixel height.</param>
-    /// <returns>The pixels.</returns>
-    internal static unsafe ReadOnlySpan<byte> Pixels(nint buffer, int width, int height) =>
-        buffer == nint.Zero ? ReadOnlySpan<byte>.Empty : new ReadOnlySpan<byte>((void*)buffer, checked(width * height * 4));
 
     /// <summary>
     /// Copies one audio packet CEF lends, one borrowed float pointer per channel and valid only during the call, into planar

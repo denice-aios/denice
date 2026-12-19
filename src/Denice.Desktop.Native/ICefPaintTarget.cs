@@ -6,7 +6,8 @@ namespace Denice.Desktop.Native;
 
 /// <summary>
 /// What receives one browser's CEF render calls, through the render handler <see cref="ICefRuntimeLoader"/> makes. A CPU
-/// paint's pixels arrive as a span over the buffer CEF lends, valid only during the call.
+/// paint is reported without its pixels: the browser draws only CEF's shared GPU textures, so nothing reads the CPU buffer
+/// CEF lends, and it never leaves the native assembly.
 /// </summary>
 public interface ICefPaintTarget
 {
@@ -24,10 +25,9 @@ public interface ICefPaintTarget
 
     /// <summary>Called when CEF paints into CPU memory.</summary>
     /// <param name="type">The element painted.</param>
-    /// <param name="pixels">The BGRA pixels, <paramref name="width"/> × <paramref name="height"/>; valid only during the call.</param>
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
-    void OnPaint(CefPaintElementType type, ReadOnlySpan<byte> pixels, int width, int height);
+    void OnPaint(CefPaintElementType type, int width, int height);
 
     /// <summary>Called when CEF paints into a shared GPU texture.</summary>
     /// <param name="type">The element painted.</param>
