@@ -157,7 +157,10 @@
        (Registration.cs, PlatformServices.cs) or its own source is newer than its last run, and rewrites its file only when
        what it found changed, so the categories file below is rewritten only then. It loads the projects from their source
        alone (eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad), never needing an OS's native payload, so every
-       project loads for its own OS on every machine. Its result depends only on those files, so every machine, local or CI,
+       project loads for its own OS on every machine. Before the pass, every project it loads is restored for each target
+       OS the same way (a solution of exactly those projects beside the project list, restored into each project's
+       obj/located/<rid>/, Directory.Build.props), so a build that restored only some projects (a build of one project)
+       still loads them all. Its result depends only on those files, so every machine, local or CI,
        writes the same list; the build log gives its SHA-256 hash, to compare machines. A project that loads for no target
        OS fails the build (the pass exits 3 and names each one on its error output); the stamp of the last run is deleted
        before the pass runs, so a failed pass is never taken as current. -->
@@ -169,6 +172,17 @@
           StandardOutputImportance="low" />
     <WriteLinesToFile File="$(_DeniceLocatedTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <Delete Files="$(_DeniceLocatedTypesStamp)" />
+    <PropertyGroup>
+      <_DeniceLocatedTypesSolution>$([System.IO.Path]::ChangeExtension('$(_DeniceLocatedTypesProjects)', '.slnx'))</_DeniceLocatedTypesSolution>
+      <_DeniceLocatedTypesSolutionDir>$([System.IO.Path]::GetDirectoryName('$(_DeniceLocatedTypesSolution)'))</_DeniceLocatedTypesSolutionDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DeniceLocatedTypesRid Include="$(_DeniceShippedOsRids)" />
+      <_DeniceLocatedTypesSolutionLine Include="  &lt;Project Path=&quot;$([MSBuild]::MakeRelative('$(_DeniceLocatedTypesSolutionDir)/', '%(_DeniceDotnetProject.FullPath)'))&quot; /&gt;" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_DeniceLocatedTypesSolution)" Lines="&lt;Solution&gt;;@(_DeniceLocatedTypesSolutionLine);&lt;/Solution&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; restore &quot;$(_DeniceLocatedTypesSolution)&quot; -nologo -v q -p:DeniceSourceOnlyLoad=true -p:DenicePlatformRid=%(_DeniceLocatedTypesRid.Identity)"
+          StandardOutputImportance="low" />
     <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; &quot;$(_DeniceLocatedTypesFile)&quot; &quot;$(_DeniceShippedOsRids)&quot; &quot;$(_DeniceLocatedTypesProjects)&quot;"
           WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" LogStandardErrorAsError="true" />
     <GetFileHash Files="$(_DeniceLocatedTypesFile)" Algorithm="SHA256">

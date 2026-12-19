@@ -28,7 +28,8 @@
 
   <ItemGroup>
     <PackageReference Include="CefGlue.Next.Core" />
-    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
+    <!-- The native payload; a source-only load (DeniceSourceOnlyLoad) reads source only and restores without it. -->
+    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" Condition="'$(DeniceSourceOnlyLoad)' != 'true'" />
     <!-- Skia already brings the Windows and macOS native packages transitively. -->
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
