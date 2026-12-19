@@ -264,6 +264,18 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
             "SetUnixFileMode", AnalyzerRunner.SpanText(PlatformFileSystemOwnerOnlySource, diagnostic), System.StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Posix.Native")]
+    [InlineData("Denice.Desktop.Native")]
+    public async Task PlatformFileSystemOwner_InASharedNativeLibrary_IsReported(string assembly)
+    {
+        // A shared .Native assembly holds native owners only, never the file system's owner: implementing
+        // IPlatformFileSystem there grants no OS-divergent filesystem member.
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformFileSystemOwnerOnlySource, assembly));
+        Assert.Equal("DN0101", diagnostic.Id);
+    }
+
     [Fact]
     public async Task PlatformFileSystemOwner_InCrossPlatformLibrary_IsExempt()
     {
