@@ -2,7 +2,7 @@
 """Writes design/data/native-owners.json: every place Denice's production code holds, passes or drives the lifetime of a
 native value or native object outside the one class that creates and releases it, from the rules' own reports.
 
-Input: one folder per build of a pushed head (native-owners-runs/build-head.sh writes them). Each holds one subfolder per
+Input: one folder per build of a pushed head (design/tools/native-owners-build.sh writes them). Each holds one subfolder per
 RID (osx-arm64, win-x64, linux-x64), each holding one SARIF log per production project, named <Assembly>.sarif, written by
   dotnet build src/<Assembly>/<Assembly>.csproj -c Release --no-dependencies --no-incremental
     -p:DenicePlatformRid=<rid> -p:ErrorLog=<folder>/<rid>/<Assembly>.sarif
