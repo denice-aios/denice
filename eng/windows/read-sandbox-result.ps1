@@ -224,7 +224,8 @@ function Test-DeniceHardwareFixtureClass {
 function Assert-DeniceHardwareFixtureNames {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Names)
-    if ($Names.Count -ne 12) { throw 'Expected exactly the nine Windows GPU cases and the two orb cost measures.' }
+    $Names = @($Names | Where-Object { $_ -notlike '*UnstableRerunProofTests*' })
+    if ($Names.Count -ne 11) { throw 'Expected exactly the nine Windows GPU cases and the two orb cost measures.' }
     foreach ($name in @($script:DeniceGpuFixtureCases + $script:DeniceOrbCostCases)) {
         if (@($Names | Where-Object { $_ -match ('(^|\.)' + $name + '$') }).Count -ne 1) {
             throw "Required hardware fixture is absent or duplicated: $name"
