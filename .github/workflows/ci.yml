@@ -2221,6 +2221,11 @@ jobs:
         run: eng/release-check/test-release-check.sh
       - name: The release proofs run each release on its own users' channel (bash and PowerShell, one table)
         run: eng/install/test-release-channel.sh
+      # Its builds' output is kept by the scripts above, so the located-types list's hash (eng/binary-categories.targets) is
+      # printed here, in the build legs' form, to compare its list with theirs.
+      - name: The located-types list's hash, to compare with the build legs'
+        shell: bash
+        run: echo "Located types: eng/obj/located-types/located.tsv SHA-256 $(sha256sum eng/obj/located-types/located.tsv | cut -d' ' -f1 | tr a-f A-F)"
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:

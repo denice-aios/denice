@@ -3,7 +3,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Security;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,10 +25,12 @@ namespace Denice.LocatedTypes;
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
 /// their intermediate files apart from every real build's, and as a source-only load (<see cref="SourceOnlyLoad"/>), so a
 /// per-OS project loads for its OS on every machine, whichever OS's native payloads the machine has restored. A project
-/// with no registration call in its registration files is never compiled. A project whose load fails for the OS (the
-/// workspace reports a failure) is not loaded for it, even though the workspace keeps what it could read; nor is one whose
-/// registration files do not bind (a reference that does not resolve, or a registration call that binds to nothing, as in
-/// a project never restored), so its registrations are never silently missing.
+/// with no registration call in its registration files is never compiled. A per-OS project is not for another OS: its load
+/// for that OS fails with eng/desktop-native.targets' RID check (<see cref="NotThisOs"/>), and the projects that depend on
+/// it are not for that OS either; none of them is read for it. Any other project is expected to load for the OS: a load
+/// the workspace reports as failed, or registration files that do not bind (a reference that does not resolve, or a
+/// registration call that binds to nothing, as in a project never restored), is an unresolved load, even when another OS
+/// loads the project, so no registration is ever silently missing.
 /// </summary>
 internal static partial class ProjectScan
 {
@@ -39,6 +45,12 @@ internal static partial class ProjectScan
 
     /// <summary>The kind of a fact that says whether a project loaded (<see cref="Fact.Kind"/>).</summary>
     internal const string Load = "load";
+
+    /// <summary>
+    /// The mark of the one expected load failure: eng/desktop-native.targets' RID check, failing a per-OS project loaded
+    /// for another OS. Its error text ends with this mark.
+    /// </summary>
+    internal const string NotThisOs = "(DeniceNotThisOs)";
 
     // How many of a project's binding errors the pass names.
     private const int FirstErrors = 3;
@@ -57,15 +69,12 @@ internal static partial class ProjectScan
     /// <returns>The facts.</returns>
     internal static async Task<IReadOnlyCollection<Fact>> FactsAsync(IReadOnlySet<string> projects, string rid, CancellationToken cancellationToken)
     {
-        var properties = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["Configuration"] = Configuration,
-            ["DenicePlatformRid"] = rid,
-            [SourceOnlyLoad] = "true",
-        };
+        Dictionary<string, string> properties = SourceOnlyProperties(rid);
+        properties["Configuration"] = Configuration;
 
         var facts = new ConcurrentBag<Fact>();
         var failed = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        var notThisOs = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         using MSBuildWorkspace workspace = MSBuildWorkspace.Create(properties);
         using IDisposable failures = workspace.RegisterWorkspaceFailedHandler(failure =>
         {
@@ -73,6 +82,12 @@ internal static partial class ProjectScan
             {
                 string message = failure.Diagnostic.Message;
                 string site = ProjectFileIn().Match(message) is { Success: true } match ? match.Groups["path"].Value : message;
+                if (message.Contains(NotThisOs, StringComparison.Ordinal))
+                {
+                    notThisOs.TryAdd(site, 0);
+                    return;
+                }
+
                 failed.TryAdd(site, 0);
                 facts.Add(new Fact("-", site, Load, $"{rid}: {message}", Resolved: false));
             }
@@ -85,12 +100,13 @@ internal static partial class ProjectScan
             _ = await workspace.OpenProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        foreach (Project project in workspace.CurrentSolution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path)))
+        Solution solution = workspace.CurrentSolution;
+        HashSet<string> notForThisOs = NotForThisOs(solution, notThisOs.Keys);
+        foreach (Project project in solution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path) && !notForThisOs.Contains(path)))
         {
             // A project whose load failed on this OS is in the workspace all the same, with what it could read; so is one
             // whose registration files do not bind (a reference that does not resolve, as in a project never restored, where
-            // every registration call silently reads as no registration). Neither is loaded for this OS, so the failure stays
-            // unanswered unless another OS loads it.
+            // every registration call silently reads as no registration). Neither is loaded for this OS.
             (IReadOnlyList<Fact> found, string? unbound) = await ProjectFactsAsync(project, cancellationToken).ConfigureAwait(false);
             if (unbound is not null)
             {
@@ -110,8 +126,86 @@ internal static partial class ProjectScan
         return facts;
     }
 
+    /// <summary>
+    /// Gets the global properties of a source-only load for <paramref name="rid"/>, which the pass's restore
+    /// (<see cref="RestoreAsync"/>) and its load share, so the load reads the restore output the restore wrote.
+    /// </summary>
+    /// <param name="rid">The target runtime identifier.</param>
+    /// <returns>The properties.</returns>
+    internal static Dictionary<string, string> SourceOnlyProperties(string rid) => new(StringComparer.Ordinal)
+    {
+        ["DenicePlatformRid"] = rid,
+        [SourceOnlyLoad] = "true",
+    };
+
+    /// <summary>
+    /// Restores every project the pass loads, once per target OS, with the same global properties as the load
+    /// (<see cref="SourceOnlyProperties"/>), so a build that restored only some projects (a build of one project) still has
+    /// every project restored for the pass, and the source-only restore output (each project's <c>obj/located/&lt;rid&gt;/</c>,
+    /// Directory.Build.props) never replaces the build's own. It writes a solution of exactly <paramref name="projects"/> to
+    /// <paramref name="solution"/> and restores it for every one of <paramref name="rids"/> with the <c>dotnet</c> host the
+    /// pass runs under.
+    /// </summary>
+    /// <param name="projects">The full paths of the project files.</param>
+    /// <param name="rids">The target runtime identifiers.</param>
+    /// <param name="solution">The solution file to write.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns><see langword="null"/> when every restore succeeded; otherwise why one failed, with its output.</returns>
+    internal static async Task<string?> RestoreAsync(IReadOnlyCollection<string> projects, IReadOnlyList<string> rids, string solution, CancellationToken cancellationToken)
+    {
+        string full = Path.GetFullPath(solution);
+        string folder = Path.GetDirectoryName(full)!;
+        Directory.CreateDirectory(folder);
+        string text = "<Solution>\n"
+            + string.Concat(projects.Order(StringComparer.Ordinal).Select(project => $"  <Project Path=\"{SecurityElement.Escape(Path.GetRelativePath(folder, project))}\" />\n"))
+            + "</Solution>\n";
+        if (!File.Exists(full) || !string.Equals(await File.ReadAllTextAsync(full, cancellationToken).ConfigureAwait(false), text, StringComparison.Ordinal))
+        {
+            await File.WriteAllTextAsync(full, text, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (string rid in rids)
+        {
+            var start = new ProcessStartInfo(Environment.ProcessPath!)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            foreach (string argument in new[] { "restore", full, "-nologo", "-v", "q" }
+                .Concat(SourceOnlyProperties(rid).Select(property => $"-p:{property.Key}={property.Value}")))
+            {
+                start.ArgumentList.Add(argument);
+            }
+
+            using Process restore = Process.Start(start)!;
+            Task<string> output = restore.StandardOutput.ReadToEndAsync(cancellationToken);
+            Task<string> error = restore.StandardError.ReadToEndAsync(cancellationToken);
+            await restore.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            if (restore.ExitCode != 0)
+            {
+                return $"the source-only restore for {rid} failed (exit code {restore.ExitCode}): {await output.ConfigureAwait(false)}{await error.ConfigureAwait(false)}";
+            }
+        }
+
+        return null;
+    }
+
     [GeneratedRegex("'(?<path>[^']+\\.csproj)'", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ProjectFileIn();
+
+    // The per-OS projects for another OS, and every project that depends on one: none of them is for this OS.
+    private static HashSet<string> NotForThisOs(Solution solution, ICollection<string> otherOs)
+    {
+        ProjectDependencyGraph graph = solution.GetProjectDependencyGraph();
+        var notForThisOs = new HashSet<string>(otherOs, StringComparer.Ordinal);
+        foreach (Project other in solution.Projects.Where(loaded => loaded.FilePath is { } path && otherOs.Contains(path)))
+        {
+            notForThisOs.UnionWith(graph.GetProjectsThatTransitivelyDependOnThisProject(other.Id).Select(id => solution.GetProject(id)?.FilePath).OfType<string>());
+        }
+
+        return notForThisOs;
+    }
 
     private static bool IsLoaded(Workspace workspace, string project) =>
         workspace.CurrentSolution.Projects.Any(loaded => string.Equals(loaded.FilePath, project, StringComparison.Ordinal));
@@ -175,7 +269,7 @@ internal static partial class ProjectScan
     private static string Site(Location location)
     {
         FileLinePositionSpan span = location.GetLineSpan();
-        return $"{System.IO.Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
+        return $"{Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
     }
 
     // The fact naming the type, or the unresolved fact saying why it has no name.

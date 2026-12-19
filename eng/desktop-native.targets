@@ -97,12 +97,14 @@
     </ItemGroup>
   </Target>
 
-  <!-- The RID must be one of this platform's, always. The native payloads must be on the machine, except for a
+  <!-- The RID must be one of this platform's, always. Its error ends with (DeniceNotThisOs), the mark the located-types pass
+       takes as "this project is not for this OS" (eng/located-types/ProjectScan.cs, NotThisOs), the one load failure it
+       expects. The native payloads must be on the machine, except for a
        source-only load (DeniceSourceOnlyLoad=true, set by the located-types pass, eng/located-types/ProjectScan.cs), which
        only reads source and so loads a per-OS project on a machine that restored only its own OS's payloads. -->
   <Target Name="DeniceValidateDesktopNativeAssets" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-x64' and '$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-arm64'"
-           Text="Desktop RID $(DeniceDesktopRid) does not match the $(DeniceDesktopPlatform) platform assembly or its supported x64/arm64 architectures." />
+           Text="Desktop RID $(DeniceDesktopRid) does not match the $(DeniceDesktopPlatform) platform assembly or its supported x64/arm64 architectures. (DeniceNotThisOs)" />
     <Error Condition="'$(DeniceSourceOnlyLoad)' != 'true' and !Exists('$(_DeniceCefContentRoot)')"
            Text="The pinned CEF native payload for $(DeniceDesktopRid) is missing at $(_DeniceCefContentRoot). Restore the target RID before building." />
     <Error Condition="'$(DeniceSourceOnlyLoad)' != 'true' and '$(DeniceDesktopPlatform)' == 'linux' and '$(DeniceLinuxMediaRoot)' != '' and !Exists('$(DeniceLinuxMediaRoot)/build-manifest.json')"
