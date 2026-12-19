@@ -1,6 +1,6 @@
 // Checks that the counts of assemblies-types.html add up, using the page's own parser (types-view.js) and counting
 // (assemblies-types-count.js), and prints each assembly's totals.
-// Run: node design/tools/check-assemblies-types.mjs [types.yaml]   (default: design/build-preview/types.yaml)
+// Run: node design/tools/check-assemblies-types.mjs [types.yaml]   (default: design/data/types.yaml)
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const design = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const at = f => path.join(design, f);
-const source = process.argv[2] ?? at("build-preview/types.yaml");
+const source = process.argv[2] ?? at("data/types.yaml");
 
 const sandbox = { window: {} };
 vm.runInNewContext(fs.readFileSync(at("types-view.js"), "utf8"), sandbox);

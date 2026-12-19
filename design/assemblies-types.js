@@ -1,12 +1,12 @@
 // assemblies-types.html: the proposed-bare architecture diagram with live type counts. Types come from the build's types
-// file (default build-preview/types.yaml, or ?source=), parsed by types-view.js; the subsystem of a type comes from its
+// file (default data/types.yaml, a copy of the CI types job's artifact, or ?source=), parsed by types-view.js; the subsystem of a type comes from its
 // file in subsystem-map.json (tools/subsystem-map.py); the counting is assemblies-types-count.js, which
 // tools/check-assemblies-types.mjs checks adds up. ?assembly=<name> opens that assembly's side panel.
 (async function () {
   "use strict";
 
   const PARAMS = new URLSearchParams(location.search);
-  const SOURCE = PARAMS.get("source") ?? "build-preview/types.yaml";
+  const SOURCE = PARAMS.get("source") ?? "data/types.yaml";
   const { el, shortName } = TypesView;
   const { count, counts, inError, PROVISIONAL, SERVICE_LIKE_RULE, NO_CATEGORY, IN_ERROR, HIDDEN_WORK, DEBT } = AssembliesTypesCount;
   const $ = id => document.getElementById(id);
