@@ -10,6 +10,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using Denice.Engine;
+using Denice.Scripting;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -499,6 +500,26 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.Presented[^1].OrbSlot.Should().Be(MainCamera.Grow(slot, 248.0 / 136), "the reported area holds the orb where it fills it");
         host.Console.Output.Split('\n').Where(line => line.StartsWith("orb camera=", StringComparison.Ordinal)).Select(line => line[..line.IndexOf(" ms=", StringComparison.Ordinal)])
             .Should().Equal("orb camera=main zoom=200%", "orb camera=main zoom=200% held=182% reason=fills-orb-area");
+    }
+
+    [Fact]
+    public void ADiagnosticsScriptsOrbZoom_IsTheFirstDrawnFramesZoom_ThroughTheDiagnosticsScriptProvider()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+
+        // The launch's own steps (DiagnosticsLaunch.Load): the script text passes the gates, and its settings reach the
+        // diagnostics-script provider before the desktop opens. Nothing overrides orb.zoom.
+        ScriptEngine.Create().Load("language: denice-script/1\nsettings:\n  orb.zoom: 200%\nrun:\n  - end:\n").ApplySettings();
+        ServiceLookup.Get<ISettings>().Describe(OrbSettings.Zoom).From.Should().Be(new SettingsProviderId("diagnostics-script"));
+
+        _ = Run(host, null);
+
+        SKRect none = LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(1280, 800))!.Value;
+        host.Window.Presented.Should().NotBeEmpty();
+        host.Window.Presented[0].OrbSlot.Should().Be(MainCamera.Grow(none, 2), "the first frame drawn is at the script's 200%");
+        host.Window.Presented.Select(presented => presented.OrbSlot).Should().AllBeEquivalentTo(MainCamera.Grow(none, 2), "no frame is drawn at today's size");
     }
 
     [Fact]

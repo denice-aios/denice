@@ -31,7 +31,12 @@ internal static class OrbOutlines
     {
         ArgumentNullException.ThrowIfNull(shapes);
         var random = new SeededRandom(seed);
-        Surface[] surfaces = [.. shapes.Where(shape => shape.Base is { Closed: true, Curves: not null }).SelectMany(shape => Surfaces(shape, sides))];
+
+        // The outlines stay with their shapes' bases, which own them; a surface names its outline by place in this list and
+        // is handed it at each draw, so no surface keeps a path it does not own (DN0115).
+        ShapeObject[] closed = [.. shapes.Where(shape => shape.Base is { Closed: true, Curves: not null })];
+        SKPath[] outlines = [.. closed.Select(shape => shape.Base.Curves!)];
+        Surface[] surfaces = [.. closed.SelectMany((shape, outline) => Surfaces(shape, outlines[outline], outline, sides))];
         double total = surfaces.Sum(surface => surface.Area);
         if (!(total > 0))
         {
@@ -47,7 +52,7 @@ internal static class OrbOutlines
             int to = (int)Math.Round(before / total * count);
             for (int point = from; point < to; point++)
             {
-                points.Add(surface.Draw(random));
+                points.Add(surface.Draw(outlines[surface.Outline], random));
             }
         }
 
@@ -62,25 +67,24 @@ internal static class OrbOutlines
     }
 
     /// <summary>A shape's surfaces: its front face, and, with its sides, its back face and its walls.</summary>
-    private static IEnumerable<Surface> Surfaces(ShapeObject shape, bool sides)
+    private static IEnumerable<Surface> Surfaces(ShapeObject shape, SKPath curves, int outline, bool sides)
     {
-        SKPath curves = shape.Base.Curves!;
         Matrix4x4 world = shape.Placement.World(Quaternion.Identity);
         Matrix4x4 front = shape.Placements[0] * world;
         Matrix4x4 back = shape.Placements[^1] * world;
         float size = shape.Placement.Size;
         double face = FaceArea(curves) * size * size;
         SKColor light = shape.Material.Color;
-        yield return new Face(curves, front, face, light);
+        yield return new Face(outline, front, face, light);
         if (!sides || shape.Placements.Length < 2)
         {
             yield break;
         }
 
-        yield return new Face(curves, back, face, light);
+        yield return new Face(outline, back, face, light);
         double depth = Vector3.Distance(Vector3.Transform(Vector3.Zero, front), Vector3.Transform(Vector3.Zero, back));
         double perimeter = Perimeter(curves);
-        yield return new Wall(curves, front, back, perimeter, perimeter * size * depth, light);
+        yield return new Wall(outline, front, back, perimeter, perimeter * size * depth, light);
     }
 
     /// <summary>A face's area, from how much of a grid across its bounds lies inside it.</summary>
@@ -115,28 +119,30 @@ internal static class OrbOutlines
     }
 
     /// <summary>One surface of a shape the points spread over, its area in the figure's units.</summary>
+    /// <param name="Outline">The place of the surface's outline in the list of outlines it is drawn from.</param>
     /// <param name="Area">The surface's area.</param>
-    private abstract record Surface(double Area)
+    private abstract record Surface(int Outline, double Area)
     {
         /// <summary>Draws one point on the surface.</summary>
+        /// <param name="curves">The surface's outline, owned by its shape's base.</param>
         /// <param name="random">The draws.</param>
         /// <returns>The point.</returns>
-        internal abstract FigurePoint Draw(SeededRandom random);
+        internal abstract FigurePoint Draw(SKPath curves, SeededRandom random);
     }
 
     /// <summary>A face: a point drawn inside the outline, on the face's plane.</summary>
-    private sealed record Face(SKPath Curves, Matrix4x4 Place, double Area, SKColor Light) : Surface(Area)
+    private sealed record Face(int Outline, Matrix4x4 Place, double Area, SKColor Light) : Surface(Outline, Area)
     {
-        internal override FigurePoint Draw(SeededRandom random)
+        internal override FigurePoint Draw(SKPath curves, SeededRandom random)
         {
-            SKRect bounds = Curves.Bounds;
+            SKRect bounds = curves.Bounds;
             float x = bounds.MidX;
             float y = bounds.MidY;
             for (int draw = 0; draw < MostDraws; draw++)
             {
                 x = bounds.Left + (float)(random.Next() * bounds.Width);
                 y = bounds.Top + (float)(random.Next() * bounds.Height);
-                if (Curves.Contains(x, y))
+                if (curves.Contains(x, y))
                 {
                     break;
                 }
@@ -147,13 +153,13 @@ internal static class OrbOutlines
     }
 
     /// <summary>A wall: a point on the outline, between the front face's plane and the back's.</summary>
-    private sealed record Wall(SKPath Curves, Matrix4x4 Front, Matrix4x4 Back, double Length, double Area, SKColor Light) : Surface(Area)
+    private sealed record Wall(int Outline, Matrix4x4 Front, Matrix4x4 Back, double Length, double Area, SKColor Light) : Surface(Outline, Area)
     {
-        internal override FigurePoint Draw(SeededRandom random)
+        internal override FigurePoint Draw(SKPath curves, SeededRandom random)
         {
             double along = random.Next() * Length;
             SKPoint at = SKPoint.Empty;
-            using var measure = new SKPathMeasure(Curves, true);
+            using var measure = new SKPathMeasure(curves, true);
             do
             {
                 if (along <= measure.Length)
