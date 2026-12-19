@@ -12,7 +12,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// The entities DN0109's flow analysis reads and writes, and their values: which operation names which entity, which
 /// entities keep a value (variables and members of value types, as CA2000's partial points-to analysis keeps), and the
-/// default value of an entity nothing has been assigned to.
+/// default value of an entity nothing has been assigned to. A raw native value (<c>nint</c>, <c>nuint</c>, a pointer) is
+/// kept as a reference is, so a field or parameter holding one has an object of its own.
 /// </summary>
 internal sealed partial class OwnershipAnalysis
 {
@@ -24,8 +25,7 @@ internal sealed partial class OwnershipAnalysis
     private static bool TracksMemberOf(IPropertyReferenceOperation reference) =>
         !reference.Arguments.IsEmpty
         || reference.Property.IsReadOnly
-        || reference.Property.ContainingType.GetMembers().OfType<IFieldSymbol>()
-            .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, reference.Property));
+        || TypeFacts.BackingFieldOf(reference.Property) is not null;
 
     private static ISymbol MemberSymbolOf(IFieldReferenceOperation reference)
     {
@@ -45,7 +45,7 @@ internal sealed partial class OwnershipAnalysis
             return PointsTo.Undefined;
         }
 
-        if (TypeFacts.IsNonNullableValueType(entity.Type))
+        if (TypeFacts.IsNonNullableValueType(entity.Type) && !NativeThings.IsRawValue(entity.Type))
         {
             return PointsTo.NoLocation;
         }
@@ -66,7 +66,14 @@ internal sealed partial class OwnershipAnalysis
         }
     }
 
-    private bool ShouldTrack(ITypeSymbol? type) => TypeFacts.CanHoldNull(type) || _types.IsDisposable(type);
+    // A raw native value (nint, a pointer) is tracked as a reference is: the native thing it names is one object, whatever
+    // copies of the value hold it.
+    // A struct that carries a native thing (a record struct holding a Handle) is tracked too, so a member read off one a
+    // call returned still names where it came from.
+    private bool ShouldTrack(ITypeSymbol? type) =>
+        TypeFacts.CanHoldNull(type) || _types.IsDisposable(type) || NativeThings.IsRawValue(type)
+        || (type is INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } carrier
+            && carrier.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic && _types.Natives.Carries(field.Type)));
 
     private bool TracksEntity(FlowEntity entity) =>
         ((ShouldTrack(entity.Type) || IsLValueCapture(entity) || entity.IsThis) && entity.IsTracked) || IsTrackedField(entity);
@@ -113,6 +120,8 @@ internal sealed partial class OwnershipAnalysis
         IParameterReferenceOperation parameter => VariableEntity(parameter.Parameter, parameter.Parameter.Type),
         IFieldReferenceOperation field => MemberEntity(MemberSymbolOf(field), ImmutableArray<object>.Empty, field.Type, field.Instance),
         IEventReferenceOperation @event => MemberEntity(@event.Member, ImmutableArray<object>.Empty, @event.Type, @event.Instance),
+        IPropertyReferenceOperation property when TrackedFieldOf(property) is { } backing =>
+            MemberEntity(backing, ImmutableArray<object>.Empty, property.Type, property.Instance),
         IPropertyReferenceOperation property when TracksMemberOf(property) =>
             MemberEntity(property.Property, IndicesOf(property.Arguments.Select(argument => argument.Value)), property.Type, property.Instance),
         IArrayElementReferenceOperation element => MemberEntity(null, IndicesOf(element.Indices), element.Type, element.ArrayReference),
@@ -124,6 +133,7 @@ internal sealed partial class OwnershipAnalysis
         IFlowCaptureReferenceOperation reference => CaptureEntity(reference.Id, reference.Type),
         IDeclarationExpressionOperation { Expression: ILocalReferenceOperation local } => VariableEntity(local.Local, local.Local.Type),
         IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol declared } => VariableEntity(declared, declared.Type),
+        IRecursivePatternOperation { DeclaredSymbol: ILocalSymbol declared } => VariableEntity(declared, declared.Type),
         _ => null,
     };
 

@@ -16,11 +16,18 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     private const int BlockIsGlobal = 1 << 28;
     private const int BlockHasSignature = 1 << 30;
     private const int BlockSize = 32;
+    private const int DescriptorSize = 3 * 8;
+
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<nint> LibObjCLibrary = new(() => NativeLibrary.Load(Library));
 
     // x86_64 returns a 32-byte CGRect through hidden memory and requires objc_msgSend_stret; arm64 has no
     // objc_msgSend_stret and returns CGRect, a homogeneous aggregate of four doubles, in registers through objc_msgSend.
     // The runtime exports objc_msgSend_stret exactly where the indirect convention applies.
-    private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(NativeLibrary.Load(Library), "objc_msgSend_stret", out _);
+    private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(LibObjCLibrary.Value, "objc_msgSend_stret", out _);
+
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<nint> LibSystemLibrary = new(() => NativeLibrary.Load(LibSystem));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ObjectiveCRuntime"/> class. Made only in the assembly's Register
@@ -200,22 +207,21 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     public nint MethodImplementation(nint cls, nint selector) => GetMethodImplementation(Required(cls), Required(selector));
 
     /// <inheritdoc />
-    public int ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements)
+    public IReadOnlyList<ReplacedMethod> ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements)
     {
         ArgumentNullException.ThrowIfNull(replacements);
         nint list = CopyMethodList(Required(cls), out uint count);
         try
         {
             var methods = new ReadOnlySpan<nint>((void*)list, (int)count);
-            int replaced = 0;
+            var replaced = new List<ReplacedMethod>();
             foreach (MethodReplacement replacement in replacements)
             {
                 foreach (nint method in methods)
                 {
                     if (MethodName(method) == replacement.Selector && GetImplementation(method) != replacement.Implementation)
                     {
-                        _ = SetImplementation(method, replacement.Implementation);
-                        replaced++;
+                        replaced.Add(new ReplacedMethod(method, SetImplementation(method, replacement.Implementation)));
                     }
                 }
             }
@@ -229,26 +235,46 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     }
 
     /// <inheritdoc />
+    public void RestoreMethods(IReadOnlyList<ReplacedMethod> replaced)
+    {
+        ArgumentNullException.ThrowIfNull(replaced);
+        for (int index = replaced.Count - 1; index >= 0; index--)
+        {
+            _ = SetImplementation(replaced[index].Method, replaced[index].Original);
+        }
+    }
+
+    /// <inheritdoc />
     public nint GlobalBlock(nint invoke, string signature)
     {
         ArgumentOutOfRangeException.ThrowIfZero(invoke);
         ArgumentException.ThrowIfNullOrEmpty(signature);
 
-        // A global block: isa, flags, reserved, invoke, descriptor {reserved, size, signature}; never freed.
+        // A global block: isa, flags, reserved, invoke, descriptor {reserved, size, signature}; one allocation holds the
+        // block, its descriptor and its signature text, so freeing the block frees all three.
         byte[] text = System.Text.Encoding.UTF8.GetBytes(signature + "\0");
-        nint types = Marshal.AllocHGlobal(text.Length);
+        nint block = Marshal.AllocHGlobal(BlockSize + DescriptorSize + text.Length);
+        nint descriptor = block + BlockSize;
+        nint types = descriptor + DescriptorSize;
         text.CopyTo(new Span<byte>((void*)types, text.Length));
-        nint descriptor = Marshal.AllocHGlobal(3 * sizeof(nint));
         *(nint*)descriptor = 0;
         *(nint*)(descriptor + 8) = BlockSize;
         *(nint*)(descriptor + 16) = types;
-        nint block = Marshal.AllocHGlobal(BlockSize);
-        *(nint*)block = NativeLibrary.GetExport(NativeLibrary.Load(LibSystem), "_NSConcreteGlobalBlock");
+        *(nint*)block = NativeLibrary.GetExport(LibSystemLibrary.Value, "_NSConcreteGlobalBlock");
         *(int*)(block + 8) = BlockIsGlobal | BlockHasSignature;
         *(int*)(block + 12) = 0;
         *(nint*)(block + 16) = invoke;
         *(nint*)(block + 24) = descriptor;
         return block;
+    }
+
+    /// <inheritdoc />
+    public void FreeGlobalBlock(nint block)
+    {
+        if (block != 0)
+        {
+            Marshal.FreeHGlobal(block);
+        }
     }
 
     /// <summary>

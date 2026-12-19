@@ -11,7 +11,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// Turns the state at a method's exit into DN0109 diagnostics, as CA2000 does: an object the method's own code made that
 /// is not disposed, or disposed only inside catch regions it was not made in, is "not disposed"; one disposed or carried
-/// out on some paths only is "may be disposed" (when that is reported). The diagnostic goes on the operation in the method
+/// out on some paths only is "may be disposed" (when that is reported). A native value is reported the same way, worded
+/// as not released. The diagnostic goes on the operation in the method
 /// that made the object, or that a call made it through.
 /// </summary>
 internal sealed class OwnershipReport
@@ -19,6 +20,7 @@ internal sealed class OwnershipReport
     private static readonly char[] LineBreaks = { '\r', '\n' };
     private readonly OwnershipResult _result;
     private readonly OwnershipOptions _options;
+    private readonly DisposalTypes _types;
     private readonly List<Diagnostic> _notDisposed;
     private readonly List<Diagnostic> _mayBeDisposed;
     private HashSet<IOperation>? _catchOperations;
@@ -26,21 +28,30 @@ internal sealed class OwnershipReport
     /// <summary>Initializes a new instance of the <see cref="OwnershipReport"/> class.</summary>
     /// <param name="result">The analysis of the method.</param>
     /// <param name="options">The options.</param>
+    /// <param name="types">The compilation's types, to tell a native value from a disposable object.</param>
     /// <param name="notDisposed">Where "not disposed" diagnostics go.</param>
     /// <param name="mayBeDisposed">Where "may be disposed" diagnostics go.</param>
-    public OwnershipReport(OwnershipResult result, OwnershipOptions options, List<Diagnostic> notDisposed, List<Diagnostic> mayBeDisposed)
+    public OwnershipReport(OwnershipResult result, OwnershipOptions options, DisposalTypes types, List<Diagnostic> notDisposed, List<Diagnostic> mayBeDisposed)
     {
         _result = result;
         _options = options;
+        _types = types;
         _notDisposed = notDisposed;
         _mayBeDisposed = mayBeDisposed;
     }
 
-    /// <summary>Adds the diagnostics for the objects a state leaves undisposed.</summary>
+    /// <summary>Adds the diagnostics for the objects a state leaves undisposed, and the native values it leaves unreleased.</summary>
     /// <param name="state">The state at an exit.</param>
     /// <param name="notDisposedRule">The rule for an object not disposed.</param>
     /// <param name="mayBeDisposedRule">The rule for an object disposed on some paths only.</param>
-    public void Add(OwnershipState state, DiagnosticDescriptor notDisposedRule, DiagnosticDescriptor mayBeDisposedRule)
+    /// <param name="notReleasedRule">The rule for a native value not released.</param>
+    /// <param name="mayBeReleasedRule">The rule for a native value released on some paths only.</param>
+    public void Add(
+        OwnershipState state,
+        DiagnosticDescriptor notDisposedRule,
+        DiagnosticDescriptor mayBeDisposedRule,
+        DiagnosticDescriptor notReleasedRule,
+        DiagnosticDescriptor mayBeReleasedRule)
     {
         foreach (KeyValuePair<ObjectLocation, DisposeState> entry in state.Disposal)
         {
@@ -56,24 +67,31 @@ internal sealed class OwnershipReport
             bool mayBeDisposed = !notDisposed && dispose.Kind is DisposeKind.MaybeDisposed or DisposeKind.NotDisposedOrEscaped;
             if ((notDisposed || (mayBeDisposed && _options.MayBeDisposed)) && NodeToReport(location) is { } syntax)
             {
-                Diagnostic diagnostic = Diagnostic.Create(notDisposed ? notDisposedRule : mayBeDisposedRule, syntax.GetLocation(), FirstLine(syntax.ToString()));
+                bool native = _types.IsReleasedNative(location.Type);
+                DiagnosticDescriptor rule = (notDisposed, native) switch
+                {
+                    (true, false) => notDisposedRule,
+                    (false, false) => mayBeDisposedRule,
+                    (true, true) => notReleasedRule,
+                    (false, true) => mayBeReleasedRule,
+                };
+                Diagnostic diagnostic = Diagnostic.Create(rule, syntax.GetLocation(), FirstLine(syntax.ToString()));
                 (notDisposed ? _notDisposed : _mayBeDisposed).Add(diagnostic);
             }
         }
     }
 
-    /// <summary>Adds a diagnostic for each <c>[Owned]</c> parameter the method neither disposes nor passes on.</summary>
+    /// <summary>Adds a diagnostic for each <c>[Owned]</c> parameter the method neither disposes (or releases) nor passes on.</summary>
     /// <param name="method">The analyzed method.</param>
-    /// <param name="types">The compilation's types.</param>
     /// <param name="rule">The rule.</param>
-    public void AddOwnedParameters(IMethodSymbol method, DisposalTypes types, DiagnosticDescriptor rule)
+    public void AddOwnedParameters(IMethodSymbol method, DiagnosticDescriptor rule)
     {
         if (_result.ParametersOnEntry is null)
         {
             return;
         }
 
-        foreach (IParameterSymbol parameter in method.Parameters.Where(parameter => types.MarkOf(parameter) == OwnershipMark.Owned && types.IsDisposable(parameter.Type)))
+        foreach (IParameterSymbol parameter in method.Parameters.Where(parameter => _types.MarkOf(parameter) == OwnershipMark.Owned && _types.IsOwnable(parameter.Type)))
         {
             if (!_result.ParametersOnEntry.TryGetValue(parameter, out PointsTo? onEntry))
             {
