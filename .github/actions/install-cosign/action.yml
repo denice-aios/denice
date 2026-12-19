@@ -1,0 +1,24 @@
+name: Install the pinned cosign
+description: >-
+  Puts Sigstore's cosign at its eng/dev-tools.json pin on PATH for the job's later steps: this runner's release file,
+  through eng/download-pinned.sh (our copy in the ci-mirror release first, then Sigstore's release, kept only when its
+  SHA-256 is the pin).
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned cosign
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          macOS-ARM64) file=cosign-darwin-arm64 program=cosign ;;
+          Linux-ARM64) file=cosign-linux-arm64 program=cosign ;;
+          Windows-X64) file=cosign-windows-amd64.exe program=cosign.exe ;;
+          *) echo "::error::eng/dev-tools.json pins no cosign for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        dir="$RUNNER_TEMP/cosign"
+        mkdir -p "$dir"
+        bash eng/download-pinned.sh --tool "$file" "$dir/$program"
+        chmod +x "$dir/$program"
+        "$dir/$program" version
+        if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$dir" >> "$GITHUB_PATH"; else echo "$dir" >> "$GITHUB_PATH"; fi

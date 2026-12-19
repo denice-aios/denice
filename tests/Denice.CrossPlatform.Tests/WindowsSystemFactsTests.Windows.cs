@@ -53,6 +53,7 @@ public sealed class WindowsSystemFactsTests
     public void AnAbsentRegistryValue_IsUnknownWithTheReason()
     {
         const string Key = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
 
         MachineFact<string> value = WindowsSystem.RegistryText(Key, "DeniceNoSuchValue");
 

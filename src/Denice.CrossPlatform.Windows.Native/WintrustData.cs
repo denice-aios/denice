@@ -3,7 +3,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The blittable <c>WINTRUST_DATA</c> passed to <c>WinVerifyTrust</c>. Field order and types mirror the Windows SDK

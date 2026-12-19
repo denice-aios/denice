@@ -11,15 +11,26 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Runs one named native fixture scenario in a bounded child of this test assembly's own executable, so the
 /// scenario executes on that child's OS main thread. The child's output is kept as <c>execution.log</c>; a child that
-/// outlives its bound is handed to the platform's hang capture and then killed. It is a real-time fixture: the caller's
-/// layer falls through to production, whose real clock bounds the child.</summary>
+/// outlives its bound, or that reported its failure and is still shutting down <see cref="ShutdownAfterFailureTimeout"/>
+/// later, is handed to the platform's hang capture and then killed. It is a real-time fixture: the caller's layer falls
+/// through to production, whose real clock bounds the child.</summary>
 internal static class FixtureChildProcess
 {
     /// <summary>The exit code of a fixture child whose Main ended with a managed exception, which it reported first.</summary>
     internal const int FailedExitCode = 3;
 
+    /// <summary>What a fixture child's failure report starts with, on its standard output.</summary>
+    internal const string FailurePrefix = "Fixture child failed: ";
+
     /// <summary>The bound for stopping a child and draining its output.</summary>
     internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The bound for a child's shutdown once it reported its failure: closing the browser (at most ten seconds), finishing
+    /// the recording and CEF's shutdown. On the Windows GPU VM, a screen child whose start failed at 32.7 s was still
+    /// shutting down when the 90 s fixture bound stopped it (run 50132251711).
+    /// </summary>
+    internal static readonly TimeSpan ShutdownAfterFailureTimeout = TimeSpan.FromSeconds(30);
 
     private static readonly TimeSpan FixtureTimeout = TimeSpan.FromSeconds(90);
 
@@ -70,11 +81,90 @@ internal static class FixtureChildProcess
     /// <summary>Reads a test process's redirected pipe to its end as UTF-8 text.</summary>
     /// <param name="pipe">The redirected standard output or standard error of an <see cref="ITestProcess"/>.</param>
     /// <returns>The text the process wrote.</returns>
-    internal static async Task<string> ReadTextAsync(Stream pipe)
+    internal static Task<string> ReadTextAsync(Stream pipe) => ReadTextAsync(pipe, failure: null);
+
+    /// <summary>Reads a test process's redirected pipe to its end as UTF-8 text, completing <paramref name="failure"/> once
+    /// a fixture child's failure report arrives on it.</summary>
+    /// <param name="pipe">The redirected standard output or standard error of an <see cref="ITestProcess"/>.</param>
+    /// <param name="failure">Completed when the pipe carries a fixture child's failure report; none when null.</param>
+    /// <returns>The text the process wrote.</returns>
+    internal static async Task<string> ReadTextAsync(Stream pipe, TaskCompletionSource? failure)
     {
+        byte[] report = Encoding.UTF8.GetBytes(FailurePrefix);
         using var text = new MemoryStream();
-        await pipe.CopyToAsync(text).ConfigureAwait(false);
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = await pipe.ReadAsync(buffer, CancellationToken.None).ConfigureAwait(false)) > 0)
+        {
+            // A report split across two reads is found from the end of the text before this read.
+            int from = (int)Math.Max(0, text.Length - report.Length + 1);
+            await text.WriteAsync(buffer.AsMemory(0, read), CancellationToken.None).ConfigureAwait(false);
+            if (failure is not null && text.GetBuffer().AsSpan(from, (int)text.Length - from).IndexOf(report) >= 0)
+            {
+                _ = failure.TrySetResult();
+            }
+        }
+
         return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length);
+    }
+
+    /// <summary>
+    /// Runs a hang-capture tool against a timed-out child, within its bound; it is stopped when it outlives it. Best effort:
+    /// it never throws, and a failure is written to <paramref name="statusPath"/>.
+    /// </summary>
+    /// <param name="tool">The capture tool.</param>
+    /// <param name="arguments">Its arguments.</param>
+    /// <param name="timeout">How long it may run.</param>
+    /// <param name="name">What the status note calls it.</param>
+    /// <param name="statusPath">Where a failure is written.</param>
+    /// <returns>The capture.</returns>
+    internal static async Task RunCaptureToolAsync(string tool, IReadOnlyList<string> arguments, TimeSpan timeout, string name, string statusPath)
+    {
+        string? failure = null;
+        try
+        {
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            using ITestProcess capture = TestProcess.Start(new TestProcessStart(tool, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
+            Task<string> captureOutput = ReadTextAsync(capture.StandardOutput);
+            Task<string> captureError = ReadTextAsync(capture.StandardError);
+            try
+            {
+                _ = await capture.WaitForExitAsync(timeout, clock).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                failure = $"{name} did not finish within {timeout.TotalSeconds} s and was stopped.";
+            }
+            finally
+            {
+                if (!capture.HasExited)
+                {
+                    capture.Kill(entireTree: true);
+                    _ = await capture.WaitForExitAsync(CleanupTimeout, clock).ConfigureAwait(false);
+                }
+
+                _ = await Task.WhenAll(captureOutput, captureError).WaitAsync(CleanupTimeout, clock).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            // The tool's start, its bounded wait and its output each fail only in these ways; anything else is a fixture bug.
+            failure = $"{name} failed: {exception.Message}";
+        }
+
+        if (failure is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await ServiceLookup.Get<IFileWriter>().WriteAllBytesAsync(statusPath, Encoding.UTF8.GetBytes(failure), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The status note is diagnostic only; the timeout failure and fixture cleanup proceed without it.
+        }
     }
 
     /// <summary>
@@ -112,13 +202,14 @@ internal static class FixtureChildProcess
         {
             AddedEnvironment = addedEnvironment ?? new Dictionary<string, string>(StringComparer.Ordinal),
         });
-        Task<string> stdout = ReadTextAsync(process.StandardOutput);
+        var failure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string> stdout = ReadTextAsync(process.StandardOutput, failure);
         Task<string> stderr = ReadTextAsync(process.StandardError);
         int exitCode;
         string error;
         try
         {
-            exitCode = await process.WaitForExitAsync(FixtureTimeout, ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
+            exitCode = await WaitForExitAsync(process, failure.Task).ConfigureAwait(false);
         }
         catch (TimeoutException timeout)
         {
@@ -153,13 +244,38 @@ internal static class FixtureChildProcess
         return new ChildExit(exitCode, error);
     }
 
+    /// <summary>
+    /// Waits for the child within the fixture bound, and once it reported its failure, within
+    /// <see cref="ShutdownAfterFailureTimeout"/> of that report.
+    /// </summary>
+    /// <param name="process">The child.</param>
+    /// <param name="failure">Completes when the child reports its failure.</param>
+    /// <returns>The child's exit code.</returns>
+    /// <exception cref="TimeoutException">The child outlived the fixture bound, or its shutdown after its failure outlived its bound.</exception>
+    private static async Task<int> WaitForExitAsync(ITestProcess process, Task failure)
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        Task<int> exit = process.WaitForExitAsync(FixtureTimeout, clock);
+        if (await Task.WhenAny(exit, failure).ConfigureAwait(false) == exit)
+        {
+            return await exit.ConfigureAwait(false);
+        }
+
+        if (await Task.WhenAny(exit, Task.Delay(ShutdownAfterFailureTimeout, clock)).ConfigureAwait(false) == exit)
+        {
+            return await exit.ConfigureAwait(false);
+        }
+
+        throw new TimeoutException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The fixture child reported its failure, and its shutdown after it did not end within {ShutdownAfterFailureTimeout.TotalSeconds} s, so it was stopped."));
+    }
+
     /// <summary>Writes the error a fixture child's Main ended with to the child's log and to its standard error.</summary>
     /// <param name="error">The managed exception.</param>
     /// <returns>Always true: every managed exception that ends the child is reported, then exits it with <see cref="FailedExitCode"/>.</returns>
     private static bool Report(Exception error)
     {
         IConsole console = ServiceLookup.Get<IConsole>();
-        console.WriteLine("Fixture child failed: " + error.Message);
+        console.WriteLine(FailurePrefix + error.Message);
         console.ErrorWriteLine(error.ToString());
         return true;
     }

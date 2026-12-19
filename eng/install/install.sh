@@ -64,7 +64,7 @@ LIST_URL="${DENICE_INSTALL_LIST_URL:-https://github.com/$REPO/releases/download/
 SIGNER_START='^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/'
 LIST_SIGNER_IDENTITY="${SIGNER_START}(fast|dev|main)\$"
 SIGNER_ISSUER='https://token.actions.githubusercontent.com'
-# The cosign CI signs with (.github/workflows/ci.yml cosign-release), downloaded when no usable cosign is installed.
+# The cosign CI signs with (eng/dev-tools.json "cosign"), downloaded when no usable cosign is installed.
 COSIGN_VERSION="3.1.3"
 COSIGN_URL="${DENICE_INSTALL_COSIGN_URL:-https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION}"
 # <sha256> <bytes> of each cosign v3.1.3 binary, from that release's official checksum file

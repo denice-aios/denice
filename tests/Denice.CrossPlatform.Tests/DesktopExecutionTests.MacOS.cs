@@ -3,7 +3,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.WebSockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -158,61 +157,18 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
     /// throws, it always stops and drains the sampler within its bound, and a failure is written beside the report.</summary>
-    private static async Task CaptureHangSampleAsync(int processId, string directory)
-    {
-        string? failure = null;
-        try
-        {
-            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-            string[] arguments =
+    private static Task CaptureHangSampleAsync(int processId, string directory) =>
+        FixtureChildProcess.RunCaptureToolAsync(
+            SamplerPath,
             [
                 processId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 SampleSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-file",
                 Path.Combine(directory, "hang-sample.txt"),
-            ];
-            using ITestProcess sampler = TestProcess.Start(new TestProcessStart(SamplerPath, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
-            Task<string> samplerOutput = FixtureChildProcess.ReadTextAsync(sampler.StandardOutput);
-            Task<string> samplerError = FixtureChildProcess.ReadTextAsync(sampler.StandardError);
-            try
-            {
-                _ = await sampler.WaitForExitAsync(SamplerTimeout, clock).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-                failure = $"The sampler did not finish within {SamplerTimeout.TotalSeconds} s and was stopped.";
-            }
-            finally
-            {
-                if (!sampler.HasExited)
-                {
-                    sampler.Kill(entireTree: true);
-                    _ = await sampler.WaitForExitAsync(FixtureChildProcess.CleanupTimeout, clock).ConfigureAwait(false);
-                }
-
-                _ = await Task.WhenAll(samplerOutput, samplerError).WaitAsync(FixtureChildProcess.CleanupTimeout, clock).ConfigureAwait(false);
-            }
-        }
-        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException or TimeoutException)
-        {
-            // The sampler's start, its bounded wait and its output each fail only in these ways; anything else is a fixture bug.
-            failure = "Sampling failed: " + exception.Message;
-        }
-
-        if (failure is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await ServiceLookup.Get<IFileWriter>().WriteAllBytesAsync(Path.Combine(directory, "hang-sample-status.txt"), Encoding.UTF8.GetBytes(failure), CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            // The status note is diagnostic only; the timeout failure and fixture cleanup proceed without it.
-        }
-    }
+            ],
+            SamplerTimeout,
+            "The sampler",
+            Path.Combine(directory, "hang-sample-status.txt"));
 
     /// <summary>Runs only a selected native fixture, on the OS main thread.</summary>
     /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
@@ -655,21 +611,13 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         SKSizeI size = frames.Composition;
         int stride = checked(size.Width * 4);
         byte[] pixels = new byte[checked(stride * size.Height)];
-        GCHandle storage = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
+        using (window.BeginIteration())
         {
-            using (window.BeginIteration())
-            {
-                frames.Present(seconds);
-                window.ReadFrame(storage.AddrOfPinnedObject(), stride, size);
-            }
+            frames.Present(seconds);
+            window.ReadFrame(pixels, stride, size);
+        }
 
-            return pixels;
-        }
-        finally
-        {
-            storage.Free();
-        }
+        return pixels;
     }
 
     /// <summary>A new random identifier for an artifact or cache name.</summary>

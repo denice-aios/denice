@@ -3,7 +3,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The blittable <c>OVERLAPPED</c> <c>LockFileEx</c> reads the locked range's start offset from. Field order and types

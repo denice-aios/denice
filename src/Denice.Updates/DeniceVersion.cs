@@ -8,7 +8,7 @@ using System.Linq;
 namespace Denice.Updates;
 
 /// <summary>
-/// A Denice product version, <c>MAJOR.MINOR.COMBINED[-channel]+hash</c>, ordered exactly as the loader orders versions
+/// A Denice product version, <c>MAJOR.MINOR.PATCH[-channel]+hash</c> (eng/compute-build-id.sh), ordered exactly as the loader orders versions
 /// (rust/crates/denice-core/src/version.rs): SemVer precedence, then build metadata (<c>+hash</c>) as a final tie-break
 /// so the order is total and stable, never to prefer one build over another of the same version. The identifier
 /// comparison mirrors the Rust <c>semver</c> crate the loader uses.

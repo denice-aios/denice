@@ -45,18 +45,33 @@ internal sealed class TypeFieldOwnership
     /// <param name="report">What to do at the type's end with the finished view.</param>
     public static void Start(SymbolStartAnalysisContext context, DisposalTypes types, System.Action<SymbolAnalysisContext, TypeFieldOwnership> report)
     {
+        if (Begin(context, types) is { } ownership)
+        {
+            context.RegisterSymbolEndAction(endContext => report(endContext, ownership));
+        }
+    }
+
+    /// <summary>
+    /// Starts the view of a type and registers what it reads, when the type has disposable fields to own, and returns it;
+    /// the view is complete once the type's analysis ends (the Resource and borrow rules read it at the compilation's end).
+    /// </summary>
+    /// <param name="context">The symbol start context.</param>
+    /// <param name="types">The compilation's types.</param>
+    /// <returns>The view, or null when the type has no disposable fields to own.</returns>
+    public static TypeFieldOwnership? Begin(SymbolStartAnalysisContext context, DisposalTypes types)
+    {
         var type = (INamedTypeSymbol)context.Symbol;
         ImmutableHashSet<IFieldSymbol> fields = types.IsDisposable(type) ? DisposableFieldsOf(type, types) : CandidateFieldsOf(type, types);
         if (fields.IsEmpty)
         {
-            return;
+            return null;
         }
 
         var ownership = new TypeFieldOwnership(type, types, fields);
         context.RegisterOperationAction(_ => Interlocked.Exchange(ref ownership._hasErrors, 1), OperationKind.Invalid);
         context.RegisterOperationAction(operationContext => ownership.OnFieldInitializer((IFieldInitializerOperation)operationContext.Operation), OperationKind.FieldInitializer);
         context.RegisterOperationBlockAction(ownership.OnBody);
-        context.RegisterSymbolEndAction(endContext => report(endContext, ownership));
+        return ownership;
     }
 
     /// <summary>Returns the owned fields the type never disposes, with why each is owned (CA2213's view).</summary>

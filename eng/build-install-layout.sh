@@ -10,10 +10,12 @@
 # Usage: eng/build-install-layout.sh <rid> <out-dir> [channel]
 #   <rid>      osx-arm64 | osx-x64 | win-x64 | win-arm64 | linux-x64 | linux-arm64
 #   [channel]  passed to eng/compute-build-id.sh when the build id is not supplied (dev | pr-<n> | empty)
-# The ONE build id stamps both halves identically (compute-version-once): CI supplies the `version` job's outputs as
-# DENICE_DAY, DENICE_TIME, DENICE_COMBINED, DENICE_HASH, DENICE_CHANNEL, DENICE_TAG, DENICE_VERSION; when they are not
-# all set, this script runs eng/compute-build-id.sh once itself. .NET gets them as the -p:Denice* globals, Rust as
-# DENICE_VERSION.
+# The ONE version stamps both halves identically (compute-version-once): CI supplies the `version` job's outputs as
+# DENICE_HEIGHT, DENICE_PATCH, DENICE_HASH, DENICE_CHANNEL, DENICE_TAG, DENICE_VERSION; when they are not all set, this
+# script runs eng/compute-build-id.sh once itself, which keeps a supplied DENICE_HEIGHT and DENICE_HASH (another channel for
+# the same number). .NET gets them as the -p:Denice* globals, Rust as DENICE_VERSION.
+# The version folder is emptied before it is written, since the same commit builds the same version again (a local
+# build of uncommitted changes, too); the build stops if a Denice program is running from that folder.
 # Environment: DOTNET (default: dotnet), CARGO (default: cargo), DENICE_DOTNET_ARGS (extra args for dotnet publish,
 #   e.g. CI's signing switches).
 set -euo pipefail
@@ -29,18 +31,17 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DOTNET="${DOTNET:-dotnet}"
 CARGO="${CARGO:-cargo}"
 
-if [ -z "${DENICE_DAY:-}" ] || [ -z "${DENICE_TIME:-}" ] || [ -z "${DENICE_COMBINED:-}" ] || [ -z "${DENICE_HASH:-}" ] \
-   || [ -z "${DENICE_TAG:-}" ] || [ -z "${DENICE_VERSION:-}" ]; then
+if [ -z "${DENICE_HEIGHT:-}" ] || [ -z "${DENICE_PATCH:-}" ] || [ -z "${DENICE_HASH:-}" ] || [ -z "${DENICE_TAG:-}" ] \
+   || [ -z "${DENICE_VERSION:-}" ]; then
   while IFS='=' read -r key value; do
     case "$key" in
-      day) DENICE_DAY="$value" ;; time) DENICE_TIME="$value" ;; combined) DENICE_COMBINED="$value" ;;
-      hash) DENICE_HASH="$value" ;; channel) DENICE_CHANNEL="$value" ;; tag) DENICE_TAG="$value" ;;
-      version) DENICE_VERSION="$value" ;;
+      height) DENICE_HEIGHT="$value" ;; patch) DENICE_PATCH="$value" ;; hash) DENICE_HASH="$value" ;;
+      channel) DENICE_CHANNEL="$value" ;; tag) DENICE_TAG="$value" ;; version) DENICE_VERSION="$value" ;;
     esac
   done < <(GITHUB_OUTPUT='' "$REPO_ROOT/eng/compute-build-id.sh" "$CHANNEL_ARG")
 fi
 VERSION="$DENICE_VERSION"
-VERSION_ARGS="-p:DeniceDay=$DENICE_DAY -p:DeniceTime=$DENICE_TIME -p:DeniceCombined=$DENICE_COMBINED -p:DeniceHash=$DENICE_HASH -p:DeniceChannel=${DENICE_CHANNEL:-} -p:DeniceTag=$DENICE_TAG -p:DeniceVersion=$DENICE_VERSION"
+VERSION_ARGS="-p:DeniceHeight=$DENICE_HEIGHT -p:DenicePatch=$DENICE_PATCH -p:DeniceHash=$DENICE_HASH -p:DeniceChannel=${DENICE_CHANNEL:-} -p:DeniceTag=$DENICE_TAG -p:DeniceVersion=$DENICE_VERSION"
 
 # shellcheck source=eng/shipped-roots.conf
 source "$REPO_ROOT/eng/shipped-roots.conf"
@@ -52,6 +53,27 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"   # absolute: the Rust step runs in rust/ and rustc writes beside the output path
 VERSION_DIR="$OUT/versions/$VERSION"
 ENTRY="$VERSION_DIR/denice-v$VERSION-$RID$EXE"
+
+# running_from <folder>: the Denice programs running from <folder>, one per line ("<pid> <program>").
+running_from() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      DENICE_FOLDER="$(cygpath -w "$1")" powershell.exe -NoProfile -NonInteractive -Command \
+        '$f = $env:DENICE_FOLDER.TrimEnd("\") + "\"; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($f, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { "$($_.Id) $($_.Path)" }' \
+        | tr -d '\r'
+      ;;
+    *) ps axww -o pid=,args= | DENICE_FOLDER="$1/" awk 'index($0, ENVIRON["DENICE_FOLDER"])' ;;
+  esac
+}
+if [ -d "$VERSION_DIR" ]; then
+  running="$(running_from "$VERSION_DIR")"
+  if [ -n "$running" ]; then
+    echo "build-install-layout: Denice is running from $VERSION_DIR, which this build replaces; quit it and build again:" >&2
+    echo "$running" >&2
+    exit 1
+  fi
+fi
+rm -rf "$VERSION_DIR"
 mkdir -p "$VERSION_DIR"
 
 # The existing version tree carries the selected stock Linux media runtime. This is

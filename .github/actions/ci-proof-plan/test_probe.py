@@ -14,6 +14,7 @@ import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import edit_gate  # noqa: E402
 import outcome  # noqa: E402
 import plan  # noqa: E402
 from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
@@ -389,6 +390,85 @@ class ProbeOutcome(unittest.TestCase):
         self.assertIn("gpu-windows: hardware tests produced no passing result", result["failures"])
 
 
+class EditGate(unittest.TestCase):
+    """edit_gate.py (#241): a description edit's gate mirrors the newest real `gate` of its commit, waits for it, and
+    never passes without one."""
+    MIRROR = "Mirror the real gate"
+    OWN_RUN = 7
+
+    def gate(self, check_id, run_id, status="completed", conclusion="success", mirror=False):
+        steps = [{"name": self.MIRROR, "conclusion": None if mirror and status != "completed" else
+                  conclusion if mirror else "skipped"}, {"name": "Assert", "conclusion": None}]
+        check = {"id": check_id, "status": status, "conclusion": conclusion if status == "completed" else None,
+                 "details_url": f"https://github.com/test/repo/actions/runs/{run_id}/job/{check_id}",
+                 "app": {"slug": "github-actions"}}
+        return check, {"run_id": run_id, "status": status, "steps": steps}
+
+    def decide(self, *gates):
+        return edit_gate.decide([check for check, _ in gates], {check["id"]: job for check, job in gates},
+                                self.OWN_RUN, self.MIRROR)[0]
+
+    def test_mirrors_the_real_gate(self):
+        self.assertEqual(self.decide(self.gate(1, 5)), "pass")
+        self.assertEqual(self.decide(self.gate(1, 5, conclusion="failure")), "fail")
+        self.assertEqual(self.decide(self.gate(1, 5, conclusion="cancelled")), "fail")
+        self.assertEqual(self.decide(self.gate(1, 5, status="in_progress")), "wait")
+
+    def test_never_passes_without_a_real_gate(self):
+        self.assertEqual(self.decide(), "wait")
+        # Its own gate (still running) and another edit's mirror that passed are not the real gate.
+        self.assertEqual(self.decide(self.gate(3, self.OWN_RUN, status="in_progress", mirror=True),
+                                     self.gate(2, 6, mirror=True)), "wait")
+        # A check named gate that is not an Actions job is ignored.
+        check, _ = self.gate(4, 5)
+        self.assertEqual(edit_gate.decide([check], {}, self.OWN_RUN, self.MIRROR)[0], "wait")
+
+    def test_the_newest_real_gate_decides(self):
+        self.assertEqual(self.decide(self.gate(1, 5, conclusion="failure"), self.gate(2, 5)), "pass")
+        self.assertEqual(self.decide(self.gate(1, 5), self.gate(2, 5, status="queued")), "wait")
+        self.assertEqual(self.decide(self.gate(1, 5), self.gate(2, 6, mirror=True, conclusion="failure")), "pass")
+
+    def run_main(self, responses, wait_minutes="3"):
+        """main() against a faked gh that answers each poll in turn and a clock the fake sleep advances."""
+        now = [0.0]
+        polls = iter(responses)
+        jobs = {}
+
+        def fake_run(*args, stdin=None):
+            path = args[-1]
+            if "/check-runs" in path:
+                gates = next(polls)
+                jobs.update({check["id"]: job for check, job in gates})
+                return json.dumps([{"check_runs": [check for check, _ in gates]}])
+            return json.dumps(jobs[int(path.rsplit("/", 1)[1])])
+
+        def fake_sleep(seconds):
+            now[0] += seconds
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "test/repo", "HEAD_SHA": SHA, "GITHUB_RUN_ID": str(self.OWN_RUN),
+            "MIRROR_STEP": self.MIRROR, "WAIT_MINUTES": wait_minutes, "GITHUB_STEP_SUMMARY": f"{directory}/summary",
+        }), patch.object(edit_gate, "run", side_effect=fake_run), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = edit_gate.main(sleep=fake_sleep, clock=lambda: now[0])
+            return code, out.getvalue(), Path(directory, "summary").read_text()
+
+    def test_waits_for_the_real_gate_then_passes(self):
+        own = self.gate(9, self.OWN_RUN, status="in_progress", mirror=True)
+        code, out, summary = self.run_main([[own], [own, self.gate(8, 5, status="in_progress")], [own, self.gate(8, 5)]])
+        self.assertEqual(code, 0, out)
+        self.assertIn("the real gate passed", summary)
+
+    def test_fails_with_the_real_gates_result(self):
+        code, out, _ = self.run_main([[self.gate(8, 5, conclusion="failure")]])
+        self.assertEqual(code, 1)
+        self.assertIn("::error::the real gate concluded failure", out)
+
+    def test_fails_when_the_wait_runs_out(self):
+        code, out, _ = self.run_main([[]] * 3, wait_minutes="2")
+        self.assertEqual(code, 1)
+        self.assertIn("::error::waited 2 minutes and no real gate check exists for this commit yet", out)
+
+
 class ProofLookup(unittest.TestCase):
     def do_lookup(self, *, head_sha=SHA, present=None, **changes):
         expected = dict(unit="requirements", key=KEY, result="success", run_id="9", sha=SHA,
@@ -427,40 +507,6 @@ class ProofLookup(unittest.TestCase):
         self.assertIsNone(self.do_lookup(head_sha="b" * 40))
         self.assertIsNone(self.do_lookup(present=set()))
         self.assertIsNone(self.do_lookup(event="push"))
-
-
-class VersionStamp(unittest.TestCase):
-    def test_simultaneous_probes_derive_the_same_first_version(self):
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, encoding="utf-8").strip()
-        stamp = int(subprocess.check_output(["git", "show", "-s", "--format=%ct", commit], cwd=ROOT))
-        with tempfile.TemporaryDirectory() as directory:
-            env = os.environ.copy()
-            env.pop("GITHUB_OUTPUT", None)
-            env["CI_PROBE_VERSION_STAMP"] = "true"
-            results = []
-            for name in ("first", "second"):
-                version_file = Path(directory, name)
-                subprocess.run(["bash", "eng/compute-build-id.sh", "pr-0", str(version_file), commit],
-                               cwd=ROOT, env=env, capture_output=True, check=True)
-                results.append(json.loads(version_file.read_text()))
-            self.assertEqual(results[0], results[1])
-            self.assertEqual(results[0]["combined"], (stamp - 1577836800) // 2)
-
-    def test_nested_fixture_builds_keep_wall_clock_versioning(self):
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            date = work / "date"
-            # Freeze the wall clock so the fixture distinguishes the two version sources.
-            date.write_text("#!/bin/sh\nprintf '%s\\n' 1800000000\n")
-            date.chmod(0o755)
-            env = os.environ.copy()
-            env.pop("GITHUB_OUTPUT", None)
-            env.pop("CI_PROBE_VERSION_STAMP", None)
-            env.update(CI_PROBE="true", PATH=str(work) + os.pathsep + env["PATH"])
-            version_file = work / "version.json"
-            subprocess.run(["bash", "eng/compute-build-id.sh", "dev", str(version_file), "HEAD"],
-                           cwd=ROOT, env=env, capture_output=True, check=True)
-            self.assertEqual(json.loads(version_file.read_text())["combined"], (1800000000 - 1577836800) // 2)
 
 
 class Launcher(unittest.TestCase):
@@ -558,8 +604,8 @@ class Launcher(unittest.TestCase):
                 cleanup.assert_called_once_with("probe/specimen", SHA)
 
 
-def ci_job(job_id, name, conclusion):
-    return {"databaseId": job_id, "name": name, "status": "completed", "conclusion": conclusion}
+def ci_job(job_id, name, conclusion, status="completed", steps=()):
+    return {"databaseId": job_id, "name": name, "status": status, "conclusion": conclusion, "steps": list(steps)}
 
 
 class Rerun(unittest.TestCase):
@@ -572,17 +618,32 @@ class Rerun(unittest.TestCase):
         cls.tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.tool)
 
-    def attempt(self, *jobs, status="completed"):
-        return {"status": status, "conclusion": "failure", "attempt": 1, "url": self.URL, "jobs": list(jobs)}
+    def attempt(self, *jobs, status="completed", number=1):
+        return {"status": status, "conclusion": "failure", "attempt": number, "url": self.URL, "headSha": SHA,
+                "jobs": list(jobs)}
 
-    def rerun(self, attempts, dry_run=False):
-        """Runs the tool with gh run view answering from attempts in turn; returns the gh run rerun calls."""
+    def gate(self, job_id, conclusion, mirror=False, status="completed"):
+        """A `gate` job: a description edit's mirror runs the mirror step, a real gate skips it."""
+        step = {"name": self.tool.MIRROR_STEP, "status": "completed", "conclusion": conclusion if mirror else "skipped"}
+        return ci_job(job_id, "gate", conclusion, status=status, steps=[step])
+
+    def rerun(self, attempts, dry_run=False, others=None, mirror_reruns=None):
+        """Runs the tool on run 9 with gh run view answering from attempts in turn, and the other runs on its commit
+        from others (run id -> its run); returns run 9's gh run rerun calls, and adds other runs' to mirror_reruns."""
         views = iter(attempts)
+        others = others or {}
         reruns = []
 
         def gh(*args):
+            if args[:3] == ("gh", "run", "list"):
+                self.assertEqual(args[args.index("--commit") + 1], SHA)
+                return json.dumps([{"databaseId": 9, "status": "completed"}] +
+                                  [{"databaseId": run_id, "status": "completed"} for run_id in others])
             if args[:3] == ("gh", "run", "view"):
-                return json.dumps(next(views))
+                return json.dumps(next(views) if args[3] == "9" else others[int(args[3])])
+            if args[3] != "9":
+                mirror_reruns.append((int(args[3]), *args[args.index("--repo") + 2:]))
+                return ""
             reruns.append(args[args.index("--repo") + 2:])
             return ""
 
@@ -626,6 +687,41 @@ class Rerun(unittest.TestCase):
         shape = self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), ci_job(2, "windows-start / windows-start", "success"),
                              ci_job(3, "gpu-windows / windows", "success"))
         self.assertEqual(self.rerun([shape]), [("--failed",)])
+
+    def test_a_failed_real_gate_reruns_the_failed_mirrors_of_its_commit_once_it_runs_again(self):
+        """PR #251's mirror: a description edit's gate failed with the real gate; rerunning the real run reruns it too,
+        only after the real gate is running again (else it would read the old failed gate), and never a real gate or
+        a mirror that passed."""
+        shape = self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), self.gate(2, "failure"))
+        others = {20: self.attempt(ci_job(21, "plan", "success"), self.gate(22, "failure", mirror=True)),
+                  30: self.attempt(ci_job(31, "plan", "success"), self.gate(32, "success", mirror=True)),
+                  40: self.attempt(ci_job(41, "macos (osx-arm64)", "failure"), self.gate(42, "failure"))}
+        old = self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), self.gate(2, "failure"))
+        queued = self.attempt(ci_job(3, "macos (osx-arm64)", "success"), number=2, status="in_progress")
+        running = self.attempt(ci_job(3, "macos (osx-arm64)", "success"), self.gate(4, None, status="queued"), number=2,
+                               status="in_progress")
+        mirror_reruns = []
+        self.assertEqual(self.rerun([shape, old, queued, running], others=others, mirror_reruns=mirror_reruns),
+                         [("--failed",)])
+        self.assertEqual(mirror_reruns, [(20, "--failed")])
+        mirror_reruns.clear()
+        self.assertEqual(self.rerun([shape], dry_run=True, others=others, mirror_reruns=mirror_reruns), [])
+        self.assertEqual(mirror_reruns, [])
+
+    def test_mirrors_rerun_after_the_gpu_attempt_when_the_real_gate_passed_in_it(self):
+        first = self.attempt(ci_job(1, "linux-start", "success"), ci_job(2, "gpu-linux / linux", "failure"),
+                             self.gate(3, "failure"))
+        passed = self.attempt(ci_job(11, "gpu-linux / linux", "success"), self.gate(12, "success"), number=2)
+        others = {20: self.attempt(self.gate(22, "failure", mirror=True))}
+        mirror_reruns = []
+        self.assertEqual(self.rerun([first, passed, passed], others=others, mirror_reruns=mirror_reruns), [("--job", "1")])
+        self.assertEqual(mirror_reruns, [(20, "--failed")])
+
+    def test_a_mirror_run_or_a_passed_gate_looks_for_no_other_runs(self):
+        for shape in (self.attempt(self.gate(2, "failure", mirror=True)),
+                      self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), self.gate(2, "success"))):
+            with self.subTest(shape=shape["jobs"][-1]["steps"][0]["conclusion"]):
+                self.assertEqual(self.rerun([shape], others={20: "never read"}), [("--failed",)])
 
     def test_refuses_a_running_run_or_one_with_nothing_failed(self):
         for shape, message in ((self.attempt(ci_job(1, "macos", "failure"), status="in_progress"), "in_progress"),

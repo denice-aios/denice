@@ -243,13 +243,14 @@
     <Compile Remove="OpenCudaCopies.Linux.cs" />
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
+    <Compile Remove="Mp4AudioPrimingFileTests.Linux.cs" />
     <Compile Remove="ImagePatcherProbe.Linux.cs" />
     <Compile Remove="FakeXSettingsDisplay.Linux.cs" />
     <Compile Remove="LinuxReduceMotionTests.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux libraries' pure pieces (the native library's ELF reader behind the browser-audio redirection, the ALSA output's pacing, the
-       recorder's audio branch shape and timeline, the XSETTINGS reader behind the Reduce Motion setting) have no
+       recorder's audio branch shape and timeline and its MP4 edit that skips the AAC encoder's start delay, the XSETTINGS reader behind the Reduce Motion setting) have no
        native calls, so the tests compile the same source themselves on every other leg. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
@@ -257,6 +258,7 @@
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/RecordingAudioBranch.cs" Link="LinuxPure/RecordingAudioBranch.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/GstAudioBranch.cs" Link="LinuxPure/GstAudioBranch.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/Mp4AudioPriming.cs" Link="LinuxPure/Mp4AudioPriming.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Desktop/XSettings.cs" Link="LinuxPure/XSettings.cs" />
   </ItemGroup>
 

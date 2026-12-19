@@ -155,7 +155,10 @@ internal sealed class GstRecordingGraph : IGstRecording
         }
     }
 
-    /// <summary>Waits for the muxer's end of stream, then stops native processing; the caller bounds the wait.</summary>
+    /// <summary>
+    /// Waits for the muxer's end of stream, then stops native processing and, before the file closes, skips the AAC
+    /// encoder's start delay in it (<see cref="AudioPrimingSkip"/>); the caller bounds the wait.
+    /// </summary>
     internal void WaitForEnd()
     {
         if (!_endReceived)
@@ -169,7 +172,21 @@ internal sealed class GstRecordingGraph : IGstRecording
             ConsumeMessage(message);
         }
 
-        StopPipeline();
+        // The muxer has written its last header only once the pipeline is NULL; the file stays open for the edit, which a
+        // failed recording does not get, so its own failure is the one reported.
+        ReleasePipeline();
+        try
+        {
+            if (_file is not null && (_failure ?? _cuda?.ReleaseFailure) is null)
+            {
+                ServiceLookup.Get<AudioPrimingSkip>()(_file, GstAudioBranch.EncoderDelayFrames, _format.AudioSampleRate);
+            }
+        }
+        finally
+        {
+            StopPipeline();
+        }
+
         CheckErrors();
     }
 
@@ -197,21 +214,7 @@ internal sealed class GstRecordingGraph : IGstRecording
     /// <summary>Stops native processing; a failure leaves the pipeline, the file handle and the self-root retained.</summary>
     internal void StopPipeline()
     {
-        if (_pipeline != 0)
-        {
-            // A native worker must never write through a recycled descriptor.
-            SetStateAndWait(NullState);
-            if (_bus != 0)
-            {
-                ServiceLookup.Get<IGstMedia>().Release(_bus);
-                _bus = 0;
-            }
-
-            ServiceLookup.Get<IGstMedia>().Release(_pipeline);
-            _pipeline = 0;
-            _source = 0;
-        }
-
+        ReleasePipeline();
         _encoder?.Dispose();
         _encoder = null;
         _file?.Dispose();
@@ -239,6 +242,25 @@ internal sealed class GstRecordingGraph : IGstRecording
                 GstElementSpec element = GstAudioBranch.Elements[index];
                 throw new NotSupportedException($"The recording's audio track cannot link {element.Factory} to {(index + 1 < audio.Length ? GstAudioBranch.Elements[index + 1].Factory : "mp4mux")}.");
             }
+        }
+    }
+
+    // Sets the pipeline to NULL and releases it and its bus; a failure leaves them retained.
+    private void ReleasePipeline()
+    {
+        if (_pipeline != 0)
+        {
+            // A native worker must never write through a recycled descriptor.
+            SetStateAndWait(NullState);
+            if (_bus != 0)
+            {
+                ServiceLookup.Get<IGstMedia>().Release(_bus);
+                _bus = 0;
+            }
+
+            ServiceLookup.Get<IGstMedia>().Release(_pipeline);
+            _pipeline = 0;
+            _source = 0;
         }
     }
 

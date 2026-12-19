@@ -3,7 +3,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Windows;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The blittable <c>WINTRUST_FILE_INFO</c>: names the file <c>WinVerifyTrust</c> checks. Field order and types mirror

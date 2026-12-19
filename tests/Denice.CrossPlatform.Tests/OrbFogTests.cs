@@ -20,6 +20,10 @@ public sealed class OrbFogTests
     private const int Ring = OrbFogLanes.RingFrames;
     private const int Second = OrbOpening.FramesPerSecond;
 
+    // The types every fog frame runs through: a compilation of one of their methods while frames are measured means the
+    // path has not settled.
+    private static readonly string[] FogPath = [typeof(OrbFog).FullName!, typeof(OrbFogLanes).FullName!, typeof(OrbPacked).FullName!];
+
     [Fact]
     public void TheFogAtATickIsTheSameSteppedFrameByFrameJumpedOrWoundBack()
     {
@@ -156,26 +160,42 @@ public sealed class OrbFogTests
     {
         OrbFog fog = OrbFog.Create(OrbMotion.Stored);
         float[][] trail = [.. Enumerable.Range(0, OrbFogLanes.Channels).Select(_ => new float[OrbFog.Places])];
-        fog.MoveToTick(10 * Second, faster: true);
+        using var evidence = AllocationEvidence.Start("frame", Second, FogPath);
 
-        // Every trail read once first, so the runtime's one-time cost of a first call (seen on Windows Arm when this test
-        // runs first in its process) is not counted as the frame's.
+        // One full untimed second of frames first, so the runtime's one-time work on the frame's path is not counted as a
+        // frame's: a first call (seen on Windows Arm when this test ran first in its process), and the on-stack replacement
+        // and tier-up compiles of MoveToTick and of this method, which run on this thread once their loops have run long
+        // enough (issue #240: 7712 bytes in one measured second on linux-x64).
+        for (long tick = (9 * Second) + 1; tick <= 10 * Second; tick++)
+        {
+            Frame(fog, tick, trail);
+        }
+
+        // Each frame's own allocation goes into the evidence's preallocated array, so measuring it allocates nothing.
+        long[] frames = evidence.BeginWindow();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long last = before;
+        for (int frame = 0; frame < frames.Length; frame++)
+        {
+            Frame(fog, (10 * Second) + 1 + frame, trail);
+            long now = GC.GetAllocatedBytesForCurrentThread();
+            frames[frame] = now - last;
+            last = now;
+        }
+
+        long allocated = last - before;
+        evidence.EndWindow(allocated);
+        allocated.Should().Be(0, "every buffer is kept from frame to frame; the bytes per frame and the runtime's events in the measured second:\n{0}", allocated == 0 ? string.Empty : evidence.Describe());
+    }
+
+    // One frame: the fog moved to its tick in the faster mode and every particle's ribbon read.
+    private static void Frame(OrbFog fog, long tick, float[][] trail)
+    {
+        fog.MoveToTick(tick, faster: true);
         for (int particle = 0; particle < fog.Count; particle++)
         {
             fog.Trail(particle, trail[0], trail[1], trail[2], trail[3]);
         }
-
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (long tick = (10 * Second) + 1; tick <= 11 * Second; tick++)
-        {
-            fog.MoveToTick(tick, faster: true);
-            for (int particle = 0; particle < fog.Count; particle++)
-            {
-                fog.Trail(particle, trail[0], trail[1], trail[2], trail[3]);
-            }
-        }
-
-        (GC.GetAllocatedBytesForCurrentThread() - before).Should().Be(0, "every buffer is kept from frame to frame");
     }
 
     private static double Radius(float[] knots, int knot)

@@ -5,7 +5,9 @@
 #
 #   eng\devsetup.ps1 [check]               what is here, what is missing, and which step each gap blocks (the default;
 #                                          changes nothing). Exit 0 only when nothing is missing.
-#   eng\devsetup.ps1 install [group ...]   adds only what is missing; groups: dotnet, rust; default all. Then checks
+#   eng\devsetup.ps1 install [group ...]   adds only what is missing; groups: dotnet, rust (rustup and the product's
+#                                          toolchain: what a build needs), rust-checks (the custom rules' nightly and
+#                                          the cargo tools: what eng/rust-checks.sh needs); default all. Then checks
 #                                          again and exits 1 if anything is still missing.
 #   eng\devsetup.ps1 run [args ...]        builds the real app, unsigned, and starts it with the args, e.g. `run gui`:
 #                                          eng/build-install-layout.sh (under Git Bash) builds both halves (the Rust
@@ -17,7 +19,8 @@
 #   .NET SDK   Microsoft's dotnet-install.ps1 -JsonFile global.json, into its default %LOCALAPPDATA%\Microsoft\dotnet
 #   Rust       rustup-init.exe with --no-modify-path, into rustup's default %USERPROFILE%\.cargo and .rustup
 #              ($env:CARGO_HOME and $env:RUSTUP_HOME when set); the toolchains are `rustup toolchain install` in each
-#              pinned folder; the cargo tools are `cargo install --locked`
+#              pinned folder; the cargo tools are their projects' prebuilt programs at the pins, SHA-256 checked,
+#              into %USERPROFILE%\.cargo\bin (eng/install-cargo-tool.sh, under Git Bash)
 # The same default places are searched, so a normal install is found even when it is not on PATH. devsetup never edits
 # PATH, profiles or .env: what it finds goes on PATH for its own child processes only, and, in GitHub Actions, into
 # $env:GITHUB_PATH for the job's later steps. Git for Windows, Python and the Visual Studio C++ build tools need an
@@ -34,7 +37,7 @@ $ProductToolchain = Join-Path $RepoRoot 'rust/rust-toolchain.toml'
 $RulesToolchain = Join-Path $RepoRoot 'rust/lints/denice_rules/rust-toolchain.toml'
 $DevTools = Get-Content -Raw (Join-Path $RepoRoot 'eng/dev-tools.json') | ConvertFrom-Json
 $DotnetPin = (Get-Content -Raw (Join-Path $RepoRoot 'global.json') | ConvertFrom-Json).sdk.version
-$Usage = 'usage: eng\devsetup.ps1 [check | install [dotnet|rust ...] | install probe | run [args ...]]'
+$Usage = 'usage: eng\devsetup.ps1 [check | install [dotnet|rust|rust-checks ...] | install probe | run [args ...]]'
 
 $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
     'X64' { 'x64' }
@@ -42,6 +45,7 @@ $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
     default { throw "devsetup.ps1: unsupported processor $_" }
 }
 $Rid = "win-$Arch"
+$Triple = if ($Arch -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
 
 # ---- The pin files ----------------------------------------------------------------------------------------------------
 
@@ -109,7 +113,7 @@ function Find-Rustup {
     $false
 }
 
-# What was found goes on PATH for this script's child processes (rustup's proxies, cargo install, the build).
+# What was found goes on PATH for this script's child processes (rustup's proxies, the build).
 function Use-FoundTools {
     foreach ($dir in @($script:Found.cargo, $script:Found.dotnet)) {
         if ($dir -and -not (($env:PATH -split ';') -contains $dir)) { $env:PATH = "$dir;$env:PATH" }
@@ -134,10 +138,10 @@ $Requirements = @(
     @{ Id = 'msvc'; Label = 'MSVC C++ build tools'; Group = 'admin'; Steps = 'app rust' }
     @{ Id = 'rustup'; Label = 'rustup'; Group = 'rust'; Steps = 'app rust' }
     @{ Id = 'rust'; Label = 'Rust (product)'; Group = 'rust'; Steps = 'app rust' }
-    @{ Id = 'rules'; Label = 'Rust (custom rules)'; Group = 'rust'; Steps = 'rust' }
-    @{ Id = 'cargo-llvm-cov'; Label = 'cargo-llvm-cov'; Group = 'rust'; Steps = 'rust' }
-    @{ Id = 'cargo-dylint'; Label = 'cargo-dylint'; Group = 'rust'; Steps = 'rust' }
-    @{ Id = 'dylint-link'; Label = 'dylint-link'; Group = 'rust'; Steps = 'rust' }
+    @{ Id = 'rules'; Label = 'Rust (custom rules)'; Group = 'rust-checks'; Steps = 'rust' }
+    @{ Id = 'cargo-llvm-cov'; Label = 'cargo-llvm-cov'; Group = 'rust-checks'; Steps = 'rust' }
+    @{ Id = 'cargo-dylint'; Label = 'cargo-dylint'; Group = 'rust-checks'; Steps = 'rust' }
+    @{ Id = 'dylint-link'; Label = 'dylint-link'; Group = 'rust-checks'; Steps = 'rust' }
 )
 
 $StepNames = [ordered]@{
@@ -231,12 +235,18 @@ function Test-Toolchain([string]$File) {
     $true
 }
 
-# A cargo tool at its eng/dev-tools.json version, as cargo install records it.
+# A cargo tool at its eng/dev-tools.json version, as eng/install-cargo-tool.sh records it (or cargo install, for one a
+# developer built before).
 function Test-CargoTool([string]$Name) {
     $want = Get-Pin $Name
+    $record = Join-Path $CargoHome '.denice-cargo-tools'
     $crates = Join-Path $CargoHome '.crates.toml'
     $found = $null
-    if (Test-Path -LiteralPath $crates) {
+    if (Test-Path -LiteralPath $record) {
+        $line = Get-Content $record | Where-Object { $_ -match "^$([regex]::Escape($Name)) ([^ ]+)$" } | Select-Object -First 1
+        if ($line -and $line -match "^$([regex]::Escape($Name)) ([^ ]+)$") { $found = $Matches[1] }
+    }
+    if (-not $found -and (Test-Path -LiteralPath $crates)) {
         $line = Get-Content $crates | Where-Object { $_ -match "^`"$([regex]::Escape($Name)) ([^ ]+) " } | Select-Object -First 1
         if ($line -and $line -match "^`"$([regex]::Escape($Name)) ([^ ]+) ") { $found = $Matches[1] }
     }
@@ -265,17 +275,29 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "devsetup.ps1: $Program $($Arguments -join ' ') exited $LASTEXITCODE" }
 }
 
+# Runs one of the repository's bash scripts under Git Bash, as on macOS and Linux; forward slashes, which Git Bash reads
+# as Windows paths.
+function Invoke-GitBashScript([string]$Script, [string[]]$Arguments) {
+    $bash = Get-GitBash
+    if (-not $bash) { throw "devsetup.ps1: $Script runs under Git Bash (Git for Windows); install it first" }
+    Invoke-Checked $bash (@((Join-Path $RepoRoot $Script).Replace('\', '/')) + @($Arguments | ForEach-Object { $_.Replace('\', '/') }))
+}
+
+# A pinned installer of eng/dev-tools.json, through eng/download-pinned.sh (our copy first, SHA-256 checked).
+function Get-PinnedTool([string]$File, [string]$Work) {
+    $path = Join-Path $Work $File
+    Invoke-GitBashScript 'eng/download-pinned.sh' @('--tool', $File, $path) | Out-Host   # the path is this function's only output
+    $path
+}
+
 function Install-Requirement([string]$Id, [string]$Work) {
     switch ($Id) {
         'dotnet' {
-            $installer = Join-Path $Work 'dotnet-install.ps1'
-            Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $installer
+            $installer = Get-PinnedTool 'dotnet-install.ps1' $Work
             & $installer -JsonFile (Join-Path $RepoRoot 'global.json')
         }
         'rustup' {
-            $init = Join-Path $Work 'rustup-init.exe'
-            $machine = if ($Arch -eq 'arm64') { 'aarch64' } else { 'x86_64' }
-            Invoke-WebRequest "https://win.rustup.rs/$machine" -OutFile $init
+            $init = Get-PinnedTool "rustup-init-$Triple.exe" $Work
             Invoke-Checked $init @('-y', '--no-modify-path', '--default-toolchain', 'none')
         }
         { $_ -in 'rust', 'rules' } {
@@ -285,9 +307,9 @@ function Install-Requirement([string]$Id, [string]$Work) {
             try { Invoke-Checked (Find-Program $script:Found.cargo 'rustup') @('toolchain', 'install') } finally { Pop-Location }
         }
         default {
-            # cargo install runs in rust\, so it builds with the product's pinned toolchain.
-            Push-Location (Join-Path $RepoRoot 'rust')
-            try { Invoke-Checked 'cargo' @('install', $Id, '--version', (Get-Pin $Id), '--locked') } finally { Pop-Location }
+            # The same install as on macOS and Linux (eng/install-cargo-tool.sh: the pinned prebuilt program, SHA-256
+            # checked).
+            Invoke-GitBashScript 'eng/install-cargo-tool.sh' @($Id, $Triple, $CargoHome)
         }
     }
 }
@@ -360,7 +382,7 @@ switch ($mode) {
             exit 0
         }
         $groups = if ($rest.Count -gt 0) { $rest } else { @('all') }
-        foreach ($group in $groups) { if ($group -notin 'all', 'dotnet', 'rust') { throw $Usage } }
+        foreach ($group in $groups) { if ($group -notin 'all', 'dotnet', 'rust', 'rust-checks') { throw $Usage } }
         $work = Join-Path ([IO.Path]::GetTempPath()) ('denice-devsetup-' + [Guid]::NewGuid())
         New-Item -ItemType Directory $work | Out-Null
         try {

@@ -10,12 +10,24 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def bash():
+    """The bash that runs eng/download-pinned.sh: on Windows Git Bash, where eng/devsetup.ps1 finds it (Get-GitBash),
+    never the bash.exe of Windows' own folders."""
+    if platform.system() != "Windows":
+        return "bash"
+    for root in (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles")):
+        if root and Path(root, "Git", "bin", "bash.exe").is_file():
+            return str(Path(root, "Git", "bin", "bash.exe"))
+    raise ValueError("yq downloads under Git Bash (Git for Windows); install it first")
 
 
 @functools.cache
 def pinned_yq(install=False):
-    pins = json.loads((Path(__file__).resolve().parents[3] / "eng/dev-tools.json").read_text())
+    pins = json.loads((ROOT / "eng/dev-tools.json").read_text())
     version = pins["yq"]
     operating_system = platform.system().lower()
     arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
@@ -44,12 +56,11 @@ def pinned_yq(install=False):
         script = "eng/devsetup.ps1" if operating_system == "windows" else "eng/devsetup.sh"
         raise ValueError(f"yq v{version} is required. Run {script} install probe")
     path.parent.mkdir(parents=True, exist_ok=True)
-    url = f"https://github.com/mikefarah/yq/releases/download/v{version}/{asset}"
     with tempfile.TemporaryDirectory(dir=path.parent) as work:
+        # Our copy first, then the project's release, kept only when its SHA-256 is the eng/dev-tools.json pin.
         download = Path(work, executable)
-        urllib.request.urlretrieve(url, download)
-        if hashlib.sha256(download.read_bytes()).hexdigest() != checksum:
-            raise ValueError(f"yq release file {asset} has a different SHA256 from eng/dev-tools.json")
+        subprocess.run([bash(), (ROOT / "eng/download-pinned.sh").as_posix(), "--tool", asset, download.as_posix()],
+                       check=True, stdout=subprocess.DEVNULL)
         download.chmod(0o755)
         os.replace(download, path)
     return str(path)
@@ -58,5 +69,5 @@ def pinned_yq(install=False):
 if __name__ == "__main__":
     try:
         print(pinned_yq(install=True))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

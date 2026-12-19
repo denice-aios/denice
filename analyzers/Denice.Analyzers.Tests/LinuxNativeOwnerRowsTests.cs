@@ -17,8 +17,8 @@ namespace Denice.Analyzers.Tests;
 /// hardware area
 /// IEglGraphics owns libEGL and libGLESv2, ICudaDriver owns libcuda and libgstcuda, and IGstMedia owns the GStreamer,
 /// GObject and GLib libraries and loads the packaged media libraries; in <c>Denice.CrossPlatform.Linux.Native</c> the X11,
-/// PulseAudio, ALSA and loaded-image owners own theirs (step 10); in <c>Denice.CrossPlatform.Linux</c> the POSIX file
-/// system's Linux half owns the recording file's openat and lseek. Every one of these assemblies is enforced, so only an
+/// PulseAudio, ALSA and loaded-image owners own theirs (step 10), ILibcFileCalls owns the recording file's openat and lseek,
+/// and the shared desktop core's IProcessExits owns the pidfd calls; <c>Denice.CrossPlatform.Linux</c> owns none. Every one of these assemblies is enforced, so only an
 /// owner class may make a native use. Run with the production analyzers.
 /// </summary>
 public class LinuxNativeOwnerRowsTests
@@ -89,25 +89,31 @@ public class LinuxNativeOwnerRowsTests
     }
 
     [Theory]
-    [InlineData("openat")]
-    [InlineData("lseek")]
-    public void TheRecordingFileCalls_AreOwnedByThePosixVariantInTheLinuxLibraryOnly(string symbol)
+    [InlineData("openat", LinuxNative, "ILibcFileCalls")]
+    [InlineData("lseek", LinuxNative, "ILibcFileCalls")]
+    [InlineData("syscall", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
+    [InlineData("poll", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
+    [InlineData("waitid", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
+    [InlineData("close", NativeOwners.DesktopBrowserNamespace, NativeOwners.ProcessExitsName)]
+    public void TheRecordingFileAndProcessExitCalls_AreOwnedInTheNativeAssemblyOnly(string symbol, string ownerNamespace, string owner)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, symbol));
 
-        Assert.Equal(CrossPlatformBoundary.PosixName, row.Namespace);
-        Assert.Equal(CrossPlatformBoundary.PosixVariantName, row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.MacOsName)));
+        Assert.Equal(ownerNamespace, row.Namespace);
+        Assert.Equal(owner, row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(LinuxNative)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
         Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
     }
 
     [Fact]
-    public void LibcOpen_StaysTheSharedPosixFileSystems()
+    public void LibcOpen_StaysTheSharedLibcFileCallsOwner()
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, "open"));
 
-        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
+        Assert.Equal("ILibcFiles", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixNativeName)));
+        Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
     }
 

@@ -9,8 +9,8 @@ description: >
   computes a new number and writes the file. eng/compute-build-id.sh adds this run's channel; the hash is the commit's
   own SHA. The file is saved again under this run's commit.
   The commit: a pull request's head, a merge group's head, a push's commit.
-  A pinned probe uses the published number when one exists, otherwise the commit timestamp yields the same number
-  across simultaneous launches. Probe version artifacts stay separate from ordinary CI version artifacts.
+  A pinned probe uses the published number when one exists, otherwise the commit's height (the same number across
+  simultaneous launches). Probe version artifacts stay separate from ordinary CI version artifacts.
   Carried through merges: a merge group, or a push whose commit is a pull request merge, with no file of its own uses the
   file of the merged pull request whose head contains the most of the others' heads (Tim: "WHICH ever has the "most
   inclusive" commit so that the build of that "includes the other""), and when that leaves a tie the highest pull request
@@ -28,12 +28,10 @@ inputs:
     description: Token with actions:read.
     required: true
 outputs:
-  day:
-    value: ${{ steps.compute.outputs.day }}
-  time:
-    value: ${{ steps.compute.outputs.time }}
-  combined:
-    value: ${{ steps.compute.outputs.combined }}
+  height:
+    value: ${{ steps.compute.outputs.height }}
+  patch:
+    value: ${{ steps.compute.outputs.patch }}
   hash:
     value: ${{ steps.compute.outputs.hash }}
   channel:
@@ -182,7 +180,6 @@ runs:
       shell: bash
       env:
         CHANNEL: ${{ inputs.channel }}
-        CI_PROBE_VERSION_STAMP: ${{ inputs.probe }}
         FILE: ${{ steps.find.outputs.file }}
         # The hash is the commit's own SHA: a release's commit, else this run's commit (never the temporary merge commit).
         NUMBER_COMMIT: ${{ steps.find.outputs.number_commit || steps.find.outputs.commit }}

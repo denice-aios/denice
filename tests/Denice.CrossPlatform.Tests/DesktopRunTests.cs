@@ -12,6 +12,7 @@ using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using SkiaSharp;
 using Xilium.CefGlue;
 using Xunit;
@@ -559,7 +560,7 @@ public sealed class DesktopRunTests : IDisposable
         host.Encoder.Captured.Should().Equal(0, 1, 2);
         host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 captured frames into the video at 1024x768; dropped 0 while the encoder was busy.")
             .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped/screen skipped; main-thread import ms/waiting for a picture ms; audio arrived/silence marked): 0s ")
-            .And.EndWith(" 3/3/0/0 0ms/0ms 0ms/0ms.", "the run's three frames all fall in its first second, each captured and none skipped on screen, no import or picture wait, and no browser audio or silence mark arrives");
+            .And.Contain(" 3/3/0/0 0ms/0ms 0ms/0ms.", "the run's three frames all fall in its first second, each captured and none skipped on screen, no import or picture wait, and no browser audio or silence mark arrives");
     }
 
     [Fact]
@@ -641,6 +642,54 @@ public sealed class DesktopRunTests : IDisposable
         statistics.ShowReadySeconds.Should().BeNull();
         statistics.ShowJitterSeconds.Should().BeNull();
         statistics.Describe(null).Should().NotContain("Boot show");
+    }
+
+    [Fact]
+    public void StatisticsKeepTheFiveLongestIntervalsBetweenFramesWithWhereTheirTimeWentUntilReset()
+    {
+        FrameStatistics statistics = FrameStatistics.Create();
+        for (int frame = 0; frame < 7; frame++)
+        {
+            statistics.FrameInterval(TimeSpan.FromSeconds(frame), TimeSpan.FromSeconds(frame + 0.5), new FrameStatistics.FrameTiming(1, 10 * frame, frame % 2 == 0, 2), work: 3, waiting: 4);
+        }
+
+        statistics.Describe(null).Should().EndWith(
+            " Longest intervals between rendered frames on the frames thread (frame clock seconds, milliseconds = the earlier frame's layout + present + recording and signal, then posted work + waiting for the next frame): "
+                + "6.000-6.500 s 70 ms = 1 + 60 to screen + 2 + 3 + 4; 5.000-5.500 s 60 ms = 1 + 50 off screen + 2 + 3 + 4; 4.000-4.500 s 50 ms = 1 + 40 to screen + 2 + 3 + 4; "
+                + "3.000-3.500 s 40 ms = 1 + 30 off screen + 2 + 3 + 4; 2.000-2.500 s 30 ms = 1 + 20 to screen + 2 + 3 + 4.",
+            "the five longest are kept, longest first, each with the earlier frame's parts and the time after it");
+
+        statistics.Reset();
+        statistics.Describe(null).Should().NotContain("Longest intervals");
+    }
+
+    [Fact]
+    public void TheTimelineNamesEachStallOfTheFrameLoopAfterAMomentAndListsItsSteps()
+    {
+        var clock = new FakeTimeProvider();
+        long At(double milliseconds) => (long)(milliseconds * clock.TimestampFrequency / 1000);
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.FrameTimed(0.983, At(990), new FrameStatistics.FrameTiming(1, 2, false, 1), work: 0, waiting: 0);
+        statistics.FrameTimed(1.000, At(995), new FrameStatistics.FrameTiming(1, 5, false, 2), work: 0, waiting: 1);
+        statistics.BrowserFrameAsked(TimeSpan.FromSeconds(1.004), At(1004));
+        statistics.BrowserFrameImported(TimeSpan.FromSeconds(1.010), TimeSpan.FromMilliseconds(4), TimeSpan.Zero, At(1010));
+        statistics.FrameTimed(1.017, At(1012), new FrameStatistics.FrameTiming(0, 300, true, 2), work: 0, waiting: 9);
+        statistics.BrowserFrameAsked(TimeSpan.FromSeconds(1.314), At(1314));
+        statistics.BrowserFrameImported(TimeSpan.FromSeconds(1.330), TimeSpan.FromMilliseconds(3), TimeSpan.Zero, At(1330));
+        statistics.FrameTimed(1.333, At(1400), new FrameStatistics.FrameTiming(0, 2, true, 70), work: 55, waiting: 30);
+        statistics.BrowserFrameAsked(TimeSpan.FromSeconds(1.6), At(1600));
+        statistics.FrameTimed(2.000, At(2000), new FrameStatistics.FrameTiming(0, 2, true, 1), work: 0, waiting: 400);
+
+        statistics.Timeline(At(1000), TimeSpan.FromMilliseconds(500), clock).Should().Be(
+            "Host frame loop for 500 ms from here, stalls of 50 ms or more: +4 310 ms with no frame request sent to Chromium; +10 320 ms with no browser frame imported; "
+                + "+12 300 ms in present to screen of frame 1.017 s; +314 286 ms with no frame request sent to Chromium; +315 55 ms in posted work on the frames thread before frame 1.333 s; "
+                + "+402 70 ms in recording of frame 1.333 s. Its steps (ms from here; frame: its frame-clock time, layout/present/recording ms; request: a frame request sent to Chromium; "
+                + "import: a browser frame imported, ms on the main thread): -5 frame 1.000 s 1/5 off screen/2, +4 request, +10 import 4, +12 frame 1.017 s 0/300 to screen/2, +314 request, "
+                + "+330 import 3, +400 frame 1.333 s 0/2 to screen/70.",
+            "a frame that ended before the moment and one whose wait began after the window are left out, and a gap reaching into the window is a stall");
+
+        statistics.Reset();
+        statistics.Timeline(At(1000), TimeSpan.FromMilliseconds(500), clock).Should().Contain("stalls of 50 ms or more: none.").And.EndWith("on the main thread): none.");
     }
 
     [Fact]

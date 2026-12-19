@@ -62,6 +62,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public string LastFrameStatistics => _statistics.Describe(LastAudioError);
 
     /// <inheritdoc />
+    public string FrameTimeline(long from, TimeSpan length) => _statistics.Timeline(from, length, ServiceLookup.Get<TimeProvider>());
+
+    /// <inheritdoc />
     public int Run(IApplicationSession application, IStartupTimeline startup)
     {
         ArgumentNullException.ThrowIfNull(application);

@@ -18,6 +18,16 @@ public interface IPlatformDesktop
     string LastFrameStatistics { get; }
 
     /// <summary>
+    /// Describes the latest run's frame loop from a moment for a length: its stalls, naming the step each was in, then each
+    /// rendered frame's parts, each frame request sent to the browser and each browser frame imported, so a check of a moment
+    /// it pressed says whether the host held the page's frames then. The run's latest minute or so of frames is kept.
+    /// </summary>
+    /// <param name="from">The moment, a timestamp of the run's clock (<see cref="TimeProvider"/> from the lookup).</param>
+    /// <param name="length">How long after it to describe.</param>
+    /// <returns>The description.</returns>
+    string FrameTimeline(long from, TimeSpan length);
+
+    /// <summary>
     /// Runs the desktop on the calling application main thread until its window closes or code ends it, then closes the
     /// browser and finishes the recording. The browser engine is still up: call <see cref="Shutdown"/> once the run's results
     /// are written, also when this throws. The run's inputs (run.record: the optional MP4 destination, which

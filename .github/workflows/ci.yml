@@ -5,7 +5,7 @@ name: CI
 #
 # Version id: one leading `version` job computes it once (compute-version-once) and passes it to every OS job
 # and the release job as -p:Denice* args / outputs, so all jobs stamp the identical id. dev => -pre-release,
-# main => none. The number (MAJOR.MINOR, Day, Time, combined, hash) is made once per commit and kept as its version file
+# main => none. The number (MAJOR.MINOR, the git height, hash) is made once per commit and kept as its version file
 # (version-<commit SHA>), carried through merges and promotions; every later run of the commit reads it and adds only its
 # own channel (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH
 # -> THAT file is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds.";
@@ -53,7 +53,8 @@ on:
   # pre-releases, main releases; working pushes run CI but never release. A pull request adds systems to its own run
   # with a `CI: +name ...` line in its description (Tim, 2026-12-09: "I want the PRs to specify this without A physical
   # cange to the CI.yaml script becuase that needs to be conssitent all the time."). `edited` reruns the plan when the
-  # description's CI line (or the base) changed, and only what is not proven runs; any other edit runs nothing.
+  # description's CI line (or the base) changed, and only what is not proven runs; any other edit runs only a gate that
+  # mirrors the real gate of the same commit (see the gate job).
   pull_request:
     branches: [working, fast, dev, main]
     types: [opened, synchronize, reopened, edited]
@@ -132,6 +133,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pinned probe's version is the commit's git height (.github/actions/ci-proof-plan), counted over the history.
+          fetch-depth: 0
       - id: plan
         uses: ./.github/actions/ci-proof-plan
         with:
@@ -177,9 +180,8 @@ jobs:
       contents: read
       actions: read              # version file lookup and download across runs
     outputs:
-      day: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).day || steps.id.outputs.day }}
-      time: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).time || steps.id.outputs.time }}
-      combined: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).combined || steps.id.outputs.combined }}
+      height: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).height || steps.id.outputs.height }}
+      patch: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).patch || steps.id.outputs.patch }}
       hash: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).hash || steps.id.outputs.hash }}
       channel: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).channel || steps.id.outputs.channel }}
       # The single assembled version string (compute-build-id.sh is its sole owner): `tag` = MSBuild Version /
@@ -208,7 +210,7 @@ jobs:
           fi
           echo "ship=$ship" >> "$GITHUB_OUTPUT"
           echo "ships a release: $ship"
-      - name: Test the version file (a second run of a commit keeps its number and changes only the channel)
+      - name: Test the version (the height; a second run of a commit keeps its number and changes only the channel)
         if: needs.plan.outputs.mode != 'probe' || needs.plan.outputs.version_tests == 'true'
         run: eng/test-compute-build-id.sh
       - id: id
@@ -264,13 +266,12 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filter || matrix.filter }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
       # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
-      DENICE_DAY: ${{ needs.version.outputs.day }}
-      DENICE_TIME: ${{ needs.version.outputs.time }}
-      DENICE_COMBINED: ${{ needs.version.outputs.combined }}
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
       DENICE_HASH: ${{ needs.version.outputs.hash }}
       DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
       DENICE_TAG: ${{ needs.version.outputs.tag }}
@@ -303,7 +304,7 @@ jobs:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
           DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
         run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
-      # Only the osx-arm64 leg installs the cargo tools; the Intel leg builds with the runner's rustup, which fetches the
+      # Only the osx-arm64 leg runs the install; the Intel leg builds with the runner's rustup, which fetches the
       # pinned toolchain (rust/rust-toolchain.toml) the first time cargo runs, as its layout build always has.
       - uses: ./.github/actions/install-pinned-rust
         if: matrix.rid == 'osx-arm64'
@@ -485,12 +486,13 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
-        # fast, dev or main already builds on its release channel and is tested as built.
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
         shell: bash
         run: |
           case "${DENICE_CHANNEL:-}" in
             fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/${{ matrix.rid }}" >> "$GITHUB_ENV" ;;
-            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
                  eng/build-install-layout.sh ${{ matrix.rid }} "$RUNNER_TEMP/install-test-layout" fast
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
@@ -584,9 +586,7 @@ jobs:
           artifacts: diagnostics-macos
       - name: Install cosign (keyless signing)
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: Sign mac binaries (codesign, hardened runtime + entitlements)
         # DENICE_MACOS_CERT_P12 holds the test certificate today and the Developer ID Application certificate after the
         # switch (docs/signing-switchover.md); the steps are the same, except that a Developer ID signature also gets
@@ -770,13 +770,12 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
       # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
-      DENICE_DAY: ${{ needs.version.outputs.day }}
-      DENICE_TIME: ${{ needs.version.outputs.time }}
-      DENICE_COMBINED: ${{ needs.version.outputs.combined }}
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
       DENICE_HASH: ${{ needs.version.outputs.hash }}
       DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
       DENICE_TAG: ${{ needs.version.outputs.tag }}
@@ -1123,9 +1122,7 @@ jobs:
             **/TestResults/**/Sequence_*.xml
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: TEST CERTIFICATE ONLY — trust the self-signed cert on this runner so `signtool verify /pa` chains
         # Only for DENICE_WINDOWS_SIGNING=test: SignPath's certificate chains to a public root, so this step is skipped
         # after the switch and goes away with the test certificate. This is the RUNNER, not a tester's machine — the
@@ -1215,7 +1212,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
-      contents: read
+      # Writes a newly built bundle to the ci-mirror release (eng/linux-media-store.sh store), never from a fork's
+      # pull request (its token cannot write, and the step is skipped).
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Obtain ordinary CI source provenance
@@ -1225,16 +1224,30 @@ jobs:
           path: ${{ runner.temp }}/denice-media-source
       - name: Bind media bytes to the captured checkout
         run: jq -e --arg sha "$(git rev-parse HEAD)" '.checkout_sha == $sha' "$RUNNER_TEMP/denice-media-source/source.json" >/dev/null
-      - name: Cache pinned native media payload
-        id: media-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: eng/obj/native-media/${{ matrix.rid }}
-          key: linux-media-${{ matrix.rid }}-${{ hashFiles('eng/build-linux-media.sh') }}
-      - name: Build selected stock media dependencies on their native architecture
-        if: steps.media-cache.outputs.cache-hit != 'true'
+      # Built once per eng/build-linux-media.sh (Tim, Dec 17): every run takes the bundle stored in the ci-mirror release
+      # under that script's SHA-256 and this CPU, checked (eng/linux-media-store.sh); only a script no bundle is stored
+      # for builds, and that build is stored for every later run. A stored bundle is never replaced.
+      - name: Take the stored media bundle for this script
+        id: media-store
+        run: |
+          status=0
+          bash eng/linux-media-store.sh fetch --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" || status=$?
+          case $status in
+            0) echo "stored=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "stored=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+      - name: Build selected stock media dependencies on their native architecture (no bundle stored for this script)
+        if: steps.media-store.outputs.stored != 'true'
         run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}"
-      - name: Verify cached or built media payload
+      - name: Store the built bundle for every later run (not from a fork's pull request)
+        if: >-
+          steps.media-store.outputs.stored != 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash eng/linux-media-store.sh store --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}"
+      - name: Verify the stored or built media bundle
         run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" --verify-output
       - name: Pass native dependencies to the existing Linux packaging job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1278,13 +1291,12 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
       # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
-      DENICE_DAY: ${{ needs.version.outputs.day }}
-      DENICE_TIME: ${{ needs.version.outputs.time }}
-      DENICE_COMBINED: ${{ needs.version.outputs.combined }}
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
       DENICE_HASH: ${{ needs.version.outputs.hash }}
       DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
       DENICE_TAG: ${{ needs.version.outputs.tag }}
@@ -1376,8 +1388,8 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         run: |
           # The runner image's package index can name a binutils build the archive has removed (404); refresh it first.
-          sudo apt-get update -q
-          sudo apt-get install -y -q binutils-x86-64-linux-gnu
+          eng/apt-get.sh update -q
+          eng/apt-get.sh install -y -q binutils-x86-64-linux-gnu
           eng/check-glibc.sh layouts/linux-arm64 linux-arm64
           if [ -d layouts/linux-x64 ]; then
             OBJDUMP=x86_64-linux-gnu-objdump eng/check-glibc.sh layouts/linux-x64 linux-x64
@@ -1440,12 +1452,13 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
-        # fast, dev or main already builds on its release channel and is tested as built.
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
         shell: bash
         run: |
           case "${DENICE_CHANNEL:-}" in
             fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/linux-arm64" >> "$GITHUB_ENV" ;;
-            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
                  eng/build-install-layout.sh linux-arm64 "$RUNNER_TEMP/install-test-layout" fast
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
@@ -1483,9 +1496,7 @@ jobs:
             **/TestResults/**/Sequence_*.xml
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: Stage, checksum, and cosign the linux layouts (no native code-signing on Linux)
         if: github.event_name == 'push'
         run: |
@@ -1545,7 +1556,7 @@ jobs:
       TESTS_PROVEN: 'false'
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('target-tests/{0}', matrix.rid)]['target-tests'].scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('target-tests/{0}', matrix.rid)]['target-tests'].scope.filter || matrix.filter }}
-      AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
@@ -1644,7 +1655,7 @@ jobs:
 
   # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
   # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
-  # (the rust-gate units in the plan). A run that misses restores the target directories from the cache.
+  # (the rust-gate units in the plan). A run that misses its proof compiles from nothing (no build cache).
   rust-gate:
     needs: plan
     if: contains(needs.plan.outputs.run, '"rust-gate"')
@@ -1658,39 +1669,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
-      - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows), with the Rust gate's tools:
+      # both pinned toolchains (profile minimal) and the cargo tools as their pinned prebuilt programs. Nothing is cached
+      # (Tim, Dec 17: "keep only small caches"; the toolchain and build caches were 0.4-1.3 GB per OS).
+      - uses: ./.github/actions/install-pinned-rust
         with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
-      - name: Cache the Rust build outputs (incremental compile on a miss; keyed on the lock files and toolchain pins)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target
-            rust/lints/denice_rules/target
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rust-target-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/lints/denice_rules/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}
-      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.sh)
-        if: runner.os != 'Windows'
-        # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows): both pinned toolchains
-        # (rust/rust-toolchain.toml with its components and all six targets; the custom rules' nightly) and the cargo tools
-        # at their eng/dev-tools.json pins. What the cache restored is found and skipped.
-        shell: bash
-        run: eng/devsetup.sh install rust
-      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.ps1)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          ./eng/devsetup.ps1 install rust
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          checks: 'true'
       - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
         shell: bash
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
@@ -1881,11 +1865,34 @@ jobs:
   gate:
     needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
     if: always() && github.event_name != 'workflow_dispatch'
-    # A description edit that left the CI line as it was runs nothing; its gate takes another name, so it never stands in
-    # for the required `gate` check of the run that tests the pull request.
-    name: ${{ needs.plan.outputs.mode == 'noop' && 'gate (description edit, nothing to run)' || 'gate' }}
+    # A description edit that left the CI line as it was runs nothing, but its run is the newest check suite on the head
+    # commit, and branch protection and the merge queue read the required `gate` from that suite (#241). So its gate
+    # mirrors the real `gate` of the same commit: it waits while that gate has not finished (up to WAIT_MINUTES, longer
+    # than the longest CI run so far, 3 hours), passes only when it passed, and fails with its result otherwise or when
+    # no real gate exists (.github/actions/ci-proof-plan/edit_gate.py). Every other run's gate asserts its own jobs.
+    name: gate
     runs-on: ubuntu-latest
+    timeout-minutes: 250
+    permissions:
+      contents: read
+      checks: read               # the real gate's check run on the head commit
+      actions: read              # each gate check run's job, to tell the real gate from another edit's mirror
+    env:
+      # edit_gate.py tells a mirror from a real gate by this step name, so it is named once here.
+      MIRROR_STEP: Mirror the real gate of this commit (a description edit that left the CI line as it was)
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.plan.outputs.mode == 'noop'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-plan
+      - name: ${{ env.MIRROR_STEP }}
+        if: needs.plan.outputs.mode == 'noop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WAIT_MINUTES: 240
+        run: python3 -IB .github/actions/ci-proof-plan/edit_gate.py
       - name: Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks
         # The staged GPU policy (Tim, 2026-12-09: "move Widnows up with linux for fast and maybe even swap mac and Linux for
         # working" / "It means I don't get Mac vides unless I do a specail run but I suppose that is okay."): working runs
@@ -1896,8 +1903,8 @@ jobs:
         # target without it is reported as NOT RUN: never a pass, and not blocking. win-x64 (Tim, 2026-11-30: the Azure T4
         # VM, proven by dispatch runs on PR #50): the gpu-windows job must succeed and report more than 0 GpuHardware
         # tests passed. win-arm64 has no GPU hardware.
+        if: needs.plan.outputs.mode != 'noop'
         env:
-          MODE: ${{ needs.plan.outputs.mode }}
           STAGE: ${{ needs.plan.outputs.stage }}
           PLAN: ${{ needs.plan.result }}
           # Every unit the plan considered, whether it ran here (scheduled) and its reused proof (hit), and this run's jobs.
@@ -1905,10 +1912,6 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           [ "$PLAN" = success ] || { echo "::error::plan did not succeed ($PLAN)"; exit 1; }
-          if [ "$MODE" = noop ]; then
-            echo "A description edit that left the CI line as it was: nothing ran." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           # A unit passes when its reused proof passed (if it has one) and its job succeeded here (if it ran here): a
           # skipped, failed, missing or unproven unit fails by name.
           status_of() {
@@ -1979,8 +1982,9 @@ jobs:
   gpu-linux:
     # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
     needs: [version, linux-media, plan, linux-start, linux, restore]
-    # The plan runs it on every stage unless a passing linux-x64 GPU proof of the same source exists.
-    if: ${{ !cancelled() && needs.linux-start.result == 'success' && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    # linux-start holds the run condition (the plan runs it on every stage unless a passing linux-x64 GPU proof of the
+    # same source exists, and only once everything it needs has succeeded); it runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.linux-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2007,7 +2011,8 @@ jobs:
     # windows (or restore, when windows is proven) provides the win-x64 layout its diagnostics run launches; both skip on
     # a workflow_dispatch, whose proof run has no build run and so no diagnostics run.
     needs: [plan, windows-start, windows, restore]
-    if: ${{ !cancelled() && needs.windows-start.result == 'success' && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    # windows-start holds the run condition; this job runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.windows-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2084,11 +2089,15 @@ jobs:
   # backstop does. All call gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the
   # AZURE_* secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
   # (gpu-first-proof.yml) starts and stops the VMs the same way.
+  # Each <os>-start needs every job its gpu-<os> job needs and holds that job's whole run condition, so the VM boots only
+  # once the GPU job can run, and a rerun of any of those jobs ("re-run failed jobs" on GitHub's page or eng/ci-rerun.py)
+  # reruns the start, the GPU job and the stop after it. Started earlier, beside the build, a failed build's attempt let
+  # its stop deallocate the VM, and the rerun of the failed build alone queued its GPU job for a VM that was off (#218).
   windows-start:
-    needs: [version, plan]
+    needs: [version, plan, windows, restore]
     # When the plan holds gpu-windows (fast, dev, main, or a CI line), it runs it (and so boots the VM) only without a
     # passing win-x64 GPU proof of the same source.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
@@ -2113,10 +2122,10 @@ jobs:
       command: deallocate
 
   linux-start:
-    needs: [version, plan]
+    needs: [version, linux-media, plan, linux, restore]
     # On every stage the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
     # of the same source.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
@@ -2170,6 +2179,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - uses: ./.github/actions/install-pinned-dotnet
       - name: The release check refuses a release its own channel's users would not get, naming both versions
         run: eng/release-check/test-release-check.sh
@@ -2270,10 +2281,10 @@ jobs:
       CHANNEL: ${{ needs.version.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install cosign (for verify-blob)
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
         with:
-          cosign-release: 'v3.1.3'
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
+      - name: Install cosign (for verify-blob)
+        uses: ./.github/actions/install-cosign
       - name: Download all six signed install layouts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2423,7 +2434,7 @@ jobs:
         run: |
           set -euo pipefail
           # VERSION/tag is consumed from the single owner (the `version` job's `tag` output) — already
-          # MM.combined[-pre-release] with NO +hash (decision release-fields). Only the release-kind labels are
+          # MM.height[-pre-release] with NO +hash (decision release-fields). Only the release-kind labels are
           # derived from the channel here; the version string itself is never re-assembled.
           if [ "$CHANNEL" = "dev" ]; then
             PRERELEASE="--prerelease"; KIND="dev preview"; CHANNEL_LINE="dev preview (pre-release)"
@@ -2549,9 +2560,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install cosign (for verify-blob)
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - uses: ./.github/actions/install-pinned-dotnet
       - name: The published release holds all six layouts, every checksum and cosign bundle verifies, every Denice executable is signed (rust/REQUIREMENTS.md F9 F10 F11 F14)
         run: eng/check-release.sh "$TAG" "$RUNNER_TEMP/release-check"
