@@ -1,0 +1,147 @@
+{
+ "id": "pr277-3",
+ "agent": "remove-allocation-counter-tests worker (PR #277 into working, branch remove-allocation-counter-tests, head 86b1ca4e)",
+ "work": "Third round on top of pr277-2 (c755171f, 86b1ca4e): DN0118 now reports compiler-made members other than constructors and auto/positional property accessors, and follows field initializers of constructed types and the static initialization of every type of the assembly a marked path uses (AllocationBodies, Walk/Unit in AllocationFreeCheck, VisitFieldReference), with 7 new analyzer test rows. ServiceLookup.Process is made on first use; HostSound's embedded sound moved to a nested class. MixedAudioQueue became AudioBlockQueue (planar, marks, drops counted), used by the mixer and by DesktopRun for the recording, drained by the frames thread every pass (IFrameRunner.Every). Contain<TCall>, IContainedCall.Run, the sink's packet and silence calls and DesktopRun's are [AllocationFree]. GPU frame forwarding goes through a static-callback Contain<T> and is unmarked. SemaphoreSlim reason rewritten from the .NET source; OrbCutsTests added; OrbWorkers and Lookup.AllOf comments corrected; PR body has the WIP-commit note. CI run 50489731383 green on attempt 1.",
+ "verdict": "problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works in production end to end",
+   "status": "problems",
+   "findings": [
+    {
+     "what": "The marked lookup path still allocates the first time a thread uses it, and DN0118 does not see it. Lookup.Remembered (marked) reads and writes Answered<T>.Mine, which is a [ThreadStatic] field, and Resolution.Building (marked) reads a [ThreadStatic] field. The .NET runtime gives a thread its storage for a type's thread-static fields on that thread's first access, and that storage is a managed array. Answered<T> is generic, so this happens again for each service type. The class comment on Answered<T> says this path is for 'a thread that never asked before (Core Audio's real-time thread, the frames thread)'. So the first Remembered call on the audio thread allocates, once per service type, and getting the service on the control thread first does not help, because the storage belongs to each thread. This is the 'allocates once' case the brief rules out, the same kind of gap as the static initializers fixed in this round. DN0118 has no rule for thread-static fields.",
+     "where": "src/Denice.Composition/Answered.cs:22-23 (mine), Lookup.Remembered (Lookup.cs ~277); src/Denice.Composition/Resolution.cs:16-17 (building); analyzers/Denice.Analyzers/AllocationWalker.cs VisitFieldReference",
+     "evidence": "dotnet/runtime release/10.0 src/coreclr/vm/threadstatics.cpp GetThreadLocalStaticBase: on a thread's first access, 'gc.ptrRef = (PTRARRAYREF)AllocateObjectArray(pMT->GetClass()->GetNumHandleThreadStatics(), g_pObjectClass)' for GC thread statics (AllocatePrimitiveArray for the others), and the thread's TLS array grows with AllocateObjectArray(index + 8). VisitFieldReference only records static fields for static initialization and has no ThreadStatic case.",
+     "fix": "Make DN0118 report a [ThreadStatic] field (or ThreadLocal<T>) used on a marked path, with a test. Then change the remembered path so it uses no thread-static field, for example the shared 'last' answer only, or a per-layer slot. Resolution.Building also needs a form the real-time path can read without a thread static."
+    },
+    {
+     "what": "Static initialization is followed only for types of the assembly being compiled. A marked path that reads a static field of a type in another assembly (another Denice assembly or the BCL) runs that type's static constructor on first use. That is neither followed nor reported. Calls into other assemblies are covered (they must be marked or on the list), but a static field read is not a call, so it passes. No marked path was found doing this today; the gap is in the rule, as the static-initializer gap was in pr277-2.",
+     "where": "analyzers/Denice.Analyzers/AllocationFreeCheck.cs Uses (IsOurs(type) gate); AllocationWalker.VisitFieldReference",
+     "evidence": "private void Uses(Walk walk, INamedTypeSymbol type) { if (IsOurs(type)) { walk.Add(Unit.Initializers(...)); } } and nothing else for other assemblies' types.",
+     "fix": "Report a static field read of another assembly's type on a marked path unless that type is on the list with a reason (a constant-like readonly field of a type with no static constructor, for example). Add a test."
+    },
+    {
+     "what": "Done as asked: the static-initializer fixes really allocate nothing on the marked path. ServiceLookup now has no static initializer, and Remembered reads the 'process' field with Volatile.Read and throws if Start has not run, so it never makes the lookup. HostSound has no static field left, so the mixer render, which reads sound instances, runs no static initialization. Inviting reaches EmbeddedSounds only from the control thread. Only the build-time result is relied on here: CI built every RID with DN0118 on.",
+     "where": "src/Denice.Composition/ServiceLookup.cs; src/Denice.Desktop/Audio/HostSound.cs",
+     "evidence": "private static Lookup? process; Remembered: (Volatile.Read(ref process) ?? throw ...).Known<T>(). HostSound's only static member is now the Inviting property, which reads the nested EmbeddedSounds.",
+     "fix": "None."
+    },
+    {
+     "what": "AudioBlockQueue is allocation-free after construction. Its arrays are made in the constructor. TryWrite, TryMark and TryRead copy into or out of those arrays, use Volatile and Interlocked, and pass empty spans as []. All are marked. With one writer and one reader the publish order is right: the data is written before Volatile.Write of the counts, and the reader starts with Volatile.Read. The writers are all on the main thread (RedirectedBrowserAudio.Pump and Finish through MixerCore.DrainTo). The readers are the frames thread's pass, or the main thread inline while the frame runner is closed. A full queue drops the block and counts it, and DrainRecordingAudio reports the count as the run's audio failure. Start, stop and the ends of silence go in as marks, in order with the packets.",
+     "where": "src/Denice.Desktop/Audio/AudioBlockQueue.cs; src/Denice.Desktop/DesktopRun.cs OnAudio*, DrainRecordingAudio; src/Denice.Desktop/Browser/RedirectedBrowserAudio.cs",
+     "evidence": "Constructor: new float[capacitySamples] and five arrays of capacityBlocks; nothing allocated in any other member. DesktopRunTests.BrowserAudioPacketsTheRecordingsThreadHasNoRoomFor_AreDroppedAndReportedAsTheAudioFailure: 30 cycles, 23 fit in 2 s of 48 kHz stereo, 7 reported.",
+     "fix": "None."
+    },
+    {
+     "what": "A dropped mark is reported as a dropped packet, and a lost stop leaves the stream open. TryMark shares the drop counter with packets, so a start, stop or end of silence that finds the queue full is reported as '{n} browser audio packets were dropped ...'. A dropped stop mark means the recording never gets AudioStopped. The run still fails with an audio failure, so nothing is silent, but the message names the wrong thing.",
+     "where": "src/Denice.Desktop/DesktopRun.cs OnAudioStarted/OnAudioStopped/OnAudioSilentThrough (results discarded with '_ ='), DrainRecordingAudio's message",
+     "evidence": "_ = _recordingAudio.TryMark(AudioStoppedMark, 0); the TryWrite path increments _dropped for a mark too.",
+     "fix": "Count dropped marks apart from packets and name them in the failure, or keep room for marks so they are never dropped."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did what was asked, all and only",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "pr277-2 finding 1 is fixed, with tests. A record's ToString and Equals reached from a marked member are reported ('which the compiler makes and DN0118 cannot read'). Positional record properties and an auto-property with an initializer are not reported. One difference from the brief's wording: every constructor the compiler makes is taken as read, not only parameterless ones. That includes a record's copy constructor, which only copies fields, and is reached only by a class record's 'with', which is reported as an allocation anyway. So the rule is still sound.",
+     "where": "analyzers/Denice.Analyzers/AllocationFreeCheck.cs HasNoBodyToRead, IsPositional, Follow; AllocationFreeAnalyzerTests.CompilerMadeMembersAndInitializers_AreReported and RecordPropertiesAndInitializersThatAllocateNothing_AreNotReported",
+     "evidence": "Rows: point.ToString(), point.Equals(point) reported; point.X + point.Y and new Held(1).Value not reported.",
+     "fix": "None."
+    },
+    {
+     "what": "pr277-2 finding 2 is fixed for this assembly's types, with tests: a static readonly initializer (Lazy), a static constructor (Built) and a struct's field initializer (Filled) are each reported where they are. The thread-static and other-assembly gaps are in check 1.",
+     "where": "AllocationBodies.cs; AllocationFreeCheck.Facts/Uses/Walk; AllocationFreeAnalyzer.Read; AllocationFreeAnalyzerTests rows 3-5",
+     "evidence": "'creates an array of int[] in the static initialization of 'Lazy'', '... of 'Built'', '... in the field initializers of 'Filled''.",
+     "fix": "None."
+    },
+    {
+     "what": "pr277-2 finding 3 is done. BrowserState.Contain<TCall> and IContainedCall.Run are marked, so every contained call's Run is checked. ContainedAudioSink's OnAudioPacket and OnAudioSilentThrough, IPlatformBrowserAudioSink's two members and DesktopRun's are marked, and they reach the sink with ServiceLookup.Remembered. GPU frame forwarding is described honestly as unmarked, because each frame makes a Handle record. It goes through Contain<T>(Action<T>, T) with a static lambda and a value tuple, so it makes no closure.",
+     "where": "src/Denice.Desktop/Browser/BrowserState.cs, IContainedCall.cs, ContainedAudioSink.cs, IPlatformBrowserAudioSink.cs, CefChromiumRuntime.cs:345; DesktopRun.cs; PR body 'GPU frames'",
+     "evidence": "[AllocationFree] on Contain<TCall>, IContainedCall.Run, PacketCall.Run, SilenceCall.Run and both sink members.",
+     "fix": "None."
+    },
+    {
+     "what": "Remembered<T> refuses a service that was not built before and names it. Known<T> throws '{typeof(T).Name} was not got from the current layer before the path that must not allocate; get it once with ServiceLookup.Get first.' Remembered throws 'ServiceLookup.Start has not completed.' when there is no lookup yet. Both messages are throw operands, so DN0118 skips them by design.",
+     "where": "src/Denice.Composition/Lookup.cs Known<T>; ServiceLookup.Remembered",
+     "evidence": "As quoted.",
+     "fix": "None."
+    },
+    {
+     "what": "pr277-2 findings 4-7 are done. The SemaphoreSlim reason now cites only dotnet/runtime SemaphoreSlim.MultiThreading.cs, and the PR body's measured clause is gone. OrbCutsTests draws 2880 real Degraded frames (48 episodes, 30 steps, two fog times) and checks that each ribbon and link takes fewer cuts than its cap. Because MostCutsTaken cannot pass the cap, reaching the cap fails the test. The OrbWorkers comment says Start and Finish are [AllocationFree], which DN0118 checks, and Run is not. The Lookup.AllOf comment says the list comes back through Remembered, which is [AllocationFree], and that AllOf itself is not marked and builds the list the first time. The PR body has a 'History note' on f5fe0fe6.",
+     "where": "AllocationFreeLibrary.cs:51; tests/Denice.CrossPlatform.Tests/OrbCutsTests.cs; OrbWorkers.cs:14-15; Lookup.cs:239-244; PR #277 body",
+     "evidence": "Read at 86b1ca4e.",
+     "fix": "None."
+    },
+    {
+     "what": "The allow-list matches members by name only, so every overload of a listed name is allowed, including some that run code DN0118 does not check or that allocate the first time. MemoryExtensions.IndexOf, Contains and SequenceEqual<T> call T's IEquatable<T>.Equals for types that cannot be compared bit for bit. Overloads that take an IEqualityComparer<T> run that comparer, or EqualityComparer<T>.Default, which is made on first use. Culture-aware string.Equals(string, string, StringComparison) and the MemoryExtensions overloads that take a StringComparison go through CompareInfo. None of these is used on a marked path today, but the list is meant to contain nothing that can allocate.",
+     "where": "analyzers/Denice.Analyzers/AllocationFreeLibrary.cs Allows (names.Contains(method.Name)); entries for MemoryExtensions and String",
+     "evidence": "internal static bool Allows(IMethodSymbol method) => ... names.Contains(method.Name). No parameter or type-argument check.",
+     "fix": "Match the overloads the reason covers: for example, IndexOf/Contains/SequenceEqual only for unmanaged T with no comparer, and String.Equals only the ordinal forms. Add a test that an excluded overload is reported."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks",
+   "status": "ok",
+   "findings": [
+    {
+     "what": "No suppressions, no pragma, no NoWarn, no WarningsNotAsErrors change and no skipped tests in this round. No test was weakened. The three MixedAudioQueue tests removed from the macOS-only BrowserAudioTests are carried into the cross-platform AudioBlockQueueTests, with the same or stronger assertions. The drop test now also checks the read after room is made, and three new cases were added.",
+     "where": "git diff e6cabe62 86b1ca4e",
+     "evidence": "No added line matches pragma|SuppressMessage|NoWarn|WarningsNotAsErrors|Skip =|ExcludeFromCodeCoverage.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "The macOS recording regression the agent hit (the pass drained packets before the posted AudioStarted ran, so the recording got 'channels=0') is pinned only at the queue level. AudioBlockQueue_KeepsMarksInOrderWithTheBlocks_AndPlainReadsPassThem proves the queue keeps marks in order. No fast test would fail if DesktopRun went back to posting the start apart from the queue. InlineFrameRunner runs posted work at once, so it cannot reproduce the order, and FrameThread.Every, a new production path with its own failure handling, has no FrameThreadTests case. Only the osx-arm64 desktop fixture caught it.",
+     "where": "tests/Denice.CrossPlatform.Tests/InlineFrameRunner.cs; FrameThreadTests.cs (no Every case); src/Denice.Desktop/Frames/FrameThread.cs RunWork",
+     "evidence": "git grep 'Every(' tests: only InlineFrameRunner. Commit 86b1ca4e message names the fixture failure.",
+     "fix": "Add a DesktopRunTests case with a runner whose pass drains before posted work runs, checking that the recording gets the format before the first packet. Add FrameThreadTests cases showing Every runs on each pass before posted work and that its failure reaches the main thread."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI for the head SHA",
+   "status": "ok",
+   "findings": [
+    {
+     "what": "Run 50489731383, pull_request on 86b1ca4e, passed on attempt 1. Every leg passed: macOS osx-arm64 and osx-x64, windows, linux, linux-media, the target tests, gpu-windows and gpu-linux, all six coverage jobs, and gate. The release jobs were skipped as usual.",
+     "where": "gh run view 50489731383",
+     "evidence": "headSha 86b1ca4e..., conclusion success, attempt 1.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "Two 'using Denice.Composition;' lines were added and nothing in either file uses that namespace. They are probably left over from marking and then unmarking the frame forwarding.",
+     "where": "src/Denice.Desktop/Browser/IChromiumHost.cs:3; src/Denice.CrossPlatform.Linux/Browser/LinuxChromiumHost.cs:3",
+     "evidence": "Neither file names AllocationFree, ServiceLookup, Registrar, Resolver or ServiceRegistrationException (the namespace's public types).",
+     "fix": "Remove both lines."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "ok",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}
