@@ -559,6 +559,15 @@ jobs:
           (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
           (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
         run: bash eng/test-check-diagnostics-log.sh
+      # Then the step's own teardown evidence, on a fake loader: a hung teardown's stacks are kept at each mark, every file
+      # the result names is complete, and the log says how long teardown took.
+      - name: The diagnostics run keeps a hung teardown's stacks
+        id: diagnostics-teardown-evidence
+        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
+          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
+          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
+          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        run: bash eng/test-run-diagnostics.sh
       - name: Diagnostics run through the real loader (this build's script, recorded)
         id: diagnostics
         if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&

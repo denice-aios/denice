@@ -25,7 +25,7 @@
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
 # A run that fails keeps what Denice and Chromium wrote in the throwaway user's home: every chromium.log,
-# last-update-check.txt, settings.yaml* and crash dump (*.dmp) there is copied into <out-dir> as home-<its path under the home, / as _>, and
+# last-update-check.txt and settings.yaml* there is copied into <out-dir> as home-<its path under the home, / as _>, and
 # the .txt names each one. Denice's own output, the loader's included (the version runs as its child on the same
 # output), is the .log in full.
 # On macOS a run that fails also keeps the crash reports macOS wrote during it: every report ReportCrash adds to the
@@ -40,12 +40,15 @@
 # whether the run passes or not, and the .txt names each one.
 # On macOS a run whose teardown hangs keeps its stacks the same way: at each of DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES seconds
 # after the run's "diagnostics run state=" line at which Denice is still running, the versioned entry is sampled into
-# teardown-sample-<s>s.txt and teardown-managed-<s>s.txt, and the log says how long after the run ended Denice ended.
+# teardown-sample-<s>s.txt and teardown-managed-<s>s.txt. On every OS the log says how long after the run ended Denice
+# ended, to a tenth of a second (the run is watched every 0.2 s).
 # Chromium's own teardown watchdog ends Denice with exit code 2 when CEF's shutdown takes over ten seconds ("Teardown
 # watchdog expired", chrome/browser/shutdown_watchdog_mac.cc; see 84fcabd5; once in run 50405506177), so both marks are
-# before it. A crash dump Chromium writes in the home (*.dmp) is kept as a home file.
+# before it. Each stack tool gets STACK_WAIT seconds after Denice ends: one still running then is stopped and its unfinished
+# file removed, so every file the .txt names is complete.
 # Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
-# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
+# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STACK_WAIT (seconds the stack tools get after
+# Denice ends, default 20), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
 # "12 18"; empty for none), DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES (seconds after the run ended, default "3 7"; empty for
 # none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
 # and the step fails when it cannot).
@@ -60,7 +63,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
 CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
-STACK_WAIT=20
+STACK_WAIT="${DENICE_DIAGNOSTICS_STACK_WAIT:-20}"
+
+# Now, in seconds with a fraction, on every OS the script runs on (macOS's date has no fraction).
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 STALL_SAMPLES="${DENICE_DIAGNOSTICS_STALL_SAMPLES-12 18}"
 TEARDOWN_SAMPLES="${DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES-3 7}"
 COMMIT="${GITHUB_SHA:-}"
@@ -166,32 +172,43 @@ fi
 
 # Samples the versioned entry's native stacks for 2 s, and lists its managed ones, into <kind>-sample-<mark>s.txt and
 # <kind>-managed-<mark>s.txt. Both run in the background, so the next mark is taken on time however long sample takes to
-# symbolicate (a hung teardown's 3 s sample held the loop until Denice had ended); finish_stacks waits for them.
+# symbolicate (a hung teardown's 3 s sample held the loop until Denice had ended); finish_stacks waits for them. Each
+# tool is its own job (exec, not a subshell), so stopping the job stops the tool itself.
 stack_jobs=()
+stack_files=()
 take_stacks() {
   local kind="$1" mark="$2" entry
   entry="$(pgrep -P "$pid" | head -1 || true)"
   [ -n "$entry" ] || return 0
   if [ -z "$stall_note" ]; then
-    (cd "$REPO_ROOT" && dotnet tool run dotnet-stack report -p "$entry") > "$OUT/$kind-managed-${mark}s.txt" 2>&1 &
+    (cd "$REPO_ROOT" && exec dotnet tool run dotnet-stack report -p "$entry") > "$OUT/$kind-managed-${mark}s.txt" 2>&1 &
     stack_jobs+=("$!")
+    stack_files+=("$OUT/$kind-managed-${mark}s.txt")
   fi
-  ( /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/$kind-sample-${mark}s.txt" > /dev/null 2>&1 \
-    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at the $kind mark ${mark} s" >> "$LOG" ) &
+  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/$kind-sample-${mark}s.txt" > /dev/null 2>&1 &
   stack_jobs+=("$!")
+  stack_files+=("$OUT/$kind-sample-${mark}s.txt")
 }
 
-# Waits up to STACK_WAIT seconds for the stacks still being taken, then stops what is left: dotnet-stack keeps waiting on a
-# process that has ended.
+# Waits up to STACK_WAIT seconds for the stack tools still running, then stops each one left and removes its unfinished
+# file (dotnet-stack keeps waiting on a process that has ended); a tool that ended in failure is named in the log.
 finish_stacks() {
-  local waited=0
+  local waited=0 at job file
   while [ "$waited" -lt "$STACK_WAIT" ] && jobs -pr | grep -q .; do
     sleep 1
     waited=$(( waited + 1 ))
   done
-  local job
-  for job in ${stack_jobs[@]+"${stack_jobs[@]}"}; do
-    kill "$job" 2> /dev/null || true
+  for at in ${stack_jobs[@]+"${!stack_jobs[@]}"}; do
+    job="${stack_jobs[$at]}"
+    file="${stack_files[$at]}"
+    if kill -0 "$job" 2> /dev/null; then
+      kill "$job" 2> /dev/null || true
+      wait "$job" 2> /dev/null || true
+      rm -f "$file"
+      echo "run-diagnostics: $(basename "$file") was not finished ${STACK_WAIT} s after Denice ended; the tool was stopped and the file removed" >> "$LOG"
+    elif ! wait "$job" 2> /dev/null; then
+      echo "run-diagnostics: the tool writing $(basename "$file") ended in failure" >> "$LOG"
+    fi
   done
 }
 
@@ -212,11 +229,11 @@ ended=""
 sample_teardown() {
   if [ -z "$ended" ]; then
     grep -q '^diagnostics run state=' "$LOG" || return 0
-    ended="$(date +%s)"
+    ended="$(now)"
   fi
   [ "$next_teardown" -lt "${#teardown_marks[@]}" ] || return 0
   local mark="${teardown_marks[$next_teardown]}"
-  [ $(( $(date +%s) - ended )) -ge "$mark" ] || return 0
+  awk -v now="$(now)" -v ended="$ended" -v mark="$mark" 'BEGIN { exit !(now - ended >= mark) }' || return 0
   next_teardown=$(( next_teardown + 1 ))
   take_stacks teardown "$mark"
 }
@@ -250,11 +267,14 @@ while kill -0 "$pid" 2> /dev/null; do
     stop_denice
     break
   fi
-  sleep 1
+  sleep 0.2
 done
 if wait "$pid"; then exit_code=0; else exit_code=$?; fi
+gone="$(now)"
+# A run that ended between two looks at the log: its teardown took under the 0.2 s between them.
+if [ -z "$ended" ] && grep -q '^diagnostics run state=' "$LOG"; then ended="$gone"; fi
+[ -z "$ended" ] || awk -v gone="$gone" -v ended="$ended" 'BEGIN { printf "run-diagnostics: Denice ended %.1f s after the run ended\n", gone - ended }' >> "$LOG"
 finish_stacks
-[ -z "$ended" ] || echo "run-diagnostics: Denice ended $(( $(date +%s) - ended )) s after the run ended" >> "$LOG"
 set +m
 
 problems=()
@@ -287,7 +307,7 @@ if [ ${#problems[@]} -gt 0 ]; then
     copy="home-$(printf '%s' "${written#"$HOME_DIR"/}" | tr '/' '_')"
     cp "$written" "$OUT/$copy"
     home_files+=("$copy")
-  done <<< "$(find "$HOME_DIR" -type f \( -name chromium.log -o -name last-update-check.txt -o -name 'settings.yaml*' -o -name '*.dmp' \) | sort)"
+  done <<< "$(find "$HOME_DIR" -type f \( -name chromium.log -o -name last-update-check.txt -o -name 'settings.yaml*' \) | sort)"
   [ ${#home_files[@]} -gt 0 ] || echo "run-diagnostics: Denice wrote no chromium.log, last-update-check.txt or settings.yaml in its home" >> "$LOG"
 fi
 
