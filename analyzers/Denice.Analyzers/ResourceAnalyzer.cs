@@ -14,7 +14,7 @@ namespace Denice.Analyzers;
 /// it boxes. A Resource must be <see cref="IDisposable"/> and release what it owns. For a disposable native thing in a
 /// disposable class the ownership is DN0110's own decision (<see cref="TypeFieldOwnership"/>), and DN0110 checks that it
 /// is released; this rule adds the native things that are not disposable (<c>nint</c>, pointers, Denice <c>Handle</c>s,
-/// COM interfaces) and the classes that are not disposable (see <see cref="ResourceFacts"/>). It
+/// COM interfaces) and the classes that are not disposable (see <see cref="OwnershipFacts"/>). It
 /// reports each class the rule makes a Resource, naming what it owns and the release it found for each (or that it found
 /// none), each Resource that is not disposable, and each raw native value whose owner it cannot decide (a call it cannot
 /// follow), with why. A raw native value (<c>nint</c>, <c>nuint</c>, a pointer) is owned only when it comes from a native
@@ -65,6 +65,24 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(IsResourceRule, NotDisposableRule, UndecidedRule);
 
+    private readonly Action<OwnershipFacts>? _onFacts;
+
+    /// <summary>Initializes a new instance of the <see cref="ResourceAnalyzer"/> class.</summary>
+    public ResourceAnalyzer()
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ResourceAnalyzer"/> class that also hands the finished ownership facts
+    /// of each compilation to <paramref name="onFacts"/>, so the facts no rule reports yet (the pairing of releases with
+    /// the native calls that made what they end) can be exercised.
+    /// </summary>
+    /// <param name="onFacts">What to do with the facts at the compilation's end.</param>
+    internal ResourceAnalyzer(Action<OwnershipFacts> onFacts)
+    {
+        _onFacts = onFacts;
+    }
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
 
@@ -80,14 +98,18 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(start =>
         {
-            if (ResourceFacts.Start(start) is { } facts)
+            if (OwnershipFacts.Start(start) is { } facts)
             {
-                start.RegisterCompilationEndAction(end => Report(end, facts));
+                start.RegisterCompilationEndAction(end =>
+                {
+                    Report(end, facts);
+                    _onFacts?.Invoke(facts);
+                });
             }
         });
     }
 
-    private static void Report(CompilationAnalysisContext context, ResourceFacts facts)
+    private static void Report(CompilationAnalysisContext context, OwnershipFacts facts)
     {
         foreach (ResourceType resource in facts.Resources())
         {
@@ -107,7 +129,7 @@ public sealed class ResourceAnalyzer : DiagnosticAnalyzer
                 UndecidedRule,
                 slot.Key.Location,
                 slot.Key.Holder.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                ResourceFacts.Describe(slot.Key),
+                OwnershipFacts.Describe(slot.Key),
                 string.Join(", ", slot.Value)));
         }
     }

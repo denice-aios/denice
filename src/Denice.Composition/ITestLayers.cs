@@ -78,8 +78,8 @@ internal interface ITestLayers
     Layer BeginForProcess(bool fallsThrough);
 
     /// <summary>
-    /// Ends a test's layer: the flow of work returns to the layer below it, and everything the test layer built and kept
-    /// is disposed.
+    /// Ends a test's layer: everything the test layer built and kept is disposed while the layer is still current, so a
+    /// service's Dispose gets the same services it was built with, and then the flow of work returns to the layer below it.
     /// </summary>
     /// <param name="layer">The layer a <c>Begin</c> returned.</param>
     void End(Layer layer);

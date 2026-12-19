@@ -118,6 +118,7 @@ internal sealed class Lookup : ILocator
     void ITestLayers.End(Layer layer)
     {
         ArgumentNullException.ThrowIfNull(layer);
+        layer.End();
         if (ReferenceEquals(test.Value, layer))
         {
             // A test layer below this one (a test that began inside another) becomes current again; production and the
@@ -126,7 +127,6 @@ internal sealed class Lookup : ILocator
         }
 
         _ = Interlocked.CompareExchange(ref wholeProcess, null, layer);
-        layer.End();
     }
 
     /// <summary>

@@ -74,23 +74,13 @@ internal static class AnalyzerRunner
     /// <param name="expectedCompilerErrors">The compiler error identifiers this fixture is expected to produce, one
     /// entry per expected occurrence. Empty means the fixture must compile cleanly.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
-    internal static async Task<ImmutableArray<Diagnostic>> RunAsync(
+    internal static Task<ImmutableArray<Diagnostic>> RunAsync(
         DiagnosticAnalyzer analyzer,
         string source,
         string assemblyName,
         bool allowUnsafe,
-        params string[] expectedCompilerErrors)
-    {
-        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
-
-        CSharpCompilation compilation = CSharpCompilation.Create(
-            assemblyName: assemblyName,
-            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source) },
-            references: references,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
-
-        return await RunAnalyzerAsync(analyzer, compilation, expectedCompilerErrors).ConfigureAwait(false);
-    }
+        params string[] expectedCompilerErrors) =>
+        RunAtPathAsync(analyzer, source, string.Empty, assemblyName, allowUnsafe, expectedCompilerErrors);
 
     /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs <typeparamref name="TAnalyzer"/>
@@ -120,6 +110,38 @@ internal static class AnalyzerRunner
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
 
         return await RunAnalyzerAsync(new TAnalyzer(), compilation, Array.Empty<string>(), additionalFiles).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Compiles <paramref name="source"/> as a file at <paramref name="path"/>, runs the <paramref name="analyzer"/>
+    /// instance over it and returns exactly the diagnostics it produced, as
+    /// <see cref="RunAsync(DiagnosticAnalyzer, string, string, bool, string[])"/> does: for a rule that turns on the file's
+    /// name, such as one that reads the registrations written in a <c>Registration.cs</c>.
+    /// </summary>
+    /// <param name="analyzer">The analyzer instance to run.</param>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="path">The path the source file has.</param>
+    /// <param name="assemblyName">The assembly name to compile the source into.</param>
+    /// <param name="allowUnsafe">Whether unsafe code is allowed in the compilation.</param>
+    /// <param name="expectedCompilerErrors">The compiler error identifiers this fixture is expected to produce.</param>
+    /// <returns>The diagnostics the analyzer reported.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunAtPathAsync(
+        DiagnosticAnalyzer analyzer,
+        string source,
+        string path,
+        string assemblyName,
+        bool allowUnsafe,
+        params string[] expectedCompilerErrors)
+    {
+        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
+
+        CSharpCompilation compilation = CSharpCompilation.Create(
+            assemblyName: assemblyName,
+            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source, path: path) },
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
+
+        return await RunAnalyzerAsync(analyzer, compilation, expectedCompilerErrors).ConfigureAwait(false);
     }
 
     /// <summary>

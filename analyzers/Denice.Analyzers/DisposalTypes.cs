@@ -11,7 +11,8 @@ namespace Denice.Analyzers;
 /// The types and members DN0109 recognizes in one compilation, with CA2000's decisions about them: which types are
 /// disposable, which disposable types never need disposing (Task, StringReader, MemoryStream), which methods dispose,
 /// which parameter types are taken to own what they are given (Stream, TextReader, TextWriter, IResourceReader), which
-/// methods add to a collection, and the <c>[Owned]</c> and <c>[Borrowed]</c> marks.
+/// methods add to a collection, and the <c>[Owned]</c> and <c>[Borrowed]</c> marks; and the native things
+/// (<see cref="NativeThings"/>) it tracks beside them.
 /// </summary>
 internal sealed class DisposalTypes
 {
@@ -20,6 +21,8 @@ internal sealed class DisposalTypes
     private static readonly ImmutableHashSet<string> CollectionAddNames =
         ImmutableHashSet.Create(StringComparer.Ordinal, "Add", "AddOrUpdate", "GetOrAdd", "TryAdd", "TryUpdate");
 
+    private readonly Compilation _compilation;
+    private readonly NativeOwnerTable _owners;
     private readonly INamedTypeSymbol _disposable;
     private readonly INamedTypeSymbol? _asyncDisposable;
     private readonly INamedTypeSymbol? _configuredAsyncDisposable;
@@ -32,8 +35,10 @@ internal sealed class DisposalTypes
     private readonly ImmutableHashSet<INamedTypeSymbol> _transferTypes;
     private readonly ImmutableHashSet<INamedTypeSymbol> _collectionTypes;
 
-    private DisposalTypes(Compilation compilation, INamedTypeSymbol disposable)
+    private DisposalTypes(Compilation compilation, INamedTypeSymbol disposable, NativeOwnerTable owners)
     {
+        _compilation = compilation;
+        _owners = owners;
         _disposable = disposable;
         _asyncDisposable = compilation.GetTypeByMetadataName("System.IAsyncDisposable");
         _configuredAsyncDisposable = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.ConfiguredAsyncDisposable");
@@ -47,11 +52,16 @@ internal sealed class DisposalTypes
         Exception = compilation.GetTypeByMetadataName("System.Exception");
         Activator = compilation.GetTypeByMetadataName("System.Activator");
         Interlocked = compilation.GetTypeByMetadataName("System.Threading.Interlocked");
-        _owned = compilation.GetTypeByMetadataName("Denice.Abstractions.Ownership.OwnedAttribute");
+        _owned = compilation.GetTypeByMetadataName(NativeThings.OwnedAttributeName);
         _borrowed = compilation.GetTypeByMetadataName("Denice.Abstractions.Ownership.BorrowedAttribute");
         _transferTypes = Resolve(compilation, "System.IO.Stream", "System.IO.TextReader", "System.IO.TextWriter", "System.Resources.IResourceReader");
         _collectionTypes = Resolve(compilation, "System.Collections.ICollection", "System.Collections.Generic.ICollection`1", "System.Collections.Generic.IReadOnlyCollection`1");
+        Natives = NativeThings.Of(compilation);
     }
+
+    /// <summary>Gets the compilation's native things: the native values the analysis tracks as it tracks disposable
+    /// objects, and which calls create and release them.</summary>
+    public NativeThings Natives { get; }
 
     /// <summary>Gets <c>System.Threading.Tasks.Task</c>.</summary>
     public INamedTypeSymbol? Task { get; }
@@ -78,11 +88,23 @@ internal sealed class DisposalTypes
     /// then does not run.</summary>
     /// <param name="compilation">The compilation.</param>
     /// <returns>The types, or null.</returns>
-    public static DisposalTypes? Of(Compilation compilation)
+    public static DisposalTypes? Of(Compilation compilation) => Of(compilation, NativeOwners.Table);
+
+    /// <summary>Resolves the types of a compilation against a native owner table, or returns null when it has no
+    /// <see cref="IDisposable"/>.</summary>
+    /// <param name="compilation">The compilation.</param>
+    /// <param name="owners">The native owner table, for which fields keep a native value for the process.</param>
+    /// <returns>The types, or null.</returns>
+    public static DisposalTypes? Of(Compilation compilation, NativeOwnerTable owners)
     {
         INamedTypeSymbol? disposable = compilation.GetTypeByMetadataName("System.IDisposable");
-        return disposable is null ? null : new DisposalTypes(compilation, disposable);
+        return disposable is null ? null : new DisposalTypes(compilation, disposable, owners);
     }
+
+    /// <summary>Returns whether a field keeps a native value for the whole process (<see cref="NativeOwnerTable.KeepsForProcess"/>).</summary>
+    /// <param name="field">The field.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool KeepsForProcess(IFieldSymbol field) => _owners.KeepsForProcess(_compilation, field);
 
     /// <summary>Returns whether a value of the type is disposable.</summary>
     /// <param name="type">The type, if known.</param>
@@ -191,12 +213,36 @@ internal sealed class DisposalTypes
             || operation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out })
         && IsDisposable(operation.Type);
 
-    /// <summary>Returns whether a method takes or returns a value that may be disposable, so interprocedural analysis of
-    /// a call to it can matter on non-exception paths.</summary>
+    /// <summary>
+    /// Returns whether a method's body makes a native value (<see cref="NativeThings.IsNativeValue"/>): a call whose
+    /// result, or an <c>out</c> argument, is one. Such a method is analyzed as one that creates a disposable object is.
+    /// </summary>
+    /// <param name="blocks">The method's operation blocks.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool HasNativeCreation(ImmutableArray<IOperation> blocks) =>
+        blocks.SelectMany(block => block.DescendantsAndSelf()).Any(operation =>
+            (operation.Kind is OperationKind.Invocation or OperationKind.FunctionPointerInvocation
+                || operation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref })
+            && Natives.IsNativeValue(operation.Type));
+
+    /// <summary>Returns whether a method takes or returns a value that may be disposable, or a native value, so
+    /// interprocedural analysis of a call to it can matter on non-exception paths.</summary>
     /// <param name="method">The method.</param>
     /// <returns><see langword="true"/> when it may.</returns>
     public bool HandlesPossibleDisposable(IMethodSymbol method) =>
         CanBeDisposable(method.ReturnType) || method.Parameters.Any(parameter => CanBeDisposable(parameter.Type));
+
+    /// <summary>Returns whether the analysis tracks whether an object of the type is disposed (or, for a native value,
+    /// released): a disposable type, or a native value (<see cref="NativeThings.IsNativeValue"/>).</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool IsOwnable(ITypeSymbol? type) => IsDisposable(type) || Natives.IsNativeValue(type);
+
+    /// <summary>Returns whether a value of the type is a native value that is not disposable: it is released by a call
+    /// that closes, frees or releases it, not by <c>Dispose</c>.</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public bool IsReleasedNative(ITypeSymbol? type) => !IsDisposable(type) && Natives.IsNativeValue(type);
 
     private static ImmutableHashSet<INamedTypeSymbol> Resolve(Compilation compilation, params string[] names) =>
         names.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>().ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
@@ -223,7 +269,8 @@ internal sealed class DisposalTypes
         && SymbolEqualityComparer.Default.Equals(method, method.ContainingType.FindImplementationForInterfaceMember(member));
 
     private bool CanBeDisposable(ITypeSymbol type) =>
-        type.SpecialType == SpecialType.System_Object || TypeFacts.DerivesFrom(type, _disposable) || type.TypeKind == TypeKind.Delegate;
+        type.SpecialType == SpecialType.System_Object || TypeFacts.DerivesFrom(type, _disposable) || type.TypeKind == TypeKind.Delegate
+        || Natives.IsNativeValue(type);
 
     private bool IsDisposeImplementation(IMethodSymbol method)
     {

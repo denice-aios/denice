@@ -17,13 +17,18 @@ internal sealed class LocatedRegistration
     /// <param name="implementation">The class the factory makes with <c>new</c>, or <see langword="null"/>.</param>
     /// <param name="noImplementation">Why the factory makes no class with <c>new</c>, when it does not.</param>
     /// <param name="site">Where the call is written.</param>
-    internal LocatedRegistration(ITypeSymbol located, ITypeSymbol? implementation, string? noImplementation, Location site)
+    /// <param name="isShared">Whether the call is <c>Shared</c>: the service is made once for its layer.</param>
+    internal LocatedRegistration(ITypeSymbol located, ITypeSymbol? implementation, string? noImplementation, Location site, bool isShared = false)
     {
+        IsShared = isShared;
         Site = site;
         Located = located;
         Implementation = implementation;
         NoImplementation = noImplementation;
     }
+
+    /// <summary>Gets a value indicating whether the call is <c>Shared</c>: the service is made once for its layer.</summary>
+    internal bool IsShared { get; }
 
     /// <summary>Gets where the call is written.</summary>
     internal Location Site { get; }
