@@ -50,8 +50,8 @@ internal sealed class OrbLines : OrbStripBuilder
     private int _count;
     private int _batch;
 
-    private OrbLines(int capacity, int places)
-        : base(places)
+    private OrbLines(int capacity, int places, int mostCuts)
+        : base(places, mostCuts)
     {
         _capacity = capacity;
 
@@ -81,12 +81,19 @@ internal sealed class OrbLines : OrbStripBuilder
     /// <param name="capacity">The most strips one frame draws.</param>
     /// <param name="places">The most places along a strip, at least 2.</param>
     /// <returns>The empty strips.</returns>
-    internal static OrbLines Create(int capacity, int places)
+    internal static OrbLines Create(int capacity, int places) => Create(capacity, places, int.MaxValue);
+
+    /// <summary>Creates room for a frame's strips, each through at most a number of places and cut at most a number of times.</summary>
+    /// <param name="capacity">The most strips one frame draws.</param>
+    /// <param name="places">The most places along a strip, at least 2.</param>
+    /// <param name="mostCuts">The most cuts one strip takes, as the workers' <see cref="OrbStrips"/> are made with.</param>
+    /// <returns>The empty strips.</returns>
+    internal static OrbLines Create(int capacity, int places, int mostCuts)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         ArgumentOutOfRangeException.ThrowIfLessThan(places, 2);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(places, BatchVertices / Across);
-        return new OrbLines(capacity, places);
+        return new OrbLines(capacity, places, mostCuts);
     }
 
     /// <summary>Adds one line, unless the frame's room is full.</summary>

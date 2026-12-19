@@ -45,6 +45,18 @@ public static class ServiceLookup
         where T : class => Process.Fast<T>();
 
     /// <summary>
+    /// Gets a shared service already got from the current layer with <see cref="Get{T}"/>, before the path that asks for it
+    /// started, with no registration of that layer's chain changed since: for a path that must never allocate (a real-time
+    /// audio callback), which DN0118 checks, as it checks this. Hold it only in a local variable, like <see cref="Get{T}"/>.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <returns>The service.</returns>
+    /// <exception cref="InvalidOperationException">The service was not got from the current layer before.</exception>
+    [AllocationFree]
+    public static T Remembered<T>()
+        where T : class => Process.Known<T>();
+
+    /// <summary>
     /// Gets every item added for a type with <see cref="Registrar.Add{T}"/>, from the current layer, at the point of use:
     /// production's first, then each test layer's on top, each in the order it was added. Hold the list only in a local
     /// variable, like a service from <see cref="Get{T}"/>.

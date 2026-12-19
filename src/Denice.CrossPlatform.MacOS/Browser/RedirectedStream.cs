@@ -27,6 +27,11 @@ internal sealed class RedirectedStream : IDisposable
     {
         Unit = unit;
         MixerHandle = new MacMixerStream(this);
+
+        // Got here, off the render thread, so its pulls reach them with ServiceLookup.Remembered and never build them.
+        _ = ServiceLookup.Get<CoreAudioCycle>();
+        _ = ServiceLookup.Get<IAudioToolbox>();
+        _ = ServiceLookup.Get<ICoreAudioProbe>();
     }
 
     /// <summary>Gets the largest frame count one pull may request.</summary>
@@ -94,7 +99,7 @@ internal sealed class RedirectedStream : IDisposable
     /// <param name="cycle">The mixer cycle.</param>
     internal void MixInto(Span<float> left, Span<float> right, long cycle)
     {
-        if (Callback is not { } callback || ServiceLookup.Get<CoreAudioCycle>().Time is not { } time)
+        if (Callback is not { } callback || ServiceLookup.Remembered<CoreAudioCycle>().Time is not { } time)
         {
             return;
         }
@@ -108,7 +113,7 @@ internal sealed class RedirectedStream : IDisposable
         }
 
         int channels = (int)Math.Clamp(Format.ChannelsPerFrame, 1, 8);
-        if (ServiceLookup.Get<IAudioToolbox>().Render(callback, time, Buffers, channels, frames) != 0)
+        if (ServiceLookup.Remembered<IAudioToolbox>().Render(callback, time, Buffers, channels, frames) != 0)
         {
             return;
         }
@@ -151,6 +156,6 @@ internal sealed class RedirectedStream : IDisposable
         }
 
         // Hands the pull to the audio diagnostics probe; a normal run's does nothing.
-        ServiceLookup.Get<ICoreAudioProbe>().OnPull(this, cycle, first[..frames], second[..frames]);
+        ServiceLookup.Remembered<ICoreAudioProbe>().OnPull(this, cycle, first[..frames], second[..frames]);
     }
 }

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.CompilerServices;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -194,11 +195,11 @@ public sealed class BrowserStateTests
     [Fact]
     public void Contain_PassesItsArgument()
     {
-        int seen = 0;
+        var seen = new StrongBox<int>();
 
-        _state.Contain(value => seen = value, 7);
+        _state.Contain(new Kept(seen, 7));
 
-        Assert.Equal(7, seen);
+        Assert.Equal(7, seen.Value);
         Assert.Null(_state.Failure);
     }
 
@@ -257,5 +258,11 @@ public sealed class BrowserStateTests
         sink.OnAudioPacket([1f], 2, 20);
         Assert.Contains(nameof(ArgumentOutOfRangeException), _state.TakeFailure(), StringComparison.Ordinal);
         Assert.Throws<ArgumentNullException>(() => new ContainedAudioSink(null!));
+    }
+
+    // A contained call that keeps its argument where the test can see it.
+    private readonly struct Kept(StrongBox<int> into, int value) : IContainedCall
+    {
+        public void Run() => into.Value = value;
     }
 }

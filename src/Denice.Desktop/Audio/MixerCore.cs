@@ -100,7 +100,7 @@ internal sealed class MixerCore : IMixer
             MixerClaim[] claims = Volatile.Read(ref _claims);
             if (claims.Length > 0)
             {
-                IRedirectedSource mixing = ServiceLookup.Get<IRedirectedSource>();
+                IRedirectedSource mixing = ServiceLookup.Remembered<IRedirectedSource>();
                 foreach (MixerClaim claim in claims)
                 {
                     MixSource(mixing, claim, mixLeft, mixRight, hostNanoseconds, cycle);
@@ -137,6 +137,9 @@ internal sealed class MixerCore : IMixer
     public IMixerClaim Register(Handle source)
     {
         ArgumentNullException.ThrowIfNull(source);
+
+        // Got here, off the real-time thread, so the render reaches it with ServiceLookup.Remembered and never builds it.
+        _ = ServiceLookup.Get<IRedirectedSource>();
         lock (_gate)
         {
             MixerClaim? existing = Array.Find(_claims, claim => ReferenceEquals(claim.Source, source));

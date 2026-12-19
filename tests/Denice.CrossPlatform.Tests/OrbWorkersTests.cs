@@ -131,6 +131,7 @@ public sealed class OrbWorkersTests
         // Each part's ribbons held (OrbStrips) and gathered in the parts' order give the same strips, in the same batches,
         // as one thread building every ribbon straight into the frame's: with and without a jerk.
         const int Places = OrbFog.Places;
+        const int MostCuts = 64;
         OrbFog fog = OrbFog.Create(OrbMotion.Stored);
         fog.MoveToTick(10 * OrbOpening.FramesPerSecond, faster: false);
         OrbScene.FogPlaces places = OrbTakeTests.FixedScene(fog);
@@ -139,9 +140,9 @@ public sealed class OrbWorkersTests
         foreach (OrbSlices slices in new[] { new OrbSlices(null, centre, 9), jerked })
         {
             var look = new OrbScene.RibbonLook(0.9, 1.3, slices.Cutting ? 1 : 0, 0.05f, LeaveOut: true);
-            OrbLines together = OrbLines.Create(fog.MostAlive * 64, Places);
-            OrbLines gathered = OrbLines.Create(fog.MostAlive * 64, Places);
-            OrbStrips[] parts = [.. Enumerable.Range(0, 3).Select(_ => OrbStrips.Create(Places, 8))];
+            OrbLines together = OrbLines.Create(fog.MostAlive * 64, Places, MostCuts);
+            OrbLines gathered = OrbLines.Create(fog.MostAlive * 64, Places, MostCuts);
+            OrbStrips[] parts = [.. Enumerable.Range(0, 3).Select(_ => OrbStrips.Create(Places, (fog.Count / 3) + 1, MostCuts))];
             for (int particle = 0; particle < fog.Count; particle++)
             {
                 double light = 0.45 * (0.05 + (0.95 * ((particle * 0.618) % 1)));
@@ -165,6 +166,39 @@ public sealed class OrbWorkersTests
                 actual[batch].Indices.Should().Equal(expected[batch].Indices);
             }
         }
+    }
+
+    [Fact]
+    public void AShareHoldsItsMostStrips_EachCutItsMostTimes_InTheRoomMadeForIt()
+    {
+        // The worst frame for one worker's share: every strip it may build, each with its most places, zigzagging across a
+        // jerk's slices so each takes its most cuts. The room made once holds them all, exactly full.
+        const int Places = 10;
+        const int Strips = 5;
+        const int MostCuts = 4;
+        OrbSlices slices = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1), new SKPoint(280, 280), 9).Worked(new SKPoint[512], 560);
+        SKPoint[] ends = AcrossManySlices(slices);
+        OrbStrips share = OrbStrips.Create(Places, Strips, MostCuts);
+        for (int strip = 0; strip < Strips; strip++)
+        {
+            share.Begin(slices);
+            for (int place = 0; place < Places; place++)
+            {
+                share.Put(ends[place % 2], 1, SKColors.White);
+            }
+
+            share.End();
+        }
+
+        share.Lengths.Length.Should().Be(Strips * (MostCuts + 1), "each strip took its most cuts, each cut adding one piece");
+        share.Edges.Length.Should().Be(Strips * (Places + (2 * MostCuts)) * 2, "each cut adds two places of two vertices, and the room is full");
+        FluentActions.Invoking(() =>
+        {
+            share.Begin(slices);
+            share.Put(ends[0], 1, SKColors.White);
+            share.Put(ends[1], 1, SKColors.White);
+            share.End();
+        }).Should().Throw<InvalidOperationException>("a strip past the most the share was made for has no room");
     }
 
     [Theory]
@@ -205,6 +239,16 @@ public sealed class OrbWorkersTests
 
         split.Fog.Count.Should().Be(alone.Fog.Count).And.BePositive();
         split.Fog.Tick.Should().Be(alone.Fog.Tick);
+    }
+
+    // Two scene points whose slices lie many slice edges apart, along the jerk's own direction across its slices.
+    private static SKPoint[] AcrossManySlices(in OrbSlices slices)
+    {
+        SKPoint centre = new(280, 280);
+        SKPoint alongX = new(260, 0);
+        SKPoint alongY = new(0, 260);
+        SKPoint way = Math.Abs(slices.Across(centre + alongX) - slices.Across(centre - alongX)) > Math.Abs(slices.Across(centre + alongY) - slices.Across(centre - alongY)) ? alongX : alongY;
+        return [centre - way, centre + way];
     }
 
     private static SKSurface Surface(int width, int height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));

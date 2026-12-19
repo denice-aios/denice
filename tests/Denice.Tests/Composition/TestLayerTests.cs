@@ -282,6 +282,24 @@ public sealed class TestLayerTests
     }
 
     [Fact]
+    public void Known_HandsBackTheServiceAlreadyGot_AndRefusesOneNotGotOrChangedSince()
+    {
+        // The hot path's lookup never builds: a service not got from the current layer before, or one whose layer's
+        // registrations changed since, is refused by name instead.
+        StartProduction();
+        Layer test = lookup.Begin(fallsThrough: true);
+        Assert.Throws<InvalidOperationException>(() => lookup.Known<IDep>());
+
+        IDep got = lookup.Fast<IDep>();
+        Assert.Same(got, lookup.Known<IDep>());
+
+        test.Use<IDep>(new Dep("later"));
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => lookup.Known<IDep>());
+        Assert.Contains("IDep", refused.Message, StringComparison.Ordinal);
+        lookup.End(test);
+    }
+
+    [Fact]
     public void FastGet_OfAnEachService_IsNewEveryTime()
     {
         lookup.StartForTests(r => r.Each<IDep>(_ => new Dep("each")));

@@ -17,8 +17,8 @@ namespace Denice.Analyzers;
 /// from. A call that cannot be followed must reach a member that is itself marked (checked in its own assembly) or one on
 /// <see cref="AllocationFreeLibrary"/>'s list; otherwise the call is reported. Calls chosen at run time (virtual, abstract
 /// and interface members) are sound only through marked members, and every override or implementation of a marked member
-/// must be marked too; a delegate's target is not known, so invoking one is reported. The operand of a <c>throw</c> is not
-/// counted: it runs only to throw. Test assemblies and Denice.TestHelpers are not checked: their fakes stand in for marked
+/// must be marked too; a delegate's target is not known, so invoking one is reported. The operand of a <c>throw</c> and a
+/// <c>catch</c>'s filter and handler are not counted: they run only on the way to or after a throw, which itself allocates. Test assemblies and Denice.TestHelpers are not checked: their fakes stand in for marked
 /// members only under test.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -38,7 +38,7 @@ public sealed class AllocationFreeAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A method, constructor or property marked [AllocationFree] and every method it calls, followed through the assembly's own code, allocate no managed memory: no new of a class, array or delegate, no lambda, boxing, string concatenation or formatting, params array, allocating collection expression, class enumerator, using, event, await or iterator. A call that cannot be followed (into another assembly, through a virtual or interface member, or through a delegate) must reach a member marked [AllocationFree] or one on the analyzer's list of library members that allocate nothing. An override or implementation of a marked member must be marked. The operand of a throw is not counted.",
+        description: "A method, constructor or property marked [AllocationFree] and every method it calls, followed through the assembly's own code, allocate no managed memory: no new of a class, array or delegate, no lambda, boxing, string concatenation or formatting, params array, allocating collection expression, class enumerator, using, event, await or iterator. A call that cannot be followed (into another assembly, through a virtual or interface member, or through a delegate) must reach a member marked [AllocationFree] or one on the analyzer's list of library members that allocate nothing. An override or implementation of a marked member must be marked. The operand of a throw and a catch's filter and handler are not counted: they run only on the way to or after a throw, which itself allocates.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);

@@ -220,6 +220,22 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
+    /// Gets a shared service already answered from the current layer, by this thread or the last one to ask, with no
+    /// registration of that layer's chain changed since: never built here, so it allocates nothing.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <returns>The service.</returns>
+    /// <exception cref="InvalidOperationException">No answer for the current layer is remembered.</exception>
+    [AllocationFree]
+    internal T Known<T>()
+        where T : class
+    {
+        Layer layer = Current;
+        return Remembered<T>(layer, layer.Changes)
+            ?? throw new InvalidOperationException($"{typeof(T).Name} was not got from the current layer before the path that must not allocate; get it once with ServiceLookup.Get first.");
+    }
+
+    /// <summary>
     /// Gets every item added for a type, from the current layer: production's first, then each test layer's on top. A
     /// factory that asks while it builds records the need, like <see cref="Fast{T}"/>. Fast in the same way as
     /// <see cref="Fast{T}"/>: the list already handed out for the current layer, with no registration of that layer's chain

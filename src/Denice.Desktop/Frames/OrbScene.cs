@@ -90,6 +90,12 @@ internal sealed class OrbScene : IDisposable
     // How many pieces a frame's lines may be broken into, on average, by a Degraded jerk's slices.
     private const int Broken = 3;
 
+    // The most cuts a Degraded jerk's slices make in one fog ribbon and in one crust link: past them a strip crosses a slice
+    // edge uncut. They make each worker's room (OrbStrips) known when it is made. Over 2880 Degraded frames (48 episodes,
+    // 1.5 s each, at two fog times) a ribbon took at most 53 cuts and a link at most 3.
+    private const int MostRibbonCuts = 64;
+    private const int MostLinkCuts = 8;
+
     // The most outlines and paths of shapes a frame draws, and the most points along one.
     private const int ShapeStrips = 1024 * Broken;
     private const int ShapePlaces = 1024;
@@ -176,8 +182,8 @@ internal sealed class OrbScene : IDisposable
         _body = OrbBody.Create(_particles, mark, motion);
 
         // Room for each line and ribbon broken into pieces by a Degraded jerk's slices.
-        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken);
-        _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places);
+        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken, 2, MostLinkCuts);
+        _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places, MostRibbonCuts);
         _shapeLines = OrbLines.Create(ShapeStrips, ShapePlaces);
         _painter = new ShapePainter(_shapeLines);
         int places = ((_fog.MostAlive * OrbFog.Places) + Vector<float>.Count - 1) / Vector<float>.Count * Vector<float>.Count;
@@ -193,7 +199,7 @@ internal sealed class OrbScene : IDisposable
         _workers = OrbWorkers.Create(workers);
         int linksEach = ((_particles.CrustLinks.Length / 2) + workers - 1) / workers;
         _shares = [.. Enumerable.Range(0, workers).Select(_ => workers > 1
-            ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count), OrbStrips.Create(2, linksEach * Broken))
+            ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count, MostRibbonCuts), OrbStrips.Create(2, linksEach, MostLinkCuts))
             : new WorkShare(null, null))];
         _sharedPart = SharedPart;
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));

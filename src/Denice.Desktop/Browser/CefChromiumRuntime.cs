@@ -174,6 +174,12 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         return switches;
     }
 
+    // A painted frame handed to the host, contained at the native boundary.
+    private readonly struct ForwardedFrame(CefPaintElementType type, CefAcceleratedPaintInfo info) : IContainedCall
+    {
+        public void Run() => ServiceLookup.Get<IChromiumHost>().ForwardFrame(ServiceLookup.Get<IPlatformBrowserFrameSink>(), type, info);
+    }
+
     /// <summary>One switch on Chromium's command line: its name, and its value or <see langword="null"/> for a flag.</summary>
     /// <param name="Name">The switch's name, without the leading dashes.</param>
     /// <param name="Value">The switch's value, or <see langword="null"/> for a flag.</param>
@@ -342,7 +348,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             state.OnPaint();
             if (!state.Closing)
             {
-                state.Contain(static frame => ServiceLookup.Get<IChromiumHost>().ForwardFrame(ServiceLookup.Get<IPlatformBrowserFrameSink>(), frame.Type, frame.Info), (Type: type, Info: info));
+                state.Contain(new ForwardedFrame(type, info));
             }
         }
 

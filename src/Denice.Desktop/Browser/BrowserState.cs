@@ -253,17 +253,20 @@ internal sealed class BrowserState
 
     /// <summary>Contains a managed callback's exception at the native boundary, keeping it for the main loop.</summary>
     /// <param name="callback">The synchronous managed callback.</param>
-    internal void Contain(Action callback) => Contain(static action => action(), callback);
+    internal void Contain(Action callback) => Contain(new ActionCall(callback));
 
-    /// <summary>Contains a managed callback's exception at the native boundary without allocating, keeping it for the main loop.</summary>
-    /// <typeparam name="T">The callback's argument.</typeparam>
-    /// <param name="callback">The synchronous managed callback.</param>
-    /// <param name="argument">Its argument.</param>
-    internal void Contain<T>(Action<T> callback, T argument)
+    /// <summary>
+    /// Contains a managed call's exception at the native boundary, keeping it for the main loop: the call carries its own
+    /// arguments (<see cref="IContainedCall"/>), so no closure is made for them.
+    /// </summary>
+    /// <typeparam name="TCall">The call's type.</typeparam>
+    /// <param name="call">The synchronous managed call.</param>
+    internal void Contain<TCall>(in TCall call)
+        where TCall : IContainedCall, allows ref struct
     {
         try
         {
-            callback(argument);
+            call.Run();
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -281,4 +284,10 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
+
+    // A delegate made by the caller, run as a contained call.
+    private readonly struct ActionCall(Action action) : IContainedCall
+    {
+        public void Run() => action();
+    }
 }

@@ -62,6 +62,7 @@ public class AllocationFreeAnalyzerTests
     [InlineData("foreach (int i in array) { }")]
     [InlineData("System.Threading.Interlocked.Increment(ref field);")]
     [InlineData("if (number < 0) { throw new System.ArgumentException(\"negative\"); }")]
+    [InlineData("try { Clean(); } catch (System.Exception e) when (e.Message.Length > 0) { _ = e.ToString() + text; }")]
     [InlineData("Clean();")]
     [InlineData("int[] none = [];")]
     public async Task CodeThatAllocatesNothing_IsNotReported(string statement)

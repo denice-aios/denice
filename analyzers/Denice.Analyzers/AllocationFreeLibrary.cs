@@ -47,6 +47,7 @@ internal static class AllocationFreeLibrary
         ("System.Runtime.InteropServices.Marshal", ["UnsafeAddrOfPinnedArrayElement"], "computes an address inside an array that is already pinned"),
         ("System.Nullable`1", ["get_HasValue", "get_Value", "GetValueOrDefault"], "reads a value type"),
         ("System.Collections.Concurrent.ConcurrentQueue`1", ["TryDequeue", "TryPeek", "get_IsEmpty"], "reads or takes an item already queued; only Enqueue makes the queue's segments"),
+        ("System.Threading.SemaphoreSlim", ["Release", "Wait"], "the synchronous wait and release count under the lock object the semaphore makes in its constructor, and Monitor's wait and pulse are native in CoreCLR (a thread's first blocking wait measured 0 bytes)"),
         ("System.Threading.AsyncLocal`1", ["get_Value"], "reads the value the flow's execution context already holds"),
     ];
 
