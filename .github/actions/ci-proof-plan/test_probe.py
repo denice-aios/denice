@@ -276,6 +276,17 @@ class PullRequestLine(unittest.TestCase):
                     units = set(self.plan(**event)["units"])
                     self.assertTrue(self.MAC_UNITS | {"macos/osx-x64", "coverage/osx-x64", "gpu-windows", "gpu-linux"} <= units)
 
+    def test_the_types_job_runs_on_every_stage_outside_the_gate(self):
+        for stage in ("working", "fast", "dev", "main"):
+            for event in (dict(BASE_REF=stage), dict(EVENT="push", GITHUB_REF="refs/heads/" + stage, BASE_REF="")):
+                with self.subTest(stage=stage, event=event):
+                    result = self.plan(**event)
+                    self.assertIn("types", result["units"])
+                    self.assertIn("types", result["run"])
+        unit = next(unit for unit in self.catalog if unit["id"] == "types")
+        self.assertFalse(unit.get("gate"))
+        self.assertFalse([other["id"] for other in self.catalog if "types" in other.get("upstream", [])])
+
     def test_the_line_adds_units_without_changing_any_key(self):
         default = self.plan()
         added = self.plan(PR_BODY="Work.\r\nCI: +osx-arm64 +gpu-linux\r\n")

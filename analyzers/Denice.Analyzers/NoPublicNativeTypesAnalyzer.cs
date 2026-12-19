@@ -211,8 +211,7 @@ public sealed class NoPublicNativeTypesAnalyzer : DiagnosticAnalyzer
                 TypeKind.Delegate => Has(definition, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute")
                     || (definition.DelegateInvokeMethod is { } invoke
                         && (Contains(invoke.ReturnType, visited) || invoke.Parameters.Any(parameter => Contains(parameter.Type, visited)))),
-                TypeKind.Interface => Has(definition, KnownNamespaces.SystemRuntimeInteropServices, "ComImportAttribute")
-                    || Has(definition, KnownNamespaces.SystemRuntimeInteropServicesMarshalling, "GeneratedComInterfaceAttribute"),
+                TypeKind.Interface => NativeObjectType.IsComType(definition),
                 _ => false,
             };
         }

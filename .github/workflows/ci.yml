@@ -1788,6 +1788,47 @@ jobs:
   # hardware coverage on win-x64 when there is one. The Linux device-backed assembly (Denice.CrossPlatform.Linux.Native,
   # with the EGL/GLES, CUDA and GStreamer owners) is gated at its locked 50% floor on linux-x64 only when the same-tree T4
   # GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
+  # The types file (eng/types.targets) with every OS's facts: one Linux runner restores and builds the production
+  # projects for osx-arm64, win-x64 and linux-x64 (.NET cross-builds; each build's own compile writes its facts), then
+  # joins them with the temporary decisions file (eng/type-decisions.yaml) into eng/obj/types.yaml, kept as the `types`
+  # artifact. Nothing native is compiled for macOS or Windows: their CEF, Skia and ANGLE packages restore as plain
+  # packages, and the browser helper builds only on its own OS (eng/desktop-native.targets), so only linux-x64 builds it,
+  # with the pinned Rust. The full history lets the join look for renames since each decision's commit. No unit waits on
+  # it and the gate does not read it.
+  types:
+    needs: plan
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"types"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Restore the strong-name public key
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Build the production projects for osx-arm64, win-x64 and linux-x64 (each compile writes its facts)
+        run: |
+          for rid in osx-arm64 win-x64 linux-x64; do
+            dotnet build src/Denice.Runtime/Denice.Runtime.csproj -c Release -p:DenicePlatformRid="$rid" -nologo
+          done
+      - name: Join every OS's facts and the decisions into the types file
+        run: dotnet msbuild Denice.sln -t:DeniceWriteTypes -p:Configuration=Release -nologo
+      - name: Keep the types file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: types
+          path: eng/obj/types.yaml
+          if-no-files-found: error
+          retention-days: 90
+
   coverage:
     # gpu-windows / gpu-linux: when the run holds them, their same-tree win-x64 / linux-x64 hardware coverage
     # (eng/find-hardware-coverage.sh, CURRENT_RUN_ID) must exist before the gate reads it. always() keeps a skipped or

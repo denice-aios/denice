@@ -6,6 +6,8 @@
   <Import Project="$(MSBuildThisFileDirectory)eng/cefglue/cefglue.targets" />
   <!-- The binary categories file (production, test, analyzer), computed by the build. -->
   <Import Project="$(MSBuildThisFileDirectory)eng/binary-categories.targets" />
+  <!-- The types scan after each project's compile (eng/types.targets). -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/types.targets" />
 
   <!-- The SDK adds flattened transitive project references to the application after
        evaluation. They do not inherit Engine's ProjectReference.AdditionalProperties.

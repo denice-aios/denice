@@ -11,6 +11,9 @@ internal static partial class NativeOwners
     /// <summary>The CEF library, as the CEF binding imports it and the loader's import resolver names it.</summary>
     internal const string LibCef = "libcef";
 
+    /// <summary>The namespace of the CEF binding (CefGlue), the managed surface of <see cref="LibCef"/>.</summary>
+    internal const string CefGlueNamespace = "Xilium.CefGlue";
+
     /// <summary>The shared desktop core's browser namespace, where the OS owners' shared interfaces are declared.</summary>
     internal const string DesktopBrowserNamespace = CrossPlatformBoundary.DesktopName + ".Browser";
 

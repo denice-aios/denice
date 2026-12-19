@@ -29,6 +29,8 @@ internal static class LookupMembers
 
     private const string GetMethodName = "Get";
 
+    private const string AllMethodName = "All";
+
     /// <summary>
     /// Gets a value indicating whether <paramref name="member"/> is <c>ServiceLookup.Start</c>, called or captured.
     /// </summary>
@@ -53,6 +55,23 @@ internal static class LookupMembers
             && string.Equals(method.Name, GetMethodName, StringComparison.Ordinal)
             && (IsLookupType(method.ContainingType, ServiceLookupTypeName)
                 || IsLookupType(method.ContainingType, ResolverTypeName))
+                ? method.TypeArguments[0]
+                : null;
+    }
+
+    /// <summary>
+    /// The service type <paramref name="member"/> asks the process-wide lookup for when it is
+    /// <c>ServiceLookup.Get&lt;T&gt;()</c> or <c>ServiceLookup.All&lt;T&gt;()</c>, called or captured: the <c>T</c> it was
+    /// given. Otherwise <see langword="null"/>; a factory's <c>Resolver</c> is not the process-wide lookup.
+    /// </summary>
+    /// <param name="member">The referenced member.</param>
+    /// <param name="isAll">Whether the member is <c>All</c> rather than <c>Get</c>.</param>
+    /// <returns>The requested service type, or <see langword="null"/>.</returns>
+    internal static ITypeSymbol? ServiceLookupRequest(ISymbol member, out bool isAll)
+    {
+        isAll = member is IMethodSymbol { Name: AllMethodName };
+        return member is IMethodSymbol { MethodKind: MethodKind.Ordinary, TypeArguments.Length: 1, Name: GetMethodName or AllMethodName } method
+            && IsLookupType(method.ContainingType, ServiceLookupTypeName)
                 ? method.TypeArguments[0]
                 : null;
     }

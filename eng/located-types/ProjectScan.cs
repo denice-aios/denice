@@ -105,8 +105,7 @@ internal static partial class ProjectScan
             SemanticModel model = compilation.GetSemanticModel(tree);
             foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
             {
-                FileLinePositionSpan span = registration.Site.GetLineSpan();
-                string site = $"{System.IO.Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
+                string site = ServiceScan.SiteOf(registration.Site);
                 Fact located = Named(assembly, site, "located", registration.Located);
                 facts.Add(located);
                 if (registration.Implementation is { } made)

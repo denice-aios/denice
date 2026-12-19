@@ -13,6 +13,12 @@ namespace Denice.Analyzers;
 /// member, any <c>NativeLibrary</c> member, a function-pointer invocation, the address of an
 /// <c>[UnmanagedCallersOnly]</c> method, and a <c>ComWrappers</c> creation; and, for a <c>NativeLibrary.Load</c>, the
 /// constant library it names. The recognition is pure surface; which OWNER may make the use is the caller's policy.
+/// <para>
+/// It is also the one definition of native WORK the build's types scan (eng/located-types) counts as a use
+/// (<see cref="IsNativeMemberUse"/>): these shapes, and a use of the GPU and media surface DN0104 confines
+/// (<see cref="HardwareInteropProfile"/>). A call on a SkiaSharp drawing type (<c>SK*</c>) is not native use. What it is to
+/// HOLD a native thing is <see cref="NativeObjectType"/>.
+/// </para>
 /// </summary>
 internal static class NativeInteropUse
 {
@@ -51,11 +57,12 @@ internal static class NativeInteropUse
     /// Classifies a member use (an invocation, object creation, or property/field/method reference) as one of the native
     /// shapes a member use can take. A function-pointer invocation has no member and is recognized by its operation kind.
     /// </summary>
-    /// <param name="operation">The member-use operation.</param>
+    /// <param name="operation">The member-use operation, or <see langword="null"/> when the caller has none (then neither
+    /// shape that turns on the operation's kind can match).</param>
     /// <param name="member">The referenced member.</param>
     /// <param name="type">The type that declares the referenced member.</param>
     /// <returns>The shape, or <see cref="NativeUseShape.None"/> when the use is not native.</returns>
-    internal static NativeUseShape Classify(IOperation operation, ISymbol member, INamedTypeSymbol type)
+    internal static NativeUseShape Classify(IOperation? operation, ISymbol member, INamedTypeSymbol type)
     {
         if (IsPInvokeCall(member))
         {
@@ -81,6 +88,19 @@ internal static class NativeInteropUse
             ? NativeUseShape.ComWrappersCreation
             : NativeUseShape.None;
     }
+
+    /// <summary>
+    /// Gets a value indicating whether a member use is native work: one of the shapes of <see cref="Classify"/>, or a use of
+    /// a member of a GPU or media type of any operating system's <see cref="HardwareInteropProfile"/> (SkiaSharp
+    /// <c>GR*</c>; the Vortice Direct3D11, DXGI and Media Foundation types), which DN0104 confines to the OS's native
+    /// assembly. A function-pointer invocation has no member; the caller recognizes it by its operation kind.
+    /// </summary>
+    /// <param name="operation">The member-use operation, or <see langword="null"/> when the caller has none.</param>
+    /// <param name="member">The referenced member.</param>
+    /// <param name="type">The type that declares the referenced member.</param>
+    /// <returns><see langword="true"/> when the use is native work.</returns>
+    internal static bool IsNativeMemberUse(IOperation? operation, ISymbol member, INamedTypeSymbol type) =>
+        Classify(operation, member, type) != NativeUseShape.None || HardwareInteropProfile.All.Any(profile => profile.IsGpuType(type));
 
     /// <summary>
     /// Gets a value indicating whether a <c>NativeLibrary</c> member use loads a library (<c>Load</c>/<c>TryLoad</c>), and

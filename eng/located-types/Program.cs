@@ -16,16 +16,30 @@ namespace Denice.LocatedTypes;
 /// (<see cref="Fact.Line"/>), sorted so the file is the same on every OS. A question unresolved on one OS but answered on
 /// another (a per-OS project, which loads only for its own OS) is written only as answered. The file is rewritten only when
 /// its text changes, so a build that changed no registration leaves it, and the binary categories file made from it,
-/// untouched. It runs from the repository root, and names each registration's file relative to it. Exit code 0 when done;
-/// 2 for a usage error.
+/// untouched. It runs from the repository root, and names each registration's file relative to it. The same tool also runs
+/// the services scan of one project after its compile (<c>scan</c>, <see cref="ProjectServiceScan"/>) and the join of
+/// every project's facts files into the types file (<c>join</c>, <see cref="ServiceJoin"/>), both from eng/types.targets. Exit code 0 when
+/// done; 2 for a usage error.
 /// </summary>
 internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["scan", string scanList, string scanFacts])
+        {
+            await ProjectServiceScan.RunAsync(scanList, scanFacts, CancellationToken.None).ConfigureAwait(false);
+            return 0;
+        }
+
+        if (args is ["join", string joinExpected, string joinProjects, string joinDecisions, string joinTypes])
+        {
+            await ServiceJoin.RunAsync(joinExpected, joinProjects, joinDecisions, joinTypes, CancellationToken.None).ConfigureAwait(false);
+            return 0;
+        }
+
         if (args.Length != 3)
         {
-            await Console.Error.WriteLineAsync("usage: LocatedTypes <output file> <rid;rid;...> <project list file>").ConfigureAwait(false);
+            await Console.Error.WriteLineAsync("usage: LocatedTypes <output file> <rid;rid;...> <project list file> | scan <list file> <facts file> | join <expected file> <project list file> <decisions file> <types file>").ConfigureAwait(false);
             return 2;
         }
 
