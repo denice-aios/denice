@@ -66,11 +66,4 @@ public static class ServiceLookup
     /// <exception cref="InvalidOperationException"><see cref="Start"/> has not completed.</exception>
     public static IReadOnlyList<T> All<T>()
         where T : class => TheLocator.ResolveAll<T>();
-
-    /// <summary>
-    /// Makes a fresh locator, apart from the process's, for the locator's own unit tests: its life (get before start, start
-    /// once) and its test layers are walked on it without touching the process's.
-    /// </summary>
-    /// <returns>The fresh locator, as its interfaces.</returns>
-    internal static ILocator NewForTests() => new Lookup();
 }

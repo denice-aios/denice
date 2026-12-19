@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -21,7 +22,12 @@ namespace Denice.Analyzers;
 /// is sealed, and has no member a caller can use but its explicit interface implementations (and the constructor only
 /// <c>ServiceLookup</c> calls).</item>
 /// <item>In every assembly: no field, property, event, method or parameter has the implementation in its type; only
-/// <c>ServiceLookup</c> makes one; and no code casts or type-tests a locator interface to reach past it.</item>
+/// <c>ServiceLookup</c> makes one, and only once, so there is no second factory; and no code casts or type-tests a
+/// locator interface to reach past it.</item>
+/// <item>Outside <c>Denice.Composition</c>, as Landorphan's tests reach an isolated container only through
+/// <c>IocContainer.TestHookCreateIsolatedContainer</c>: no code makes a <c>Layer</c> (the locator makes them, and its own
+/// tests get isolated ones from <c>Layer.TestHookCreateIsolatedLayer</c>); and only the locator's own tests (Denice.Tests'
+/// Composition folder) use a test hook or make any other internal type of the lookup.</item>
 /// </list>
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -54,6 +60,15 @@ public sealed class LocatorSurfaceAnalyzer : DiagnosticAnalyzer
     /// <summary>Why an object creation is reported: only ServiceLookup makes the locator.</summary>
     internal const string MadeOutsideServiceLookup = "makes the locator outside ServiceLookup; get it from ServiceLookup.Instance";
 
+    /// <summary>Why a second creation of the implementation is reported: it is a second factory.</summary>
+    internal const string SecondFactory = "makes the locator a second time; ServiceLookup makes the one locator once";
+
+    /// <summary>Why making a layer outside the lookup is reported.</summary>
+    internal const string LayerMadeOutside = "makes a layer outside the locator; the locator's own tests get an isolated one from Layer.TestHookCreateIsolatedLayer";
+
+    /// <summary>Why using a test hook, or making another internal type, outside the locator's own tests is reported.</summary>
+    internal const string OnlyInLocatorTests = "is the lookup's internals, for the locator's own tests (Denice.Tests' Composition folder) only";
+
     /// <summary>Why a cast or type test is reported: it reaches past a locator interface.</summary>
     internal const string ReachesPastInterface = "reaches past a locator interface to another type; use the interface as it is";
 
@@ -66,7 +81,7 @@ public sealed class LocatorSurfaceAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "The service locator follows Landorphan's IocServiceLocator: a sealed, non-public implementation of IServiceLookup (lookup) and IServiceLookupManager (management) whose members are explicit interface implementations, handed out only by ServiceLookup.Instance as IServiceLookup, with ServiceLookup.Get/All/Start as one-line forwards to IServiceLookup.Resolve/ResolveAll and IServiceLookupManager.Start. Denice.Composition's public surface is fixed (Registrar, Resolver, ServiceLookup's forwards and Instance, the two interfaces, ServiceRegistrationException, AllocationFreeAttribute) and its internals go only to Denice.Tests and Denice.TestHelpers. In every assembly, no member's type carries the implementation, only ServiceLookup makes it, and no code casts or type-tests a locator interface to another type.",
+        description: "The service locator follows Landorphan's IocServiceLocator: a sealed, non-public implementation of IServiceLookup (lookup) and IServiceLookupManager (management) whose members are explicit interface implementations, handed out only by ServiceLookup.Instance as IServiceLookup, with ServiceLookup.Get/All/Start as one-line forwards to IServiceLookup.Resolve/ResolveAll and IServiceLookupManager.Start. Denice.Composition's public surface is fixed (Registrar, Resolver, ServiceLookup's forwards and Instance, the two interfaces, ServiceRegistrationException, AllocationFreeAttribute) and its internals go only to Denice.Tests and Denice.TestHelpers. In every assembly, no member's type carries the implementation, only ServiceLookup makes it, once, and no code casts or type-tests a locator interface to another type. Outside Denice.Composition no code makes a Layer, and only the locator's own tests (Denice.Tests' Composition folder) use a test hook such as Layer.TestHookCreateIsolatedLayer or make another internal type of the lookup.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
@@ -89,15 +104,19 @@ public sealed class LocatorSurfaceAnalyzer : DiagnosticAnalyzer
 
     private static void OnCompilationStart(CompilationStartAnalysisContext context)
     {
-        if (string.Equals(context.Compilation.AssemblyName, ServiceType.LookupAssemblyName, StringComparison.Ordinal))
+        bool isLookup = string.Equals(context.Compilation.AssemblyName, ServiceType.LookupAssemblyName, StringComparison.Ordinal);
+        var creations = new ConcurrentBag<Location>();
+        if (isLookup)
         {
             context.RegisterCompilationEndAction(InspectGrants);
+            context.RegisterCompilationEndAction(end => ReportSecondFactories(end, creations));
             context.RegisterSymbolAction(InspectSurface, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Event);
             context.RegisterOperationAction(InspectForward, OperationKind.MethodBody);
         }
 
         context.RegisterSymbolAction(InspectCarrier, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Event);
-        context.RegisterOperationAction(InspectCreation, OperationKind.ObjectCreation);
+        context.RegisterOperationAction(operation => InspectCreation(operation, isLookup, creations), OperationKind.ObjectCreation);
+        context.RegisterOperationAction(InspectTestHook, OperationKind.Invocation, OperationKind.MethodReference);
         context.RegisterOperationAction(InspectReachPast, OperationKind.Conversion, OperationKind.IsType, OperationKind.DeclarationPattern, OperationKind.TypePattern);
     }
 
@@ -221,13 +240,74 @@ public sealed class LocatorSurfaceAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // Making the implementation anywhere but ServiceLookup.
-    private static void InspectCreation(OperationAnalysisContext context)
+    // Making the implementation anywhere but ServiceLookup, where each creation is counted for the second-factory check,
+    // and, outside the lookup, making a layer, or another internal type outside the locator's own tests.
+    private static void InspectCreation(OperationAnalysisContext context, bool isLookup, ConcurrentBag<Location> creations)
     {
-        if (context.Operation.Type is INamedTypeSymbol made && LocatorSurface.IsImplementation(made)
-            && !LocatorSurface.IsLookupType(context.ContainingSymbol.ContainingType, LocatorSurface.ForwardsTypeName))
+        if (context.Operation.Type is not INamedTypeSymbol made)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, context.Operation.Syntax.GetLocation(), made.Name, MadeOutsideServiceLookup));
+            return;
+        }
+
+        string? why = null;
+        if (LocatorSurface.IsImplementation(made))
+        {
+            if (LocatorSurface.IsLookupType(context.ContainingSymbol.ContainingType, LocatorSurface.ForwardsTypeName))
+            {
+                creations.Add(context.Operation.Syntax.GetLocation());
+            }
+            else
+            {
+                why = MadeOutsideServiceLookup;
+            }
+        }
+        else if (!isLookup && LocatorSurface.IsLookupType(made, LocatorSurface.LayerTypeName))
+        {
+            why = LayerMadeOutside;
+        }
+        else if (!isLookup && LocatorSurface.IsLookupInternal(made)
+            && !LocatorSurface.IsLocatorTest(context.Compilation, context.Operation.Syntax.SyntaxTree.FilePath))
+        {
+            why = OnlyInLocatorTests;
+        }
+
+        if (why is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rule, context.Operation.Syntax.GetLocation(), made.Name, why));
+        }
+    }
+
+    // The one locator is made once: every creation past the first is a second factory, and all of them are reported.
+    private static void ReportSecondFactories(CompilationAnalysisContext context, ConcurrentBag<Location> creations)
+    {
+        if (creations.Count < 2)
+        {
+            return;
+        }
+
+        foreach (Location location in creations)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rule, location, "new", SecondFactory));
+        }
+    }
+
+    // A test hook of the lookup, called or captured, anywhere but the locator's own tests.
+    private static void InspectTestHook(OperationAnalysisContext context)
+    {
+        IMethodSymbol? method = context.Operation switch
+        {
+            IInvocationOperation invocation => invocation.TargetMethod,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null,
+        };
+
+        if (method is not null
+            && method.Name.StartsWith(LocatorSurface.TestHookPrefix, StringComparison.Ordinal)
+            && string.Equals(method.ContainingAssembly?.Name, ServiceType.LookupAssemblyName, StringComparison.Ordinal)
+            && !LocatorSurface.IsLocatorTest(context.Compilation, context.Operation.Syntax.SyntaxTree.FilePath))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                Rule, context.Operation.Syntax.GetLocation(), method.ContainingType.Name + "." + method.Name, OnlyInLocatorTests));
         }
     }
 

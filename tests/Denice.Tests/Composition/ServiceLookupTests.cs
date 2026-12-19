@@ -9,23 +9,26 @@ using static Denice.Tests.Composition.Parts;
 namespace Denice.Tests.Composition;
 
 /// <summary>
-/// The lookup's life and the pieces of its messages. Only Program may start the process lookup (DN0017), and this test
-/// process runs tests on it through TestLookup, so the life of a lookup is walked on its own instance: get before
-/// start, start, get, start again.
+/// The one locator and the pieces of its messages. The locator is reached only as <see cref="ServiceLookup.Instance"/>, and
+/// the static forwards answer exactly what it answers.
 /// </summary>
 public sealed class ServiceLookupTests
 {
     [Fact]
-    public void ALookup_RefusesGetBeforeStart_StartsOnce_AndThenAnswers()
+    public void TheOneLocator_AnswersTheSameThroughInstance_AndThroughTheStaticForwards()
     {
-        var lookup = ServiceLookup.NewForTests();
-        Assert.Throws<InvalidOperationException>(() => lookup.Resolve<IDep>());
+        ITestLayers lookup = Locator();
+        var dep = new Dep("mine");
+        Layer test = lookup.Begin(fallsThrough: false);
+        test.Use<IDep>(dep);
+        test.Add<IDep>(dep);
 
-        IServiceLookup resolver = lookup.Start(r => r.Shared<IDep>(_ => new Dep("process")));
-
-        Assert.Same(resolver.Resolve<IDep>(), lookup.Resolve<IDep>());
-        Assert.Equal("process", lookup.Resolve<IDep>().Name);
-        Assert.Throws<InvalidOperationException>(() => lookup.Start(_ => { }));
+        Assert.Same(ServiceLookup.Instance, ServiceLookup.Instance);
+        Assert.Same(dep, ServiceLookup.Get<IDep>());
+        Assert.Same(dep, ServiceLookup.Instance.Resolve<IDep>());
+        Assert.Same(ServiceLookup.All<IDep>(), ServiceLookup.Instance.ResolveAll<IDep>());
+        Assert.Same(dep, Assert.Single(ServiceLookup.All<IDep>()));
+        lookup.End(test);
     }
 
     [Theory]

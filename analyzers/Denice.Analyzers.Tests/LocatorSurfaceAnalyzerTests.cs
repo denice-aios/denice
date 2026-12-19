@@ -33,6 +33,29 @@ public class LocatorSurfaceAnalyzerTests
 
     private const string LookupClass = "internal sealed class Lookup : ILocator\n{";
 
+    // A test file of Denice.Tests outside the locator's own tests, and one inside them.
+    private const string OtherTestFile = "/repo/tests/Denice.Tests/Settings/ReachTests.cs";
+
+    private const string LocatorTestFile = "/repo/tests/Denice.Tests/Composition/ReachTests.cs";
+
+    // Makes a layer, calls the isolated-layer hook, and makes a resolution: the lookup's internals.
+    private const string ReachIntoInternals = """
+        using Denice.Composition;
+
+        namespace Denice.Tests;
+
+        internal static class Reach
+        {
+            internal static object Made() => new Layer();
+
+            internal static object Hooked() => Layer.TestHookCreateIsolatedLayer();
+
+            internal static object Resolved() => new Resolution(Layer.TestHookCreateIsolatedLayer());
+        }
+        """;
+
+    private static readonly IReadOnlyDictionary<string, string> NoFiles = ImmutableDictionary<string, string>.Empty;
+
     [Fact]
     public async Task TheRealLocator_FollowsTheShape()
     {
@@ -76,6 +99,48 @@ public class LocatorSurfaceAnalyzerTests
             "ServiceLookup.cs", GetForward, "where T : class => Process.Production<T>();")));
 
         AssertReported(diagnostic, "Denice.Composition.ServiceLookup.Get<T>()", LocatorSurfaceAnalyzer.NotAForward);
+    }
+
+    [Fact]
+    public async Task ASecondFactory_FailsTheBuild()
+    {
+        // A second way to make the locator, even inside ServiceLookup and handed out only as its interfaces: both
+        // creations are reported, so there is one locator, made once.
+        ImmutableArray<Diagnostic> diagnostics = await RunOnCompositionAsync(Composition().With(
+            "ServiceLookup.cs",
+            "    internal static ITestLayers Process => TheLocator;",
+            "    internal static ITestLayers Process => TheLocator;\n\n    internal static ILocator NewForTests() => new Lookup();"));
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal(LocatorSurfaceAnalyzer.SecondFactory, Why(diagnostic)));
+    }
+
+    [Fact]
+    public async Task ATestOutsideTheLocatorsOwnTests_ThatReachesItsInternals_FailsTheBuild()
+    {
+        // Making a layer, calling the isolated-layer hook (twice), and making a resolution are the locator's own tests'
+        // business.
+        ImmutableArray<Diagnostic> diagnostics = await RunOnTestsAsync(ReachIntoInternals);
+
+        diagnostics.AssertAllReported(LocatorSurfaceAnalyzer.DiagnosticId);
+        Assert.Equal(
+            [
+                LocatorSurfaceAnalyzer.LayerMadeOutside,
+                LocatorSurfaceAnalyzer.OnlyInLocatorTests,
+                LocatorSurfaceAnalyzer.OnlyInLocatorTests,
+                LocatorSurfaceAnalyzer.OnlyInLocatorTests,
+            ],
+            diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start).Select(Why));
+    }
+
+    [Fact]
+    public async Task TheLocatorsOwnTests_UseTheIsolatedLayerHook_ButStillMakeNoLayerThemselves()
+    {
+        // In Denice.Tests' Composition folder the hook and the lookup's internals are allowed, as Landorphan's container
+        // tests use TestHookCreateIsolatedContainer; making a layer with new is still a second way to a container.
+        Diagnostic diagnostic = Assert.Single(await RunOnTestsAsync(ReachIntoInternals, LocatorTestFile));
+
+        AssertReported(diagnostic, "Layer", LocatorSurfaceAnalyzer.LayerMadeOutside);
     }
 
     [Fact]
@@ -204,11 +269,7 @@ public class LocatorSurfaceAnalyzerTests
 
                 internal static Layer Begin() => ServiceLookup.Process.Begin(fallsThrough: true);
 
-                internal static IServiceLookup Fresh()
-                {
-                    ILocator fresh = ServiceLookup.NewForTests();
-                    return fresh.Start(_ => { });
-                }
+                internal static void Production() => ServiceLookup.Process.End(ServiceLookup.Process.BeginReal());
             }
             """;
 
@@ -221,7 +282,7 @@ public class LocatorSurfaceAnalyzerTests
         // The rule keys on the lookup's own assembly: the same files compiled as another assembly, with a public extra,
         // are not Denice.Composition's surface.
         Assert.Empty(await AnalyzerRunner.RunOnProjectAsync<LocatorSurfaceAnalyzer>(
-            Composition().AddFile("namespace Denice.Composition;\n\npublic sealed class Extra { }").Values, "Denice.Decoy", [], string.Empty));
+            Composition().AddFile("namespace Denice.Composition;\n\npublic sealed class Extra { }"), "Denice.Decoy", NoFiles, string.Empty));
     }
 
     private static Dictionary<string, string> Composition()
@@ -235,10 +296,11 @@ public class LocatorSurfaceAnalyzerTests
     }
 
     private static Task<ImmutableArray<Diagnostic>> RunOnCompositionAsync(Dictionary<string, string> files) =>
-        AnalyzerRunner.RunOnProjectAsync<LocatorSurfaceAnalyzer>(files.Values, CompositionAssembly, [], string.Empty);
+        AnalyzerRunner.RunOnProjectAsync<LocatorSurfaceAnalyzer>(files, CompositionAssembly, NoFiles, string.Empty);
 
-    private static Task<ImmutableArray<Diagnostic>> RunOnTestsAsync(string source) =>
-        AnalyzerRunner.RunOnProjectAsync<LocatorSurfaceAnalyzer>([source], TestsAssembly, Composition().Values, CompositionAssembly);
+    private static Task<ImmutableArray<Diagnostic>> RunOnTestsAsync(string source, string path = OtherTestFile) =>
+        AnalyzerRunner.RunOnProjectAsync<LocatorSurfaceAnalyzer>(
+            new Dictionary<string, string>(StringComparer.Ordinal) { [path] = source }, TestsAssembly, Composition(), CompositionAssembly);
 
     private static void AssertReported(Diagnostic diagnostic, string subject, string why)
     {

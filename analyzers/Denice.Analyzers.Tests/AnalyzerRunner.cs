@@ -229,23 +229,22 @@ internal static class AnalyzerRunner
     /// and referenced, and only the project under analysis is analysed.
     /// </summary>
     /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
-    /// <param name="sources">The project's source files.</param>
+    /// <param name="sources">The project's source files, by path.</param>
     /// <param name="assemblyName">The assembly the project compiles into.</param>
-    /// <param name="referenceSources">The referenced project's source files; empty for none.</param>
+    /// <param name="referenceSources">The referenced project's source files, by path; empty for none.</param>
     /// <param name="referenceAssemblyName">The assembly the referenced project compiles into.</param>
     /// <returns>The analyzer's diagnostics.</returns>
     internal static async Task<ImmutableArray<Diagnostic>> RunOnProjectAsync<TAnalyzer>(
-        IEnumerable<string> sources,
+        IReadOnlyDictionary<string, string> sources,
         string assemblyName,
-        IEnumerable<string> referenceSources,
+        IReadOnlyDictionary<string, string> referenceSources,
         string referenceAssemblyName)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
         ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
-        string[] referenced = referenceSources.ToArray();
-        if (referenced.Length > 0)
+        if (referenceSources.Count > 0)
         {
-            CSharpCompilation referenceCompilation = CompileProject(referenced, referenceAssemblyName, references);
+            CSharpCompilation referenceCompilation = CompileProject(referenceSources, referenceAssemblyName, references);
             ThrowOnUnexpectedCompilerErrors(referenceCompilation, referenceAssemblyName, Array.Empty<string>());
             references = references.Add(referenceCompilation.ToMetadataReference());
         }
@@ -297,13 +296,15 @@ internal static class AnalyzerRunner
     /// Resolves the net9.0 reference assemblies every compilation in this runner is built against.
     /// </summary>
     /// <returns>The resolved metadata references.</returns>
-    // A project compiled as the SDK builds one: its files, the implicit usings, nullable on.
+    // A project compiled as the SDK builds one: its files at their paths, the implicit usings, nullable on.
     private static CSharpCompilation CompileProject(
-        IEnumerable<string> sources, string assemblyName, ImmutableArray<MetadataReference> references)
+        IReadOnlyDictionary<string, string> sources, string assemblyName, ImmutableArray<MetadataReference> references)
     {
         return CSharpCompilation.Create(
             assemblyName: assemblyName,
-            syntaxTrees: sources.Prepend(ImplicitUsings).Select(source => CSharpSyntaxTree.ParseText(source)),
+            syntaxTrees: sources
+                .Select(file => CSharpSyntaxTree.ParseText(file.Value, path: file.Key))
+                .Prepend(CSharpSyntaxTree.ParseText(ImplicitUsings, path: "GlobalUsings.g.cs")),
             references: references,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
     }

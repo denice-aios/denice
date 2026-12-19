@@ -12,8 +12,10 @@ namespace Denice.Composition;
 /// test layers a test puts on top of production. Like Landorphan's <c>IocServiceLocator</c>, every member a caller can use
 /// is an explicit implementation of one of its interfaces (<see cref="IServiceLookup"/>, <see cref="IServiceLookupManager"/>,
 /// <see cref="ITestLayers"/>), so it is reached only through them and never as its own type; only
-/// <see cref="ServiceLookup"/> makes one (DN0120). The process has exactly one, held by <see cref="ServiceLookup"/>; the
-/// locator's own unit tests get fresh ones through <see cref="ServiceLookup.NewForTests"/>.
+/// <see cref="ServiceLookup"/> makes one, once (DN0120): the process has exactly one, held by <see cref="ServiceLookup"/>.
+/// The registration, resolution and startup check it runs live in <see cref="Layer"/>, which the locator's own tests
+/// drive on isolated layers (<see cref="Layer.TestHookCreateIsolatedLayer()"/>), as Landorphan's tests drive an isolated
+/// container.
 /// </summary>
 internal sealed class Lookup : ILocator
 {
@@ -217,51 +219,13 @@ internal sealed class Lookup : ILocator
     }
 
     /// <summary>
-    /// Builds production: runs the registrations, locks the layer and runs the startup check.
+    /// Builds production: a layer of its own, made production by <see cref="Layer.BuildAsProduction"/>.
     /// </summary>
     private static Layer Build(Action<Registrar> register)
     {
         var layer = new Layer();
-        register(layer);
-        layer.Lock();
-        Check(layer);
+        layer.BuildAsProduction(register);
         return layer;
-    }
-
-    /// <summary>
-    /// The startup check (DI design A.4 rule 8): every registration is built once, in registration order. A
-    /// <see cref="Registrar.Shared{T}"/> is kept; an <see cref="Registrar.Each{T}"/> is disposed if it is disposable.
-    /// Every problem is collected, not only the first, and thrown together. Each problem's chain starts at the
-    /// registration being checked, so no two registrations report the same text.
-    /// </summary>
-    private static void Check(Layer layer)
-    {
-        var problems = new List<string>(layer.Problems);
-        var causes = new List<Exception>();
-        foreach (Registration registration in layer.Registrations)
-        {
-            try
-            {
-                object built = new Resolution(layer).Answer(registration.Type);
-                if (!registration.IsShared)
-                {
-                    (built as IDisposable)?.Dispose();
-                }
-            }
-            catch (ServiceRegistrationException failure)
-            {
-                problems.AddRange(failure.Problems);
-                if (failure.InnerException is not null)
-                {
-                    causes.Add(failure.InnerException);
-                }
-            }
-        }
-
-        if (problems.Count > 0)
-        {
-            throw new ServiceRegistrationException(problems, causes.Count == 0 ? null : new AggregateException(causes));
-        }
     }
 
     /// <summary>
