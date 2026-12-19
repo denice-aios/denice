@@ -22,7 +22,9 @@ namespace Denice.LocatedTypes;
 /// their intermediate files apart from every real build's, and as a source-only load (<see cref="SourceOnlyLoad"/>), so a
 /// per-OS project loads for its OS on every machine, whichever OS's native payloads the machine has restored. A project
 /// with no registration call in its registration files is never compiled. A project whose load fails for the OS (the
-/// workspace reports a failure) is not loaded for it, even though the workspace keeps what it could read.
+/// workspace reports a failure) is not loaded for it, even though the workspace keeps what it could read; nor is one whose
+/// registration files do not bind (a reference that does not resolve, or a registration call that binds to nothing, as in
+/// a project never restored), so its registrations are never silently missing.
 /// </summary>
 internal static partial class ProjectScan
 {
@@ -37,6 +39,14 @@ internal static partial class ProjectScan
 
     /// <summary>The kind of a fact that says whether a project loaded (<see cref="Fact.Kind"/>).</summary>
     internal const string Load = "load";
+
+    // How many of a project's binding errors the pass names.
+    private const int FirstErrors = 3;
+
+    // The compiler errors of a reference that does not resolve: a metadata file not found (CS0006), a type defined in an
+    // assembly not referenced (CS0012), a namespace or type not found (CS0234, CS0246), a missing assembly reference in a
+    // using alias or attribute (CS0400).
+    private static readonly HashSet<string> UnresolvedReferenceErrors = new(StringComparer.Ordinal) { "CS0006", "CS0012", "CS0234", "CS0246", "CS0400" };
 
     /// <summary>
     /// Reads what every project in <paramref name="projects"/> locates when built for <paramref name="rid"/>.
@@ -77,14 +87,21 @@ internal static partial class ProjectScan
 
         foreach (Project project in workspace.CurrentSolution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path)))
         {
-            // A project whose load failed on this OS is in the workspace all the same, with what it could read; it is not
-            // loaded for this OS, so the failure stays unanswered unless another OS loads it.
-            if (!failed.ContainsKey(project.FilePath!))
+            // A project whose load failed on this OS is in the workspace all the same, with what it could read; so is one
+            // whose registration files do not bind (a reference that does not resolve, as in a project never restored, where
+            // every registration call silently reads as no registration). Neither is loaded for this OS, so the failure stays
+            // unanswered unless another OS loads it.
+            (IReadOnlyList<Fact> found, string? unbound) = await ProjectFactsAsync(project, cancellationToken).ConfigureAwait(false);
+            if (unbound is not null)
+            {
+                facts.Add(new Fact("-", project.FilePath!, Load, $"{rid}: its registration files do not bind: {unbound}", Resolved: false));
+            }
+            else if (!failed.ContainsKey(project.FilePath!))
             {
                 facts.Add(new Fact("-", project.FilePath!, Load, rid, Resolved: true));
             }
 
-            foreach (Fact fact in await ProjectFactsAsync(project, cancellationToken).ConfigureAwait(false))
+            foreach (Fact fact in found)
             {
                 facts.Add(fact);
             }
@@ -99,7 +116,9 @@ internal static partial class ProjectScan
     private static bool IsLoaded(Workspace workspace, string project) =>
         workspace.CurrentSolution.Projects.Any(loaded => string.Equals(loaded.FilePath, project, StringComparison.Ordinal));
 
-    private static async Task<IReadOnlyList<Fact>> ProjectFactsAsync(Project project, CancellationToken cancellationToken)
+    // The facts of the project's registration files, and why they do not bind, if they do not: the first errors of a
+    // reference that does not resolve, and the registration calls that bind to nothing.
+    private static async Task<(IReadOnlyList<Fact> Facts, string? Unbound)> ProjectFactsAsync(Project project, CancellationToken cancellationToken)
     {
         var trees = new List<SyntaxTree>();
         foreach (Document document in project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)))
@@ -112,19 +131,30 @@ internal static partial class ProjectScan
         }
 
         var facts = new List<Fact>();
-        if (trees.Count == 0 || await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not { } compilation)
+        if (trees.Count == 0)
         {
-            return facts;
+            return (facts, null);
         }
 
+        if (await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not { } compilation)
+        {
+            return (facts, "the project has no compilation");
+        }
+
+        var unbound = new List<string>();
         string assembly = project.AssemblyName;
         foreach (SyntaxTree tree in trees)
         {
             SemanticModel model = compilation.GetSemanticModel(tree);
+            unbound.AddRange(model.GetDiagnostics(cancellationToken: cancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && UnresolvedReferenceErrors.Contains(diagnostic.Id))
+                .Select(diagnostic => diagnostic.ToString()));
+            unbound.AddRange((await tree.GetRootAsync(cancellationToken).ConfigureAwait(false)).DescendantNodes()
+                .Where(node => LocatedRegistrations.IsCandidate(node) && model.GetSymbolInfo(node, cancellationToken).Symbol is null)
+                .Select(node => $"{Site(node.GetLocation())}: the call {node} binds to nothing"));
             foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
             {
-                FileLinePositionSpan span = registration.Site.GetLineSpan();
-                string site = $"{System.IO.Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
+                string site = Site(registration.Site);
                 Fact located = Named(assembly, site, "located", registration.Located);
                 facts.Add(located);
                 if (registration.Implementation is { } made)
@@ -138,7 +168,14 @@ internal static partial class ProjectScan
             }
         }
 
-        return facts;
+        return (facts, unbound.Count == 0 ? null : string.Join("; ", unbound.Distinct(StringComparer.Ordinal).Take(FirstErrors)));
+    }
+
+    // A source location as the file, relative to the repository root, and line.
+    private static string Site(Location location)
+    {
+        FileLinePositionSpan span = location.GetLineSpan();
+        return $"{System.IO.Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
     }
 
     // The fact naming the type, or the unresolved fact saying why it has no name.

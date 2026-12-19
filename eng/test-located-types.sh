@@ -5,6 +5,8 @@
 #     1. A project that needs a native payload this machine lacks (as eng/desktop-native.targets asks of a per-OS project)
 #        loads all the same, because the pass loads source only: exit code 0, no unresolved load, the file written whole.
 #     2. A project that loads for no target OS: exit code 3, its unresolved load in the file and on the error output.
+#        So is a project whose registration file does not bind (a reference that does not resolve, as in a project never
+#        restored, where the registration calls would silently read as none): the pass names it and its first errors.
 #     3. The file is replaced whole: written beside the earlier file and moved over it (a new file, not the earlier one
 #        rewritten in place), so a reader never sees a partial file, and no temporary file is left.
 #   The build step:
@@ -51,6 +53,16 @@ project "$work/loads/NeedsPayload" '<Target Name="PayloadCheck" BeforeTargets="P
 project "$work/broken/Good"
 # A project broken for every OS: it fails before PrepareForBuild even for a source-only load.
 project "$work/broken/Broken" '<Target Name="Broken" BeforeTargets="PrepareForBuild"><Error Text="This project is broken." /></Target>'
+# A project that loads but whose registration file does not bind: Denice.Composition is not referenced.
+project "$work/unbound/Unbound"
+cat > "$work/unbound/Unbound/Registration.cs" <<'CS'
+using Denice.Composition;
+
+internal static class Registration
+{
+    internal static void Register(Registrar registrar) => registrar.Shared<object>(_ => new object());
+}
+CS
 
 list() { # list <fixture repository>: its project list file, as the build step writes it
   find "$1" -name '*.csproj' | sort | while read -r file; do native "$file"; done > "$1.txt"
@@ -84,6 +96,12 @@ ok "a project loads for no OS: exit code 3, the unresolved load in the file and 
 [ "$(identity "$work/out/located.tsv")" != "$earlier" ] || fail "the earlier file was rewritten in place, not replaced by a whole new file"
 no_temporary "a project loads for no OS"
 ok "the earlier file is replaced by a whole new file moved into place, no temporary file left"
+
+code="$(pass "$work/unbound" "$work/out/unbound.tsv")"
+[ "$code" = 3 ] || { cat "$work/pass.log" >&2; fail "a project's registration file does not bind, yet the exit code is $code, not 3"; }
+grep -q 'loaded for no target OS (Unbound.csproj)' "$work/pass.log" || { cat "$work/pass.log" >&2; fail "the pass did not name the project whose registration file does not bind"; }
+grep -q 'registration files do not bind: .*error CS0246' "$work/pass.log" || { cat "$work/pass.log" >&2; fail "the pass did not give the unresolved reference's error"; }
+ok "a project whose registration file does not bind (an unresolved reference): exit code 3, named with its first errors"
 
 step() { # step <fixture repository> <log>; prints the build's exit code
   local code=0

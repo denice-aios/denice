@@ -18,8 +18,9 @@ namespace Denice.LocatedTypes;
 /// its text changes, so a build that changed no registration leaves it, and the binary categories file made from it,
 /// untouched; it is written to a temporary file beside it and moved into place, so a pass stopped part way never leaves a
 /// partial file. It runs from the repository root, and names each registration's file relative to it. Exit code 0 when
-/// done; 2 for a usage error; 3 when a project loaded for no target OS (an unresolved load: every project loads for its own
-/// OS on every machine, so this is a broken project). The file is still written then, with the unresolved loads in it, and
+/// done; 2 for a usage error; 3 when a project loaded for no target OS (an unresolved load: it failed to load, or its
+/// registration files do not bind, <see cref="ProjectScan"/>; every project loads for its own OS on every machine, so this
+/// is a broken or unrestored project). The file is still written then, with the unresolved loads in it, and
 /// each one is written to the error output, so the build fails naming them.
 /// </summary>
 internal static class Program
