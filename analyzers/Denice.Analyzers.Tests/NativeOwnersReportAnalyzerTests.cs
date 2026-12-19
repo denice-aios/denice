@@ -7,7 +7,7 @@ using Xunit;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// DN0118, the native owners report: one record per production type, per member whose signature carries a native value
+/// DN0119, the native owners report: one record per production type, per member whose signature carries a native value
 /// (a Denice Handle included), per reference to another Denice type or member, and per call that hands a native value from
 /// one type to another; nothing for a test assembly.
 /// </summary>
@@ -72,6 +72,69 @@ public class NativeOwnersReportAnalyzerTests
         }
         """;
 
+    // A GL-like library: glGenTextures fills a texture name, glGetError returns a status code (not a name).
+    private const string NameSource = """
+        using System.Runtime.InteropServices;
+
+        namespace Denice.Product
+        {
+            internal static class Gl
+            {
+                [DllImport("gl", EntryPoint = "glGetError")]
+                internal static extern uint GetError();
+            }
+
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            internal delegate void GenTexturesFunction(int count, out uint texture);
+
+            internal sealed class Textures
+            {
+                private readonly GenTexturesFunction _gen = null!;
+
+                internal uint Make()
+                {
+                    _gen(1, out uint texture);
+                    return texture;
+                }
+
+                internal uint Error() => Gl.GetError();
+            }
+
+            internal sealed class Texture
+            {
+                internal uint Name { get; set; }
+            }
+
+            internal sealed class Cuda
+            {
+                internal void Register(uint texture)
+                {
+                }
+
+                internal void Check(uint status)
+                {
+                }
+            }
+
+            internal sealed class Recorder
+            {
+                internal void Run(Textures textures, Cuda cuda)
+                {
+                    var texture = new Texture { Name = textures.Make() };
+                    cuda.Register(texture.Name);
+                    cuda.Check(textures.Error());
+                }
+            }
+        }
+        """;
+
+    // What Recorder.Run hands across: the texture name it gets back from Make, and the name it gives to Register.
+    private static readonly string[] NameCrossings =
+    {
+        "crossing|Denice.Product.Recorder|Denice.Product.Cuda::Register|argument 'texture' (uint, native name)",
+        "crossing|Denice.Product.Recorder|Denice.Product.Textures::Make|return (uint, native name)",
+    };
+
     // What User.Run hands across: the window it gets back from Open, and the window it gives to Close.
     private static readonly string[] UserCrossings =
     {
@@ -108,6 +171,17 @@ public class NativeOwnersReportAnalyzerTests
         string[] crossings = (await RunAsync(Source, Production)).Where(record => record.StartsWith("crossing|", StringComparison.Ordinal)).ToArray();
 
         Assert.Equal(UserCrossings, crossings);
+    }
+
+    [Fact]
+    public async Task ANativeNameHandedToAnotherType_IsACrossing_AndAStatusCodeIsNot()
+    {
+        string[] records = await RunAsync(NameSource, Production);
+
+        Assert.Equal(NameCrossings, records.Where(record => record.StartsWith("crossing|", StringComparison.Ordinal)).ToArray());
+        Assert.Contains("name|Denice.Product.Texture::Name", records);
+        Assert.Contains("name|Denice.Product.Textures::Make", records);
+        Assert.DoesNotContain(records, record => record.Contains("Error", StringComparison.Ordinal) && record.StartsWith("name|", StringComparison.Ordinal));
     }
 
     [Fact]

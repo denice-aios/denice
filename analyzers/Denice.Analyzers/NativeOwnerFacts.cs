@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The records the native owners report (DN0118) writes, one method per kind. Each reads one symbol, syntax node or
+/// The records the native owners report (DN0119) writes, one method per kind. Each reads one symbol, syntax node or
 /// operation with the repo's own definitions (<see cref="NativeThings"/>, <see cref="DisposalTypes"/>,
 /// <see cref="ServiceType"/>, the native owner table) and returns its <c>|</c>-separated record and location, or none.
 /// </summary>
@@ -112,8 +112,31 @@ internal sealed class NativeOwnerFacts
             return null;
         }
 
-        string callee = method.ContainingType.OriginalDefinition.ToDisplayString() + "::" + (method.MethodKind == MethodKind.Constructor ? ".ctor" : method.Name);
-        return (string.Join("|", "crossing", caller.OriginalDefinition.ToDisplayString(), callee, string.Join(" ; ", crossing)), operation.Syntax.GetLocation());
+        return (string.Join("|", "crossing", caller.OriginalDefinition.ToDisplayString(), CalleeOf(method), string.Join(" ; ", crossing)), operation.Syntax.GetLocation());
+    }
+
+    /// <summary>The native-name records, at the compilation's end: a crossing for each call that hands a native name from one
+    /// type to another (<c>crossing|caller|callee::member|what</c>), a name candidate for each such call whose name comes
+    /// from another assembly's member (<c>namecandidate|caller|callee::member|what|type::member</c>), and a name for each
+    /// field, property, method return or parameter of this assembly that carries one (<c>name|type::member</c>).</summary>
+    /// <param name="names">The compilation's native names.</param>
+    /// <returns>The records and their locations.</returns>
+    internal static IEnumerable<(string Text, Location Where)> OfNames(NativeNames names)
+    {
+        HashSet<ISymbol> carriers = names.Carriers();
+        foreach ((INamedTypeSymbol caller, IMethodSymbol callee, string crosses, Location where, string? dependsOn) in names.Crossings(carriers))
+        {
+            string head = string.Join("|", dependsOn is null ? "crossing" : "namecandidate", caller.ToDisplayString(), CalleeOf(callee), crosses);
+            yield return (dependsOn is null ? head : head + "|" + dependsOn, where);
+        }
+
+        foreach (ISymbol carrier in carriers.Where(carrier => carrier is not ILocalSymbol))
+        {
+            if (carrier.Locations.FirstOrDefault(location => location.IsInSource) is { } at)
+            {
+                yield return ("name|" + NativeNames.KeyOf(carrier), at);
+            }
+        }
     }
 
     /// <summary>The type record: <c>type|name|kind|disposable|service|handleOf|handleKind|handleNative|nativeFields|owner|access|interfaces</c>.</summary>
@@ -143,6 +166,9 @@ internal sealed class NativeOwnerFacts
             string.Join(",", type.AllInterfaces.Where(contract => ServiceType.IsDenice(contract.ContainingAssembly)).Select(contract => contract.ToDisplayString())));
         return (text, where);
     }
+
+    private static string CalleeOf(IMethodSymbol method) =>
+        method.ContainingType.OriginalDefinition.ToDisplayString() + "::" + (method.MethodKind == MethodKind.Constructor ? ".ctor" : method.Name);
 
     private static string Flag(bool value) => value ? "1" : "0";
 

@@ -12,7 +12,7 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// DN0118 (native owners report, report only). The facts the native-owners plan is built from, read from each production
+/// DN0119 (native owners report, report only). The facts the native-owners plan is built from, read from each production
 /// compilation with the repo's own definitions and deciding nothing: one result per production type (<see cref="NativeOwnerFacts.OfType"/>:
 /// kind, IDisposable, service, the <c>T</c> of the Denice <c>Handle</c> it derives from, how many instance fields carry a
 /// native thing, native owner, accessibility, the Denice interfaces it implements); one per member whose signature carries a
@@ -21,13 +21,17 @@ namespace Denice.Analyzers;
 /// (<see cref="NativeOwnerFacts.OfCrossing"/>): an argument or a return whose type carries a native value
 /// (<see cref="NativeThings.CarriesRaw(ITypeSymbol)"/>, a Denice <c>Handle</c> included), made in one type on a method of
 /// another Denice type that is not a P/Invoke. Each result's message is a <c>|</c>-separated record whose first field names
-/// its kind (type, member, reference, crossing). Its default severity is Info, so it reports without failing the build.
+/// its kind (type, member, reference, crossing, name, name candidate). A native name (<see cref="NativeNames"/>: an integer a
+/// native library hands back as the name of a resource it made, a GL texture or a CUDA device pointer) crosses like a
+/// native value: its crossings are reported, each member of this assembly that carries one is reported as a name, and a
+/// call whose name comes from another assembly's member is reported as a name candidate naming that member, for the join
+/// with that assembly's names. Its default severity is Info, so it reports without failing the build.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NativeOwnersReportAnalyzer : DiagnosticAnalyzer
 {
     /// <summary>The diagnostic identifier reported by this analyzer.</summary>
-    public const string DiagnosticId = "DN0118";
+    public const string DiagnosticId = "DN0119";
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
@@ -72,7 +76,17 @@ public sealed class NativeOwnersReportAnalyzer : DiagnosticAnalyzer
             operation => Enqueue(found, NativeOwnerFacts.OfCrossing(operation.Operation, operation.ContainingSymbol)),
             OperationKind.Invocation,
             OperationKind.ObjectCreation);
-        start.RegisterCompilationEndAction(end => Report(end, found, references));
+        var names = new NativeNames(start.Compilation.Assembly);
+        start.RegisterOperationAction(operation => names.OnOperation(operation.Operation, operation.ContainingSymbol), NativeNames.Kinds);
+        start.RegisterCompilationEndAction(end =>
+        {
+            foreach ((string text, Location where) in NativeOwnerFacts.OfNames(names))
+            {
+                found.Enqueue((text, where));
+            }
+
+            Report(end, found, references);
+        });
     }
 
     private static void Enqueue(ConcurrentQueue<(string Text, Location Where)> found, (string Text, Location Where)? fact)

@@ -27,6 +27,9 @@ internal sealed class NativeThings
         ("System.Runtime.InteropServices.NativeLibrary", new[] { "Load", "TryLoad" }),
     };
 
+    // The words a native declaration that makes a native name is named with (glGenTextures, glCreateProgram, cuMemAlloc).
+    private static readonly string[] NameCreationWords = { "gen", "create", "alloc", "new" };
+
     // The words a call that ends a native thing is named with (close, free, release...).
     private static readonly string[] ReleaseWords = { "dispose", "close", "release", "free", "destroy", "delete", "unref", "unload", "disconnect", "terminate", "unregister" };
 
@@ -68,6 +71,33 @@ internal sealed class NativeThings
     /// <param name="type">The type.</param>
     /// <returns><see langword="true"/> when it does.</returns>
     public static bool CarriesRaw(ITypeSymbol type) => CarriesRaw(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    /// <summary>Returns whether a type is an integer (or a nullable one), the type a native name has
+    /// (<see cref="IsNameCreation"/>).</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsInteger(ITypeSymbol? type) => type switch
+    {
+        null => false,
+        INamedTypeSymbol named when named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T => IsInteger(named.TypeArguments[0]),
+        _ => type.SpecialType is SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32
+            or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64,
+    };
+
+    /// <summary>
+    /// Returns whether a call makes a native name: a native resource a library names with an integer, not a native value
+    /// (a GL texture from <c>glGenTextures</c>, a GL program from <c>glCreateProgram</c>, a CUDA device pointer from
+    /// <c>cuMemAlloc</c>). The call is a native declaration (a P/Invoke, read by its entry point, or the Invoke of a
+    /// delegate marked <c>[UnmanagedFunctionPointer]</c>, read by the delegate's name) whose name says it makes something
+    /// (gen, create, alloc, new); its integer out arguments and its integer return are the names it made.
+    /// </summary>
+    /// <param name="method">The called method.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool IsNameCreation(IMethodSymbol method)
+    {
+        string? name = NativeNameOf(method);
+        return name is not null && NameCreationWords.Any(word => name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
+    }
 
     /// <summary>Returns whether a type is Denice's own <c>Handle</c> (<c>Denice.Abstractions.Contracts.Handle</c>) or a
     /// record derived from it (every <c>Handle&lt;T&gt;</c>, whatever its <c>T</c>). It is read by name, so a compilation
@@ -158,6 +188,30 @@ internal sealed class NativeThings
 
         return false;
     }
+
+    // The name a native declaration is read by: a native delegate's type name, a P/Invoke's entry point; null for any other
+    // method.
+    private static string? NativeNameOf(IMethodSymbol method)
+    {
+        if (method.MethodKind == MethodKind.DelegateInvoke)
+        {
+            bool native = method.ContainingType.GetAttributes()
+                .Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute"));
+            return native ? method.ContainingType.Name : null;
+        }
+
+        return PInvoke.IsPInvoke(method) ? EntryPointOf(method) : null;
+    }
+
+    // A P/Invoke's native entry point: [DllImport]'s or [LibraryImport]'s EntryPoint when given, else the method's name.
+    private static string EntryPointOf(IMethodSymbol method) =>
+        method.GetAttributes()
+            .Where(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "DllImportAttribute")
+                || WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "LibraryImportAttribute"))
+            .SelectMany(attribute => attribute.NamedArguments)
+            .Where(argument => string.Equals(argument.Key, "EntryPoint", StringComparison.Ordinal))
+            .Select(argument => argument.Value.Value as string)
+            .FirstOrDefault(entry => entry is not null) ?? method.Name;
 
     private static bool CarriesRaw(ITypeSymbol type, HashSet<ITypeSymbol> visited)
     {
