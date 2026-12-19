@@ -10,6 +10,13 @@ namespace Denice.Analyzers;
 /// </summary>
 internal static class TypeFacts
 {
+    /// <summary>Returns the backing field of an auto-property, or null when the property has none.</summary>
+    /// <param name="property">The property.</param>
+    /// <returns>The backing field of the property's original definition, or null.</returns>
+    public static IFieldSymbol? BackingFieldOf(IPropertySymbol property) =>
+        property.OriginalDefinition.ContainingType.GetMembers().OfType<IFieldSymbol>()
+            .FirstOrDefault(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property.OriginalDefinition));
+
     /// <summary>Returns whether a value of the type is copied on assignment: a value type, or a string.</summary>
     /// <param name="type">The type.</param>
     /// <returns><see langword="true"/> when it is.</returns>

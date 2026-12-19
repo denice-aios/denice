@@ -25,8 +25,7 @@ internal sealed partial class OwnershipAnalysis
     private static bool TracksMemberOf(IPropertyReferenceOperation reference) =>
         !reference.Arguments.IsEmpty
         || reference.Property.IsReadOnly
-        || reference.Property.ContainingType.GetMembers().OfType<IFieldSymbol>()
-            .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, reference.Property));
+        || TypeFacts.BackingFieldOf(reference.Property) is not null;
 
     private static ISymbol MemberSymbolOf(IFieldReferenceOperation reference)
     {
@@ -121,6 +120,8 @@ internal sealed partial class OwnershipAnalysis
         IParameterReferenceOperation parameter => VariableEntity(parameter.Parameter, parameter.Parameter.Type),
         IFieldReferenceOperation field => MemberEntity(MemberSymbolOf(field), ImmutableArray<object>.Empty, field.Type, field.Instance),
         IEventReferenceOperation @event => MemberEntity(@event.Member, ImmutableArray<object>.Empty, @event.Type, @event.Instance),
+        IPropertyReferenceOperation property when TrackedFieldOf(property) is { } backing =>
+            MemberEntity(backing, ImmutableArray<object>.Empty, property.Type, property.Instance),
         IPropertyReferenceOperation property when TracksMemberOf(property) =>
             MemberEntity(property.Property, IndicesOf(property.Arguments.Select(argument => argument.Value)), property.Type, property.Instance),
         IArrayElementReferenceOperation element => MemberEntity(null, IndicesOf(element.Indices), element.Type, element.ArrayReference),

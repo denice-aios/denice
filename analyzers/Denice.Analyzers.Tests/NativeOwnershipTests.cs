@@ -76,6 +76,9 @@ public class NativeOwnershipTests
     [InlineData("class C { Self _self; C() { _self = new Self(this); } } sealed record Self(C Value) : Handle<C>(Value);")]
     [InlineData("class C { readonly nint _h; C(nint h) { _h = h; } }")]
     [InlineData("class C { nint _h = Native.Find(); }")]
+    [InlineData("class C : IDisposable { Device D { get; } = new Device(Native.Open()); bool _on; public void Dispose() { if (_on) { Leave(); } } void Leave() { Native.Close(D.Value); } }")]
+    [InlineData("class C : IDisposable { Device D { get; } = new Device(Native.Open()); public void Dispose() { Leave(); } void Leave() { Native.Close(D.Value); } }")]
+    [InlineData("class C : IDisposable { Device D { get; } = new Device(Native.Open()); public void Dispose() { Native.Close(D.Value); } }")]
     public async Task ANativeFieldReleasedInDisposeOrNotOwned_IsNotReported(string code) =>
         Assert.Empty(await Dn0110Async(code));
 

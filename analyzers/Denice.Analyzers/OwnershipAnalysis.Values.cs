@@ -49,6 +49,7 @@ internal sealed partial class OwnershipAnalysis
     public override PointsTo VisitPropertyReference(IPropertyReferenceOperation operation, object? argument)
     {
         PointsTo value = ReferenceValue(operation, DefaultVisit(operation, argument));
+        TrackFieldOnEntry(operation, value);
 
         // DN0109's departure from CA2000: task.Result takes the task's result out as await does.
         if (operation.Instance is { } task && string.Equals(operation.Property.Name, "Result", StringComparison.Ordinal)

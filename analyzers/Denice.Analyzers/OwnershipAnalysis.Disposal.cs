@@ -227,10 +227,9 @@ internal sealed partial class OwnershipAnalysis
     /// In the dispose phase, starts tracking the object a tracked instance field held on entry, at the field's first
     /// reference on each path, as CA2213's analysis of a Dispose method does.
     /// </summary>
-    private void TrackFieldOnEntry(IFieldReferenceOperation operation, PointsTo value)
+    private void TrackFieldOnEntry(IOperation operation, PointsTo value)
     {
-        if (IsPointsToPhase || operation.Field.IsStatic || operation.Instance?.Kind != OperationKind.InstanceReference
-            || !_run.TrackedFields.Contains(operation.Field) || value.Kind != PointsToKind.Known || value.Locations.Count != 1)
+        if (IsPointsToPhase || TrackedFieldOf(operation) is not { } field || value.Kind != PointsToKind.Known || value.Locations.Count != 1)
         {
             return;
         }
@@ -241,7 +240,7 @@ internal sealed partial class OwnershipAnalysis
             return;
         }
 
-        if (_run.FieldLocations.ContainsKey(operation.Field))
+        if (_run.FieldLocations.ContainsKey(field))
         {
             if (!_state.Disposal.ContainsKey(location))
             {
@@ -254,8 +253,21 @@ internal sealed partial class OwnershipAnalysis
         StartTracking(operation, value);
         if (_state.Disposal.TryGetValue(location, out DisposeState? state) && state.Kind == DisposeKind.NotDisposed)
         {
-            _run.RecordFieldLocation(operation.Field, location);
+            _run.RecordFieldLocation(field, location);
         }
+    }
+
+    // The tracked instance field of the analyzed object a reference reads: a field, or the backing field of an
+    // auto-property (a native field is often an auto-property), read on this object.
+    private IFieldSymbol? TrackedFieldOf(IOperation reference)
+    {
+        IFieldSymbol? field = reference switch
+        {
+            IFieldReferenceOperation { Field.IsStatic: false, Instance.Kind: OperationKind.InstanceReference } read => read.Field,
+            IPropertyReferenceOperation { Arguments.IsEmpty: true, Property.IsStatic: false, Instance.Kind: OperationKind.InstanceReference } read => TypeFacts.BackingFieldOf(read.Property),
+            _ => null,
+        };
+        return field is not null && _run.TrackedFields.Contains(field) ? field : null;
     }
 
     private void SetDisposeState(ObjectLocation location, DisposeState state)
@@ -273,9 +285,9 @@ internal sealed partial class OwnershipAnalysis
     /// </summary>
     private bool IsNativeCreation(IOperation creation)
     {
-        if (creation is IFieldReferenceOperation field)
+        if (creation is IFieldReferenceOperation or IPropertyReferenceOperation)
         {
-            return _run.TrackedFields.Contains(field.Field);
+            return TrackedFieldOf(creation) is not null;
         }
 
         return creation.Parent is IArgumentOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref, Parent: { } call } argument
