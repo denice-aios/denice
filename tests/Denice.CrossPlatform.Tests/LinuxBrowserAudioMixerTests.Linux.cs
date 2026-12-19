@@ -1,11 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -40,6 +43,70 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.Throws<InvalidOperationException>(() => mixer.Start(_clock));
         mixer.Dispose();
         Assert.Equal(["StreamDisconnect", "StreamUnref", "ContextDisconnect", "ContextUnref", "MainloopStop", "MainloopFree"], _server.Released);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PulseCaptureKeepsSamplesAndSourceSilenceAtTheirPositionsWhenCallbacksBunch(bool sourcePauses)
+    {
+        const int frames = 240;
+
+        // Relative callback times from the first impaired ramp on the Azure T4. The second and third callbacks are 0.199 ms apart.
+        long[] arrivals = [0, 116_380, 118_367, 150_221, 200_273];
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue.AddSeconds(1));
+        using TestLayer t = Begin(clock: clock);
+        long origin = clock.GetTimestamp();
+        RecordingAudioTimeline timeline = RecordingAudioTimeline.Create(() => origin);
+        var recorded = new List<float>();
+        IPlatformBrowserAudioSink sink = DelegatingAudioSink.Create(
+            (_, _) => timeline.BeginStream(),
+            (pcm, count, pts) =>
+            {
+                RecordingAudioTimeline.Placement placement = timeline.Place(pts, count, MixerCore.SampleRate, recorded.Count);
+                Assert.Equal(0, placement.TrimmedFrames);
+                ExtendSilenceTo(placement.Position);
+                recorded.AddRange(pcm[..count].ToArray());
+                timeline.Advance(placement.Position, count);
+            },
+            () => timeline.EndStream(),
+            Assert.Fail,
+            pts => ExtendSilenceTo(timeline.SilentThrough(pts)));
+
+        var expected = new float[arrivals.Length * frames];
+        using var mixer = new BrowserMixer();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        for (int block = 0; block < arrivals.Length; block++)
+        {
+            if (!sourcePauses || block is not (1 or 2))
+            {
+                int offset = block * frames;
+                Span<float> part = expected.AsSpan(offset, frames);
+                for (int sample = 0; sample < part.Length; sample++)
+                {
+                    part[sample] = (offset + sample + 1f) / expected.Length;
+                }
+
+                core.QueueSpeech(part.ToArray());
+            }
+
+            if (block == 0)
+            {
+                mixer.Start(clock);
+            }
+            else
+            {
+                clock.Advance(TimeSpan.FromTicks(arrivals[block] - arrivals[block - 1]));
+                _server.RequestPlayback(frames);
+            }
+
+            core.DrainTo(sink);
+        }
+
+        Assert.Equal(expected, recorded.ToArray());
+        Assert.Equal(0, timeline.GapSamples);
+
+        void ExtendSilenceTo(long position) => recorded.AddRange(Enumerable.Repeat(0f, checked((int)position - recorded.Count)));
     }
 
     [Fact]
@@ -113,16 +180,18 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.Equal(0, ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams);
     }
 
-    // The Linux mixer output over the test server and device, the mixer core it plays, the run's clock and the trace.
+    // The Linux mixer output over the native library's own PulseAudio client on the test server, the test device, the mixer core it plays, the run's clock and the trace.
     /// <summary>Begins the test's layer: the Linux output over the fake server and device, or <paramref name="output"/>.</summary>
     /// <param name="output">An output that replaces the Linux one, or <see langword="null"/>.</param>
+    /// <param name="clock">The run clock, or the fixture's instant wait clock.</param>
     /// <returns>The layer.</returns>
-    private TestLayer Begin(IMixerOutput? output = null)
+    private TestLayer Begin(IMixerOutput? output = null, TimeProvider? clock = null)
     {
         TestLayer t = TestLookup.Begin(Unfaked.Fail);
-        t.Use<TimeProvider>(_clock);
+        t.Use<TimeProvider>(clock ?? _clock);
         t.Use<IPulseAudio>(_server).Use<IAlsaPcm>(_device).Use<IRedirectionProbe>(_notes);
-        t.Shared(_ => new MixerCore());
+        t.Shared<IPulseClient>(_ => new PulseClient());
+        t.Shared(_ => new MixerCore()).Shared<IMixer>(l => l.Get<MixerCore>());
         _ = output is null ? t.Shared<IMixerOutput>(_ => new LinuxMixerOutput()) : t.Use(output);
         return t;
     }
@@ -132,11 +201,11 @@ public sealed class LinuxBrowserAudioMixerTests
     {
         internal bool Stopped { get; private set; }
 
-        public void Start(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
+        public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
 
-        public void Stop() => Stopped = true;
+        public void Close() => Stopped = true;
 
-        public void Dispose() => Stop();
+        public void Dispose() => Close();
     }
 
     /// <summary>The trace notes the outputs write.</summary>
@@ -168,11 +237,11 @@ public sealed class LinuxBrowserAudioMixerTests
         {
         }
 
-        public void Call(nint handle, string call, string? detail)
+        public void RecordCall(Handle stream, string name, string? detail)
         {
         }
 
-        public void OwnHandle(nint handle)
+        public void OwnHandle(Handle stream)
         {
         }
     }
@@ -252,7 +321,7 @@ public sealed class LinuxBrowserAudioMixerTests
         {
             if (Written == 0)
             {
-                _writer!.WriteRequested(stream, 240 * 2 * sizeof(float));
+                RequestPlayback(240);
             }
 
             return 2;
@@ -287,6 +356,8 @@ public sealed class LinuxBrowserAudioMixerTests
 
         public void StreamUnref(nint stream) => Released.Add(nameof(StreamUnref));
 
+        internal void RequestPlayback(int frames) => _writer!.WriteRequested(Stream, frames * 2 * sizeof(float));
+
         private static NotSupportedException Unused() => new("The mixer output does not use this PulseAudio call.");
     }
 
@@ -301,26 +372,26 @@ public sealed class LinuxBrowserAudioMixerTests
 
         internal long Writes => Interlocked.Read(ref _writes);
 
-        public int OpenPlayback(string name, out nint pcm)
+        public int OpenPlayback(string name, out Handle? pcm)
         {
             Opened++;
-            pcm = 0x40;
+            pcm = new AlsaPlayback(0x40);
             return 0;
         }
 
-        public int SetParams(nint pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
+        public int SetParams(Handle pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
 
-        public long WriteInterleaved(nint pcm, ReadOnlySpan<float> interleaved, int channels)
+        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels)
         {
             _ = Interlocked.Increment(ref _writes);
             return interleaved.Length / channels;
         }
 
-        public int Recover(nint pcm, int error) => 0;
+        public int Recover(Handle pcm, int failure) => 0;
 
-        public int Drop(nint pcm) => 0;
+        public int Drop(Handle pcm) => 0;
 
-        public int Close(nint pcm)
+        public int Close(Handle pcm)
         {
             Closed = true;
             return 0;

@@ -8,17 +8,19 @@ using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -58,6 +60,13 @@ public sealed partial class DesktopGpuTests
     private const int RecordingDebugPort = 9225;
 
     /// <summary>
+    /// What the device-free output of a fixture that records the mix does with the slots a late wake missed: on Linux the
+    /// mixer plays through a PulseAudio playback stream, which requests every frame of its timeline and plays a late request
+    /// from its server buffer, so the output renders the missed slots rather than skipping them as a Core Audio device does.
+    /// </summary>
+    private const FakeMixerOutput.MissedSlots LinuxMissedSlots = FakeMixerOutput.MissedSlots.Render;
+
+    /// <summary>
     /// The recording scenario's duration from the first application page: the rest of the boot show (4.5 s from the first
     /// frame), then the ramps, which start after it and take 3.5 s.
     /// </summary>
@@ -84,6 +93,13 @@ public sealed partial class DesktopGpuTests
 
     private const string ProcessInformationRoot = "/proc";
 
+    /// <summary>
+    /// How far, in samples, the lead ramp's start in the decoded recording may be from where it was handed to the encoder:
+    /// 1 ms. FFmpeg's AAC encoder at 128 kbit/s moves a ramp's start, as <see cref="LossyRampAnalysis"/> finds it, by 0-1
+    /// samples (measured offline at six positions); the encoder's start delay, unskipped, moves it by 1024.
+    /// </summary>
+    private const int PushedOnsetTolerance = 48;
+
     private readonly ITestOutputHelper _output;
 
     /// <summary>Initializes a new instance of the <see cref="DesktopGpuTests"/> class.</summary>
@@ -98,7 +114,7 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowRendersDistinctFramebuffersAndPresents()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height);
         graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), SceneFit.FollowsWindow);
         using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's particle sprite.")))
         using (SKBitmap first = DrawFrame(graphics, scene, 0))
@@ -120,7 +136,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public void RecordingDestinationCreatesExclusivelyAndPreservesExistingBytes()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         RecordingFileMaker createFile = ServiceLookup.Get<RecordingFileMaker>();
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-linux-recording-");
         try
@@ -153,12 +169,12 @@ public sealed partial class DesktopGpuTests
     {
         // The encoder records the registered window's presented frame: the platform is registered fresh on this test's
         // layer, so the window and encoder it opens are this test's. A hardware fixture measures real time on the real clock.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string path = HardwareArtifact(_output, "linux-hardware.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        window.Open(256, 256, new CallbackFailures());
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
 
         // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
@@ -207,11 +223,11 @@ public sealed partial class DesktopGpuTests
     public void HardwareEncoderKeepsUnevenFrameTimes()
     {
         // GStreamer's NVENC encoder and mp4mux, fed only captured frames at uneven slots (UnevenFrameTimesProof).
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string path = HardwareArtifact(_output, "linux-uneven-frame-times.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        window.Open(256, 256, new CallbackFailures());
         window.BeginDrawing();
 
         // The encoder starts first, as the desktop starts it: its start gives the window the recording size, so the frame
@@ -237,10 +253,9 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "SoftwareGraphics")]
     public async Task RedirectedBrowserAudioReachesTheMixerWithSoftwareGraphics()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "software-fixture-output", SoftwareBrowserAudioScenario);
-        int exitCode = await FixtureChildProcess.RunAsync(_output, SoftwareBrowserAudioScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, SoftwareBrowserAudioScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     [Fact]
@@ -251,10 +266,9 @@ public sealed partial class DesktopGpuTests
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
     {
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, CefImportScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, CefImportScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     [Fact]
@@ -284,7 +298,7 @@ public sealed partial class DesktopGpuTests
         // No CEF frame is involved: the recorder (GStreamer, CUDA and the hardware encoder) is created before the mixer and
         // the browser start, and the existing destination refuses it. CEF is never loaded, so this runs in-process.
         // The platform is registered fresh on this test's layer, so the desktop it runs is this test's.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string output = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(output);
@@ -294,7 +308,8 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10), recordingSize: null)));
+        _ = t.Settings(s => s.Run(existing, 1));
+        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()))));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -303,16 +318,29 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait("Diagnostic", AudioWarmupDiagnostic)]
+    [Trait(AudioOutputTrait, AudioOutputDiagnostic)]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
+        using TestLayer t = TestLookup.BeginReal();
+        if (AudioDiagnosticSelected("Diagnostic", AudioWarmupDiagnostic))
+        {
+            await RunAudioDiagnosticAsync(AudioWarmupPreparedScenario);
+            return;
+        }
+
+        if (AudioDiagnosticSelected(AudioOutputTrait, AudioOutputDiagnostic))
+        {
+            await RunAudioDiagnosticAsync(AudioOutputProductionScenario);
+            return;
+        }
+
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(_output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(_output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
     /// <summary>
@@ -332,13 +360,12 @@ public sealed partial class DesktopGpuTests
 
     private static async Task RunBrowserScenarioAsync(ITestOutputHelper output, string scenario)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts)).ConfigureAwait(false);
-        Assert.Equal(0, exitCode);
+        await FixtureChildProcess.RunToSuccessAsync(output, scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts)).ConfigureAwait(false);
     }
 
-    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    private static void AssertSecondBrowser(TestLayer t, bool software)
     {
         if (software)
         {
@@ -346,15 +373,21 @@ public sealed partial class DesktopGpuTests
         }
 
         using var speakers = new FakeMixerOutput();
-        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), FixtureChildProcess.Stage);
     }
 
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
-    private static int Main(string[] args)
+    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
+    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+
+    /// <summary>The fixture child's Main body.</summary>
+    private static int RunFixture(string[] args)
     {
         // The child runs one scenario, so its layer is the whole process's: native threads (PulseAudio and ALSA callbacks,
-        // Chromium's audio threads, GStreamer) see what the scenario puts on it.
-        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
+        // Chromium's audio threads, GStreamer) see what the scenario puts on it. Its home is its scenario's folder in the
+        // fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence; the test
+        // listing has none.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, FixtureChildProcess.Home(args));
         if (args is [TestStability.UnstableTestsListing])
         {
             WriteUnstableTests();
@@ -366,10 +399,13 @@ public sealed partial class DesktopGpuTests
         {
             CefImportScenario => AssertCefImport,
             DesktopRecordingScenario => AssertDesktopRecording,
+            AudioWarmupColdScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false),
+            AudioWarmupPreparedScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: true),
+            AudioOutputProductionScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false, productionOutput: true),
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
-            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
-            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
+            SecondBrowserScenario.Name => (layer, _) => AssertSecondBrowser(layer, software: false),
+            SoftwareSecondBrowserScenario => (layer, _) => AssertSecondBrowser(layer, software: true),
             ScreenSlice.Scenario => AssertScreen,
             DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
@@ -409,7 +445,7 @@ public sealed partial class DesktopGpuTests
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
 
         // No page audio is involved: the browser mixer plays a device-free output and no redirection is installed.
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SceneDrawing.Width, SceneDrawing.Height);
         var importer = LinuxSharedFrame.Create(graphics);
         ServiceLookup.Get<IConsole>().WriteLine(importer.IsSurfaceless ? "Import context: surfaceless." : "Import context: on a 1x1 pbuffer.");
         var stats = new ImportStats();
@@ -420,7 +456,7 @@ public sealed partial class DesktopGpuTests
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, Path.Combine(output, "cef-import-cache"), 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), SceneDrawing.Width, SceneDrawing.Height);
             FixtureChildProcess.Stage("browser started");
             WaitForImportedColor(graphics, browser, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage("red button imported");
@@ -467,7 +503,7 @@ public sealed partial class DesktopGpuTests
         Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200);
             FixtureChildProcess.Stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage => FixtureChildProcess.Stage(stage));
         }
@@ -493,9 +529,10 @@ public sealed partial class DesktopGpuTests
     private static void AssertDesktopRecording(TestLayer t, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
-        using var speakers = new FakeMixerOutput();
+        using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         WindowSizeHost? host = null;
-        t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder));
+        var pushed = new PushedAudio();
+        t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder)).Wrap<AudioInputMaker>(maker => recording => pushed.Over(maker(recording)));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
         // The ramps start once the boot show has finished and its sound has played out, and the track is measured from
@@ -515,7 +552,8 @@ public sealed partial class DesktopGpuTests
             return await StartRampsAsync(ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
         });
         FixtureChildProcess.Stage("recording run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), recordingSize: null));
+        _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort).Run(recording, RecordingSeconds));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup));
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
@@ -543,16 +581,17 @@ public sealed partial class DesktopGpuTests
         Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        AssertRampsAfterTheBootShow(recording, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
+        AssertRampsAfterTheBootShow(recording, audio, pushed, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
     }
 
     /// <summary>
     /// The recorded audio itself, decoded: after the boot show and its sound, the ramps must be complete, in place and
     /// separated by silence. The recording starts at the first frame; the track is measured from the boot show's end there,
-    /// two AAC frames later so the encoder's priming cannot carry the show's last samples past the cut.
+    /// two AAC frames later so the encoder's priming cannot carry the show's last samples past the cut. The lead ramp must
+    /// also start in the decoded track where it was handed to the encoder (<see cref="AssertTheEncoderDelayIsSkipped"/>).
     /// </summary>
-    private static void AssertRampsAfterTheBootShow(string recording, double firstFrameMs, double bootShowOverMs)
+    private static void AssertRampsAfterTheBootShow(string recording, Mp4Track audio, PushedAudio pushed, double firstFrameMs, double bootShowOverMs)
     {
         float[] left = new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), ServiceLookup.Get<TimeProvider>()).DecodeLeftChannel(recording);
         foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
@@ -565,6 +604,25 @@ public sealed partial class DesktopGpuTests
         Assert.InRange(from, 0, left.Length);
         List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left[from..], LeadToAfterSeconds, AfterToTailSeconds);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
+        AssertTheEncoderDelayIsSkipped(audio, left, pushed.Left(), from);
+    }
+
+    /// <summary>
+    /// The recording's sound is not late against its picture by the AAC encoder's start delay: the audio track's edit list
+    /// starts exactly the delay (1024 frames, 21.3 ms) into its media, and the lead ramp starts in the decoded track within
+    /// <see cref="PushedOnsetTolerance"/> samples of the sample position it was handed to the encoder at, which is its
+    /// place against the video's frame times. Without the skip it decodes 1024 samples late.
+    /// </summary>
+    private static void AssertTheEncoderDelayIsSkipped(Mp4Track audio, float[] decoded, float[] handedOver, int from)
+    {
+        Assert.Equal(GstAudioBranch.EncoderDelayFrames / (double)IAudioTrackInput.SampleRate, audio.FirstMediaSeconds, 9);
+        Assert.InRange(from, 0, handedOver.Length);
+        LossyRampAnalysis.Segment recorded = LossyRampAnalysis.Find(decoded[from..])[0];
+        List<LossyRampAnalysis.Segment> encoded = LossyRampAnalysis.Find(handedOver[from..]);
+        Assert.True(encoded.Count > 0, "No ramp was handed to the encoder after the boot show.");
+        int lateBy = recorded.Onset - encoded[0].Onset;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"The lead ramp starts {lateBy} samples ({lateBy / 48.0:F2} ms) after where it was handed to the encoder; the audio edit starts {audio.FirstMediaSeconds * 1000:F2} ms into its media."));
+        Assert.InRange(lateBy, -PushedOnsetTolerance, PushedOnsetTolerance);
     }
 
     /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
@@ -650,7 +708,11 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>Starts the registered encoder recording 256 x 256 to the path.</summary>
-    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    /// <summary>
+    /// The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output. The
+    /// encoder writes it from native code, so the caller's layer is real (<see cref="TestLookup.BeginReal"/>) and the folder
+    /// is made on the real disk.
+    /// </summary>
     private static string HardwareArtifact(ITestOutputHelper output, string name)
     {
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
@@ -662,7 +724,7 @@ public sealed partial class DesktopGpuTests
 
     private static IVideoEncoder StartedAt256(IVideoEncoder encoder, string path)
     {
-        encoder.Start(path, new SKSizeI(256, 256));
+        encoder.Start(path, new SKSizeI(256, 256), FrameClock.DefaultFramesPerSecond);
         return encoder;
     }
 
@@ -809,6 +871,61 @@ public sealed partial class DesktopGpuTests
         return bitmap;
     }
 
+    /// <summary>
+    /// The recording's audio as it is handed to the encoder: each audio track input made for the recording
+    /// (<see cref="AudioInputMaker"/>) writes the left channel of every block at its sample position here, then passes the
+    /// block on unchanged.
+    /// </summary>
+    private sealed class PushedAudio
+    {
+        private readonly List<float> _left = [];
+
+        /// <summary>Wraps one audio track input.</summary>
+        /// <param name="input">The recording's own input.</param>
+        /// <returns>The input that keeps what it is given.</returns>
+        internal IAudioTrackInput Over(IAudioTrackInput input) => new Tap(this, input);
+
+        /// <summary>Gets the left channel handed over so far, by sample position.</summary>
+        /// <returns>A copy.</returns>
+        internal float[] Left()
+        {
+            lock (_left)
+            {
+                return [.. _left];
+            }
+        }
+
+        private void Keep(float[] interleaved, int frames, long samplePosition)
+        {
+            lock (_left)
+            {
+                int start = checked((int)samplePosition);
+                while (_left.Count < start + frames)
+                {
+                    _left.Add(0);
+                }
+
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    _left[start + frame] = interleaved[frame * IAudioTrackInput.Channels];
+                }
+            }
+        }
+
+        private sealed class Tap(PushedAudio pushed, IAudioTrackInput input) : IAudioTrackInput
+        {
+            public bool IsReady => input.IsReady;
+
+            public void Write(float[] interleaved, int frames, long samplePosition)
+            {
+                pushed.Keep(interleaved, frames, samplePosition);
+                input.Write(interleaved, frames, samplePosition);
+            }
+
+            public void Complete() => input.Complete();
+        }
+    }
+
     /// <summary>What the importing frame sink saw.</summary>
     private sealed class ImportStats
     {
@@ -846,10 +963,16 @@ public sealed partial class DesktopGpuTests
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A native Chromium callback cannot propagate a managed exception; the fixture rethrows it from its pump loop.")]
-        public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
+        public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
         {
             if (popup)
             {
+                return;
+            }
+
+            if (!frame.TryValue<DmaBuffer>(out DmaBuffer? buffer))
+            {
+                _stats.Failure ??= new InvalidOperationException("The browser frame is not a Linux DMA-BUF.");
                 return;
             }
 
@@ -859,7 +982,7 @@ public sealed partial class DesktopGpuTests
             if (first)
             {
                 _firstSeen = true;
-                FixtureChildProcess.Stage(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
+                FixtureChildProcess.Stage(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {(int)format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
             }
 
             try
@@ -875,7 +998,7 @@ public sealed partial class DesktopGpuTests
                     _stats.Picture = picture = made;
                 }
 
-                _importer.Copy(in buffer, format, picture, TimeSpan.FromSeconds(10));
+                _importer.Copy(buffer, format, picture);
                 if (first)
                 {
                     FixtureChildProcess.Stage("first frame imported");
@@ -884,7 +1007,7 @@ public sealed partial class DesktopGpuTests
                 _stats.Imports++;
                 _stats.LastWidth = width;
                 _stats.LastHeight = height;
-                _stats.LastFormat = format;
+                _stats.LastFormat = (int)format;
                 _stats.LastPlanes = buffer.Planes.Length;
                 _stats.LastModifier = buffer.Modifier;
             }

@@ -1,10 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using SharpGen.Runtime;
@@ -42,7 +44,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     private uint _width;
     private uint _height;
     private WindowsVideoConverter? _converter;
-    private SinkWriterState? _writer;
+    private Handle? _writer;
     private IDisposable? _session;
     private int _videoStream;
     private int _audioStream;
@@ -72,7 +74,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
 
     /// <summary>Gets the registered window's open compositor, whose device the encoder shares and whose presentation it records.</summary>
     private static WindowsGpuContext Compositor =>
-        (ServiceLookup.Get<IDesktopWindow>() as WindowsDesktopWindow ?? throw new InvalidOperationException("The encoder records the Windows desktop window.")).Gpu;
+        ServiceLookup.Get<WindowsDesktopWindow>().Gpu;
 
     /// <summary>Gets the samples Media Foundation holds on each slot, which the writer owns.</summary>
     private VideoSampleSlots Slots => ServiceLookup.Get<ISinkWriter>().SampleSlots(_writer!);
@@ -80,10 +82,25 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// <summary>Gets the GPU video samples Media Foundation holds and the captures pending, together.</summary>
     private int Outstanding => Slots.Total + _captures.Count;
 
-    /// <summary>Does nothing: every Media Foundation failure surfaces from the call that met it.</summary>
+    /// <summary>
+    /// Raises, once, a failure the native release keeper recorded while it waited for Media Foundation to let go of a sample
+    /// callback (<see cref="NativeReleaseFailureRecorder"/>), as a <see cref="RecordingException"/>. Every Media Foundation
+    /// failure itself surfaces from the call that met it; the writer keeps no failure state.
+    /// </summary>
+    /// <exception cref="RecordingException">The native release keeper recorded a failure since it was last raised.</exception>
     public void ThrowIfFailed()
     {
-        // Media Foundation reports each failure from the call that met it; the writer keeps no failure state.
+        CallbackFailures released = ServiceLookup.Get<NativeReleaseFailureRecorder>().Failures;
+        try
+        {
+            released.ThrowIfFailed();
+        }
+        catch (CallbackFailedException failure)
+        {
+            // The keeper outlives each recording: its failure is raised once, not by every recording after it.
+            released.Reset();
+            throw new RecordingException(failure.Message, failure);
+        }
     }
 
     /// <inheritdoc />
@@ -113,7 +130,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IDesktopWindow>().CompletedFrames > frameIndex;
+    public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IWindowFrames>().CompletedFrames > frameIndex;
 
     /// <inheritdoc />
     /// <remarks>The capture's slot is free again once Media Foundation releases its sample.</remarks>
@@ -150,7 +167,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// session (the registered <see cref="MediaSessionMaker"/>), the converter and the sink writer on the registered
     /// window's compositor device, which is borrowed and outlives the recording. A failure releases what was opened.
     /// </remarks>
-    public void Start(string path, SKSizeI size)
+    public void Start(string path, SKSizeI size, int framesPerSecond)
     {
         if (_session is not null)
         {
@@ -161,7 +178,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         _height = (uint)size.Height;
         try
         {
-            Initialize(path, Compositor.Device);
+            Initialize(path, Compositor.Device, framesPerSecond);
         }
         catch
         {
@@ -207,11 +224,11 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         int count = Pcm16.Convert(interleaved, frames, ref _pcm);
 
         // The native write copies the samples before it returns, so the conversion buffer is reused.
-        WriteAudioSamples(_writer!, _audioStream, _pcm, count / AudioTrack.Channels, samplePosition);
+        WriteAudioSamples(_writer!, _audioStream, _pcm, count / IAudioTrackInput.Channels, samplePosition);
     }
 
     /// <inheritdoc />
-    void IAudioTrackInput.End() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _audioStream), "Media Foundation could not end the audio stream");
+    void IAudioTrackInput.Complete() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _audioStream), "Media Foundation could not end the audio stream");
 
     /// <summary>
     /// Adds the recording's AAC track, 48 kHz stereo at 128 kbit/s from 16-bit PCM input, to a sink writer before it begins
@@ -221,12 +238,12 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// <param name="writer">The sink writer.</param>
     /// <returns>The audio stream index.</returns>
     /// <exception cref="RecordingException">Media Foundation cannot create the AAC track.</exception>
-    internal static int AddAudioStream(SinkWriterState writer)
+    internal static int AddAudioStream(Handle writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
         try
         {
-            return ServiceLookup.Get<ISinkWriter>().AddAudioStream(writer, RecordingAudioTimeline.SampleRate, AudioTrack.Channels);
+            return ServiceLookup.Get<ISinkWriter>().AddAudioStream(writer, IAudioTrackInput.SampleRate, IAudioTrackInput.Channels);
         }
         catch (SharpGenException exception)
         {
@@ -241,13 +258,13 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     /// <param name="frames">The sample frames.</param>
     /// <param name="position">The first sample position on the recording's 48 kHz timeline.</param>
     /// <exception cref="RecordingException">Media Foundation rejected the samples.</exception>
-    internal static void WriteAudioSamples(SinkWriterState writer, int stream, short[] samples, int frames, long position)
+    internal static void WriteAudioSamples(Handle writer, int stream, short[] samples, int frames, long position)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(samples);
-        int count = checked(frames * AudioTrack.Channels);
-        long time = SampleTime(position, RecordingAudioTimeline.SampleRate);
-        long duration = SampleTime(position + frames, RecordingAudioTimeline.SampleRate) - time;
+        int count = checked(frames * IAudioTrackInput.Channels);
+        long time = SampleTime(position, IAudioTrackInput.SampleRate);
+        long duration = SampleTime(position + frames, IAudioTrackInput.SampleRate) - time;
         try
         {
             ServiceLookup.Get<ISinkWriter>().WriteAudio(writer, stream, samples, count, time, duration);
@@ -276,7 +293,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    private void Initialize(string path, GpuDeviceState device)
+    private void Initialize(string path, Handle device, int framesPerSecond)
     {
         _session = ServiceLookup.Get<MediaSessionMaker>()();
         if (!ServiceLookup.Get<IGpuDevice>().IsMultithreadProtected(device))
@@ -288,7 +305,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         _pool.Ensure(device, _width, _height);
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
         _writer = writers.Create(path, device, Capacity);
-        _videoStream = writers.AddVideoStream(_writer, _width, _height, FrameClock.DefaultFramesPerSecond);
+        _videoStream = writers.AddVideoStream(_writer, _width, _height, framesPerSecond);
         _audioStream = AddAudioStream(_writer);
         writers.BeginWriting(_writer);
         RequireHardwareEncoder();

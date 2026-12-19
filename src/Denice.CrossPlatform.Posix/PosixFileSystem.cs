@@ -3,10 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.CrossPlatform.Posix.Native;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Posix;
@@ -18,17 +18,17 @@ namespace Denice.CrossPlatform.Posix;
 /// implementation, compiled once into <c>Denice.CrossPlatform.Posix</c> and used by macOS and Linux (core-layering
 /// design, step 13). What differs between the two kernels — the per-user data folder, the native case-sensitivity
 /// query, the code-signature check, and the open/errno constants — comes from the injected <see cref="IPosixVariant"/>
-/// that each POSIX per-OS assembly implements. Its libc bindings are private members of this owner class (the native
-/// owner table's libc file-call row). Only the Windows impl, which needs an in-place reparse re-point, is written
-/// separately. Its
+/// that each POSIX per-OS assembly implements. Its libc file calls (rename, open, flock) are made by their native owner,
+/// <see cref="ILibcFiles"/>, in <c>Denice.CrossPlatform.Posix.Native</c>. Only the Windows impl, which needs an in-place
+/// reparse re-point, is written separately. Its
 /// OS-UNIFORM operations (create a directory, delete a file, existence checks, the case-sensitivity fallback probe) are
-/// NOT authored here — they go through the injected <see cref="PlatformFileSystemShared"/>, which routes each through an
+/// NOT authored here — they go through the injected <see cref="IPortableFileSystem"/>, which routes each through an
 /// owned adapter, so this class makes no raw OS-uniform filesystem call. It obtains <c>*Info</c> views through the
 /// registered entry views. The executable-flag methods read and write the Unix file mode; the OS
 /// guard on each states the impl runs only on POSIX, which lets the managed Unix-mode calls be reached and satisfies the
 /// platform compatibility analyzer without a suppression.
 /// </summary>
-internal sealed partial class PosixFileSystem : IPlatformFileSystem
+internal sealed class PosixFileSystem : IPlatformFileSystem
 {
     /// <summary>open(2) O_RDWR: the same value on macOS and Linux.</summary>
     internal const int OpenReadWrite = 2;
@@ -66,25 +66,25 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     public bool IsLinkTarget(string linkPath) => ReadLinkTarget(linkPath) is not null;
 
     /// <inheritdoc />
-    public string? ReadLinkTarget(string linkPath) => PlatformFileSystemShared.ReadLinkTarget(linkPath);
+    public string? ReadLinkTarget(string linkPath) => ServiceLookup.Get<IPortableFileSystem>().ReadLinkTarget(linkPath);
 
     /// <inheritdoc/>
     public void MakeLinkTarget(string linkPath, string relativeTarget)
     {
-        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
-        PlatformFileSystemShared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
+        ServiceLookup.Get<IPortableFileSystem>().RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(linkPath)!);
 
         // Write the new link to a unique temporary sibling in the same directory (so the rename stays on one
         // filesystem), then rename it over the destination. rename(2) replaces an existing symlink atomically, so
         // the link at linkPath is never momentarily absent — and creating over an absent destination just creates
         // it. The temporary is consumed by the rename, so no stray sibling is ever left behind.
-        string temporaryPath = PlatformFileSystemShared.TemporarySiblingPath(linkPath);
+        string temporaryPath = ServiceLookup.Get<IRandomGenerator>().TemporarySiblingPath(linkPath);
         TryRemoveLink(temporaryPath);
         Directory.CreateSymbolicLink(temporaryPath, relativeTarget);
 
-        if (Rename(temporaryPath, linkPath) != 0)
+        int error = ServiceLookup.Get<ILibcFiles>().Rename(temporaryPath, linkPath);
+        if (error != 0)
         {
-            int error = Marshal.GetLastPInvokeError();
             TryRemoveLink(temporaryPath);
             throw new IOException(
                 $"Failed to atomically point '{linkPath}' at '{relativeTarget}' (errno {error}).");
@@ -94,12 +94,12 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     /// <inheritdoc/>
     public void RemoveLinkTarget(string linkPath)
     {
-        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
+        ServiceLookup.Get<IPortableFileSystem>().RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
 
         // On POSIX, deleting a symlink unlinks the link itself and never follows it, so the target and its contents
         // are untouched. The owned file-delete maps to unlink(2) and removes a link to a directory as well as a link to
         // a file. A no-op when the link is already absent.
-        PlatformFileSystemShared.DeleteFile(linkPath);
+        ServiceLookup.Get<IFileWriter>().DeleteFile(linkPath);
     }
 
     /// <inheritdoc/>
@@ -152,7 +152,7 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
             return caseSensitive;
         }
 
-        return PlatformFileSystemShared.ProbeCaseSensitive(path);
+        return ServiceLookup.Get<IPortableFileSystem>().ProbeCaseSensitive(path);
     }
 
     /// <inheritdoc />
@@ -161,30 +161,29 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
         // Validated here once for both OSes, so a malformed pin fails on every OS alike; the variant then checks the
         // OS's own signature (Linux has none).
         ArgumentException.ThrowIfNullOrEmpty(path);
-        CodeSignatureVerdict.RequireWellFormed(pinnedSignerSha256);
+        CodeSignatureCheck.RequireWellFormed(pinnedSignerSha256);
         return ServiceLookup.Get<IPosixVariant>().CheckCodeSignature(path, pinnedSignerSha256);
     }
 
     /// <inheritdoc/>
     public IDisposable? TryLockExclusive(string lockPath)
     {
-        PlatformFileSystemShared.CreateFileIfMissing(lockPath);
+        CreateFileIfMissing(lockPath);
 
         // open(2) without O_CREAT takes no mode argument, so the variadic call is made with its fixed arguments only.
-        SafeFileHandle handle = Open(lockPath, OpenReadWrite | ServiceLookup.Get<IPosixVariant>().OpenCloseOnExec);
+        SafeFileHandle handle = ServiceLookup.Get<ILibcFiles>().Open(lockPath, OpenReadWrite | ServiceLookup.Get<IPosixVariant>().OpenCloseOnExec, out int openError);
         if (handle.IsInvalid)
         {
-            int openError = Marshal.GetLastPInvokeError();
             handle.Dispose();
             throw new IOException($"Cannot open the lock file '{lockPath}' (errno {openError}).");
         }
 
-        if (Flock(handle, LockExclusive | LockNonBlocking) == 0)
+        int error = ServiceLookup.Get<ILibcFiles>().Lock(handle, LockExclusive | LockNonBlocking);
+        if (error == 0)
         {
             return handle;
         }
 
-        int error = Marshal.GetLastPInvokeError();
         handle.Dispose();
         return error == ServiceLookup.Get<IPosixVariant>().WouldBlockErrno ? null : throw new IOException($"Cannot lock '{lockPath}' (errno {error}).");
     }
@@ -195,30 +194,11 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     [UnsupportedOSPlatformGuard("windows")]
     private static bool IsPosix() => !OperatingSystem.IsWindows();
 
-    // rename(2): atomically replaces an existing symlink with another — how a version pointer is flipped without a window
-    // where it is absent. The managed File.Move/Directory.Move APIs do not replace a directory symlink atomically. The
-    // same libc rename serves macOS and Linux. Zero on success; non-zero with errno set on failure.
-    [LibraryImport("libc", EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int Rename(string oldPath, string newPath);
-
-    // open(2) without O_CREAT, so with no mode argument. The descriptor is closed when disposed; invalid with errno set
-    // on failure.
-    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial SafeFileHandle Open(string path, int flags);
-
-    // flock(2): applies or removes an advisory lock on an open file, the lock Rust's File::lock takes. Zero on success,
-    // minus one with errno set on failure.
-    [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int Flock(SafeFileHandle handle, int operation);
-
     private static void TryRemoveLink(string linkPath)
     {
         try
         {
-            PlatformFileSystemShared.DeleteFile(linkPath);
+            ServiceLookup.Get<IFileWriter>().DeleteFile(linkPath);
         }
         catch (IOException)
         {
@@ -227,6 +207,28 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
         catch (UnauthorizedAccessException)
         {
             // Best-effort cleanup of a stray temporary symlink.
+        }
+    }
+
+    /// <summary>
+    /// Creates an empty file at <paramref name="path"/> when none exists, through the owned reader and writer. Another
+    /// process may create it at the same moment; that file is kept.
+    /// </summary>
+    /// <param name="path">The file path.</param>
+    private static void CreateFileIfMissing(string path)
+    {
+        if (ServiceLookup.Get<IFileReader>().Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            ServiceLookup.Get<IFileWriter>().WriteAllText(path, string.Empty);
+        }
+        catch (IOException) when (ServiceLookup.Get<IFileReader>().Exists(path))
+        {
+            // Created by another process meanwhile.
         }
     }
 }

@@ -1,9 +1,10 @@
 <Project>
 
-  <!-- The single source of MAJOR.MINOR (decision 15). Day, Time, and the git hash are computed once per build
-       by the pre-solution target in Directory.Solution.targets (local) or supplied by CI; never hardcoded here. -->
+  <!-- The single source of MAJOR.MINOR (decision 15). The patch number is the git height: the commits since the commit
+       that set this MAJOR.MINOR (eng/compute-build-id.sh, mirrored for a plain local build by
+       eng/version.compute.targets). Changing it starts the height again at 0. -->
   <PropertyGroup>
-    <DeniceMajorMinor>0.1</DeniceMajorMinor>
+    <DeniceMajorMinor>0.2</DeniceMajorMinor>
   </PropertyGroup>
 
 </Project>

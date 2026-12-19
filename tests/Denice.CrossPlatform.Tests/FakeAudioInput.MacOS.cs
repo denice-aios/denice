@@ -19,7 +19,7 @@ internal sealed class FakeAudioInput : IAudioTrackInput
     public void Write(float[] interleaved, int frames, long samplePosition) =>
         Writes.Add(new AudioBlock(samplePosition, frames, interleaved.AsSpan(0, frames * 2).IndexOfAnyExcept(0f) < 0));
 
-    public void End() => Ended = true;
+    public void Complete() => Ended = true;
 
     /// <summary>One block written.</summary>
     /// <param name="Position">Its first sample frame.</param>

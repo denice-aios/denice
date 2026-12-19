@@ -8,8 +8,8 @@ using Denice.Composition;
 namespace Denice.Runtime;
 
 /// <summary>
-/// The recording of a diagnostics run launched with <c>--diagnostics-script</c> (<see cref="IRunRecorder"/>). Recorded
-/// (<c>--record</c>), stopping it ends the desktop run through the lookup's <see cref="IRunControl"/>, which stops the
+/// The recording of a diagnostics run launched with <c>--run.diagnosticsScript</c> (<see cref="IRunRecorder"/>). Recorded
+/// (<c>--run.record</c>), stopping it ends the desktop run through the lookup's <see cref="IRunControl"/>, which stops the
 /// recording's intake, finishes the MP4 and closes Denice; the stop completes once the desktop run has returned. Not
 /// recorded, there is nothing to stop and Denice stays open (Tim, on the option: "It just runs BUT... CI WILL NEVER runn
 /// it that way nor will any test.  That's a Human / AI run option."). One per process, registered in the assembly's

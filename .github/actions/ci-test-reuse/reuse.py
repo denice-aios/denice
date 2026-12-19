@@ -41,14 +41,23 @@ if missing:
 runner = {k: env.get(k, "") for k in ("ImageOS", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH")}
 keys, hits, notes = {}, {}, {}
 lookup = Lookup(env["WORKFLOW"], work)
+probe = inputs.get("probe")
+scope = probe["scopes"][leg] if probe else None
 for project in sorted(outputs):
     uid = f"{leg}/test/{project}"
     if project in ALWAYS_RUN_PROJECTS:
         notes[uid] = "always runs"
         continue
-    keys[uid] = sha({"v": 1, "unit": uid, "definition": inputs["definitions"][job], "matrix": matrix, "filter": test_filter,
-                     "runner": runner, "support": inputs["support"], "outputs": outputs[project]})
-    hit, notes[uid] = lookup.find(uid, keys[uid])
+    identity = {"v": 1, "unit": uid, "definition": inputs["definitions"][job], "matrix": matrix,
+                "filter": test_filter, "runner": runner, "support": inputs["support"], "outputs": outputs[project]}
+    if scope:
+        identity["probe"] = scope["key"]
+    keys[uid] = sha(identity)
+    if scope and scope["execution"] == "fresh":
+        notes[uid] = "fresh execution requested"
+        continue
+    options = {"probe_commit": probe["commit"]} if scope else {}
+    hit, notes[uid] = lookup.find(uid, keys[uid], **options)
     if hit:
         files = os.path.join(hit["dir"], "files")
         if not os.path.isdir(files):

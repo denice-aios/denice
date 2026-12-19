@@ -2,8 +2,9 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
@@ -28,19 +29,19 @@ internal sealed class WindowsGpuContext : IDisposable
     /// <summary>The PCI device of the Microsoft Basic Render Driver.</summary>
     internal const uint BasicRenderDevice = 0x008C;
 
-    private readonly GpuDeviceState _device;
-    private nint _eglDevice;
-    private nint _display;
-    private nint _context;
-    private nint _surface;
-    private nint _config;
-    private nint _presentationSurface;
-    private GpuTextureState? _presentation;
+    private readonly Handle _device;
+    private Handle? _eglDevice;
+    private Handle? _display;
+    private Handle? _context;
+    private Handle? _surface;
+    private Handle? _config;
+    private Handle? _presentationSurface;
+    private Handle? _presentation;
     private GlPicture? _presentationPicture;
-    private SkiaGpuState? _skia;
+    private Handle? _skia;
     private bool _disposed;
 
-    private WindowsGpuContext(GpuDeviceState device)
+    private WindowsGpuContext(Handle device)
     {
         _device = device;
     }
@@ -49,15 +50,19 @@ internal sealed class WindowsGpuContext : IDisposable
     internal bool CleanupFailed { get; private set; }
 
     /// <summary>Gets the hardware device used for texture import and encoding.</summary>
-    internal GpuDeviceState Device => _device;
+    internal Handle Device => _device;
 
     /// <summary>Gets the owned GPU composition shared by presentation and recording.</summary>
-    internal GpuTextureState Presentation => _presentation ?? throw new InvalidOperationException("No composed presentation texture exists.");
+    internal Handle Presentation => _presentation ?? throw new InvalidOperationException("No composed presentation texture exists.");
 
     /// <summary>Gets the Skia backend's name.</summary>
     internal string SkiaBackend => ServiceLookup.Get<ISkiaGpu>().Backend(Skia);
 
-    private SkiaGpuState Skia => _skia ?? throw new ObjectDisposedException(nameof(WindowsGpuContext));
+    private Handle Skia => _skia ?? throw new ObjectDisposedException(nameof(WindowsGpuContext));
+
+    private Handle Display => _display ?? throw new ObjectDisposedException(nameof(WindowsGpuContext));
+
+    private Handle Config => _config ?? throw new ObjectDisposedException(nameof(WindowsGpuContext));
 
     /// <inheritdoc />
     public void Dispose()
@@ -69,7 +74,7 @@ internal sealed class WindowsGpuContext : IDisposable
 
         // The context is current on no thread between the desktop's GPU scopes; Skia's release needs it current here.
         IAngle angle = ServiceLookup.Get<IAngle>();
-        bool released = _display == 0 || _context == 0 || angle.MakeCurrent(_display, _surface, _context);
+        bool released = _display is null || _context is null || angle.MakeCurrent(_display, _surface, _context);
         if (_presentationPicture is not null)
         {
             ReleasePicture(_presentationPicture);
@@ -82,20 +87,20 @@ internal sealed class WindowsGpuContext : IDisposable
             _skia = null;
         }
 
-        if (_display != 0)
+        if (_display is not null)
         {
-            released &= angle.MakeCurrent(_display, 0, 0);
-            if (_presentationSurface != 0)
+            released &= angle.MakeCurrent(_display, null, null);
+            if (_presentationSurface is not null)
             {
                 released &= angle.DestroySurface(_display, _presentationSurface);
             }
 
-            if (_surface != 0)
+            if (_surface is not null)
             {
                 released &= angle.DestroySurface(_display, _surface);
             }
 
-            if (_context != 0)
+            if (_context is not null)
             {
                 released &= angle.DestroyContext(_display, _context);
             }
@@ -103,7 +108,7 @@ internal sealed class WindowsGpuContext : IDisposable
             released &= angle.Terminate(_display);
         }
 
-        if (_eglDevice != 0)
+        if (_eglDevice is not null)
         {
             released &= angle.ReleaseDevice(_eglDevice);
         }
@@ -124,8 +129,8 @@ internal sealed class WindowsGpuContext : IDisposable
     internal static WindowsGpuContext Create()
     {
         IGraphicsAdapters adapters = ServiceLookup.Get<IGraphicsAdapters>();
-        GraphicsAdaptersState enumeration = adapters.Open();
-        GpuDeviceState device;
+        Handle enumeration = adapters.Open();
+        Handle device;
         try
         {
             device = CreateHardwareDevice(enumeration);
@@ -161,7 +166,7 @@ internal sealed class WindowsGpuContext : IDisposable
     /// The default device selected Microsoft Basic Render Driver in the hosted Windows fixture run.
     /// Enumerating adapters explicitly prevents that software device from satisfying the hardware requirement.
     /// </remarks>
-    internal static GpuDeviceState CreateHardwareDevice(GraphicsAdaptersState enumeration)
+    internal static Handle CreateHardwareDevice(Handle enumeration)
     {
         ArgumentNullException.ThrowIfNull(enumeration);
         IGraphicsAdapters adapters = ServiceLookup.Get<IGraphicsAdapters>();
@@ -175,7 +180,7 @@ internal sealed class WindowsGpuContext : IDisposable
                 continue;
             }
 
-            int created = adapters.CreateDevice(enumeration, index, out GpuDeviceState? device);
+            int created = adapters.CreateDevice(enumeration, index, out Handle? device);
             if (device is not null)
             {
                 return device;
@@ -193,14 +198,14 @@ internal sealed class WindowsGpuContext : IDisposable
     /// </summary>
     /// <param name="device">The device whose adapter the new one runs on.</param>
     /// <returns>The new device, owned by the caller.</returns>
-    internal static GpuDeviceState CreateDeviceOnAdapterOf(GpuDeviceState device)
+    internal static Handle CreateDeviceOnAdapterOf(Handle device)
     {
         long luid = ServiceLookup.Get<IGpuDevice>().Adapter(device).Luid;
         IGraphicsAdapters adapters = ServiceLookup.Get<IGraphicsAdapters>();
-        GraphicsAdaptersState enumeration = adapters.Open();
+        Handle enumeration = adapters.Open();
         try
         {
-            int created = adapters.CreateDeviceByLuid(enumeration, luid, out GpuDeviceState? second);
+            int created = adapters.CreateDeviceByLuid(enumeration, luid, out Handle? second);
             return second ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"No second D3D11 device could be created on the compositor's adapter (luid=0x{luid:X16}): HRESULT 0x{created:X8}."));
         }
         finally
@@ -213,32 +218,35 @@ internal sealed class WindowsGpuContext : IDisposable
     internal void MakeCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        Require(ServiceLookup.Get<IAngle>().MakeCurrent(_display, _surface, _context), "make the graphics context current");
+        Require(ServiceLookup.Get<IAngle>().MakeCurrent(Display, _surface, _context), "make the graphics context current");
     }
 
     /// <summary>Releases this context from the calling thread, so another thread can bind it next.</summary>
     internal void ReleaseCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        Require(ServiceLookup.Get<IAngle>().MakeCurrent(_display, 0, 0), "release the graphics context");
+        Require(ServiceLookup.Get<IAngle>().MakeCurrent(Display, null, null), "release the graphics context");
     }
 
     /// <summary>Replaces the bootstrap pbuffer with the native window's presentation surface.</summary>
-    /// <param name="window">The borrowed HWND, which must outlive this context.</param>
-    internal void AttachWindow(nint window)
+    /// <param name="window">The desktop window (<see cref="Native.IWin32Window.Open"/>), which must outlive this context.</param>
+    internal void AttachWindow(Handle window)
     {
         IAngle angle = ServiceLookup.Get<IAngle>();
-        nint replacement = angle.CreateWindowSurface(_display, _config, window);
-        Require(replacement != 0, "create the window presentation surface");
-        if (!angle.MakeCurrent(_display, replacement, _context))
+        Handle replacement = angle.CreateWindowSurface(Display, Config, window) ?? throw Failed("create the window presentation surface");
+        if (!angle.MakeCurrent(Display, replacement, _context))
         {
-            _ = angle.DestroySurface(_display, replacement);
+            _ = angle.DestroySurface(Display, replacement);
             throw new InvalidOperationException("ANGLE could not make the window surface current.");
         }
 
-        nint previous = _surface;
+        Handle? previous = _surface;
         _surface = replacement;
-        CleanupFailed |= !angle.DestroySurface(_display, previous);
+        if (previous is not null)
+        {
+            CleanupFailed |= !angle.DestroySurface(Display, previous);
+        }
+
         ServiceLookup.Get<ISkiaGpu>().Reset(Skia);
     }
 
@@ -264,7 +272,7 @@ internal sealed class WindowsGpuContext : IDisposable
             ReplacePresentation(width, height);
         }
 
-        Require(ServiceLookup.Get<IAngle>().MakeCurrent(_display, _presentationSurface, _context), "select the composition surface");
+        Require(ServiceLookup.Get<IAngle>().MakeCurrent(Display, _presentationSurface, _context), "select the composition surface");
         ISkiaGpu skia = ServiceLookup.Get<ISkiaGpu>();
         skia.Reset(Skia);
 
@@ -278,7 +286,7 @@ internal sealed class WindowsGpuContext : IDisposable
     internal void Present()
     {
         ServiceLookup.Get<ISkiaGpu>().Flush(Skia);
-        Require(ServiceLookup.Get<IAngle>().SwapBuffers(_display, _surface), "present the composed GPU frame");
+        Require(ServiceLookup.Get<IAngle>().SwapBuffers(Display, _surface ?? throw new ObjectDisposedException(nameof(WindowsGpuContext))), "present the composed GPU frame");
     }
 
     /// <summary>Submits GPU drawing and waits until the GPU has completed it; only where drawing ends, never per frame.</summary>
@@ -319,7 +327,7 @@ internal sealed class WindowsGpuContext : IDisposable
     /// <param name="canvas">The destination GPU canvas.</param>
     /// <param name="source">The visible source rectangle.</param>
     /// <param name="destination">The logical destination rectangle.</param>
-    internal void DrawTexture(GpuTextureState texture, SKCanvas canvas, SKRect source, SKRect destination)
+    internal void DrawTexture(Handle texture, SKCanvas canvas, SKRect source, SKRect destination)
     {
         GlPicture picture = BindTexture(texture);
         try
@@ -341,13 +349,12 @@ internal sealed class WindowsGpuContext : IDisposable
     /// </summary>
     /// <param name="texture">The texture, which the caller keeps alive while the picture is bound.</param>
     /// <returns>The bound picture.</returns>
-    internal GlPicture BindTexture(GpuTextureState texture)
+    internal GlPicture BindTexture(Handle texture)
     {
         ArgumentNullException.ThrowIfNull(texture);
         IAngle angle = ServiceLookup.Get<IAngle>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        nint image = angle.CreateTextureImage(_display, textures.NativePointer(texture));
-        Require(image != 0, "import the owned browser D3D11 texture");
+        Handle image = angle.CreateTextureImage(Display, textures.NativePointer(texture)) ?? throw Failed("import the owned browser D3D11 texture");
         uint name = angle.BindImageTexture(image);
         if (name == 0 || angle.GlError() != 0)
         {
@@ -390,7 +397,7 @@ internal sealed class WindowsGpuContext : IDisposable
             angle.DeleteTexture(picture.Texture);
         }
 
-        CleanupFailed |= !angle.DestroyImage(_display, picture.Image);
+        CleanupFailed |= !angle.DestroyImage(Display, picture.Image);
         ServiceLookup.Get<ISkiaGpu>().Reset(Skia);
     }
 
@@ -406,7 +413,7 @@ internal sealed class WindowsGpuContext : IDisposable
         DrawPicture(picture, canvas, SKRect.Create(picture.Width, picture.Height), destination);
     }
 
-    private static bool HasSize(GpuTextureState texture, int width, int height)
+    private static bool HasSize(Handle texture, int width, int height)
     {
         GpuTextureLayout layout = ServiceLookup.Get<IGpuTexture>().Layout(texture);
         return layout.Width == (uint)width && layout.Height == (uint)height;
@@ -416,25 +423,28 @@ internal sealed class WindowsGpuContext : IDisposable
     {
         if (!succeeded)
         {
-            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"ANGLE could not {operation}; EGL error 0x{ServiceLookup.Get<IAngle>().GetError():X4}."));
+            throw Failed(operation);
         }
     }
+
+    private static InvalidOperationException Failed(string operation) =>
+        new(string.Create(CultureInfo.InvariantCulture, $"ANGLE could not {operation}; EGL error 0x{ServiceLookup.Get<IAngle>().GetError():X4}."));
 
     private void ReplacePresentation(int width, int height)
     {
         IAngle angle = ServiceLookup.Get<IAngle>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState replacement = ServiceLookup.Get<IGpuDevice>().CreateTexture(_device, (uint)width, (uint)height, GpuFormat.Rgba8, GpuTextureUse.RenderTarget | GpuTextureUse.ShaderResource);
-        nint surface = angle.CreateTextureSurface(_display, _config, textures.NativePointer(replacement));
-        if (surface == 0)
+        Handle replacement = ServiceLookup.Get<IGpuDevice>().CreateTexture(_device, (uint)width, (uint)height, GpuFormat.Rgba8, GpuTextureUse.RenderTarget | GpuTextureUse.ShaderResource);
+        Handle? surface = angle.CreateTextureSurface(Display, Config, textures.NativePointer(replacement));
+        if (surface is null)
         {
             textures.Release(replacement);
             throw new InvalidOperationException("ANGLE could not create the owned D3D11 composition surface.");
         }
 
-        if (_presentationSurface != 0)
+        if (_presentationSurface is not null)
         {
-            CleanupFailed |= !angle.DestroySurface(_display, _presentationSurface);
+            CleanupFailed |= !angle.DestroySurface(Display, _presentationSurface);
         }
 
         if (_presentationPicture is not null)
@@ -462,21 +472,20 @@ internal sealed class WindowsGpuContext : IDisposable
 
         // EGL_D3D11_DEVICE_ANGLE and EGL_PLATFORM_DEVICE_EXT bind ANGLE to our device,
         // rather than allowing a second device or software renderer to be selected.
-        _eglDevice = angle.CreateDevice(device.NativePointer(_device));
-        Require(_eglDevice != 0, "import the D3D11 device");
-        _display = angle.GetPlatformDisplay(_eglDevice);
-        Require(_display != 0, "create the device display");
-        Require(angle.Initialize(_display), "initialize the device display");
+        Handle eglDevice = angle.CreateDevice(device.NativePointer(_device)) ?? throw Failed("import the D3D11 device");
+        _eglDevice = eglDevice;
+        Handle display = angle.GetPlatformDisplay(eglDevice) ?? throw Failed("create the device display");
+        _display = display;
+        Require(angle.Initialize(display), "initialize the device display");
         Require(angle.BindGlesApi(), "select OpenGL ES");
 
         // The compositor uses RGBA textures on the GPU.
         // A one-pixel pbuffer makes the context current before a window exists.
-        Require(angle.ChooseConfig(_display, out _config, out int count), "choose an RGBA8 GLES3 configuration");
-        Require(count != 0, "find an RGBA8 GLES3 configuration");
-        _context = angle.CreateContext(_display, _config);
-        Require(_context != 0, "create the GLES3 context");
-        _surface = angle.CreatePbuffer(_display, _config);
-        Require(_surface != 0, "create the context surface");
+        Require(angle.ChooseConfig(display, out Handle? config, out int count), "choose an RGBA8 GLES3 configuration");
+        Handle chosen = count != 0 && config is not null ? config : throw Failed("find an RGBA8 GLES3 configuration");
+        _config = chosen;
+        _context = angle.CreateContext(display, chosen) ?? throw Failed("create the GLES3 context");
+        _surface = angle.CreatePbuffer(display, chosen) ?? throw Failed("create the context surface");
         MakeCurrent();
         _skia = ServiceLookup.Get<ISkiaGpu>().Create();
     }

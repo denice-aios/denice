@@ -24,13 +24,13 @@ public sealed class ScriptValidatorTests
         {
             TestScripts.Script("- call:", "    action: diagnostics.show", "    with: { card: os }", "    with: { card: cpu }", "- end:"),
             ScriptGate.Reading,
-            "Line 6: “with” is already on line 5. A key appears once."
+            "Line 6: with is already on line 5. A key appears once."
         },
         { TestScripts.Script("- if:", "    then:", "      - end:", "- end:"), ScriptGate.Shape, "Line 3: if needs test." },
         {
             TestScripts.Script("- call:", "    action: diagnostics.show", "    with: { card: gpu }", "- end:"),
             ScriptGate.Meaning,
-            "Line 5: card is os or cpu, not gpu."
+            "Line 5: parameter card: is os, cpu or message, not gpu."
         },
         { TestScripts.Script("- call:", "    action: diagnostics.show", "    with: { card: cpu }"), ScriptGate.Rules, "Line 5: run must end with end." },
     };
@@ -78,15 +78,15 @@ public sealed class ScriptValidatorTests
     public static TheoryData<string, string> MeaningRefusals() => new()
     {
         { TestScripts.Script("- call: { action: diagnostics.hide, with: { card: os } }", "- end:"), "Line 3: diagnostics.hide is not an action." },
-        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: os, size: big } }", "- end:"), "Line 3: diagnostics.show takes card, not size." },
-        { TestScripts.Script("- call: { action: diagnostics.show }", "- end:"), "Line 3: diagnostics.show needs card." },
-        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: 4 } }", "- end:"), "Line 3: card is os or cpu, not 4." },
+        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: os, size: big } }", "- end:"), "Line 3: diagnostics.show takes parameters card: and message:, not size:." },
+        { TestScripts.Script("- call: { action: diagnostics.show }", "- end:"), "Line 3: diagnostics.show needs parameter card:." },
+        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: 4 } }", "- end:"), "Line 3: parameter card: is os, cpu or message, not 4." },
         { TestScripts.Script("- if: { test: { fact: os.typo }, then: [ { end: } ] }", "- end:"), "Line 3: os.typo is not a fact." },
         { TestScripts.Script("- if: { test: { var: gpu }, then: [ { end: } ] }", "- end:"), "Line 3: gpu is not a variable here; only for-each makes one." },
-        { TestScripts.Script("- if: { test: yes, then: [ { end: } ] }", "- end:"), "Line 3: test must be true or false, not “yes”." },
+        { TestScripts.Script("- if: { test: yes, then: [ { end: } ] }", "- end:"), "Line 3: test must be true or false, not yes." },
         { TestScripts.Script("- while: { test: 1, do: [ { end: } ] }", "- end:"), "Line 3: test must be true or false, not 1." },
         { TestScripts.Script("- if: { test: { and: [ true, 4 ] }, then: [ { end: } ] }", "- end:"), "Line 3: and must be true or false, not 4." },
-        { TestScripts.Script("- if: { test: { not: text }, then: [ { end: } ] }", "- end:"), "Line 3: not must be true or false, not “text”." },
+        { TestScripts.Script("- if: { test: { not: text }, then: [ { end: } ] }", "- end:"), "Line 3: not must be true or false, not text." },
         { TestScripts.Script("- if: { test: { less: [ true, 4 ] }, then: [ { end: } ] }", "- end:"), "Line 3: less compares numbers or texts, not true." },
         { TestScripts.Script("- if: { test: { greater: [ 4, false ] }, then: [ { end: } ] }", "- end:"), "Line 3: greater compares numbers or texts, not false." },
         { TestScripts.Script("- switch: { on: { fact: nope }, cases: [ { match: [ a ], do: [ { end: } ] } ] }", "- end:"), "Line 3: nope is not a fact." },

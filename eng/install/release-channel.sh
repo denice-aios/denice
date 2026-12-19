@@ -6,7 +6,7 @@
 # with more features should include any existing dev drops)."
 
 # update_channel_of <tag>: the updates.channel setting of the users a release is for: internal for fast (0.1.N-internal),
-# pre-release for dev (0.1.N-pre-release), nothing for main (0.1.N): the default, stable once a stable release exists.
+# pre-release for dev (0.1.N-pre-release), nothing for main (0.1.N): the default, stable.
 # Any other tag is on no release channel and fails.
 update_channel_of() {
   case "$1" in

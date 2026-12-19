@@ -25,6 +25,8 @@ runs:
         import json, os, sys
         SLOTS = 4
         save = json.loads(os.environ["SAVE"])
+        if os.environ.get("CI_PROBE") == "true":
+            save = [item for item in save if os.path.isdir(item["files"])]
         if len(save) > SLOTS:
             sys.exit(f"::error::{len(save)} test projects to save, the save action has {SLOTS} slots: add slots")
         with open(os.environ["GITHUB_OUTPUT"], "a", newline="\n") as f:

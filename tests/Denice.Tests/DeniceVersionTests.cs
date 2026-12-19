@@ -14,6 +14,8 @@ public sealed class DeniceVersionTests
 {
     [Theory]
     [InlineData("0.1.200-pre-release+aaaaaaa", "0.1.300-pre-release+aaaaaaa")]
+    [InlineData("0.1.109154872-pre-release+aaaaaaa", "0.2.0-pre-release+bbbbbbb")]
+    [InlineData("0.2.9999+aaaaaaa", "0.2.10000-local+aaaaaaa")]
     [InlineData("0.1.300-pre-release+fffffff", "0.1.300+aaaaaaa")]
     [InlineData("0.1.300-pre-release+aaaaaaa", "0.1.300-pre-release+bbbbbbb")]
     [InlineData("0.9.999", "0.10.0")]
@@ -47,6 +49,14 @@ public sealed class DeniceVersionTests
         DeniceVersion.Order.Compare(null, DeniceVersion.Parse(text)).Should().Be(-1);
         DeniceVersion.Parse(text)!.ToString().Should().Be(text);
     }
+
+    [Theory]
+    [InlineData("0.2.10005-local+abc1234", true)]
+    [InlineData("0.2.10005-local+abc1234.dirty", true)]
+    [InlineData("0.2.5-pre-release+abc1234", false)]
+    [InlineData("0.2.5+abc1234", false)]
+    public void IsLocalBuild_IsTheLocalChannelWhateverTheBuildMetadata(string text, bool local) =>
+        DeniceVersion.Parse(text)!.IsLocalBuild.Should().Be(local);
 
     [Theory]
     [InlineData("")]

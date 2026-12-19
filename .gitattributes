@@ -1,3 +1,5 @@
 # The patched CefGlue binding's patch must reach git apply byte for byte on every OS (Windows checkouts convert
 # line endings by default, and the converted patch no longer matches upstream's LF sources). eng/cefglue/README.md
 /eng/cefglue/*.patch -text
+# eng/shipped-roots.conf is sourced by bash, which would read a Windows checkout's carriage returns into its values.
+/eng/shipped-roots.conf text eol=lf

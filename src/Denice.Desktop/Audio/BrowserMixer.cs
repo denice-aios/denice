@@ -42,11 +42,11 @@ internal sealed class BrowserMixer : IDisposable
         IMixerOutput output = ServiceLookup.Get<IMixerOutput>();
         try
         {
-            output.Start(ServiceLookup.Get<MixerCore>(), clock);
+            output.Open(ServiceLookup.Get<MixerCore>(), clock);
         }
         catch
         {
-            output.Stop();
+            output.Close();
             throw;
         }
 
@@ -62,6 +62,6 @@ internal sealed class BrowserMixer : IDisposable
         }
 
         _started = false;
-        ServiceLookup.Get<IMixerOutput>().Stop();
+        ServiceLookup.Get<IMixerOutput>().Close();
     }
 }

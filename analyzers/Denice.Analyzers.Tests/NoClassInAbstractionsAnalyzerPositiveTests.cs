@@ -67,4 +67,19 @@ public class NoClassInAbstractionsAnalyzerPositiveTests
         Assert.Equal("DN0001", diagnostic.Id);
         Assert.Equal("Widget", AnalyzerRunner.SpanText(source, diagnostic));
     }
+
+    [Fact]
+    public async Task StaticClassInAbstractions_IsReported()
+    {
+        const string source = """
+            namespace Sample.Abstractions
+            {
+                public static class Helpers
+                {
+                }
+            }
+            """;
+
+        Assert.Single(await AnalyzerRunner.RunAsync<NoClassInAbstractionsAnalyzer>(source));
+    }
 }

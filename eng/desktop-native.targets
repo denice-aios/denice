@@ -33,7 +33,7 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
     <PackageReference Include="Avalonia.Angle.Windows.Natives" GeneratePathProperty="true" Condition="'$(DeniceDesktopPlatform)' == 'win'" />
-    <!-- The Vortice Direct3D 11 and Media Foundation bindings are referenced by Denice.CrossPlatform.Windows.Hardware,
+    <!-- The Vortice Direct3D 11 and Media Foundation bindings are referenced by Denice.CrossPlatform.Windows.Native,
          the one assembly allowed to use them (DN0104). -->
   </ItemGroup>
 

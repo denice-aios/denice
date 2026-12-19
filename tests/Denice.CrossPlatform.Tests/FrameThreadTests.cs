@@ -73,7 +73,7 @@ public sealed class FrameThreadTests : IDisposable
             SpinWait.SpinUntil(() => Drawn(host.Window) >= before + 30, Patience).Should().BeTrue("the frames thread keeps drawing while the import copies");
             drawnWhileImporting = Drawn(host.Window) - before;
         };
-        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
 
         drawnWhileImporting.Should().BeGreaterThanOrEqualTo(30);
         SpinWait.SpinUntil(() => host.Window.Presented.Any(frame => frame.PageSource is not null), Patience).Should().BeTrue("the finished picture is drawn");
@@ -102,7 +102,7 @@ public sealed class FrameThreadTests : IDisposable
             }
         };
         SpinWait.SpinUntil(() => blocked.IsSet, Patience).Should().BeTrue();
-        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
+        frames.Import(BrowserLayer.Page, new FakeFrame(PageTexture), CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
         imported.Set();
 
         frames.HasPage.Should().BeTrue("the import finished while the present was blocked");
@@ -131,6 +131,28 @@ public sealed class FrameThreadTests : IDisposable
         thread.Invoke(() => { });
         posted.Should().BeSameAs(framesThread, "posted work runs in order on the frames thread");
         FluentActions.Invoking(thread.ThrowIfFailed).Should().Throw<InvalidOperationException>().WithMessage("posted");
+    }
+
+    [Fact]
+    public void PostedWorkThatHoldsBackAFrameIsReportedAsPostedWork()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        FrameStatistics statistics = FrameStatistics.Create();
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        thread.StartFrames(encoders: null);
+
+        // Work on the frames thread runs for 400 ms between two frames, as the recording's work could.
+        thread.Invoke(() => _clock.Advance(TimeSpan.FromMilliseconds(400)));
+        int presented = Drawn(host.Window);
+        SpinWait.SpinUntil(() => Drawn(host.Window) > presented, Patience).Should().BeTrue("the frames thread renders after the work");
+        thread.StopRendering();
+
+        statistics.Describe(null).Should().MatchRegex(
+            @"then posted work \+ waiting for the next frame\): [0-9.]+-[0-9.]+ s 4[0-9]{2} ms = [0-9]+ \+ [0-9]+ (to|off) screen \+ [0-9]+ \+ 400 \+ [0-9]+[;.]",
+            "the longest interval is the one the work held back, and the work is its time");
+        thread.Close();
     }
 
     [Fact]

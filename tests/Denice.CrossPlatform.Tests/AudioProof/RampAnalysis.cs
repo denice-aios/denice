@@ -2,7 +2,7 @@
 
 using System.Collections.Frozen;
 using System.Runtime.InteropServices;
-using Denice.Desktop.Audio;
+using Denice.CrossPlatform.Audio;
 
 namespace Denice.CrossPlatform.Tests;
 

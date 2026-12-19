@@ -14,4 +14,6 @@ namespace Denice.Scripting.Run;
 /// <param name="State">Its state.</param>
 /// <param name="Stage">What it is doing (Running) or did (Passed), in a short line; empty while Waiting.</param>
 /// <param name="Reason">Why it Failed or Stopped, or <see langword="null"/>.</param>
-public sealed record StepSnapshot(int Line, string Command, int Turn, StepState State, string Stage, string? Reason);
+/// <param name="Started">The clock's timestamp when it started Running, or <see langword="null"/> before then.</param>
+/// <param name="Ended">The clock's timestamp when it left Running, or <see langword="null"/> before then.</param>
+public sealed record StepSnapshot(int Line, string Command, int Turn, StepState State, string Stage, string? Reason, long? Started = null, long? Ended = null);

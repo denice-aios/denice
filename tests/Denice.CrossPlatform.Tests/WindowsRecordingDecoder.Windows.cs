@@ -3,7 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
 using Xunit;
@@ -20,7 +20,13 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     /// <summary>The most reads before a track must have ended: far more than any fixture recording's samples.</summary>
     private const int MaxReads = 10_000;
 
-    private const int Rate = RecordingAudioTimeline.SampleRate;
+    private const int Rate = IAudioTrackInput.SampleRate;
+
+    /// <summary>How much of the recording after a requested time one decoding pass keeps, in 100 ns units: 2.5 s.</summary>
+    private const long KeptSeconds = 25_000_000;
+
+    private KeptFrames _kept = KeptFrames.None;
+    private string? _keptRecording;
 
     /// <summary>Initializes a new instance of the <see cref="WindowsRecordingDecoder"/> class.</summary>
     internal WindowsRecordingDecoder()
@@ -41,21 +47,22 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Media Foundation's source reader only decodes forward from the start, so each pass keeps the frames of the
+    /// <see cref="KeptSeconds"/> from the requested time, and a later frame in them is answered without another pass. The
+    /// A/V sync check asks for some 30 frames within about two seconds of the tone (<see cref="AvSync"/>); decoding the
+    /// 1080p recording from its start for each one took 50-65 s of the screen fixture's 90 s on the Windows GPU VM.
+    /// </remarks>
     public LumaFrame DecodeFrame(string recording, double seconds)
     {
         long time = (long)Math.Round(seconds * 10_000_000);
-        LumaFrame? found = null;
-        _ = ReadVideo(recording, (format, sample) =>
+        if (!string.Equals(recording, _keptRecording, StringComparison.Ordinal) || !_kept.Covers(time))
         {
-            if (sample.Time < time)
-            {
-                return true;
-            }
+            _kept = Keep(recording, time);
+            _keptRecording = recording;
+        }
 
-            found = new LumaFrame(checked((int)format.Width), checked((int)format.Height), sample.Data!);
-            return false;
-        });
-        return found ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"The recording's video ends before {seconds:F2} s."));
+        return _kept.At(time) ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"The recording's video ends before {seconds:F2} s."));
     }
 
     /// <summary>Decodes the recording's audio track to interleaved 16-bit stereo PCM at the recording's rate.</summary>
@@ -128,5 +135,55 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
         }
 
         throw new InvalidOperationException("The decoder did not reach the end of the video track.");
+    }
+
+    /// <summary>
+    /// Decodes the recording from its start and keeps, as brightness, the last frame before <paramref name="time"/> and the
+    /// frames from it to <see cref="KeptSeconds"/> later.
+    /// </summary>
+    private static KeptFrames Keep(string recording, long time)
+    {
+        var frames = new List<KeptFrame>();
+        bool before = false;
+        bool ended = ReadVideo(recording, (format, sample) =>
+        {
+            int width = checked((int)format.Width);
+            int height = checked((int)format.Height);
+            if (sample.Time < time)
+            {
+                // Only the last frame before the time is kept: it shows no frame was skipped up to the kept ones.
+                frames.Clear();
+                before = true;
+            }
+
+            frames.Add(new KeptFrame(sample.Time, new LumaFrame(width, height, sample.Data!.AsSpan(0, width * height).ToArray())));
+            return sample.Time <= time + KeptSeconds;
+        });
+        return new KeptFrames(frames, FromStart: !before, ToEnd: ended);
+    }
+
+    /// <summary>One kept frame.</summary>
+    /// <param name="Time">Its time, in 100 ns units.</param>
+    /// <param name="Frame">Its brightness.</param>
+    private sealed record KeptFrame(long Time, LumaFrame Frame);
+
+    /// <summary>The frames one decoding pass kept, in order, with no frame of the recording missing between them.</summary>
+    /// <param name="Frames">The kept frames and their times, in 100 ns units.</param>
+    /// <param name="FromStart">Whether the first kept frame is the recording's first.</param>
+    /// <param name="ToEnd">Whether the last kept frame is the recording's last.</param>
+    private sealed record KeptFrames(List<KeptFrame> Frames, bool FromStart, bool ToEnd)
+    {
+        /// <summary>No frames.</summary>
+        internal static readonly KeptFrames None = new([], FromStart: false, ToEnd: false);
+
+        /// <summary>Whether the frame shown at a time is known from these frames: kept, or past the recording's end.</summary>
+        internal bool Covers(long time)
+        {
+            int index = Frames.FindIndex(frame => frame.Time >= time);
+            return index < 0 ? ToEnd && Frames.Count > 0 : index > 0 || FromStart;
+        }
+
+        /// <summary>The frame shown at a time: the first at or after it; null past the recording's end.</summary>
+        internal LumaFrame? At(long time) => Frames.Find(frame => frame.Time >= time)?.Frame;
     }
 }

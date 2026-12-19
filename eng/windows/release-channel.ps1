@@ -4,7 +4,7 @@
 # Tim's channel rule); eng/install/test-release-channel.sh holds both to one table.
 
 # The updates.channel setting of the users a release is for: internal for fast (0.1.N-internal), pre-release for dev
-# (0.1.N-pre-release), '' for main (0.1.N): the default, stable once a stable release exists. Any other tag throws.
+# (0.1.N-pre-release), '' for main (0.1.N): the default, stable. Any other tag throws.
 function Get-DeniceUpdateChannel([string]$Tag) {
     if ($Tag -like '*-internal') { return 'internal' }
     if ($Tag -like '*-pre-release') { return 'pre-release' }

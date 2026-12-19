@@ -1,0 +1,7 @@
+version: 1
+filters:
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.MotionPreferenceTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.XSettingsTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.MacReduceMotionTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.WindowsReduceMotionTests
+  - FullyQualifiedName~Denice.CrossPlatform.Tests.LinuxReduceMotionTests

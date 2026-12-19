@@ -13,8 +13,8 @@ namespace Denice.Scripting.Run;
 /// <summary>
 /// One run of a built script, as its tree reports it: every step's records and the run's own state, moved only by the
 /// six-state model, and a new snapshot to the observer after every change. The tree calls these members on the run's
-/// own thread (so they are public on this internal type, for the tree to reach): each step is wrapped in
-/// <see cref="Begin"/>, then <see cref="Fail"/> if it throws, then <see cref="Leave"/>; the whole run in
+/// own thread (so they are public on this internal type, for the tree to reach): each step is <see cref="Begin"/> then
+/// its construct, wrapped so <see cref="Fail"/> runs if either throws, then <see cref="Leave"/>; the whole run in
 /// <see cref="Fault"/> if a step failed or was stopped, and always <see cref="Finish"/>, which stops the recording.
 /// </summary>
 internal sealed class ScriptRun
@@ -64,11 +64,14 @@ internal sealed class ScriptRun
     }
 
     /// <summary>
-    /// Starts a step: it is Running with its stage. A step that already ran (a loop's next turn) starts as a new record,
-    /// listed after every record that has started or been skipped, so the list reads in the order things happened.
+    /// Starts a step: it is Running with its stage, and the step goes on only once the Diagnostics screen has drawn it
+    /// Running, so whatever the step does to the page comes after the page shows it (Tim: "I DO NOT expect to see the
+    /// page become not responsibe until AFTER we have advanced to the crash."). A step that already ran (a loop's next
+    /// turn) starts as a new record, listed after every record that has started or been skipped, so the list reads in
+    /// the order things happened.
     /// </summary>
     /// <param name="plan">The step.</param>
-    /// <exception cref="OperationCanceledException">The run was stopped; the step stays Waiting.</exception>
+    /// <exception cref="OperationCanceledException">The run was stopped; before the step started, it stays Waiting.</exception>
     public void Begin(StepPlan plan)
     {
         Stopping.ThrowIfCancellationRequested();
@@ -76,6 +79,7 @@ internal sealed class ScriptRun
         record.Move(StepState.Running, plan.Words.Stage, reason: null);
         _stage = plan.Words.Stage;
         Publish();
+        ServiceLookup.Get<IDiagnosticsDisplay>().DrawnAsync(Stopping).GetAwaiter().GetResult();
     }
 
     /// <summary>

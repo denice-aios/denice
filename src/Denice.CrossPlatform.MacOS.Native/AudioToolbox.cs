@@ -1,6 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
@@ -8,8 +11,9 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// The owned <see cref="IAudioToolbox"/> adapter: the single owner of the <c>AudioToolbox</c> framework in the native owner
 /// table. Its <c>LibraryImport</c> declarations are its own private members, and DENICE's own imports are not another
 /// image's replaced entries, so they reach the real functions. Its <c>[UnmanagedCallersOnly]</c> trampolines (the output
-/// unit's render callback, the converter's input procedure and the hook replacements) only translate their native
-/// arguments and call a target interface. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
+/// unit's render callback, the converter's input procedure and the hook replacements) only read their native arguments
+/// into managed values and handles and call a target interface. Another image's imports are rewritten through
+/// <see cref="IImagePatcher"/>, inside this assembly. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 {
@@ -48,7 +52,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     }
 
     /// <inheritdoc />
-    public AudioOutputUnit StartOutputUnit(IAudioRenderTarget target, double sampleRate)
+    public IDisposable StartOutputUnit(IAudioRenderTarget target, double sampleRate)
     {
         ArgumentNullException.ThrowIfNull(target);
         var description = new ComponentDescription(0x61756F75, 0x64656620, 0x6170706C, 0, 0);
@@ -60,7 +64,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 
         nint unit;
         Check(AudioComponentInstanceNew(component, &unit), "AudioComponentInstanceNew");
-        GCHandle context = GCHandle.Alloc(target);
+        GCHandle context = GCHandle.Alloc(new OutputCycle(target));
         try
         {
             AudioStreamFormat format = AudioStreamFormat.FloatNonInterleaved(sampleRate, 2);
@@ -81,18 +85,40 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     }
 
     /// <inheritdoc />
-    public int Render(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
+    public IReadOnlyList<ReboundImport> RedirectOutputUnits(string imageSuffix, IAudioUnitHookTarget target)
     {
-        if (callback.Procedure == 0)
+        ArgumentException.ThrowIfNullOrEmpty(imageSuffix);
+        ArgumentNullException.ThrowIfNull(target);
+        if (Interlocked.CompareExchange(ref hooks, target, null) is not null)
         {
-            throw new ArgumentException("The render callback has no procedure.", nameof(callback));
+            throw new InvalidOperationException("The AudioToolbox redirection hooks are already installed in this process.");
         }
 
-        return Pull(callback, time, buffers, channels, frames);
+        var replacements = new Dictionary<string, nint>(StringComparer.Ordinal)
+        {
+            ["_AudioComponentInstanceNew"] = (nint)(delegate* unmanaged<nint, nint*, int>)&ReplaceInstanceNew,
+            ["_AudioUnitSetProperty"] = (nint)(delegate* unmanaged<nint, uint, uint, uint, void*, uint, int>)&ReplaceSetProperty,
+            ["_AudioOutputUnitStart"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceStart,
+            ["_AudioOutputUnitStop"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceStop,
+            ["_AudioComponentInstanceDispose"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceDispose,
+        };
+        string image = imageSuffix.TrimStart('/');
+        IReadOnlyList<ReboundSlot> slots = ServiceLookup.Get<IImagePatcher>().RebindImage(imageSuffix, replacements)
+            ?? throw new InvalidOperationException($"The {image} image is not loaded.");
+        if (slots.Count != replacements.Count)
+        {
+            throw new InvalidOperationException($"The {image} image had {slots.Count} of {replacements.Count} redirected GOT entries.");
+        }
+
+        return [.. slots.Select(slot => new ReboundImport(slot.Name, string.Create(CultureInfo.InvariantCulture, $"at 0x{slot.Slot:x} (was 0x{slot.Original:x})")))];
     }
 
     /// <inheritdoc />
-    public int CreateConverter(double sourceRate, double destinationRate, IAudioConverterSource source, out AudioConverterHandle? converter)
+    public int Render(Handle callback, AudioCycleTime time, RenderBufferList buffers, int channels, int frames) =>
+        Pull(OwnHandles.Value<ClientRenderCallback, AudioRenderCallback>(callback), time, buffers, channels, frames);
+
+    /// <inheritdoc />
+    public int CreateConverter(double sourceRate, double destinationRate, IAudioConverterSource source, out OpenedConverter? converter)
     {
         ArgumentNullException.ThrowIfNull(source);
         AudioStreamFormat input = AudioStreamFormat.FloatNonInterleaved(sourceRate, 2);
@@ -112,47 +138,37 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         uint size = 2 * sizeof(uint);
         uint* info = stackalloc uint[2];
         bool primed = AudioConverterGetProperty(created, PrimeInfoProperty, &size, info) == 0;
-        converter = AudioConverterHandle.Own(created, GCHandle.Alloc(source), primed ? (int)info[0] : 0, primed ? (int)info[1] : 0);
+        AudioConverterHandle? owned = AudioConverterHandle.Own(created, GCHandle.Alloc(source));
+        try
+        {
+            converter = new OpenedConverter(new ConverterReference(owned), primed ? (int)info[0] : 0, primed ? (int)info[1] : 0);
+            owned = null;
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
+
         return 0;
     }
 
     /// <inheritdoc />
-    public int Convert(AudioConverterHandle converter, RenderBufferList output, int frames, out int produced)
+    public int Convert(Handle converter, RenderBufferList output, int frames, out int produced)
     {
-        ArgumentNullException.ThrowIfNull(converter);
+        AudioConverterHandle owned = Converter(converter);
         nint list = PointAt(output, 2, frames);
         uint packets = (uint)frames;
         int status = AudioConverterFillComplexBuffer(
-            converter, (nint)(delegate* unmanaged<nint, uint*, nint, nint*, nint, int>)&ProvideInput, converter.Context, &packets, list, 0);
+            owned, (nint)(delegate* unmanaged<nint, uint*, nint, nint*, nint, int>)&ProvideInput, owned.Context, &packets, list, 0);
         produced = (int)packets;
         return status;
     }
 
     /// <inheritdoc />
-    public void ResetConverter(AudioConverterHandle converter)
-    {
-        ArgumentNullException.ThrowIfNull(converter);
-        _ = AudioConverterReset(converter);
-    }
+    public void ResetConverter(Handle converter) => _ = AudioConverterReset(Converter(converter));
 
     /// <inheritdoc />
-    public IReadOnlyDictionary<string, nint> RedirectionHooks(IAudioUnitHookTarget target)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        if (Interlocked.CompareExchange(ref hooks, target, null) is not null)
-        {
-            throw new InvalidOperationException("The AudioToolbox redirection hooks are already installed in this process.");
-        }
-
-        return new Dictionary<string, nint>(StringComparer.Ordinal)
-        {
-            ["_AudioComponentInstanceNew"] = (nint)(delegate* unmanaged<nint, nint*, int>)&ReplaceInstanceNew,
-            ["_AudioUnitSetProperty"] = (nint)(delegate* unmanaged<nint, uint, uint, uint, void*, uint, int>)&ReplaceSetProperty,
-            ["_AudioOutputUnitStart"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceStart,
-            ["_AudioOutputUnitStop"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceStop,
-            ["_AudioComponentInstanceDispose"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceDispose,
-        };
-    }
+    public void DisposeConverter(Handle converter) => Converter(converter).Dispose();
 
     /// <summary>Stops, uninitializes and disposes an output unit, for <see cref="AudioOutputUnit"/>.</summary>
     /// <param name="unit">The unit.</param>
@@ -165,7 +181,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 
     /// <summary>Disposes a converter, for <see cref="AudioConverterHandle"/>.</summary>
     /// <param name="converter">The converter.</param>
-    internal static void DisposeConverter(nint converter)
+    internal static void ReleaseConverter(nint converter)
     {
         if (converter != 0)
         {
@@ -184,6 +200,8 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         long misalignment = Marshal.UnsafeAddrOfPinnedArrayElement(pinned, 0) % ChannelAlignment;
         return (int)((ChannelAlignment - misalignment) % ChannelAlignment) / sizeof(float);
     }
+
+    private static AudioConverterHandle Converter(Handle converter) => OwnHandles.Value<ConverterReference, AudioConverterHandle>(converter);
 
     private static void Check(int status, string operation)
     {
@@ -217,12 +235,12 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         *(nint*)(buffer + 8) = Marshal.UnsafeAddrOfPinnedArrayElement(buffers.Storage(channel), buffers.Start(channel));
     }
 
-    private static int Pull(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
+    private static int Pull(AudioRenderCallback callback, AudioCycleTime time, RenderBufferList buffers, int channels, int frames)
     {
-        // A source pulled on its own clock gets its own AudioTimeStamp: the cycle's host time, and its sample time only when
-        // it has one.
+        // A pull of the output cycle in progress passes the cycle's own AudioTimeStamp on unchanged. A source
+        // pulled on its own clock gets its own: the cycle's host time, and its sample time only when it has one.
         long* stamp = stackalloc long[TimestampLongs];
-        nint timestamp = time.Stamp;
+        nint timestamp = time.Cycle?.Stamp ?? 0;
         if (timestamp == 0)
         {
             new Span<long>(stamp, TimestampLongs).Clear();
@@ -260,11 +278,19 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     private static int RenderOutput(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
     {
         // The output unit's render callback: two non-interleaved float buffers, viewed only for this cycle.
-        if (GCHandle.FromIntPtr(context).Target is IAudioRenderTarget target)
+        if (GCHandle.FromIntPtr(context).Target is OutputCycle cycle)
         {
             var left = new Span<float>(*(float**)(bufferList + 8 + 8), (int)frames);
             var right = new Span<float>(*(float**)(bufferList + 8 + 16 + 8), (int)frames);
-            target.Render(new AudioRenderTime(timestamp, *(double*)timestamp, *(ulong*)(timestamp + 8)), left, right);
+            cycle.Begin(timestamp);
+            try
+            {
+                cycle.Target.Render(new AudioCycleTime(*(double*)timestamp, *(ulong*)(timestamp + 8)) { Cycle = cycle }, left, right);
+            }
+            finally
+            {
+                cycle.End();
+            }
         }
 
         return 0;
@@ -294,7 +320,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         int status = AudioComponentInstanceNew(component, instance);
         if (status == 0 && hooks is { } target && AudioComponentGetDescription(component, out ComponentDescription description) == 0)
         {
-            target.OnCreated(*instance, description.SubType);
+            target.OnCreated(new AudioUnitReference(*instance), description.SubType);
         }
 
         return status;
@@ -303,26 +329,28 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     [UnmanagedCallersOnly]
     private static int ReplaceSetProperty(nint unit, uint property, uint scope, uint element, void* data, uint size)
     {
-        if (data != null && hooks is { } target && target.Tracks(unit))
+        if (data != null && hooks is { } target && new AudioUnitReference(unit) is var reference && target.Tracks(reference))
         {
             if (property == SetRenderCallbackProperty)
             {
-                if (target.OnRenderCallback(unit, *(AudioRenderCallback*)data))
+                AudioRenderCallback callback = *(AudioRenderCallback*)data;
+                if (target.OnRenderCallback(reference, callback.Procedure == 0 ? null : new ClientRenderCallback(callback)))
                 {
                     return 0;
                 }
             }
             else if (property == ChannelLayoutProperty && scope == InputScope && size >= 12)
             {
-                target.OnChannelLabels(unit, ReadChannelLabels(data, size));
+                target.OnChannelLabels(reference, ReadChannelLabels(data, size));
             }
             else if (property == StreamFormatProperty && scope == InputScope)
             {
-                target.OnStreamFormat(unit, *(AudioStreamFormat*)data);
+                AudioStreamFormat format = *(AudioStreamFormat*)data;
+                target.OnStreamFormat(reference, new OutputUnitFormat(format.SampleRate, format.Flags, format.Channels, format.Bits));
             }
             else if (property == CurrentDeviceProperty)
             {
-                target.OnDevice(unit, *(uint*)data);
+                target.OnDevice(reference, *(uint*)data);
             }
         }
 
@@ -331,16 +359,16 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 
     [UnmanagedCallersOnly]
     private static int ReplaceStart(nint unit) =>
-        hooks is { } target && target.TryStart(unit, out int status) ? status : AudioOutputUnitStart(unit);
+        hooks is { } target && target.TryStart(new AudioUnitReference(unit), out int status) ? status : AudioOutputUnitStart(unit);
 
     [UnmanagedCallersOnly]
     private static int ReplaceStop(nint unit) =>
-        hooks is { } target && target.TryStop(unit, out int status) ? status : AudioOutputUnitStop(unit);
+        hooks is { } target && target.TryStop(new AudioUnitReference(unit), out int status) ? status : AudioOutputUnitStop(unit);
 
     [UnmanagedCallersOnly]
     private static int ReplaceDispose(nint unit)
     {
-        hooks?.OnDisposing(unit);
+        hooks?.OnDisposing(new AudioUnitReference(unit));
         return AudioComponentInstanceDispose(unit);
     }
 

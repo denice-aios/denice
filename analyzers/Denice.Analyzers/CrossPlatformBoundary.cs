@@ -45,34 +45,46 @@ internal static class CrossPlatformBoundary
     /// <c>PosixFileSystem</c> — <c>IPosixVariant</c>, declared in the <see cref="PosixName"/> namespace.</summary>
     internal const string PosixVariantName = "IPosixVariant";
 
-    /// <summary>The suffix of a per-OS hardware assembly — <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> — the one place that
-    /// OS's GPU, GPU-window and video-encode native calls live (DN0104). Spelled once here.</summary>
+    /// <summary>The suffix of a per-OS hardware namespace — <c>Denice.CrossPlatform.&lt;OS&gt;.Native.Hardware</c>, inside the OS's
+    /// <c>.Native</c> assembly — where that OS's GPU, GPU-window and video-encode owners live (DN0104). Spelled once
+    /// here.</summary>
     internal const string HardwareSuffix = ".Hardware";
-
-    /// <summary>The exact assembly name of the macOS hardware assembly — <c>Denice.CrossPlatform.MacOS.Hardware</c>.</summary>
-    internal const string MacOsHardwareName = MacOsName + HardwareSuffix;
-
-    /// <summary>The exact assembly name of the Linux hardware assembly — <c>Denice.CrossPlatform.Linux.Hardware</c>.</summary>
-    internal const string LinuxHardwareName = LinuxName + HardwareSuffix;
-
-    /// <summary>The exact assembly name of the Windows hardware assembly — <c>Denice.CrossPlatform.Windows.Hardware</c>.</summary>
-    internal const string WindowsHardwareName = WindowsName + HardwareSuffix;
 
     /// <summary>The suffix of a <c>*.Native</c> assembly — the only kind of assembly where unsafe code may live, and only
     /// inside a native owner class the <see cref="NativeOwners"/> table names (DN0105). Spelled once here.</summary>
     internal const string NativeSuffix = ".Native";
 
     /// <summary>The exact assembly name of the macOS native-owner assembly — <c>Denice.CrossPlatform.MacOS.Native</c>: the
-    /// Objective-C runtime, Core Foundation and native-buffer owners, the only macOS home of unsafe code (DN0105).</summary>
+    /// Objective-C runtime, Core Foundation and native-buffer owners and the GPU, GPU-window and video-encode owners, the
+    /// only macOS home of GPU/media native code (DN0104) and of unsafe code (DN0105).</summary>
     internal const string MacOsNativeName = MacOsName + NativeSuffix;
 
     /// <summary>The exact assembly name of the Windows native-owner assembly — <c>Denice.CrossPlatform.Windows.Native</c>: the
-    /// Win32 window owner (user32, shcore), the only Windows home of unsafe code (DN0105).</summary>
+    /// Win32 window owner (user32, shcore) and the GPU, graphics and video-encode owners, the only Windows home of GPU/media
+    /// native code (DN0104) and of unsafe code (DN0105).</summary>
     internal const string WindowsNativeName = WindowsName + NativeSuffix;
 
     /// <summary>The exact assembly name of the Linux native-owner assembly — <c>Denice.CrossPlatform.Linux.Native</c>: the
-    /// X11 display, PulseAudio client and ALSA PCM owners, the only Linux home of unsafe code (DN0105).</summary>
+    /// X11 display, PulseAudio client and ALSA PCM owners and the EGL/GLES, CUDA and GStreamer owners, the only Linux home
+    /// of GPU/media native code (DN0104) and of unsafe code (DN0105).</summary>
     internal const string LinuxNativeName = LinuxName + NativeSuffix;
+
+    /// <summary>The exact assembly name of the shared POSIX native-owner assembly — <c>Denice.CrossPlatform.Posix.Native</c>:
+    /// the libc file calls the shared <c>PosixFileSystem</c> makes on macOS and Linux (rename, open, flock), the native half
+    /// of <see cref="PosixName"/>.</summary>
+    internal const string PosixNativeName = PosixName + NativeSuffix;
+
+    /// <summary>The namespace of the macOS hardware code — <c>Denice.CrossPlatform.MacOS.Native.Hardware</c>, a child of the
+    /// native namespace.</summary>
+    internal const string MacOsHardwareNamespace = MacOsNativeName + HardwareSuffix;
+
+    /// <summary>The namespace of the Linux hardware code — <c>Denice.CrossPlatform.Linux.Native.Hardware</c>, a child of the
+    /// native namespace.</summary>
+    internal const string LinuxHardwareNamespace = LinuxNativeName + HardwareSuffix;
+
+    /// <summary>The namespace of the Windows hardware code — <c>Denice.CrossPlatform.Windows.Native.Hardware</c>, a child of
+    /// the native namespace.</summary>
+    internal const string WindowsHardwareNamespace = WindowsNativeName + HardwareSuffix;
 
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
@@ -97,7 +109,7 @@ internal static class CrossPlatformBoundary
     /// <summary>
     /// The exact assembly names of the per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c>,
     /// <c>.Windows</c> and the shared <c>.Posix</c> implementation macOS and Linux reference — without the per-OS
-    /// <c>.Hardware</c> and <c>.Native</c> assemblies.
+    /// <c>.Native</c> assemblies.
     /// </summary>
     private static readonly ImmutableHashSet<string> OsLibraryNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
@@ -107,24 +119,22 @@ internal static class CrossPlatformBoundary
         PosixName);
 
     /// <summary>
-    /// The exact assembly names of the per-OS <c>.Hardware</c> assemblies (the GPU, GPU-window and video-encode owners,
-    /// DN0104) and the created <c>.Native</c> assemblies (the non-GPU native owners, the only home of unsafe code, DN0105).
-    /// Each is part of its OS's implementation, so DN0008 and DN0009/DN0037 treat it as a platform assembly; what native
-    /// code it may hold is the native owner table's decision, not an inherited list.
+    /// The exact assembly names of the per-OS <c>.Native</c> assemblies and the shared POSIX one (the native owners, among
+    /// them the GPU, GPU-window and video-encode owners, DN0104; the only home of unsafe code, DN0105). Each is part of its
+    /// OS's implementation, so DN0008 and DN0009/DN0037 treat it as a platform assembly; what native code it may hold is the
+    /// native owner table's decision, not an inherited list.
     /// </summary>
     private static readonly ImmutableHashSet<string> OwnerAssemblyNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        MacOsHardwareName,
-        LinuxHardwareName,
-        WindowsHardwareName,
         MacOsNativeName,
         WindowsNativeName,
-        LinuxNativeName);
+        LinuxNativeName,
+        PosixNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
     /// the <c>Denice.CrossPlatform</c> contract assembly, its per-OS <c>.MacOS</c>, <c>.Linux</c>, and <c>.Windows</c>
-    /// implementations, the shared <c>.Posix</c> implementation, and each OS's <c>.Hardware</c> and created <c>.Native</c> assembly. The set is matched exactly — a sibling such as
+    /// implementations, the shared <c>.Posix</c> implementation, and each OS's <c>.Native</c> assembly. The set is matched exactly — a sibling such as
     /// <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and stays subject to the rules.
     /// </summary>
     private static readonly ImmutableHashSet<string> PlatformAssemblyNames = ImmutableHashSet.Create(
@@ -133,9 +143,9 @@ internal static class CrossPlatformBoundary
 
     /// <summary>
     /// The exact assembly names of the per-OS implementation libraries — <c>.MacOS</c>, <c>.Linux</c>, and
-    /// <c>.Windows</c>, each with its <c>.Hardware</c> and created <c>.Native</c> assembly, and the shared <c>.Posix</c>
-    /// implementation macOS and Linux reference — WITHOUT the core <c>Denice.CrossPlatform</c> contract assembly. A hardware
-    /// or native-owner assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
+    /// <c>.Windows</c>, each with its <c>.Native</c> assembly, and the shared <c>.Posix</c>
+    /// implementation macOS and Linux reference — WITHOUT the core <c>Denice.CrossPlatform</c> contract assembly. A
+    /// native-owner assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
     /// a call from <c>Denice.Boundaries</c> into a per-OS assembly (allowed only as <c>PlatformServices.Register</c>),
     /// which is a different door from DN0023's call into the core assembly; DN0101 and DN0020 use it as the
     /// <c>IPlatformFileSystem</c> owner's assembly gate, which is where the shared <c>PosixFileSystem</c> lives. Derived from
@@ -175,7 +185,7 @@ internal static class CrossPlatformBoundary
     /// <summary>
     /// Gets a value indicating whether <paramref name="assemblyName"/> is one of the per-OS implementation libraries
     /// themselves (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>, or the shared <c>.Posix</c>), excluding the per-OS
-    /// <c>.Hardware</c> and <c>.Native</c> assemblies.
+    /// <c>.Native</c> assemblies.
     /// </summary>
     /// <param name="assemblyName">The assembly name to test.</param>
     /// <returns><see langword="true"/> when the assembly is exactly one of the per-OS libraries or the shared POSIX one.</returns>

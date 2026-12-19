@@ -11,6 +11,15 @@ public sealed class ScriptRunLog
     /// <summary>Gets the cards the screen was asked to show, in order.</summary>
     internal List<DiagnosticsCard> Shown { get; } = [];
 
+    /// <summary>Gets the messages the screen was asked to show on message cards, in order.</summary>
+    internal List<string> Messages { get; } = [];
+
+    /// <summary>Gets or sets how many crashes of Chromium's graphics were asked for.</summary>
+    internal int Crashes { get; set; }
+
+    /// <summary>Gets the run's latest snapshot each time the screen was asked whether it had drawn it, in order.</summary>
+    internal List<RunSnapshot> Drawn { get; } = [];
+
     /// <summary>Gets every snapshot the run reported, in order.</summary>
     internal List<RunSnapshot> Snapshots { get; } = [];
 

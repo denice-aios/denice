@@ -7,10 +7,10 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// <summary>
 /// The owned <see cref="IPulseAudio"/> adapter: the single owner of <c>libpulse</c> and of libc's <c>gettimeofday</c> and
 /// <c>setenv</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members. It is made only
-/// in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as <see cref="IPulseAudio"/> and as
-/// <see cref="IPulseRedirectionHost"/>.
+/// in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as <see cref="IPulseAudio"/>, as
+/// <see cref="IPulseRedirectionHost"/> and as <see cref="IPulseEngineCalls"/>.
 /// </summary>
-internal sealed partial class PulseAudio : IPulseAudio, IPulseRedirectionHost
+internal sealed partial class PulseAudio : IPulseAudio, IPulseRedirectionHost, IPulseEngineCalls
 {
     private const string Library = "libpulse.so.0";
 

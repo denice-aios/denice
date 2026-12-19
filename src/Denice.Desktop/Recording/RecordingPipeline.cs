@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
@@ -38,7 +39,7 @@ internal sealed partial class RecordingPipeline
 
     private static readonly TimeSpan PendingPoll = TimeSpan.FromMilliseconds(1);
 
-    private readonly List<string> _dropTrace = [];
+    private readonly List<DropStreak> _dropTrace = [];
     private readonly Queue<long> _pending = new();
     private bool _attached;
     private FrameClock? _frames;
@@ -50,6 +51,7 @@ internal sealed partial class RecordingPipeline
     private long _lastRequestedFrame = -1;
     private bool _accepting;
     private bool _dropping;
+    private DropStreak? _streak;
 
     private RecordingPipeline()
     {
@@ -76,9 +78,10 @@ internal sealed partial class RecordingPipeline
     /// <summary>
     /// Gets the recording's drop trace: one read-only snapshot when each run of dropped frames starts (the encoder was busy),
     /// at the dropped frame's time, showing how far the video and the audio track had got, so a frozen stretch of the video
-    /// can be traced to what held the encoder; at most <see cref="MaximumDropTraceLines"/> lines.
+    /// can be traced to what held the encoder, then the moment it started on the run's clock and how many frames the run
+    /// dropped; at most <see cref="MaximumDropTraceLines"/> lines.
     /// </summary>
-    internal IReadOnlyList<string> DropTrace => _dropTrace;
+    internal IReadOnlyList<string> DropTrace => [.. _dropTrace.Select(streak => streak.ToString())];
 
     private int Fps => _frames!.FramesPerSecond;
 
@@ -106,6 +109,7 @@ internal sealed partial class RecordingPipeline
         _dropTrace.Clear();
         _pending.Clear();
         _dropping = false;
+        _streak = null;
     }
 
     /// <summary>
@@ -338,17 +342,25 @@ internal sealed partial class RecordingPipeline
         // Backpressure drops this frame and keeps its time gap: the last accepted frame stays on screen through it.
         if (!IsReady(encoder))
         {
-            if (!_dropping && _dropTrace.Count < MaximumDropTraceLines)
+            if (!_dropping)
             {
-                _dropTrace.Add(DescribeState("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder));
+                _streak = _dropTrace.Count < MaximumDropTraceLines
+                    ? new DropStreak(DescribeState("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder), ServiceLookup.Get<IRunClock>().Milliseconds)
+                    : null;
+                if (_streak is { } traced)
+                {
+                    _dropTrace.Add(traced);
+                }
             }
 
+            _streak?.Dropped();
             _dropping = true;
             DroppedFrames++;
             return;
         }
 
         _dropping = false;
+        _streak = null;
 
         // The copy is submitted to the GPU without waiting; the frame waits in the pending list until it has finished.
         long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();

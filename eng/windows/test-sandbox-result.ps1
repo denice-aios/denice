@@ -61,8 +61,10 @@ try {
 <UnitTestResult testName="TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner" outcome="Passed" />
 <UnitTestResult testName="ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame" outcome="Passed" />
 <UnitTestResult testName="SecondBrowserInstanceRunsInItsOwnRequestContext" outcome="Passed" />
+<UnitTestResult testName="TheOrbsCostIsMeasuredPartByPart" outcome="Passed" />
+<UnitTestResult testName="ADegradedFrame_CostsLittleMoreThanAnIdleOne" outcome="Passed" />
 </Results>
-<ResultSummary outcome="Completed"><Counters total="9" executed="9" passed="9" /></ResultSummary>
+<ResultSummary outcome="Completed"><Counters total="11" executed="11" passed="11" /></ResultSummary>
 </TestRun>
 '@
     $trxPath = Join-Path $directory 'hardware.trx'
@@ -70,14 +72,52 @@ try {
     Assert-Rejected 'skipped hardware fixtures' $readHardware
     $trx.Replace('HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'SomeOtherTest') | Set-Content $trxPath
     Assert-Rejected 'encoder fixture absent' $readHardware
+    $trx.Replace('ADegradedFrame_CostsLittleMoreThanAnIdleOne', 'SomeOtherTest') | Set-Content $trxPath
+    Assert-Rejected 'orb cost measure absent' $readHardware
     $trx.Replace('&quot;Bgra8&quot;', '&quot;Rgba8&quot;') | Set-Content $trxPath
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
-    $trx.Replace('executed="9"', 'executed="8"') | Set-Content $trxPath
+    $trx.Replace('executed="11"', 'executed="10"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware
     $trx | Set-Content $trxPath
     $hardwareResult = & $readHardware
     if ($hardwareResult.checkKind -ne 'hardware-fixtures') { throw 'Hardware result was not accepted.' }
     $passed++
+    # The coverage pass's reports, one for each batch: each must instrument the Windows implementation.
+    $coverage = New-Item -ItemType Directory -Force -Path (Join-Path $directory 'hardware-coverage')
+    Assert-Rejected 'hardware coverage with no report' $readHardware
+    $batch = New-Item -ItemType Directory -Force -Path (Join-Path $coverage.FullName 'batch-1')
+    $report = Join-Path $batch.FullName 'coverage.cobertura.xml'
+    '<coverage><packages><package name="Denice.CrossPlatform.Windows"><classes><class filename="a.cs"><lines><line number="1" hits="1" /></lines></class></classes></package></packages></coverage>' | Set-Content $report
+    $null = & $readHardware
+    $passed++
+    '<coverage><packages><package name="Denice.Engine" /></packages></coverage>' | Set-Content $report
+    Assert-Rejected 'hardware coverage without the Windows implementation' $readHardware
+    Remove-Item -LiteralPath $coverage.FullName -Recurse -Force
+    $batches = Get-DeniceCoverageBatches -Path (Join-Path $PSScriptRoot '../gpu-coverage-batches.json')
+    if ($batches.Count -lt 2) { throw 'The coverage pass has no batches.' }
+    $passed++
+    if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'A run with passing fixtures was read as an empty selection.' }
+    $passed++
+    # VSTest's report when a probe's filter matches no GpuHardware test on this machine (run 48199233412).
+    $emptyTrx = @'
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+<ResultSummary outcome="Completed">
+<Counters total="0" executed="0" passed="0" failed="0" />
+<RunInfos><RunInfo outcome="Warning"><Text>No test matches the given testcase filter `(Category=GpuHardware)&amp;(FullyQualifiedName~Elsewhere)` in Denice.CrossPlatform.Tests.dll</Text></RunInfo></RunInfos>
+</ResultSummary>
+</TestRun>
+'@
+    $emptyTrx | Set-Content $trxPath
+    if (-not (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory)) { throw 'An empty filtered selection was not recognised.' }
+    $passed++
+    Assert-Rejected 'empty selection read as passing fixtures' { Read-DeniceHardwareFixtureResult -OutputDirectory $directory -Filtered }
+    $emptyTrx.Replace('No test matches', 'Test Run Aborted:') | Set-Content $trxPath
+    if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'An aborted run with no results was read as an empty selection.' }
+    $passed++
+    $emptyTrx.Replace('outcome="Completed"', 'outcome="Failed"') | Set-Content $trxPath
+    if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'A failed run was read as an empty selection.' }
+    $passed++
+    $trx | Set-Content $trxPath
     [xml]$validTrx = $trx
     $discoveryPath = Join-Path $directory 'discovery.txt'
     $discovery = @($validTrx.TestRun.Results.UnitTestResult | ForEach-Object { '    Denice.CrossPlatform.Tests.DesktopGpuTests.' + $_.testName })

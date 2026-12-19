@@ -23,11 +23,16 @@ internal sealed class LastUpdateCheck
     /// <exception cref="InvalidOperationException">The per-user Denice data folder cannot be resolved.</exception>
     internal LastUpdateCheck()
     {
-        FilePath = Path.Combine(SettingsFile.ResolveFolder(), FileName);
+        FilePath = Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, FileName);
     }
 
     /// <summary>Gets the file's absolute path.</summary>
     internal string FilePath { get; }
+
+    /// <summary>Records that a check completed at <paramref name="when"/>.</summary>
+    /// <param name="when">The time the check completed, from the lookup's clock.</param>
+    internal static void Record(DateTimeOffset when) =>
+        ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically(FileName, when.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\n");
 
     /// <summary>Reads when the last check completed.</summary>
     /// <returns>The time, or <see langword="null"/> when no check has completed or the file cannot be read as one.</returns>
@@ -40,9 +45,4 @@ internal sealed class LastUpdateCheck
                 ? when
                 : null;
     }
-
-    /// <summary>Records that a check completed at <paramref name="when"/>.</summary>
-    /// <param name="when">The time the check completed, from the lookup's clock.</param>
-    internal void Record(DateTimeOffset when) =>
-        AtomicTextFile.Write(FilePath, when.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\n");
 }

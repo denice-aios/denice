@@ -10,7 +10,7 @@ namespace Denice.Desktop.Audio;
 /// so a normal build never formats a trace message or evaluates its holes' formatting.
 /// </summary>
 [InterpolatedStringHandler]
-internal ref struct TraceText
+public ref struct TraceText
 {
     private readonly bool _on;
     private DefaultInterpolatedStringHandler _text;

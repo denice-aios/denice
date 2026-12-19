@@ -16,6 +16,8 @@ internal sealed unsafe partial class X11Display : IX11Display
     private const uint InputOutput = 1;
     private const nuint AtomType = 4;
     private const int ReplaceProperty = 0;
+    private const nuint AnyPropertyType = 0;
+    private const nint MaxPropertyLongs = 0x40000;
 
     // The native callback slots (Tim's "strict"): written by BeginErrorCapture and EndErrorCapture, and read only inside
     // the [UnmanagedCallersOnly] OnError handler, which Xlib calls on the thread that made the failing request.
@@ -137,6 +139,63 @@ internal sealed unsafe partial class X11Display : IX11Display
     {
         ArgumentOutOfRangeException.ThrowIfZero(display);
         return XSetWMProtocols(display, window, ref protocol, 1);
+    }
+
+    /// <inheritdoc />
+    public int DefaultScreen(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XDefaultScreen(display);
+    }
+
+    /// <inheritdoc />
+    public nuint SelectionOwner(nint display, nuint selection)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XGetSelectionOwner(display, selection);
+    }
+
+    /// <inheritdoc />
+    public int SelectInput(nint display, nuint window, nint mask)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XSelectInput(display, window, mask);
+    }
+
+    /// <inheritdoc />
+    public byte[]? ReadProperty(nint display, nuint window, nuint property)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        if (XGetWindowProperty(display, window, property, 0, MaxPropertyLongs, 0, AnyPropertyType, out _, out int format, out nuint count, out _, out nint data) != 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return data == 0 || format != 8 ? null : new ReadOnlySpan<byte>((void*)data, checked((int)count)).ToArray();
+        }
+        finally
+        {
+            if (data != 0)
+            {
+                _ = XFree(data);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public int GrabServer(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XGrabServer(display);
+    }
+
+    /// <inheritdoc />
+    public int UngrabServer(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XUngrabServer(display);
     }
 
     /// <inheritdoc />
@@ -264,6 +323,30 @@ internal sealed unsafe partial class X11Display : IX11Display
     [LibraryImport(Library, EntryPoint = "XSetWMProtocols")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int XSetWMProtocols(nint display, nuint window, ref nuint protocols, int count);
+
+    [LibraryImport(Library, EntryPoint = "XDefaultScreen")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XDefaultScreen(nint display);
+
+    [LibraryImport(Library, EntryPoint = "XGetSelectionOwner")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nuint XGetSelectionOwner(nint display, nuint selection);
+
+    [LibraryImport(Library, EntryPoint = "XSelectInput")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XSelectInput(nint display, nuint window, nint mask);
+
+    [LibraryImport(Library, EntryPoint = "XGetWindowProperty")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XGetWindowProperty(nint display, nuint window, nuint property, nint offset, nint length, int delete, nuint requestedType, out nuint actualType, out int actualFormat, out nuint items, out nuint bytesAfter, out nint data);
+
+    [LibraryImport(Library, EntryPoint = "XGrabServer")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XGrabServer(nint display);
+
+    [LibraryImport(Library, EntryPoint = "XUngrabServer")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XUngrabServer(nint display);
 
     [LibraryImport(Library, EntryPoint = "XPending")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

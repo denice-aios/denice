@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 
 namespace Denice.CrossPlatform.Linux.Native;
 
@@ -23,47 +24,52 @@ internal sealed partial class AlsaPcm : IAlsaPcm, IAlsaRedirectionHost
     }
 
     /// <inheritdoc />
-    public int OpenPlayback(string name, out nint pcm) => SndPcmOpen(out pcm, name, Playback, Blocking);
-
-    /// <inheritdoc />
-    public int SetParams(nint pcm, int format, int access, uint channels, uint rate, bool resample, uint latency)
+    public int OpenPlayback(string name, out Handle? pcm)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(pcm);
-        return SndPcmSetParams(pcm, format, access, channels, rate, resample ? 1 : 0, latency);
+        int result = SndPcmOpen(out nint opened, name, Playback, Blocking);
+        pcm = opened != 0 ? new AlsaPlayback(opened) : null;
+        return result;
     }
 
     /// <inheritdoc />
-    public long WriteInterleaved(nint pcm, ReadOnlySpan<float> interleaved, int channels)
+    public int SetParams(Handle pcm, int format, int access, uint channels, uint rate, bool resample, uint latency)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(pcm);
+        nint opened = OwnHandles.Pointer<AlsaPlayback>(pcm);
+        return SndPcmSetParams(opened, format, access, channels, rate, resample ? 1 : 0, latency);
+    }
+
+    /// <inheritdoc />
+    public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels)
+    {
+        nint opened = OwnHandles.Pointer<AlsaPlayback>(pcm);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(channels);
         if (interleaved.Length % channels != 0)
         {
             throw new ArgumentException("The samples are not a whole number of frames.", nameof(interleaved));
         }
 
-        return SndPcmWritei(pcm, interleaved, (ulong)(interleaved.Length / channels));
+        return SndPcmWritei(opened, interleaved, (ulong)(interleaved.Length / channels));
     }
 
     /// <inheritdoc />
-    public int Recover(nint pcm, int error)
+    public int Recover(Handle pcm, int failure)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(pcm);
-        return SndPcmRecover(pcm, error, Silent);
+        nint opened = OwnHandles.Pointer<AlsaPlayback>(pcm);
+        return SndPcmRecover(opened, failure, Silent);
     }
 
     /// <inheritdoc />
-    public int Drop(nint pcm)
+    public int Drop(Handle pcm)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(pcm);
-        return SndPcmDrop(pcm);
+        nint opened = OwnHandles.Pointer<AlsaPlayback>(pcm);
+        return SndPcmDrop(opened);
     }
 
     /// <inheritdoc />
-    public int Close(nint pcm)
+    public int Close(Handle pcm)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(pcm);
-        return SndPcmClose(pcm);
+        nint opened = OwnHandles.Pointer<AlsaPlayback>(pcm);
+        return SndPcmClose(opened);
     }
 
     [LibraryImport(Library, EntryPoint = "snd_pcm_open", StringMarshalling = StringMarshalling.Utf8)]

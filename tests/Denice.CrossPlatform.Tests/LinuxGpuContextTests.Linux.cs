@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -42,6 +42,20 @@ public sealed class LinuxGpuContextTests
         graphics.Renderer.Should().Be("Tesla T4/PCIe/SSE2");
         graphics.Extensions.Should().Be(_egl.Extensions);
         LinuxGpuContext.EglClientVersion.Should().Be("1.5 fake");
+    }
+
+    [Fact]
+    public void TheOrbsSpriteSurfaceIsMadeOnThisContextsSkia()
+    {
+        // The sprite's size is the orb's, checked once for every system (DesktopRunTests); here only where it is made.
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        _egl.Calls.Clear();
+
+        using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's sprite.")))
+        {
+            _egl.Calls.Should().Equal(["CreateSurface"], "the orb's sprite surface is made on this context's Skia, which start-up made current");
+        }
     }
 
     [Theory]

@@ -6,10 +6,9 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -48,14 +47,14 @@ public sealed partial class DesktopGpuTests
     public void ASharedContextOnItsOwnThreadWritesPicturesTheWindowContextReadsAndFencesPassBothWays()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight);
         LogGpu(graphics);
         bool surfaceless = LinuxGpuContext.HasExtension(graphics.Extensions, SurfacelessExtension);
         _output.WriteLine(surfaceless
             ? "Import context: surfaceless (EGL_NO_SURFACE), the display advertises " + SurfacelessExtension + "."
             : "Import context: on a 1x1 pbuffer, the display does not advertise " + SurfacelessExtension + ".");
-        EglImportState shared = graphics.Egl.CreateImportContext();
-        Assert.True(shared.Context != 0, EglFailure(graphics, "create the context sharing the window context's objects"));
+        Handle? shared = graphics.Egl.CreateImportContext();
+        Assert.True(shared is not null, EglFailure(graphics, "create the context sharing the window context's objects"));
         using (var import = new DedicatedThread("import GL context"))
         {
             GpuTexture picture = import.Run(() => StartImportContext(graphics, shared, surfaceless));
@@ -69,7 +68,7 @@ public sealed partial class DesktopGpuTests
                     Assert.Contains(write.Wait, (GlSyncWait[])[GlSyncWait.AlreadySignaled, GlSyncWait.ConditionSatisfied]);
                     Assert.Equal(0u, write.GlError);
 
-                    nint frameFence = ReadPictureAndPresent(graphics, picture, color);
+                    Handle frameFence = ReadPictureAndPresent(graphics, picture, color);
                     FencePoll poll = import.Run(() => PollFence(graphics, frameFence));
                     _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Window frame fence seen from the import context: first poll {poll.First}, passed after {poll.Polls} zero-timeout polls in {poll.Took.TotalMilliseconds:F3} ms ({poll.Last})."));
                     Assert.Contains(poll.Last, (GlSyncWait[])[GlSyncWait.AlreadySignaled, GlSyncWait.ConditionSatisfied]);
@@ -101,9 +100,10 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         ServiceLookup.Get<IGstMedia>().Initialize(ServiceLookup.Get<IEnvironment>().GetBaseDirectory());
-        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight, new CallbackFailures());
+        using var graphics = LinuxGpuContext.Create(SignalWidth, SignalHeight);
         LogGpu(graphics);
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using var opened = new OpenCuda(graphics);
+        LinuxCudaContext cuda = opened.Context;
 
         // A pitch-aligned recording size first, then one whose row pitch (5464 bytes) is not: cuMemcpy2DAsync documents that
         // array-to-device copies may fail for pitches cuMemAllocPitch did not choose.
@@ -111,6 +111,7 @@ public sealed partial class DesktopGpuTests
         CopyEachFrameInOrder(graphics, cuda, 1366, 767);
 
         cuda.Dispose();
+        Assert.Null(cuda.CleanupFailure);
         graphics.Dispose();
         Assert.False(graphics.CleanupFailed);
     }
@@ -120,7 +121,7 @@ public sealed partial class DesktopGpuTests
     /// <param name="shared">The import context.</param>
     /// <param name="surfaceless">Whether the display supports a context current with no surface.</param>
     /// <returns>The picture, allocated on the import context.</returns>
-    private static GpuTexture StartImportContext(LinuxGpuContext graphics, EglImportState shared, bool surfaceless)
+    private static GpuTexture StartImportContext(LinuxGpuContext graphics, Handle shared, bool surfaceless)
     {
         if (!surfaceless)
         {
@@ -145,8 +146,8 @@ public sealed partial class DesktopGpuTests
         uint framebuffer = graphics.Egl.CreateFramebuffer(picture.Name);
         uint status = graphics.Egl.FramebufferStatus();
         graphics.Egl.Clear(color);
-        nint fence = graphics.Egl.FenceSync();
-        Assert.NotEqual(0, fence);
+        Handle? fence = graphics.Egl.FenceSync();
+        Assert.NotNull(fence);
         long started = clock.GetTimestamp();
         GlSyncWait poll = graphics.Egl.ClientWaitSync(fence, false, 0);
         GlSyncWait wait = graphics.Egl.ClientWaitSync(fence, true, FenceWaitNanoseconds);
@@ -160,7 +161,7 @@ public sealed partial class DesktopGpuTests
     /// <param name="graphics">The window's GPU context.</param>
     /// <param name="fence">The window's frame fence.</param>
     /// <returns>How the fence looked from the import context.</returns>
-    private static FencePoll PollFence(LinuxGpuContext graphics, nint fence)
+    private static FencePoll PollFence(LinuxGpuContext graphics, Handle fence)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long started = clock.GetTimestamp();
@@ -198,7 +199,7 @@ public sealed partial class DesktopGpuTests
     /// <param name="picture">The picture.</param>
     /// <param name="color">The colour the import context wrote.</param>
     /// <returns>The frame's fence, submitted.</returns>
-    private static nint ReadPictureAndPresent(LinuxGpuContext graphics, GpuTexture picture, SKColor color)
+    private static Handle ReadPictureAndPresent(LinuxGpuContext graphics, GpuTexture picture, SKColor color)
     {
         graphics.MakeCurrent();
         using (SKImage image = graphics.Egl.WrapTexture(picture.Name, SignalWidth, SignalHeight) ?? throw new InvalidOperationException("Skia could not wrap the import context's picture."))
@@ -212,8 +213,8 @@ public sealed partial class DesktopGpuTests
         }
 
         graphics.Present();
-        nint fence = graphics.Egl.FenceSync();
-        Assert.NotEqual(0, fence);
+        Handle? fence = graphics.Egl.FenceSync();
+        Assert.NotNull(fence);
 
         // The fence is polled from the other context, which cannot flush this one: the frame's work is submitted here.
         graphics.Egl.Flush();
@@ -310,7 +311,7 @@ public sealed partial class DesktopGpuTests
                 texture.Surface.Flush();
                 graphics.Egl.FlushSkia();
                 graphics.Egl.Flush();
-                nint fence = graphics.Egl.FenceSync();
+                Handle fence = graphics.Egl.FenceSync() ?? throw new InvalidOperationException("GLES could not fence the recorded frame.");
                 graphics.Egl.Flush();
                 bool busyBeforeMap = graphics.Egl.ClientWaitSync(fence, false, 0) == GlSyncWait.TimeoutExpired;
                 StreamCopyTiming timing = copy.Copy(ServiceLookup.Get<TimeProvider>(), () => graphics.Egl.ClientWaitSync(fence, false, 0) == GlSyncWait.TimeoutExpired);
@@ -362,10 +363,10 @@ public sealed partial class DesktopGpuTests
     {
         private readonly nuint _pitch;
         private readonly int _height;
-        private nint _stream;
-        private nint _done;
+        private Handle? _stream;
+        private Handle? _done;
         private ulong _device;
-        private nint _resource;
+        private Handle? _resource;
 
         /// <summary>Initializes a new instance of the <see cref="StreamCopy"/> class, releasing what it made if a step fails.</summary>
         /// <param name="texture">The recorded texture's name.</param>
@@ -396,10 +397,10 @@ public sealed partial class DesktopGpuTests
         /// <summary>Releases whichever CUDA objects were made, in reverse order of creation.</summary>
         public void Dispose()
         {
-            if (_resource != 0)
+            if (_resource is { } resource)
             {
-                RequireCuda(ServiceLookup.Get<ICudaDriver>().Unregister(_resource), "unregister the recorded texture");
-                _resource = 0;
+                RequireCuda(ServiceLookup.Get<ICudaDriver>().Unregister(resource), "unregister the recorded texture");
+                _resource = null;
             }
 
             if (_device != 0)
@@ -408,16 +409,16 @@ public sealed partial class DesktopGpuTests
                 _device = 0;
             }
 
-            if (_done != 0)
+            if (_done is { } done)
             {
-                RequireCuda(ServiceLookup.Get<ICudaDriver>().DestroyEvent(_done), "destroy the copy event");
-                _done = 0;
+                RequireCuda(ServiceLookup.Get<ICudaDriver>().DestroyEvent(done), "destroy the copy event");
+                _done = null;
             }
 
-            if (_stream != 0)
+            if (_stream is { } stream)
             {
-                RequireCuda(ServiceLookup.Get<ICudaDriver>().DestroyStream(_stream), "destroy the copy stream");
-                _stream = 0;
+                RequireCuda(ServiceLookup.Get<ICudaDriver>().DestroyStream(stream), "destroy the copy stream");
+                _stream = null;
             }
         }
 
@@ -427,20 +428,23 @@ public sealed partial class DesktopGpuTests
         /// <returns>How the copy went.</returns>
         internal StreamCopyTiming Copy(TimeProvider clock, Func<bool> glBusy)
         {
+            Handle resource = _resource ?? throw new ObjectDisposedException(nameof(StreamCopy));
+            Handle stream = _stream ?? throw new ObjectDisposedException(nameof(StreamCopy));
+            Handle done = _done ?? throw new ObjectDisposedException(nameof(StreamCopy));
             long started = clock.GetTimestamp();
-            RequireCuda(ServiceLookup.Get<ICudaDriver>().Map(_resource, _stream), "map the recorded texture on the stream");
+            RequireCuda(ServiceLookup.Get<ICudaDriver>().Map(resource, stream), "map the recorded texture on the stream");
             TimeSpan mapTook = clock.GetElapsedTime(started);
             bool busyAfterMap = glBusy();
-            RequireCuda(ServiceLookup.Get<ICudaDriver>().MappedArray(out nint array, _resource), "get the mapped array");
-            RequireCuda(ServiceLookup.Get<ICudaDriver>().CopyArrayToDeviceAsync(array, _device, _pitch, (nuint)_height, _stream), "queue the copy on the stream");
-            RequireCuda(ServiceLookup.Get<ICudaDriver>().Unmap(_resource, _stream), "unmap the recorded texture on the stream");
-            RequireCuda(ServiceLookup.Get<ICudaDriver>().RecordEvent(_done, _stream), "record the copy event");
-            int status = ServiceLookup.Get<ICudaDriver>().QueryEvent(_done);
+            RequireCuda(ServiceLookup.Get<ICudaDriver>().MappedArray(out Handle? array, resource), "get the mapped array");
+            RequireCuda(ServiceLookup.Get<ICudaDriver>().CopyArrayToDeviceAsync(array ?? throw new InvalidOperationException("CUDA returned no mapped array."), _device, _pitch, (nuint)_height, stream), "queue the copy on the stream");
+            RequireCuda(ServiceLookup.Get<ICudaDriver>().Unmap(resource, stream), "unmap the recorded texture on the stream");
+            RequireCuda(ServiceLookup.Get<ICudaDriver>().RecordEvent(done, stream), "record the copy event");
+            int status = ServiceLookup.Get<ICudaDriver>().QueryEvent(done);
             int polls = 1;
             while (status == CudaNotReady && clock.GetElapsedTime(started) < SignalLimit)
             {
                 Thread.Yield();
-                status = ServiceLookup.Get<ICudaDriver>().QueryEvent(_done);
+                status = ServiceLookup.Get<ICudaDriver>().QueryEvent(done);
                 polls++;
             }
 

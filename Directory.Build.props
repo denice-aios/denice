@@ -3,11 +3,10 @@
   <!-- Strong-naming + signed/unsigned selection + the InternalsVisibleTo transform (decisions 20/21/35). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/signing.props" />
 
-  <!-- Build version (decisions 15-17/25). MAJOR.MINOR from one config file; Day/Time/Combined/hash come in from
-       CI (-p:Denice* globals), or from the generated file (written by the pre-solution target on a solution
-       build, or by the per-project fallback on a lone/test build). -->
+  <!-- Build version (decisions 15-17). MAJOR.MINOR from one config file; the height, hash and assembled version come in
+       from CI, packaging and eng/devsetup.sh (-p:Denice* globals), or are computed for a plain local build by the stamp
+       target (Directory.Build.targets, eng/version.compute.targets). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.props" />
-  <Import Project="$(MSBuildThisFileDirectory)eng/obj/version.g.props" Condition="Exists('$(MSBuildThisFileDirectory)eng/obj/version.g.props')" />
 
   <PropertyGroup Label="Target framework and language">
     <TargetFramework>net10.0</TargetFramework>
@@ -41,6 +40,10 @@
          under TestResults/<rid>/<project>/diag/, which the evidence uploads retain, so the next loss shows which process
          held the file. One file per project: test projects run in parallel and must not share a log. -->
     <VSTestDiag Condition="'$(VSTestDiag)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">$(VSTestResultsDirectory)/diag/vstest.log</VSTestDiag>
+    <!-- Local runs keep the same diagnostic logs, one folder per project under its own TestResults/diag/, so a test host
+         that crashes while it shuts down leaves its error text (the test host's standard error and the in-process coverage
+         collector's flush failures) in a file instead of only a macOS crash report, which names no .NET code. -->
+    <VSTestDiag Condition="'$(VSTestDiag)' == ''">$(MSBuildProjectDirectory)/TestResults/diag/vstest.log</VSTestDiag>
     <!-- A CI test that never ends fails its run instead of holding the job until it is cancelled (merge-queue run
          46550747103: one test held linux-x64 for over an hour). When one test has run for ten minutes the blame collector
          writes a full dump of the test host and its test sequence under TestResults/<rid>/<project>/, which the evidence
@@ -58,6 +61,10 @@
     <AnalysisMode>All</AnalysisMode>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+    <!-- Rules that report without failing the build until their count reaches zero (Tim: "(b) a list of rule ids
+         exempted from warnings-as-errors"). Empty when every rule fails the build; never delete this element.
+         Rule ids are given only on the command line (dotnet build -p:WarningsNotAsErrors=DN0000), never written here. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors)</WarningsNotAsErrors>
   </PropertyGroup>
 
   <PropertyGroup Label="Package metadata">
@@ -76,7 +83,7 @@
     <AssemblyTitle>Denice</AssemblyTitle>
     <Copyright>Copyright © 2026 Denice.ai</Copyright>
     <!-- The NuGet package version. NuGet resolves it outside the stamp target, so set PackageVersion at
-         evaluation time from the id (args or the generated file). Using PackageVersion, not Version, keeps it
+         evaluation time from the supplied version (args). Using PackageVersion, not Version, keeps it
          off AssemblyVersion derivation — so the unstamped analyzer project isn't given an out-of-range version. -->
     <PackageVersion Condition="'$(DeniceTag)' != ''">$(DeniceTag)</PackageVersion>
   </PropertyGroup>

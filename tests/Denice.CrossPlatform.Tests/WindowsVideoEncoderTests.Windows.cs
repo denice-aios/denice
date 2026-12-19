@@ -1,10 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -12,6 +13,7 @@ using Denice.TestHelpers;
 using FluentAssertions;
 using SharpGen.Runtime;
 using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -312,7 +314,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         List<FakeGpuTexture> first = Nv12Textures;
 
         encoder.Close();
-        encoder.Start(Destination, new SKSizeI(32, 24));
+        encoder.Start(Destination, new SKSizeI(32, 24), FrameClock.DefaultFramesPerSecond);
 
         first.Should().OnlyContain(texture => texture.IsDisposed);
         List<FakeGpuTexture> second = [.. Nv12Textures.Except(first)];
@@ -358,7 +360,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         CaptureAndSubmit(encoder, 0);
 
         encoder.EndVideo();
-        encoder.Audio.End();
+        encoder.Audio.Complete();
         encoder.FinishWriting().Should().BeTrue();
         encoder.ThrowIfFailed();
         encoder.Dispose();
@@ -371,6 +373,22 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _session.IsDisposed.Should().BeTrue();
         Nv12Textures.Should().OnlyContain(texture => texture.IsDisposed);
         Device.IsDisposed.Should().BeFalse("the compositor's device is borrowed");
+    }
+
+    [Fact]
+    public void AFailureTheNativeReleaseKeeperRecordedIsARecordingFailureRaisedOnce()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        encoder.ThrowIfFailed();
+        ServiceLookup.Get<INativeReleaseFailures>().StillHeldAtShutdown("SampleRelease");
+
+        Action check = encoder.ThrowIfFailed;
+
+        check.Should().Throw<RecordingException>().WithMessage("The native NativeRelease callback failed: *")
+            .WithInnerException<CallbackFailedException>().WithInnerException<InvalidOperationException>()
+            .WithMessage("Native code still held the SampleRelease callback when the native release keeper shut down.");
+        check.Should().NotThrow("the failure was raised once");
     }
 
     [Fact]
@@ -416,7 +434,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     public void AudioIsWrittenAtItsTimelinePositionAndARejectionNamesMediaFoundation()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<ISinkWriter>(_writer);
-        SinkWriterState writer = _writer.CreateForAudio(Destination);
+        Handle writer = _writer.CreateForAudio(Destination);
         short[] samples = new short[1024];
 
         WindowsVideoEncoder.WriteAudioSamples(writer, FakeSinkWriter.AudioStream, samples, 480, 48_000);
@@ -453,7 +471,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
         try
         {
-            encoder.Start(Destination, new SKSizeI(64, 48));
+            encoder.Start(Destination, new SKSizeI(64, 48), FrameClock.DefaultFramesPerSecond);
         }
         finally
         {
@@ -479,12 +497,14 @@ public sealed class WindowsVideoEncoderTests : IDisposable
             .Use<TimeProvider>(_clock)
             .Use<MediaSessionMaker>(() => _session)
             .Use<ISinkWriter>(_writer)
+            .Use(_window)
             .Use<IDesktopWindow>(_window)
+            .Use<IWindowFrames>(_window)
             .Use<IVideoEncoder>(_encoder);
         var run = new Run(layer, _window, _encoder);
         try
         {
-            _window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            _window.Open(64, 48, new CallbackFailures());
             _window.Gpu.CreatePresentationTarget(64, 48).Dispose();
             return run;
         }
@@ -516,34 +536,36 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     /// <param name="real">The fake GPU's device service.</param>
     private sealed class UnprotectedDevice(IGpuDevice real) : IGpuDevice
     {
-        public nint NativePointer(GpuDeviceState device) => real.NativePointer(device);
+        public Handle NativePointer(Handle device) => real.NativePointer(device);
 
-        public bool IsMultithreadProtected(GpuDeviceState device) => false;
+        public bool IsMultithreadProtected(Handle device) => false;
 
-        public DisplayAdapter Adapter(GpuDeviceState device) => real.Adapter(device);
+        public DisplayAdapter Adapter(Handle device) => real.Adapter(device);
 
-        public int RemovedReason(GpuDeviceState device) => real.RemovedReason(device);
+        public int RemovedReason(Handle device) => real.RemovedReason(device);
 
-        public void ProtectMultithreaded(GpuDeviceState device) => real.ProtectMultithreaded(device);
+        public void ProtectMultithreaded(Handle device) => real.ProtectMultithreaded(device);
 
-        public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
+        public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
             real.CreateTexture(device, width, height, format, use);
 
-        public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
+        public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
             real.CreateTexture(device, width, height, format, use, pixels, rowPitch);
 
-        public GpuTextureState OpenSharedTexture(GpuDeviceState device, nint handle) => real.OpenSharedTexture(device, handle);
+        public Handle BorrowFrame(CefAcceleratedPaintInfo info) => real.BorrowFrame(info);
 
-        public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source) => real.Copy(device, destination, source);
+        public Handle OpenSharedTexture(Handle device, Handle handle) => real.OpenSharedTexture(device, handle);
 
-        public GpuFenceState CreateFence(GpuDeviceState device) => real.CreateFence(device);
+        public void Copy(Handle device, Handle destination, Handle source) => real.Copy(device, destination, source);
 
-        public GpuSharedFenceState CreateSharedFence(GpuDeviceState device) => real.CreateSharedFence(device);
+        public Handle CreateFence(Handle device) => real.CreateFence(device);
 
-        public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle) => real.OpenSharedFence(device, handle);
+        public Handle CreateSharedFence(Handle device) => real.CreateSharedFence(device);
 
-        public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => real.CreateVideoProcessor(device);
+        public Handle OpenSharedFence(Handle device, Handle handle) => real.OpenSharedFence(device, handle);
 
-        public void Release(GpuDeviceState device) => real.Release(device);
+        public Handle CreateVideoProcessor(Handle device) => real.CreateVideoProcessor(device);
+
+        public void Release(Handle device) => real.Release(device);
     }
 }

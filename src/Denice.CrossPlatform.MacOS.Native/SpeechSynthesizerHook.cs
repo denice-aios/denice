@@ -1,16 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// The owned <see cref="ISpeechSynthesizerHook"/> adapter: the single owner of AVFAudio in the native owner table. Its
-/// <c>[UnmanagedCallersOnly]</c> replacements, block invokes and proxy-delegate method only translate their native
-/// arguments and call the <see cref="ISpeechSynthesizerTarget"/>; the one exception is the <c>speakUtterance:</c> its own
-/// render makes, which goes to the original implementation. Objective-C messages go through
-/// <see cref="IObjectiveCRuntime"/>. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
+/// <c>[UnmanagedCallersOnly]</c> replacements, block invokes and proxy-delegate method read their native arguments into
+/// managed values (a requested utterance is retained, a rendered buffer's first channel copied, a marker array walked for
+/// its word markers) and call the <see cref="ISpeechSynthesizerTarget"/>; the one exception is the <c>speakUtterance:</c>
+/// its own render makes, which goes to the original implementation. It keeps the client's delegate while it renders and
+/// tells it the events the target decides are due. Objective-C messages go through <see cref="IObjectiveCRuntime"/>;
+/// synthesizers and utterances cross as handles only this class reads. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
 /// handed out only as its interface.
 /// </summary>
 internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
@@ -22,6 +25,8 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     private const long FloatCommonFormat = 1;
     private const long Int16CommonFormat = 3;
     private const int BytesPerFrameOffset = 24;
+    private const nint WordMark = 1;
+    private const string WillSpeak = "speechSynthesizer:willSpeakRangeOfSpeechString:utterance:";
 
     // Native callback slots, read only inside the replacements and blocks below: the target the replaced methods report
     // to, the original speakUtterance: implementation, and whether this thread is inside the hook's own render.
@@ -34,6 +39,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     private nint _bufferBlock;
     private nint _markerBlock;
     private nint _proxy;
+    private nint _listener;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SpeechSynthesizerHook"/> class. Made only in the assembly's Register
@@ -42,9 +48,6 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     internal SpeechSynthesizerHook()
     {
     }
-
-    /// <inheritdoc />
-    public nint ProxyDelegate => _proxy;
 
     /// <inheritdoc />
     public bool DispatchReachesReplacements => DispatchReaches(ServiceLookup.Get<IObjectiveCRuntime>());
@@ -101,12 +104,74 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     public int ReapplyReplacements() => _speechClass == 0 ? 0 : ServiceLookup.Get<IObjectiveCRuntime>().ReplaceMethods(_speechClass, _replacements);
 
     /// <inheritdoc />
-    public void WriteUtterance(nint synthesizer, nint utterance) => Write(synthesizer, utterance, _bufferBlock, _markerBlock);
-
-    /// <inheritdoc />
-    public SpeechBufferFormat ReadFormat(nint buffer)
+    public void Render(Handle synthesizer, Handle utterance)
     {
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        nint speaker = OwnHandles.Pointer<SpeechSynthesizerReference>(synthesizer);
+        nint spoken = OwnHandles.Pointer<SpeechUtteranceReference>(utterance);
+        nint current = runtime.Call(speaker, "delegate");
+        if (current != _proxy)
+        {
+            _listener = current;
+        }
+
+        _ = runtime.Call(speaker, "setDelegate:", _proxy);
+        Write(speaker, spoken, _bufferBlock, _markerBlock);
+    }
+
+    /// <inheritdoc />
+    public void RestoreDelegate(Handle synthesizer)
+    {
+        nint speaker = OwnHandles.Pointer<SpeechSynthesizerReference>(synthesizer);
+        if (speaker != 0 && _listener != 0)
+        {
+            _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(speaker, "setDelegate:", _listener);
+        }
+    }
+
+    /// <inheritdoc />
+    public bool Notify(SpeechEvent speechEvent, Handle synthesizer, Handle utterance)
+    {
+        string selector = speechEvent switch
+        {
+            SpeechEvent.Started => "speechSynthesizer:didStartSpeechUtterance:",
+            SpeechEvent.Finished => "speechSynthesizer:didFinishSpeechUtterance:",
+            SpeechEvent.Cancelled => "speechSynthesizer:didCancelSpeechUtterance:",
+            _ => throw new ArgumentOutOfRangeException(nameof(speechEvent), speechEvent, "Not a speech event."),
+        };
+        nint speaker = OwnHandles.Pointer<SpeechSynthesizerReference>(synthesizer);
+        nint spoken = OwnHandles.Pointer<SpeechUtteranceReference>(utterance);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        if (!Responds(runtime, selector))
+        {
+            return false;
+        }
+
+        _ = runtime.Send(_listener, runtime.Selector(selector), speaker, spoken);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool NotifyWord(Handle synthesizer, TextRange range, Handle utterance)
+    {
+        nint speaker = OwnHandles.Pointer<SpeechSynthesizerReference>(synthesizer);
+        nint spoken = OwnHandles.Pointer<SpeechUtteranceReference>(utterance);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        if (!Responds(runtime, WillSpeak))
+        {
+            return false;
+        }
+
+        runtime.Send(_listener, runtime.Selector(WillSpeak), speaker, new CocoaRange(unchecked((nuint)range.Location), unchecked((nuint)range.Length)), spoken);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public void ReleaseUtterance(Handle utterance) =>
+        _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(OwnHandles.Pointer<SpeechUtteranceReference>(utterance), "release");
+
+    private static SpeechBufferFormat ReadFormat(IObjectiveCRuntime runtime, nint buffer)
+    {
         nint format = runtime.Call(buffer, "format");
         double rate = runtime.SendDouble(format, runtime.Selector("sampleRate"));
         long common = runtime.Call(format, "commonFormat");
@@ -114,8 +179,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         return new SpeechBufferFormat(rate, common, description == 0 ? 0 : *(int*)(description + BytesPerFrameOffset));
     }
 
-    /// <inheritdoc />
-    public bool CopyFirstChannel(nint buffer, long commonFormat, Span<float> samples)
+    private static bool CopyFirstChannel(nint buffer, long commonFormat, Span<float> samples)
     {
         if (commonFormat == FloatCommonFormat)
         {
@@ -180,32 +244,89 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
             return;
         }
 
-        speechTarget?.Speak(self, utterance);
+        if (speechTarget is { } target)
+        {
+            // Retained for the target, which gives it back through ReleaseUtterance.
+            _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(utterance, "retain");
+            target.OnSpeakRequested(new SpeechSynthesizerReference(self), new SpeechUtteranceReference(utterance));
+        }
     }
 
     [UnmanagedCallersOnly]
-    private static byte StopSpeaking(nint self, nint command, nint boundary) => Bool(speechTarget?.Stop(self));
+    private static byte StopSpeaking(nint self, nint command, nint boundary) => Bool(speechTarget?.OnStopRequested(new SpeechSynthesizerReference(self)));
 
     [UnmanagedCallersOnly]
-    private static byte PauseSpeaking(nint self, nint command, nint boundary) => Bool(speechTarget?.Pause());
+    private static byte PauseSpeaking(nint self, nint command, nint boundary) => Bool(speechTarget?.OnPauseRequested());
 
     [UnmanagedCallersOnly]
-    private static byte ContinueSpeaking(nint self, nint command) => Bool(speechTarget?.Continue());
+    private static byte ContinueSpeaking(nint self, nint command) => Bool(speechTarget?.OnContinueRequested());
 
     [UnmanagedCallersOnly]
     private static byte Speaking(nint self, nint command) => Bool(speechTarget?.IsSpeaking);
 
     [UnmanagedCallersOnly]
-    private static void OnBuffer(nint block, nint buffer) => speechTarget?.OnBuffer(buffer);
+    private static void OnBuffer(nint block, nint buffer)
+    {
+        // One rendered AVAudioPCMBuffer, or the empty buffer that ends the render: its first channel, copied once.
+        if (speechTarget is not { } target)
+        {
+            return;
+        }
+
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        uint frames = unchecked((uint)runtime.Call(buffer, "frameLength"));
+        if (frames == 0)
+        {
+            target.OnRenderEnded();
+            return;
+        }
+
+        SpeechBufferFormat format = ReadFormat(runtime, buffer);
+        var samples = new float[frames];
+        if (!CopyFirstChannel(buffer, format.CommonFormat, samples))
+        {
+            target.OnUnsupportedSamples(format, samples.Length);
+            return;
+        }
+
+        target.OnSamples(samples, format);
+    }
 
     [UnmanagedCallersOnly]
-    private static void OnMarkers(nint block, nint markers) => speechTarget?.OnMarkers(markers);
+    private static void OnMarkers(nint block, nint markers)
+    {
+        // The render's AVSpeechSynthesisMarker array: each word marker's character range and byte offset.
+        if (speechTarget is not { } target)
+        {
+            return;
+        }
+
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        nint count = runtime.Call(markers, "count");
+        for (nint index = 0; index < count; index++)
+        {
+            nint marker = runtime.Call(markers, "objectAtIndex:", index);
+            if (runtime.Call(marker, "mark") != WordMark)
+            {
+                continue;
+            }
+
+            CocoaRange range = runtime.SendRange(marker, runtime.Selector("textRange"));
+            target.OnWordMarker(Text(range), runtime.Call(marker, "byteSampleOffset"));
+        }
+    }
 
     [UnmanagedCallersOnly]
     private static void OnWillSpeak(nint self, nint command, nint synthesizer, nuint location, nuint length, nint utterance) =>
-        speechTarget?.OnWillSpeak(new CocoaRange(location, length));
+        speechTarget?.OnWillSpeak(Text(new CocoaRange(location, length)));
+
+    private static TextRange Text(CocoaRange range) => new(unchecked((long)range.Location), unchecked((long)range.Length));
 
     private static byte Bool(bool? value) => value == true ? (byte)1 : (byte)0;
+
+    // Whether the client's delegate, when one was remembered, responds to a delegate method.
+    private bool Responds(IObjectiveCRuntime runtime, string selector) =>
+        _listener != 0 && runtime.SendBool(_listener, runtime.Selector("respondsToSelector:"), runtime.Selector(selector));
 
     private bool DispatchReaches(IObjectiveCRuntime runtime) =>
         _replacements.Length > 0 && _replacements.All(entry => runtime.MethodImplementation(_speechClass, entry.Selector) == entry.Implementation);

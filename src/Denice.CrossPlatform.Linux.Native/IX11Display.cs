@@ -78,6 +78,44 @@ internal interface IX11Display
     /// <returns>The Xlib result.</returns>
     int StoreName(nint display, nuint window, string name);
 
+    /// <summary>Gets the display's default screen number (<c>XDefaultScreen</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The screen number.</returns>
+    int DefaultScreen(nint display);
+
+    /// <summary>Gets the window that owns a selection, such as a settings manager's (<c>XGetSelectionOwner</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="selection">The selection's atom.</param>
+    /// <returns>The owner, or zero when no window owns the selection.</returns>
+    nuint SelectionOwner(nint display, nuint selection);
+
+    /// <summary>Asks the server for a window's events of the masked kinds on this connection (<c>XSelectInput</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window, which may be another client's.</param>
+    /// <param name="mask">The X event mask.</param>
+    /// <returns>The Xlib result.</returns>
+    int SelectInput(nint display, nuint window, nint mask);
+
+    /// <summary>Reads a window's 8-bit property whole, of any type (<c>XGetWindowProperty</c>, then <c>XFree</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window, which may be another client's.</param>
+    /// <param name="property">The property's atom.</param>
+    /// <returns>The property's bytes, or <see langword="null"/> when the window has no such 8-bit property.</returns>
+    byte[]? ReadProperty(nint display, nuint window, nuint property);
+
+    /// <summary>
+    /// Grabs the server for this connection (<c>XGrabServer</c>), so another client's window cannot go away between the
+    /// requests that follow; <see cref="UngrabServer"/> ends it.
+    /// </summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The Xlib result.</returns>
+    int GrabServer(nint display);
+
+    /// <summary>Ends this connection's grab of the server (<c>XUngrabServer</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The Xlib result.</returns>
+    int UngrabServer(nint display);
+
     /// <summary>Gets an atom, creating it if it does not exist (<c>XInternAtom</c>).</summary>
     /// <param name="display">The display connection.</param>
     /// <param name="name">The atom name.</param>

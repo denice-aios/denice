@@ -1,10 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
+using Denice.Desktop.Settings;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 
@@ -20,22 +22,18 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// </summary>
 internal sealed class WindowsSharedFrame : IDisposable
 {
-    private readonly GpuDeviceState _import;
-    private readonly GpuDeviceState _draw;
-    private readonly GpuFenceState _completion;
-    private readonly TimeSpan _copyTimeout;
+    private readonly Handle _import;
+    private readonly Handle _draw;
+    private readonly Handle _completion;
     private readonly WindowsPicture?[] _pictures = new WindowsPicture?[LayerPictures.Count];
 
     /// <summary>Initializes a new instance of the <see cref="WindowsSharedFrame"/> class on the import and draw devices.</summary>
     /// <param name="import">The main thread's import device, borrowed; it outlives this layer.</param>
     /// <param name="draw">The compositor's draw device, borrowed; it outlives this layer.</param>
-    /// <param name="copyTimeout">How long one copy may stay pending (browser.gpuCopyTimeoutSeconds).</param>
-    internal WindowsSharedFrame(GpuDeviceState import, GpuDeviceState draw, TimeSpan copyTimeout)
+    internal WindowsSharedFrame(Handle import, Handle draw)
     {
         ArgumentNullException.ThrowIfNull(import);
         ArgumentNullException.ThrowIfNull(draw);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(copyTimeout, TimeSpan.Zero);
-        _copyTimeout = copyTimeout;
         _import = import;
         _draw = draw;
         _completion = ServiceLookup.Get<IGpuDevice>().CreateFence(import);
@@ -115,22 +113,22 @@ internal sealed class WindowsSharedFrame : IDisposable
     /// copy only: CEF may reuse its texture once this returns.
     /// </summary>
     /// <param name="picture">The picture written, 0 to <see cref="LayerPictures.Count"/> - 1, which the core gave the main thread.</param>
-    /// <param name="buffer">The borrowed CEF NT shared texture descriptor.</param>
+    /// <param name="texture">The borrowed CEF NT shared texture, as <see cref="IGpuDevice.BorrowFrame"/> made it.</param>
     /// <param name="width">The reported coded width.</param>
     /// <param name="height">The reported coded height.</param>
-    internal void Copy(int picture, scoped in BrowserGpuBuffer buffer, int width, int height)
+    internal void Copy(int picture, Handle texture, int width, int height)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(picture);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(picture, _pictures.Length);
-        if (buffer.IsNativePixmap || buffer.SharedTexture == 0 || width <= 0 || height <= 0)
+        if (texture is null || width <= 0 || height <= 0)
         {
-            throw new ArgumentException("CEF supplied an invalid shared texture or dimensions.", nameof(buffer));
+            throw new ArgumentException("CEF supplied an invalid shared texture or dimensions.", nameof(texture));
         }
 
         // The opened reference is ours; the original HANDLE remains CEF-owned and is not closed.
         IGpuDevice device = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState source = device.OpenSharedTexture(_import, buffer.SharedTexture);
+        Handle source = device.OpenSharedTexture(_import, texture);
         try
         {
             GpuTextureLayout layout = textures.Layout(source);
@@ -162,6 +160,9 @@ internal sealed class WindowsSharedFrame : IDisposable
     {
         IGpuFence fence = ServiceLookup.Get<IGpuFence>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+
+        // How long this copy may stay pending (browser.gpuCopyTimeoutSeconds), read at each copy.
+        TimeSpan copyTimeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
         fence.Signal(_completion);
         long submitted = clock.GetTimestamp();
         SpinWait spin = default;
@@ -169,7 +170,7 @@ internal sealed class WindowsSharedFrame : IDisposable
         {
             int status = fence.Poll(_completion);
             int removed = status == 0 ? 0 : device.RemovedReason(_import);
-            switch (Classify(status, removed, clock.GetElapsedTime(submitted), _copyTimeout))
+            switch (Classify(status, removed, clock.GetElapsedTime(submitted), copyTimeout))
             {
                 case CompletionStep.Done:
                     return;
@@ -178,7 +179,7 @@ internal sealed class WindowsSharedFrame : IDisposable
                 case CompletionStep.DeadlinePassed:
                     // A live device still owns a read of CEF's texture: returning it, or unwinding, could let CEF reuse
                     // memory the GPU is reading. The process ends instead.
-                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {_copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
+                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
                     break;
                 case CompletionStep.QueryFailed:
                     BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));
@@ -203,11 +204,11 @@ internal sealed class WindowsSharedFrame : IDisposable
 
         IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
         IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        GpuTextureState import = devices.CreateTexture(_import, source.Width, source.Height, source.Format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
-        GpuTextureState drawn;
+        Handle import = devices.CreateTexture(_import, source.Width, source.Height, source.Format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
+        Handle drawn;
         try
         {
-            nint handle = textures.CreateSharedHandle(import);
+            Handle handle = textures.CreateSharedHandle(import);
             try
             {
                 drawn = devices.OpenSharedTexture(_draw, handle);

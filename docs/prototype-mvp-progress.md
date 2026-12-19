@@ -10,7 +10,7 @@ Start Denice the way every user starts it: the loader `denice` starts the versio
 eng/devsetup.sh run gui
 ```
 
-`gui --record <path>` records an MP4; the output path must not exist. Close the native window to finalize the recording. Omit `--record` for normal interactive rendering. Add `--duration 2.5` for an automatic demonstration; this timer starts after the page is ready, while recording retains startup too.
+`gui --run.record <path>` records an MP4; the output path must not exist. Close the native window to finalize the recording. Omit `--run.record` for normal interactive rendering. Add `--run.duration 2.5` for an automatic demonstration; this timer starts after the page is ready, while recording retains startup too.
 
 History (superseded; do not use): the prototype was first run from branch `prototype-mvp` in `../denice-prototype-mvp` as a hand-made development bundle, `.private/prototype-mvp/Denice.app`, by starting its Rust entry directly with `env -u DYLD_LIBRARY_PATH .private/prototype-mvp/Denice.app/Contents/MacOS/denice-entry gui --record /tmp/denice-new.mp4`. That skipped the loader and its handshake.
 

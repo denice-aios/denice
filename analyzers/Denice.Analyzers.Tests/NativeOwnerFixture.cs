@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Xunit;
 
 namespace Denice.Analyzers.Tests;
 
@@ -105,4 +106,20 @@ internal static class NativeOwnerFixture
     /// <returns>The diagnostics the analyzer reported.</returns>
     internal static Task<ImmutableArray<Diagnostic>> RunAsync(DiagnosticAnalyzer analyzer, string source, string assemblyName) =>
         AnalyzerRunner.RunAsync(analyzer, source, assemblyName, allowUnsafe: true);
+
+    /// <summary>
+    /// Asserts that DN0105 reports both the unsafe modifier and the pointer type in each source, whichever class holds them.
+    /// </summary>
+    /// <param name="assemblyName">The assembly each source is compiled into.</param>
+    /// <param name="sources">The sources, each holding one unsafe member with a pointer type.</param>
+    /// <returns>The completion of the checks.</returns>
+    internal static async Task AssertUnsafeReportedInEach(string assemblyName, params string[] sources)
+    {
+        foreach (string source in sources)
+        {
+            ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), source, assemblyName, allowUnsafe: true).ConfigureAwait(false);
+            Assert.Equal(2, reported.Length);
+            Assert.All(reported, diagnostic => Assert.Equal(UnsafeOnlyInNativeOwnerAnalyzer.DiagnosticId, diagnostic.Id));
+        }
+    }
 }

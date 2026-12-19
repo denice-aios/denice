@@ -8,6 +8,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -16,10 +17,10 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An OS with no OS for the one desktop run: a test layer, begun by the test that makes it, holding a scripted browser, a
-/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, its own mixer, a run control and a
-/// fresh desktop run, so the run under test gets every OS part from the lookup as it does in production. Every call the run makes
-/// on them is written to one ordered event log, so the run's start and stop order is asserted on every OS. Any other
-/// service the run asks for fails by name. Disposing it ends the layer.
+/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, the OS's Reduce Motion
+/// setting, its own mixer, a run control and a fresh desktop run, so the run under test gets every OS part from the lookup
+/// as it does in production. Every call the run makes on them is written to one ordered event log, so the run's start and
+/// stop order is asserted on every OS. Any other service the run asks for fails by name. Disposing it ends the layer.
 /// </summary>
 internal sealed class FakeDesktopHost : IDisposable
 {
@@ -45,16 +46,27 @@ internal sealed class FakeDesktopHost : IDisposable
         Desktop = desktop;
         FrameSink = (IPlatformBrowserFrameSink)desktop;
         AudioSink = (IPlatformBrowserAudioSink)desktop;
-        _layer = TestLookup.Begin(Unfaked.Fail)
+
+        // An import waits for a free picture at most 5 s (browser.gpuCopyTimeoutSeconds): long, so only a stuck GPU reaches it.
+        _layer = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))
+            .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(5)))
             .RecordsCallbackFailures()
             .Use(clock)
+            .Use(RecordingStatus.Create(Status))
+            .Use(Console.Console)
+            .Use(TestRunClock.Create(clock))
             .Use<IDesktopWindow>(Window)
+            .Use<IWindowFrames>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
             .Use(Script.Browser())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
+            .Use<IReduceMotionSetting>(Motion)
+            .Use(ThreadsOnlyMachine.Create(new MachineFact<int>(4)))
+            .Shared(_ => new MotionPreference())
             .Shared(_ => new MixerCore())
+            .Shared<IMixer>(l => l.Get<MixerCore>())
             .Shared(_ => new BrowserMixer())
             .Shared<IRunControl>(_ => new RunControl())
             .Use(Desktop)
@@ -62,8 +74,11 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(AudioSink);
     }
 
-    /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
-    internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
+    /// <summary>Gets the run output the desktop writes, such as the orb's Degraded lines.</summary>
+    internal RecordingConsole Console { get; } = new();
+
+    /// <summary>Gets the host's test layer, for the settings a test gives the run (<see cref="TestLayer.Settings"/>).</summary>
+    internal TestLayer Layer => _layer;
 
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
     internal IPlatformDesktop Desktop { get; }
@@ -76,7 +91,13 @@ internal sealed class FakeDesktopHost : IDisposable
 
     internal List<string> Events { get; } = [];
 
+    /// <summary>Gets the reports the status door took: no part is Down unless a test reports one.</summary>
+    internal StatusLog Status { get; } = new();
+
     internal DesktopBrowserScript Script { get; } = new();
+
+    /// <summary>Gets the OS's Reduce Motion setting the run reads: off unless a test turns it on.</summary>
+    internal FakeReduceMotionSetting Motion { get; } = new();
 
     internal FakeDesktopWindow Window { get; }
 
@@ -139,7 +160,7 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <returns>The frames.</returns>
     internal DesktopFrames CreateFrames(RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition = null)
     {
-        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, composition, PictureTimeout);
+        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, composition);
         Window.Frames = frames;
         return frames;
     }
@@ -156,7 +177,7 @@ internal sealed class FakeDesktopHost : IDisposable
     /// </summary>
     private void Drain(MixerCore mixer)
     {
-        HostSound[] known = [HostSound.Inviting, HostSound.InvitingReduced];
+        HostSound[] known = [HostSound.Inviting];
         var left = new float[MixerCore.MaximumCycleFrames];
         var right = new float[MixerCore.MaximumCycleFrames];
         var mixed = new List<float>();
@@ -196,13 +217,13 @@ internal sealed class FakeDesktopHost : IDisposable
 
         public void Start(IApplicationSession application, TimeProvider clock) => events.Add("speech start");
 
-        public void Stop() => events.Add("speech stop");
+        public void Shutdown() => events.Add("speech stop");
     }
 
     /// <summary>Records the mixer output's start and stop in the event log; a scripted failure fails the start.</summary>
     private sealed class LoggedOutput(FakeDesktopHost host) : IMixerOutput
     {
-        public void Start(IMixerRender render, TimeProvider clock)
+        public void Open(IMixerRender render, TimeProvider clock)
         {
             host.Events.Add("audio start");
             if (host.AudioFailure is { } failure)
@@ -211,7 +232,7 @@ internal sealed class FakeDesktopHost : IDisposable
             }
         }
 
-        public void Stop() => host.Events.Add("audio release");
+        public void Close() => host.Events.Add("audio release");
 
         public void Dispose()
         {

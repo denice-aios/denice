@@ -6,7 +6,7 @@ set -euo pipefail
 # It may run on the build host without opening a display or loading native libraries.
 fixture_validation() {
   command -v python3 >/dev/null || { echo 'Fixture validation requires the existing Python 3 tooling.' >&2; return 2; }
-  python3 - "$@" <<'PYTHON'
+  DENICE_GPU_COVERAGE_BATCHES="$(dirname "${BASH_SOURCE[0]}")/gpu-coverage-batches.json" python3 - "$@" <<'PYTHON'
 import collections
 import hashlib
 import io
@@ -36,7 +36,11 @@ EXPECTED = {
     'Denice.CrossPlatform.Tests.DesktopGpuTests.SecondBrowserInstanceRunsInItsOwnRequestContext',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight',
+    'Denice.CrossPlatform.Tests.OrbCostTests.ADegradedFrame_CostsLittleMoreThanAnIdleOne',
+    'Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart',
 }
+# The classes whose Category=GpuHardware tests run here: the fixtures, and the orb's cost measured on the real clock.
+CLASSES = tuple(sorted({name.rsplit('.', 1)[0] + '.' for name in EXPECTED}))
 NS = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
 
 def require(ok, message):
@@ -44,31 +48,90 @@ def require(ok, message):
         raise ValueError(message)
 
 def names(actual):
-    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, second browser instance, screen and Diagnostics cases, and the frame-ownership probes (shared import context, CUDA stream ordering).')
+    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, second browser instance, screen and Diagnostics cases, the frame-ownership probes (shared import context, CUDA stream ordering), and the two orb cost measures.')
 
 def discovery(path):
     text = Path(path).read_text()
     require(not re.search(r'Test Run Aborted|TestPlatformException|fatal error|No test matches|^\s*Error\b|exited with error', text, re.I | re.M), 'Discovery reported an error regardless of process exit status.')
-    names(line.strip() for line in text.splitlines() if line.strip().startswith('Denice.CrossPlatform.Tests.DesktopGpuTests.'))
+    names(line.strip() for line in text.splitlines() if line.strip().startswith(CLASSES))
 
-def results(directory):
+def results(directory, filtered=""):
     path = Path(directory) / 'hardware.trx'
     require(path.is_file() and not path.is_symlink(), 'Missing regular hardware.trx.')
     video = Path(directory) / 'hardware-fixtures/linux-hardware.mp4'
-    require(video.is_file() and not video.is_symlink() and video.stat().st_size > 0, 'Missing retained Linux hardware encoder MP4; decoding remains separate.')
+    if not filtered:
+        require(video.is_file() and not video.is_symlink() and video.stat().st_size > 0, 'Missing retained Linux hardware encoder MP4; decoding remains separate.')
     report = ET.parse(path).getroot()
     summary = report.find('t:ResultSummary', NS)
     require(summary is not None and summary.get('outcome') == 'Completed', 'Hardware test run did not complete.')
     rows = report.findall('t:Results/t:UnitTestResult', NS)
-    names(row.get('testName') for row in rows)
+    actual = [row.get('testName') for row in rows]
+    if filtered:
+        require(actual and len(actual) == len(set(actual)) and set(actual) <= EXPECTED,
+                'No matching hardware fixtures or unexpected/duplicate fixtures.')
+    else:
+        names(actual)
     require(all(row.get('outcome') == 'Passed' for row in rows), 'A required Linux case failed or was skipped.')
     counters = summary.find('t:Counters', NS)
-    require(counters is not None and all(int(counters.get(key, '-1')) == len(EXPECTED) for key in ('total', 'executed', 'passed')), 'Linux execution counters are incomplete.')
-    coverage = Path(directory) / 'hardware-coverage/coverage.cobertura.xml'
+    require(counters is not None and all(int(counters.get(key, '-1')) == len(actual) for key in ('total', 'executed', 'passed')), 'Linux execution counters are incomplete.')
+    # The hardware coverage, when present: one report for each batch of the coverage pass (eng/gpu-coverage-batches.json).
+    coverage = Path(directory) / 'hardware-coverage'
     if coverage.exists():
-        require(coverage.is_file() and not coverage.is_symlink(), 'Hardware coverage must be a regular file.')
-        packages = [p for p in ET.parse(coverage).getroot().iter('package') if p.get('name') == 'Denice.CrossPlatform.Linux']
-        require(len(packages) == 1 and any(True for _ in packages[0].iter('line')), 'Hardware coverage does not instrument Denice.CrossPlatform.Linux.')
+        require(coverage.is_dir() and not coverage.is_symlink(), 'Hardware coverage must be a regular directory.')
+        reports = sorted(coverage.rglob('coverage.cobertura.xml'))
+        require(reports, 'Hardware coverage holds no report.')
+        for report in reports:
+            require(report.is_file() and not report.is_symlink(), 'Hardware coverage must be regular files.')
+            packages = [p for p in ET.parse(report).getroot().iter('package') if p.get('name') == 'Denice.CrossPlatform.Linux']
+            if not filtered:
+                require(len(packages) == 1 and any(True for _ in packages[0].iter('line')), 'Hardware coverage does not instrument Denice.CrossPlatform.Linux.')
+
+def coverage_batches():
+    # The coverage pass's batches (eng/gpu-coverage-batches.json, beside this script): every fixture of its class in
+    # exactly one batch, and nothing else; the orb cost measures are left out. Each batch's names in full.
+    data = json.loads(Path(os.environ['DENICE_GPU_COVERAGE_BATCHES']).read_text())
+    prefix = data['class'] + '.'
+    batches = [[prefix + name for name in batch] for batch in data['linux-x64']]
+    named = [name for batch in batches for name in batch]
+    require(all(batches) and len(named) == len(set(named)), 'A coverage batch is empty, or a fixture is in more than one batch.')
+    require(set(named) == {name for name in EXPECTED if name.startswith(prefix)}, 'The coverage batches must hold exactly the Linux hardware fixtures.')
+    return batches
+
+def coverage_filters():
+    # One VSTest filter for each batch, one a line.
+    for batch in coverage_batches():
+        print('|'.join('FullyQualifiedName=' + name for name in batch))
+
+def coverage_results(directory):
+    # Each batch ran exactly its fixtures, every one passed, and wrote one coverage report (vstest's attachment copy under
+    # In/ is the same report), moved to hardware-coverage/batch-<n>/.
+    directory = Path(directory)
+    for number, batch in enumerate(coverage_batches(), start=1):
+        run = directory / 'coverage-batches' / str(number)
+        report = ET.parse(run / 'coverage.trx').getroot()
+        summary = report.find('t:ResultSummary', NS)
+        require(summary is not None and summary.get('outcome') == 'Completed', 'Coverage batch %d did not complete.' % number)
+        rows = report.findall('t:Results/t:UnitTestResult', NS)
+        require(sorted(row.get('testName') for row in rows) == sorted(batch), 'Coverage batch %d did not run exactly its fixtures.' % number)
+        require(all(row.get('outcome') == 'Passed' for row in rows), 'A fixture of coverage batch %d failed or was skipped.' % number)
+        reports = [found for found in run.rglob('coverage.cobertura.xml') if 'In' not in found.relative_to(run).parts]
+        require(len(reports) == 1, 'Coverage batch %d expected one coverage report, found %d.' % (number, len(reports)))
+        target = directory / 'hardware-coverage' / ('batch-%d' % number) / 'coverage.cobertura.xml'
+        target.parent.mkdir(parents=True)
+        shutil.move(str(reports[0]), target)
+
+def selection(directory):
+    # 'empty' only when VSTest completed and reported that the requested filter matches no test on this machine; a probe's
+    # filter chosen for other systems can select no GpuHardware test here, which is not a fixture failure.
+    report = ET.parse(Path(directory) / 'hardware.trx').getroot()
+    summary = report.find('t:ResultSummary', NS)
+    counters = summary.find('t:Counters', NS) if summary is not None else None
+    notices = [info.findtext('t:Text', '', NS) for info in report.findall('t:ResultSummary/t:RunInfos/t:RunInfo', NS)]
+    empty = (summary is not None and summary.get('outcome') == 'Completed' and counters is not None
+             and int(counters.get('total', '-1')) == 0 and int(counters.get('executed', '-1')) == 0
+             and not report.findall('t:Results/t:UnitTestResult', NS)
+             and any(text.startswith('No test matches the given testcase filter') for text in notices))
+    print('empty' if empty else 'tests')
 
 def unstable(directory):
     # The step summary's list of failed cases. The TRX carries no xUnit traits, so the Stability=Unstable flags and their
@@ -188,8 +251,8 @@ def self_test():
         video = root / 'hardware-fixtures/linux-hardware.mp4'
         video.parent.mkdir()
         video.write_bytes(b'synthetic fixture, not video evidence')
-        coverage = root / 'hardware-coverage/coverage.cobertura.xml'
-        coverage.parent.mkdir()
+        require(len(coverage_batches()) > 1, 'The coverage pass has no batches.')
+        coverage = root / 'hardware-coverage/batch-1/coverage.cobertura.xml'
         cases = ''.join('<UnitTestResult testName="' + name + '" outcome="Passed" />' for name in sorted(EXPECTED))
         valid = '<TestRun xmlns="' + NS['t'] + '"><Results>' + cases + '</Results><ResultSummary outcome="Completed"><Counters total="' + str(len(EXPECTED)) + '" executed="' + str(len(EXPECTED)) + '" passed="' + str(len(EXPECTED)) + '" /></ResultSummary></TestRun>'
         report.write_text(valid)
@@ -200,11 +263,15 @@ def self_test():
             except (ValueError, KeyError, ET.ParseError, FileNotFoundError):
                 return
             raise AssertionError('Invalid fixture evidence was accepted.')
+        coverage.parent.mkdir(parents=True)
         coverage.write_text('<coverage><packages><package name="Denice.CrossPlatform.Linux"><classes><class filename="a.cs"><lines><line number="1" hits="1" /></lines></class></classes></package></packages></coverage>')
         results(root)
         coverage.write_text('<coverage><packages><package name="Denice.Engine" /></packages></coverage>')
         rejected(lambda: results(root))
         coverage.unlink()
+        rejected(lambda: results(root))
+        coverage.parent.rmdir()
+        coverage.parent.parent.rmdir()
         video.unlink()
         rejected(lambda: results(root))
         video.write_bytes(b'synthetic fixture, not video evidence')
@@ -235,6 +302,27 @@ def self_test():
         rejected(lambda: unstable(root))
         listing.unlink()
         rejected(lambda: unstable(root))
+        report.write_text(valid)
+        def selected():
+            captured, stdout = io.StringIO(), sys.stdout
+            sys.stdout = captured
+            try:
+                selection(root)
+            finally:
+                sys.stdout = stdout
+            return captured.getvalue().strip()
+        require(selected() == 'tests', 'A run with passing fixtures was read as an empty selection.')
+        # VSTest's report when a probe's filter matches no GpuHardware test on this machine (run 48199233412).
+        empty = ('<TestRun xmlns="' + NS['t'] + '"><ResultSummary outcome="Completed"><Counters total="0" executed="0" passed="0" />'
+                 '<RunInfos><RunInfo outcome="Warning"><Text>No test matches the given testcase filter `(Category=GpuHardware)&amp;(FullyQualifiedName~Elsewhere)`'
+                 '</Text></RunInfo></RunInfos></ResultSummary></TestRun>')
+        report.write_text(empty)
+        require(selected() == 'empty', 'An empty filtered selection was not recognised.')
+        rejected(lambda: results(root, 'true'))
+        for invalid in (empty.replace('No test matches', 'Test Run Aborted:'), empty.replace('outcome="Completed"', 'outcome="Failed"'),
+                        empty.replace('total="0"', 'total="1"')):
+            report.write_text(invalid)
+            require(selected() == 'tests', 'A failed or incomplete run was read as an empty selection.')
         report.write_text(valid)
         log = root / 'discovery.txt'
         log.write_text('\n'.join('    ' + name for name in sorted(EXPECTED)))
@@ -303,7 +391,8 @@ def self_test():
 mode, args = sys.argv[1], sys.argv[2:]
 try:
     {'--fixture-seal': seal, '--fixture-verify': verify, '--fixture-extract': extract,
-     '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-unstable': unstable,
+     '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-coverage-filters': coverage_filters,
+     '--fixture-coverage-results': coverage_results, '--fixture-selection': selection, '--fixture-unstable': unstable,
      '--fixture-self-test': self_test}[mode](*args)
 except (ValueError, KeyError, OSError, ET.ParseError, TypeError) as error:
     sys.exit('Linux fixture validation failed: ' + str(error))
@@ -312,8 +401,8 @@ PYTHON
 case "${1:-}" in
   --fixture-*) fixture_validation "$@"; exit $? ;;
 esac
-if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --hardware-fixtures ) ]]; then
-  echo 'usage: run-linux-desktop-smoke.sh PAYLOAD_DIRECTORY OUTPUT_DIRECTORY [--hardware-fixtures]' >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --hardware-fixtures && $3 != --hardware-coverage ) ]]; then
+  echo 'usage: run-linux-desktop-smoke.sh PAYLOAD_DIRECTORY OUTPUT_DIRECTORY [--hardware-fixtures | --hardware-coverage]' >&2
   exit 2
 fi
 if [[ $(uname -s) != Linux ]]; then echo 'Linux is required.' >&2; exit 2; fi
@@ -321,6 +410,42 @@ payload=$1
 output=$2
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
+# One run of the payload's hardware fixtures through VSTest, under the 300 s limit, its output kept in a results directory:
+# run_fixtures <filter> <results directory> <trx name> [more VSTest arguments]. Its exit status is VSTest's (124 past the limit).
+run_fixtures() {
+  local filter=$1 results=$2 trx=$3
+  shift 3
+  (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
+    "--TestCaseFilter:$filter" --TestAdapterPath:. "--ResultsDirectory:$results" "$@" \
+    "--Logger:trx;LogFileName=$trx")
+}
+# The hardware coverage pass, after the fixtures' timing pass (--hardware-fixtures) in the same output directory: the hardware
+# fixtures again, with coverage, in the batches eng/gpu-coverage-batches.json names, each its own run under the 300 s limit;
+# then each batch's report into hardware-coverage/batch-<n>/. Real-time limits are not enforced with coverage (CoverageRun).
+if [[ ${3:-} == --hardware-coverage ]]; then
+  payload=$(cd "$payload" && pwd)
+  [[ -f "$output/hardware.trx" ]] || { echo 'The coverage pass follows the fixtures timing pass.' >&2; exit 2; }
+  [[ ! -e "$output/hardware-coverage" && ! -e "$output/coverage-batches" ]] || { echo 'Coverage output must be fresh.' >&2; exit 2; }
+  command -v timeout >/dev/null
+  mapfile -t filters < <(fixture_validation --fixture-coverage-filters)
+  (( ${#filters[@]} > 0 )) || { echo 'The coverage pass has no batches.' >&2; exit 2; }
+  for index in "${!filters[@]}"; do
+    batch="$output/coverage-batches/$((index + 1))"
+    mkdir -p "$batch"
+    # The timing pass's fixture output is already kept in the evidence; each batch's fixtures create theirs afresh.
+    rm -rf "$payload/tests/hardware-fixture-output"
+    if run_fixtures "${filters[$index]}" "$batch" coverage.trx "--Settings:$payload/tests/coverage.runsettings" > "$batch/stdout.txt" 2> "$batch/stderr.txt"; then
+      echo "Coverage batch $((index + 1)) of ${#filters[@]} passed."
+    else
+      status=$?
+      echo "Coverage batch $((index + 1)) of ${#filters[@]} exited $status (124: past 300 s); its output is in $batch." >&2
+      exit "$status"
+    fi
+  done
+  fixture_validation --fixture-coverage-results "$output"
+  echo "linux-x64 hardware coverage: ${#filters[@]} batches, every fixture passed with coverage."
+  exit 0
+fi
 if [[ ${3:-} == --hardware-fixtures ]]; then
   [[ $(uname -m) == x86_64 ]] || { echo 'Isolated Linux fixture execution requires x64; ARM64 builds are separate.' >&2; exit 2; }
   payload=$(cd "$payload" && pwd)
@@ -338,20 +463,35 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     exit "$status"
   }
   trap preserve_fixture_output EXIT
+  hardware_filter="${DENICE_GPU_TEST_FILTER:-Category=GpuHardware}"
   printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json), the screen (None, Diagnostics into Golden Right and back, pressed through the debugging port; screen-linux.mp4), and Diagnostics driven by the core (the OS and CPU cards with the runner; diagnostics-linux.mp4).' \
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
   "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
-  (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
-    --TestCaseFilter:Category=GpuHardware --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
-    '--Logger:trx;LogFileName=hardware.trx') > "$output/hardware-fixtures.stdout.txt" 2> "$output/hardware-fixtures.stderr.txt"
-  mkdir -p "$output/hardware-fixtures"
-  cp -R "$payload/tests/hardware-fixture-output/." "$output/hardware-fixtures/"
-  # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In/ is the same report.
-  mapfile -t reports < <(find "$output" -path "$output/hardware-coverage" -prune -o -path '*/In/*' -prune -o -name coverage.cobertura.xml -type f -print)
-  [[ ${#reports[@]} -eq 1 ]] || { echo "Expected exactly one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
-  mkdir -p "$output/hardware-coverage" && mv "${reports[0]}" "$output/hardware-coverage/coverage.cobertura.xml"
-  fixture_validation --fixture-results "$output"
+  # The timing pass, without coverage collection: these fixtures measure real time (frame pacing, sound and picture in sync,
+  # the orb's cost), and coverage slows the code many times over (Tim, 2026-12-10). The hardware coverage comes from the
+  # coverage pass that follows (--hardware-coverage).
+  if run_fixtures "$hardware_filter" "$output" hardware.trx > >(tee "$output/hardware-fixtures.stdout.txt") 2> >(tee "$output/hardware-fixtures.stderr.txt" >&2); then
+    fixture_status=0
+  else
+    fixture_status=$?
+  fi
+  # Drain both tee processes before the EXIT trap preserves evidence or the job uploads it.
+  wait
+  if (( fixture_status != 0 )); then exit "$fixture_status"; fi
+  if [[ -d "$payload/tests/hardware-fixture-output" ]]; then
+    mkdir -p "$output/hardware-fixtures"
+    cp -R "$payload/tests/hardware-fixture-output/." "$output/hardware-fixtures/"
+  fi
+  if [[ -n "${DENICE_GPU_FILTERED:-}" && $(fixture_validation --fixture-selection "$output") == empty ]]; then
+    printf 'The requested test filters select no GpuHardware test on linux-x64 (%s).\n' "$hardware_filter" | tee "$output/hardware-selection-empty.txt"
+    exit 0
+  fi
+  fixture_validation --fixture-results "$output" "${DENICE_GPU_FILTERED:-}"
+  if [[ -n "${DENICE_GPU_FILTERED:-}" ]]; then
+    printf 'Selected Linux hardware fixtures passed (%s).\n' "$DENICE_GPU_TEST_FILTER"
+    exit 0
+  fi
   echo 'Isolated linux-x64 graphics, destination, encoder finalization, CEF import, desktop recording and page speech recovery fixtures passed. Decoded video colors and timestamps remain pending.'
   exit 0
 fi
@@ -374,7 +514,7 @@ home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 mkdir -p "$home/.config/denice" && printf 'updates.enabled: false\n' > "$home/.config/denice/settings.yaml"
 HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" \
-  timeout --kill-after=5s 120s "$loader" gui --duration 2.5 --record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
+  timeout --kill-after=5s 120s "$loader" gui --run.duration 2.5 --run.record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
 if [[ ! -s "$video" ]]; then echo 'DENICE did not produce a nonempty MP4.' >&2; exit 1; fi
 # Denice Runtime writes .started only when the loader handshake reached it, so its presence proves the loader path.
 if [[ ! -f $version_dir/.started ]]; then echo 'Denice Runtime did not record a start through the loader (no .started marker).' >&2; exit 1; fi

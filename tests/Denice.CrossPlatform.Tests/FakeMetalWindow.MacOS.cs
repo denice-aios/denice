@@ -1,12 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -18,7 +22,7 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
 {
     private readonly Dictionary<nint, FakeCocoaEvent> _events = [];
     private readonly Dictionary<MetalPicture, SKSurface> _pictures = [];
-    private readonly Dictionary<MetalSignalState, ulong> _signals = [];
+    private readonly Dictionary<Handle, ulong> _signals = [];
 
     internal bool Visible { get; set; } = true;
 
@@ -33,6 +37,12 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     internal SKColor PopupColor { get; set; } = SKColors.Lime;
 
     internal List<SKSizeI> CreatedSurfaces { get; } = [];
+
+    /// <summary>Gets the windows whose draw context each surface was made on, in order.</summary>
+    internal List<Handle> SurfaceWindows { get; } = [];
+
+    /// <summary>Gets the windows this fake opened, in order.</summary>
+    internal List<Handle> Opened { get; } = [];
 
     internal List<SKSizeI> PresentedSizes { get; } = [];
 
@@ -67,36 +77,47 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     /// <summary>Gets or sets a value indicating whether the fake GPU holds back its signals, as if still working.</summary>
     internal bool HoldGpu { get; set; }
 
-    public MetalWindowState Open(string title, int width, int height) =>
-
-        // No Metal device, queue, context, window or layer: the desktop window only hands the state back to this fake.
-        new(Empty(), Empty(), null!, Empty(), Empty());
-
-    public void Close(MetalWindowState window)
+    public Handle Open(string title, int width, int height)
     {
-        Closes++;
-        window.IsClosed = true;
+        // No Metal device, queue, context, window or layer: the desktop window only hands the state back to this fake.
+        Handle window = new OpenMetalWindow(new MetalWindowState(Empty(), Empty(), null!, Empty(), Empty()));
+        Opened.Add(window);
+        return window;
     }
 
-    public bool IsVisible(MetalWindowState window) => VisibleWhen?.Invoke() ?? Visible;
+    public void Close(Handle window)
+    {
+        Closes++;
+        ((OpenMetalWindow)window).Value.IsClosed = true;
+    }
 
-    public WindowGeometry Geometry(MetalWindowState window) => CurrentGeometry;
+    public bool IsVisible(Handle window) => VisibleWhen?.Invoke() ?? Visible;
 
-    public SKSurface CreateSurface(MetalWindowState window, int width, int height)
+    public WindowGeometry Geometry(Handle window) => CurrentGeometry;
+
+    public SKSurface CreateSurface(Handle window, int width, int height)
     {
         CreatedSurfaces.Add(new SKSizeI(width, height));
+        SurfaceWindows.Add(window);
         return SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
     }
 
     /// <inheritdoc />
-    public void CopyToPicture(MetalWindowState window, MetalImportState import, nint surface, SKColorType colorType, MetalPicture picture)
+    public Handle BorrowFrame(CefAcceleratedPaintInfo info) => BorrowedSurface.From(info);
+
+    /// <inheritdoc />
+    public void CopyToPicture(Handle window, Handle import, Handle surface, SKColorType colorType, MetalPicture picture)
     {
-        SharedReads.Add(new SharedRead(surface, colorType, picture.Width, picture.Height));
-        _pictures[picture].Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
+        nint borrowed = OwnHandles.Pointer<BorrowedSurface>(surface);
+        SharedReads.Add(new SharedRead(borrowed, colorType, picture.Width, picture.Height));
+        _pictures[picture].Canvas.Clear(borrowed == FakeSurfaces.Popup ? PopupColor : PageColor);
     }
 
-    public void DrawToSharedSurface(MetalWindowState window, nint surface, int width, int height, Action<SKCanvas> draw)
+    /// <inheritdoc />
+    public void DrawToSharedSurface(Handle window, PixelBufferState buffer, int width, int height, Action<SKCanvas> draw)
     {
+        // The IOSurface is read as the real window reads it: through the pixel buffer service, inside the native library.
+        nint surface = ServiceLookup.Get<IPixelBuffer>().Surface(buffer);
         SharedWrites.Add(new SharedWrite(surface, width, height));
         using SKSurface target = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         draw(target.Canvas);
@@ -105,7 +126,7 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public bool Present(MetalWindowState window, int width, int height, Action<SKCanvas> draw)
+    public bool Present(Handle window, int width, int height, Action<SKCanvas> draw)
     {
         if (!HasDrawable)
         {
@@ -121,26 +142,27 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public MetalImportState OpenImport(MetalWindowState window)
+    public Handle OpenImport(Handle window)
     {
         ImportsOpened++;
 
         // No queue or Skia context: pictures are CPU raster surfaces this fake keeps.
-        return new MetalImportState(Empty(), null!);
+        return new MetalImport(new MetalImportState(Empty(), null!));
     }
 
     /// <inheritdoc />
-    public void CloseImport(MetalImportState import)
+    public void CloseImport(Handle import)
     {
-        if (!import.IsClosed)
+        MetalImportState state = ((MetalImport)import).Value;
+        if (!state.IsClosed)
         {
             ImportsClosed++;
-            import.IsClosed = true;
+            state.IsClosed = true;
         }
     }
 
     /// <inheritdoc />
-    public MetalPicture CreatePicture(MetalWindowState window, int width, int height)
+    public MetalPicture CreatePicture(Handle window, int width, int height)
     {
         CreatedPictures.Add(new SKSizeI(width, height));
         var picture = new MetalPicture(Empty(), 0, width, height);
@@ -159,32 +181,32 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public void DrawToPicture(MetalImportState import, MetalPicture picture, Action<SKCanvas> draw)
+    public void DrawToPicture(Handle import, MetalPicture picture, Action<SKCanvas> draw)
     {
         PictureDraws++;
         draw(_pictures[picture].Canvas);
     }
 
     /// <inheritdoc />
-    public SKImage WrapPicture(MetalWindowState window, MetalPicture picture)
+    public SKImage WrapPicture(Handle window, MetalPicture picture)
     {
         PictureWraps++;
         return _pictures[picture].Snapshot();
     }
 
     /// <inheritdoc />
-    public MetalSignalState CreateSignal(MetalWindowState window)
+    public Handle CreateSignal(Handle window)
     {
-        var signal = new MetalSignalState(Empty());
+        Handle signal = new MetalSignal(new MetalSignalState(Empty()));
         _signals[signal] = 0;
         return signal;
     }
 
     /// <inheritdoc />
-    public void ReleaseSignal(MetalSignalState signal) => _signals.Remove(signal);
+    public void ReleaseSignal(Handle signal) => _signals.Remove(signal);
 
     /// <inheritdoc />
-    public void Signal(MetalWindowState window, MetalSignalState signal, ulong value)
+    public void Signal(Handle window, Handle signal, ulong value)
     {
         // The fake GPU finishes its work at once unless the test holds it back.
         SignalsSent.Add(value);
@@ -195,27 +217,27 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public ulong SignaledValue(MetalSignalState signal) => _signals[signal];
+    public ulong SignaledValue(Handle signal) => _signals[signal];
 
     /// <inheritdoc />
-    public void WaitForGpu(MetalWindowState window) => GpuWaits++;
+    public void WaitForGpu(Handle window) => GpuWaits++;
 
     /// <inheritdoc />
-    public void SetTitle(MetalWindowState window, string title) => Titles.Add(title);
+    public void SetTitle(Handle window, string title) => Titles.Add(title);
 
     /// <inheritdoc />
-    public bool OwnsEvent(MetalWindowState window, nint evt) => _events[evt].Own;
+    public bool OwnsEvent(Handle window, Handle evt) => _events[Id(evt)].Own;
 
     /// <inheritdoc />
-    public int EventType(nint evt) => _events[evt].Type;
+    public int EventType(Handle evt) => _events[Id(evt)].Type;
 
     /// <inheritdoc />
-    public WindowPoint EventLocation(nint evt) => new(_events[evt].X, _events[evt].Y);
+    public WindowPoint EventLocation(Handle evt) => new(_events[Id(evt)].X, _events[Id(evt)].Y);
 
     /// <inheritdoc />
-    public int ClickCount(nint evt)
+    public int ClickCount(Handle evt)
     {
-        FakeCocoaEvent value = _events[evt];
+        FakeCocoaEvent value = _events[Id(evt)];
         return value.Type is 1 or 2 or 3 or 4 or 25 or 26 ? value.Clicks : throw new InvalidOperationException("clickCount is only valid for mouse-button events.");
     }
 
@@ -246,7 +268,7 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
             .Use(FakePlatformSystem.Create("Macmini9,1"))
             .Use<IMetalRendererProbe>(new FakeMetalRendererProbe());
         var window = new MacGpuWindow();
-        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(1));
+        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures());
         return window;
     }
 
@@ -257,13 +279,16 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     internal void FinishGpu()
     {
         HoldGpu = false;
-        foreach (MetalSignalState signal in _signals.Keys.ToList())
+        foreach (Handle signal in _signals.Keys.ToList())
         {
             _signals[signal] = SignalsSent[^1];
         }
     }
 
     internal void AddEvent(nint evt, FakeCocoaEvent value) => _events[evt] = value;
+
+    // The fake event's identity, from the event handle the fake Cocoa loop or a test made.
+    private static nint Id(Handle evt) => ((AppKitEvent)evt).Value;
 
     private static RetainedObject Empty() => RetainedObject.Own(0, RetainedObject.Release.ObjectiveC);
 

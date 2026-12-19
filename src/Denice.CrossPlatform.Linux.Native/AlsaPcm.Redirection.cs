@@ -6,17 +6,20 @@ namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// The browser engine's redirected <c>snd_pcm_*</c> calls (<see cref="IAlsaRedirectionHost"/>): the replacement functions
-/// put in the engine's import slots. Each replacement only translates its arguments and asks the
-/// <see cref="IAlsaRedirectionTarget"/>; a call the target leaves alone goes to the original function the slot held.
+/// put in the engine's import slots, the fake pcm memory a playback open hands the engine, and the sample format width.
+/// Each replacement only translates its arguments and asks the redirection's bookkeeping
+/// (<see cref="AlsaEngineRedirection"/>), which asks the <see cref="IAlsaRedirectionTarget"/> with handles; a call it
+/// leaves alone goes to the original function the slot held.
 /// </summary>
 internal sealed unsafe partial class AlsaPcm
 {
     private const int HandleBytes = 16;
+    private const int OutOfMemory = -12;
     private static readonly GCHandle DefaultName = GCHandle.Alloc("default\0"u8.ToArray(), GCHandleType.Pinned);
 
     // The native callback slot (Tim's "strict"): written once by Redirect, before the engine can call a replacement, and
-    // read only inside the [UnmanagedCallersOnly] replacements, each of which hands the target to the helpers it uses.
-    private static IAlsaRedirectionTarget? redirection;
+    // read only inside the [UnmanagedCallersOnly] replacements, each of which hands the bookkeeping to the helpers it uses.
+    private static AlsaEngineRedirection? redirection;
 
     private static IReadOnlyDictionary<string, nint> Replacements { get; } = new Dictionary<string, nint>(StringComparer.Ordinal)
     {
@@ -53,119 +56,136 @@ internal sealed unsafe partial class AlsaPcm
     };
 
     /// <inheritdoc />
-    public IReadOnlyDictionary<string, nint> Redirect(IAlsaRedirectionTarget target)
+    public IReadOnlyCollection<string> Redirect(ElfJumpSlots image, IAlsaRedirectionTarget target)
     {
-        ArgumentNullException.ThrowIfNull(target);
-        if (Interlocked.CompareExchange(ref redirection, target, null) is not null)
+        ArgumentNullException.ThrowIfNull(image);
+        var engine = new AlsaEngineRedirection(target, SndPcmFormatPhysicalWidth);
+        if (Interlocked.CompareExchange(ref redirection, engine, null) is not null)
         {
             throw new InvalidOperationException("Browser ALSA redirection is already installed in this process.");
         }
 
-        return Replacements;
+        return engine.Patch(image, Replacements);
     }
 
-    /// <inheritdoc />
-    public nint NewHandle() => (nint)NativeMemory.AllocZeroed(HandleBytes);
+    // The helpers take the bookkeeping their replacement read from the slot: only the replacements read it.
+    private static int Control(AlsaEngineRedirection engine, nint pcm, string call, string name) =>
+        engine.Control(pcm, call) ?? ((delegate* unmanaged<nint, int>)engine.Original(name))(pcm);
 
-    /// <inheritdoc />
-    public void FreeHandle(nint handle) => NativeMemory.Free((void*)handle);
+    private static int Guarded2(AlsaEngineRedirection engine, string name, nint pcm, nint first) =>
+        engine.Holds(pcm) ? engine.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, int>)engine.Original(name))(pcm, first);
 
-    // The helpers take the target their replacement read from the slot: only the replacements read it.
-    private static int Control(IAlsaRedirectionTarget target, nint pcm, string call) =>
-        target.Control(pcm, call) ?? ((delegate* unmanaged<nint, int>)target.Original("snd_pcm_" + call))(pcm);
+    private static int Guarded3(AlsaEngineRedirection engine, string name, nint pcm, nint first, nint second) =>
+        engine.Holds(pcm) ? engine.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, int>)engine.Original(name))(pcm, first, second);
 
-    private static int Guarded2(IAlsaRedirectionTarget target, string name, nint pcm, nint first) =>
-        target.Holds(pcm) ? target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, int>)target.Original(name))(pcm, first);
+    private static int Guarded4(AlsaEngineRedirection engine, string name, nint pcm, nint first, nint second, nint third) =>
+        engine.Holds(pcm) ? engine.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, nint, int>)engine.Original(name))(pcm, first, second, third);
 
-    private static int Guarded3(IAlsaRedirectionTarget target, string name, nint pcm, nint first, nint second) =>
-        target.Holds(pcm) ? target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, int>)target.Original(name))(pcm, first, second);
-
-    private static int Guarded4(IAlsaRedirectionTarget target, string name, nint pcm, nint first, nint second, nint third) =>
-        target.Holds(pcm) ? target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, nint, int>)target.Original(name))(pcm, first, second, third);
+    [LibraryImport(Library, EntryPoint = "snd_pcm_format_physical_width")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int SndPcmFormatPhysicalWidth(int format);
 
     [UnmanagedCallersOnly]
     private static int Open(nint* pcm, byte* name, int stream, int mode)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
         string device = Marshal.PtrToStringUTF8((nint)name) ?? "(null)";
         if (stream != 0)
         {
-            int real = ((delegate* unmanaged<nint*, byte*, int, int, int>)target.Original("snd_pcm_open"))(pcm, name, stream, mode);
-            target.CaptureOpened(device, mode, real, real == 0 ? *pcm : 0);
+            int real = ((delegate* unmanaged<nint*, byte*, int, int, int>)engine.Original("snd_pcm_open"))(pcm, name, stream, mode);
+            engine.CaptureOpened(device, mode, real, real == 0 ? *pcm : 0);
             return real;
         }
 
-        *pcm = target.OpenPlayback(device, mode);
+        // The engine holds a token it never dereferences as its snd_pcm_t*; it is freed when the engine closes it.
+        nint token;
+        try
+        {
+            token = (nint)NativeMemory.AllocZeroed(HandleBytes);
+        }
+        catch (OutOfMemoryException failure) when (engine.Target.Failed(failure))
+        {
+            return OutOfMemory;
+        }
+
+        engine.PlaybackOpened(token, device, mode);
+        *pcm = token;
         return 0;
     }
 
     [UnmanagedCallersOnly]
     private static int SetParamsReplacement(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.SetParams(pcm, format, access, channels, rate, resample, latency) ?? ((delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)target.Original("snd_pcm_set_params"))(pcm, format, access, channels, rate, resample, latency);
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.SetParams(pcm, format, access, channels, rate, resample, latency) ?? ((delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)engine.Original("snd_pcm_set_params"))(pcm, format, access, channels, rate, resample, latency);
     }
 
     [UnmanagedCallersOnly]
-    private static int Prepare(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "prepare");
+    private static int Prepare(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "prepare", "snd_pcm_prepare");
 
     [UnmanagedCallersOnly]
-    private static int DropReplacement(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "drop");
+    private static int DropReplacement(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "drop", "snd_pcm_drop");
 
     [UnmanagedCallersOnly]
-    private static int Drain(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "drain");
+    private static int Drain(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "drain", "snd_pcm_drain");
 
     [UnmanagedCallersOnly]
-    private static int Start(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "start");
+    private static int Start(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "start", "snd_pcm_start");
 
     [UnmanagedCallersOnly]
-    private static int Resume(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "resume");
+    private static int Resume(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "resume", "snd_pcm_resume");
 
     [UnmanagedCallersOnly]
-    private static int State(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "state");
+    private static int State(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "state", "snd_pcm_state");
 
     [UnmanagedCallersOnly]
     private static int CloseHandle(nint pcm)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Close(pcm) ?? ((delegate* unmanaged<nint, int>)target.Original("snd_pcm_close"))(pcm);
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Close(pcm) is not { } result)
+        {
+            return ((delegate* unmanaged<nint, int>)engine.Original("snd_pcm_close"))(pcm);
+        }
+
+        NativeMemory.Free((void*)pcm);
+        return result;
     }
 
     [UnmanagedCallersOnly]
     private static long AvailUpdate(nint pcm)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Available(pcm) ?? ((delegate* unmanaged<nint, long>)target.Original("snd_pcm_avail_update"))(pcm);
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Available(pcm) ?? ((delegate* unmanaged<nint, long>)engine.Original("snd_pcm_avail_update"))(pcm);
     }
 
     [UnmanagedCallersOnly]
     private static long WriteReplacement(nint pcm, nint buffer, ulong frames)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (target.FrameBytes(pcm) is not { } frameBytes)
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.FrameBytes(pcm) is not { } frameBytes)
         {
-            return ((delegate* unmanaged<nint, nint, ulong, long>)target.Original("snd_pcm_writei"))(pcm, buffer, frames);
+            return ((delegate* unmanaged<nint, nint, ulong, long>)engine.Original("snd_pcm_writei"))(pcm, buffer, frames);
         }
 
         long offered = (long)Math.Min(frames, (ulong)(int.MaxValue / Math.Max(1, frameBytes)));
         ReadOnlySpan<byte> interleaved = buffer == 0 ? ReadOnlySpan<byte>.Empty : new ReadOnlySpan<byte>((void*)buffer, (int)(offered * frameBytes));
-        return target.Write(pcm, interleaved, buffer == 0 ? 0 : offered);
+        return engine.Write(pcm, interleaved, buffer == 0 ? 0 : offered);
     }
 
     [UnmanagedCallersOnly]
     private static long ReadInterleaved(nint pcm, nint buffer, ulong frames)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Holds(pcm) ? target.Refuse(pcm, "snd_pcm_readi") : ((delegate* unmanaged<nint, nint, ulong, long>)target.Original("snd_pcm_readi"))(pcm, buffer, frames);
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Holds(pcm) ? engine.Refuse(pcm, "snd_pcm_readi") : ((delegate* unmanaged<nint, nint, ulong, long>)engine.Original("snd_pcm_readi"))(pcm, buffer, frames);
     }
 
     [UnmanagedCallersOnly]
     private static int Delay(nint pcm, long* delay)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (target.Delay(pcm) is not { } frames)
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (engine.Delay(pcm) is not { } frames)
         {
-            return ((delegate* unmanaged<nint, long*, int>)target.Original("snd_pcm_delay"))(pcm, delay);
+            return ((delegate* unmanaged<nint, long*, int>)engine.Original("snd_pcm_delay"))(pcm, delay);
         }
 
         *delay = frames;
@@ -175,24 +195,24 @@ internal sealed unsafe partial class AlsaPcm
     [UnmanagedCallersOnly]
     private static int RecoverReplacement(nint pcm, int error, int silent)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Recover(pcm, error) ?? ((delegate* unmanaged<nint, int, int, int>)target.Original("snd_pcm_recover"))(pcm, error, silent);
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Recover(pcm, error) ?? ((delegate* unmanaged<nint, int, int, int>)engine.Original("snd_pcm_recover"))(pcm, error, silent);
     }
 
     [UnmanagedCallersOnly]
     private static byte* Name(nint pcm)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        return target.Holds(pcm) ? (byte*)DefaultName.AddrOfPinnedObject() : ((delegate* unmanaged<nint, byte*>)target.Original("snd_pcm_name"))(pcm);
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        return engine.Holds(pcm) ? (byte*)DefaultName.AddrOfPinnedObject() : ((delegate* unmanaged<nint, byte*>)engine.Original("snd_pcm_name"))(pcm);
     }
 
     [UnmanagedCallersOnly]
     private static int GetParams(nint pcm, ulong* buffer, ulong* period)
     {
-        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
-        if (!target.TryGetParams(pcm, out ulong bufferFrames, out ulong periodFrames))
+        AlsaEngineRedirection engine = Volatile.Read(ref redirection)!;
+        if (!engine.TryGetParams(pcm, out ulong bufferFrames, out ulong periodFrames))
         {
-            return ((delegate* unmanaged<nint, ulong*, ulong*, int>)target.Original("snd_pcm_get_params"))(pcm, buffer, period);
+            return ((delegate* unmanaged<nint, ulong*, ulong*, int>)engine.Original("snd_pcm_get_params"))(pcm, buffer, period);
         }
 
         *buffer = bufferFrames;

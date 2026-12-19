@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// contract with <c>[UnmanagedCallersOnly]</c> methods, so the desktop's frame loop reaches AppKit only through this, and its
 /// pacing, timeouts and error handling run against a fake off the main thread.
 /// </summary>
-internal interface IAppKitApplication
+public interface IAppKitApplication
 {
     /// <summary>Gets a value indicating whether Cocoa requested application termination.</summary>
     bool QuitRequested { get; }
@@ -24,20 +26,12 @@ internal interface IAppKitApplication
     void AttachCefProtocol();
 
     /// <summary>Pushes a new autorelease pool.</summary>
-    /// <returns>The pool.</returns>
-    nint CreatePool();
+    /// <returns>The pool, which only <see cref="ReleasePool"/> reads.</returns>
+    Handle CreatePool();
 
     /// <summary>Drains and releases an autorelease pool.</summary>
     /// <param name="pool">The pool from <see cref="CreatePool"/>.</param>
-    void ReleasePool(nint pool);
-
-    /// <summary>Takes the next pending event without waiting; running the main run loop also drains the main dispatch queue.</summary>
-    /// <returns>The event, or zero when none is pending.</returns>
-    nint NextEvent();
-
-    /// <summary>Dispatches an event through the application.</summary>
-    /// <param name="evt">The event.</param>
-    void SendEvent(nint evt);
+    void ReleasePool(Handle pool);
 
     /// <summary>Lets the application update its windows after a batch of events.</summary>
     void UpdateWindows();
@@ -50,4 +44,12 @@ internal interface IAppKitApplication
     /// <param name="reason">The reason macOS records for the activity.</param>
     /// <returns>The activity; disposing it ends the activity.</returns>
     IDisposable BeginTimelyActivity(string reason);
+
+    /// <summary>Takes the next pending event without waiting; running the main run loop also drains the main dispatch queue.</summary>
+    /// <returns>The event, which only this assembly reads, or <see langword="null"/> when none is pending.</returns>
+    Handle? NextEvent();
+
+    /// <summary>Dispatches an event through the application.</summary>
+    /// <param name="evt">The event from <see cref="NextEvent"/>.</param>
+    void SendEvent(Handle evt);
 }

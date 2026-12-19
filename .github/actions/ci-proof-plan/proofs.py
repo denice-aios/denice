@@ -5,7 +5,7 @@ import hashlib, json, os, subprocess
 
 
 def run(*args, stdin=None):
-    return subprocess.run(args, input=stdin, capture_output=True, text=True, check=True).stdout
+    return subprocess.run(args, input=stdin, capture_output=True, encoding="utf-8", check=True).stdout
 
 
 def load_yaml(path):
@@ -79,6 +79,10 @@ class Definitions:
         return {**(self.wf.get("env") or {}), **(self.wf["jobs"][job].get("env") or {})}
 
 
+def proof_prefix(probe):
+    return "probe-proof-" if probe else "proof-"
+
+
 class Lookup:
     """Finds the newest unexpired proof-<key> from this repository's workflow whose manifest is a pass of this unit and
     key, whose learned inputs still match and whose recorded artifacts still exist. Anything unreadable is a miss: the
@@ -94,7 +98,12 @@ class Lookup:
 
     def api(self, path):
         r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
-        return json.loads(r.stdout) if r.returncode == 0 else None
+        if r.returncode:
+            return None
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return None
 
     def ci_run(self, run_id):
         if run_id not in self.runs:
@@ -108,15 +117,24 @@ class Lookup:
             self.run_artifacts[run_id] = None if r is None else {a["name"] for page in r for a in page["artifacts"] if not a["expired"]}
         return self.run_artifacts[run_id]
 
-    def find(self, uid, key):
+    def find(self, uid, key, *, probe_commit=None, required_artifacts=()):
         """(hit, note): hit is {run_id, result, outputs, artifacts, dir} (dir: the downloaded proof) or None."""
-        name = "proof-" + key
+        name = proof_prefix(probe_commit is not None) + key
         listing = self.api(f"repos/{self.repo}/actions/artifacts?name={name}&per_page=100")
         if listing is None:
             return None, "artifacts API did not answer"
-        candidates = sorted((a for page in listing for a in page["artifacts"]
-                             if not a["expired"] and a["workflow_run"]["head_repository_id"] == self.repo_id and a["workflow_run"]["id"] != self.self_run),
-                            key=lambda a: a["created_at"], reverse=True)
+        candidates = []
+        for page in listing:
+            for artifact in page["artifacts"]:
+                workflow_run = artifact.get("workflow_run") or {}
+                if artifact["expired"] or workflow_run.get("head_repository_id") != self.repo_id:
+                    continue
+                if workflow_run.get("id") in (None, self.self_run):
+                    continue
+                if probe_commit is not None and workflow_run.get("head_sha") != probe_commit:
+                    continue
+                candidates.append(artifact)
+        candidates.sort(key=lambda artifact: artifact["created_at"], reverse=True)
         note = "no proof" if not candidates else "no acceptable proof"
         for a in candidates:
             run_id = a["workflow_run"]["id"]
@@ -128,16 +146,33 @@ class Lookup:
                 print(f"{uid}: run {run_id}: {name} could not be downloaded")
                 continue
             try:
-                m = json.load(open(os.path.join(dest, "manifest.json")))
+                with open(os.path.join(dest, "manifest.json"), encoding="utf-8") as manifest:
+                    m = json.load(manifest)
             except (OSError, ValueError) as e:
                 print(f"{uid}: run {run_id}: unreadable manifest ({e})")
                 continue
-            if (m.get("unit"), m.get("key"), m.get("result"), str(m.get("run_id"))) != (uid, key, "success", str(run_id)):
+            if not isinstance(m, dict) or (m.get("unit"), m.get("key"), m.get("result"), str(m.get("run_id"))) != (uid, key, "success", str(run_id)):
                 print(f"{uid}: run {run_id}: the manifest is not a pass of this unit and key")
+                continue
+            artifacts = m.get("artifacts", [])
+            if not isinstance(artifacts, list) or any(not isinstance(artifact, str) for artifact in artifacts):
+                print(f"{uid}: run {run_id}: unreadable artifact declaration")
+                continue
+            if probe_commit is not None and (
+                m.get("event") != "workflow_dispatch" or m.get("sha") != probe_commit
+                or m.get("probe_scope_key") != key
+                or not set(required_artifacts).issubset(artifacts)
+            ):
+                print(f"{uid}: run {run_id}: probe scope, source or artifact declaration differs")
                 continue
             # Inputs the unit learned on its passing run (the Rust gate's dep-info): each must still match.
             learned = m.get("learned") or {}
-            changed = [f for f, oid in (learned.get("files") or {}).items() if obj(f) != oid]
+            if not isinstance(learned, dict) or any(
+                not isinstance(learned.get(field, {}), dict) for field in ("files", "env")
+            ):
+                print(f"{uid}: run {run_id}: unreadable learned inputs")
+                continue
+            changed = [f for f, oid in learned.get("files", {}).items() if obj(f) != oid]
             if learned.get("env"):
                 job_env = self.job_env()
                 changed += ["$" + n for n, v in learned["env"].items() if str(job_env.get(n, "")) != v]
@@ -145,10 +180,10 @@ class Lookup:
                 print(f"{uid}: run {run_id}: learned inputs changed: {changed}")
                 continue
             present = self.artifacts_of(run_id)
-            missing = [n for n in m.get("artifacts", []) if present is None or n not in present]
+            missing = [n for n in artifacts if present is None or n not in present]
             if missing:
                 print(f"{uid}: run {run_id}: its artifacts {missing} are gone")
                 continue
             return {"run_id": str(run_id), "result": m["result"], "outputs": m.get("outputs", {}),
-                    "artifacts": m.get("artifacts", []), "dir": dest}, note
+                    "artifacts": artifacts, "dir": dest}, "matching passing proof"
         return None, note

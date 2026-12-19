@@ -1,0 +1,71 @@
+name: Retain or restore a probe build
+description: Move the exact install layouts and solution outputs between probe runs.
+inputs:
+  name:
+    description: The retained build artifact name.
+    required: true
+  unit:
+    description: Logical build unit from the run plan.
+    required: true
+  keys:
+    description: Plan proof keys.
+    required: true
+  artifacts:
+    description: Names of the artifacts required for build reuse.
+    required: true
+  restore-run:
+    description: Run to download from. Empty retains the completed build.
+    required: false
+    default: ''
+  github-token:
+    description: Token with actions:read.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Download the exact previous build
+      if: inputs.restore-run != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/ci-probe-build/
+        run-id: ${{ inputs.restore-run }}
+        github-token: ${{ inputs.github-token }}
+    - name: Restore layouts and compiled solution outputs
+      if: inputs.restore-run != ''
+      shell: bash
+      run: tar -xf - < "$RUNNER_TEMP/ci-probe-build/build.tar"
+    - name: Archive the layouts and compiled solution outputs
+      if: inputs.restore-run == ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/ci-probe-build"
+        { printf 'layouts\0'; find src tests analyzers -type d \( -name bin -o -name obj \) -prune -print0; } |
+          # Stream to the file so GNU tar on Windows does not parse the drive letter as a remote host.
+          tar -cf - --null -T - > "$RUNNER_TEMP/ci-probe-build/build.tar"
+    - name: Upload the build archive
+      if: inputs.restore-run == ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/ci-probe-build/build.tar
+        if-no-files-found: error
+        retention-days: 90
+        overwrite: true
+    - name: Upload build logs
+      if: inputs.restore-run == ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: build-log-${{ inputs.name }}
+        path: evidence/*-build.binlog
+        if-no-files-found: error
+        retention-days: 90
+        overwrite: true
+    - name: Save the build proof
+      if: inputs.restore-run == ''
+      uses: ./.github/actions/ci-proof-save
+      with:
+        unit: ${{ inputs.unit }}
+        keys: ${{ inputs.keys }}
+        artifacts: ${{ inputs.artifacts }}

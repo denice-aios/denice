@@ -13,13 +13,13 @@ internal sealed class FakeAudioRedirection(List<string> events) : IBrowserAudioR
     public int OpenStreams { get; set; }
 
     /// <summary>Gets the mixer core the redirection was installed into.</summary>
-    internal MixerCore? Core { get; private set; }
+    internal IMixer? Core { get; private set; }
 
     /// <summary>Gets the clock the redirection was installed with.</summary>
     internal TimeProvider? Clock { get; private set; }
 
     /// <inheritdoc />
-    public void Install(MixerCore core, TimeProvider clock)
+    public void Install(IMixer core, TimeProvider clock)
     {
         events.Add("redirect audio");
         Core = core;

@@ -19,11 +19,9 @@
     <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
          contracts. -->
     <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
-    <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
-         through their interfaces. -->
-    <ProjectReference Include="../Denice.CrossPlatform.Windows.Hardware/Denice.CrossPlatform.Windows.Hardware.csproj" />
-    <!-- The non-GPU native owners (the Win32 window and its procedure, the COM runtime, the loaded-module patcher and the
-         wave-out replacements): this assembly reaches every native library and holds no unsafe code. -->
+    <!-- The native owners (the Win32 window and its procedure, the COM runtime, the loaded-module patcher and the
+         wave-out replacements) and the GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic,
+         reaches every native library only through their interfaces and holds no unsafe code. -->
     <ProjectReference Include="../Denice.CrossPlatform.Windows.Native/Denice.CrossPlatform.Windows.Native.csproj" />
   </ItemGroup>
 
@@ -31,11 +29,9 @@
        test-only Denice.CrossPlatform.Windows.Proof and reaches the shipped redirection through its probe
        (IWindowsRedirectionProbe, none in production) and the CEF host decorator seam (IChromiumHost). -->
 
-  <!-- PlatformServices.Register is internal (platform-create-internal); Denice.Engine reaches this one door
-       through the grant, and only from its own Registration.Register (DN0029). Keyless in source; the signing target injects the public key
-       on a signed build. -->
+  <!-- PlatformServices.Register is public, so Denice.Engine calls this one door without a grant, and only from its
+       Registration.Register (DN0029). Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
   </ItemGroup>

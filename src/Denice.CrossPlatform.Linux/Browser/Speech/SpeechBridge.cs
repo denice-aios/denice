@@ -285,7 +285,7 @@ internal sealed class SpeechBridge
                 return;
             }
 
-            _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech unavailable: the speech extension could not declare its voices: " + (Text(request["details"]?["error"]) ?? "no reason given")));
+            _ = ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech unavailable: the speech extension could not declare its voices: " + (Text(request["details"]?["error"]) ?? "no reason given")));
         }
 
         private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
@@ -313,7 +313,7 @@ internal sealed class SpeechBridge
 
                 // Chromium speaks one utterance at a time; one that is still sounding is replaced.
                 cancel = _bridge.StopCurrentLocked();
-                ServiceLookup.Get<MixerCore>().HoldSpeech(false);
+                ServiceLookup.Get<IMixer>().HoldSpeech(false);
                 utterance = new SpeechUtterance(id, speech.Text, _bridge._gate);
                 _owned[id] = utterance;
                 _bridge._current = utterance;

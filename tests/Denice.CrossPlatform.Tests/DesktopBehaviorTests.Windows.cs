@@ -2,7 +2,6 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
@@ -17,20 +16,15 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>Windows desktop behavior that needs no graphics adapter, run on every Windows test leg.</summary>
 public sealed class DesktopBehaviorTests
 {
-    // Fails at random on Windows (DPI awareness not yet set); still runs and gates (Tim: "IF it randomly FAILS it get's the tag.").
-    private const string WindowDpiAwarenessRandom = "issue #106 random DPI-awareness failure https://github.com/denice-aios/denice/issues/106";
-
     [Fact]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, WindowDpiAwarenessRandom)]
     public void WindowOpensWithAClientAreaPumpsAndDisposesCleanly()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        WindowsWindow window = WindowsWindow.Create(320, 240, new CallbackFailures());
+        WindowsWindow window = WindowsWindow.Create(320, 240);
         try
         {
             Assert.True(window.IsOpen);
-            Assert.NotEqual(0, window.Handle);
+            Assert.NotNull(window.Handle);
             SKSizeI client = window.GetClientSize();
             Assert.True(client.Width > 0 && client.Height > 0);
             window.Pump(SceneFit.FollowsWindow);
@@ -99,7 +93,7 @@ public sealed class DesktopBehaviorTests
         // ends with that error before any frame is presented or the browser starts, and the existing file is untouched. The
         // run's platform (the desktop, its window, encoder and mixer) is registered fresh on the test's layer, so this run
         // leaves production's shared services untouched.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-windows-recording-");
         try
@@ -109,8 +103,10 @@ public sealed class DesktopBehaviorTests
             var session = FixedApplicationSession.Create(new Uri("http://127.0.0.1/"));
             IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
+            // The run's clock, from the lookup: one whose short waits end at once.
             TimeProvider clock = InstantWaitClock.Create();
-            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), existing, 1, new RunControl(), clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10), recordingSize: null)));
+            _ = t.Use(clock).Settings(s => s.Run(existing, 1));
+            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock))));
 
             Assert.NotNull(failure);
             Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));

@@ -29,5 +29,5 @@ namespace Denice.Engine.Messages;
 [JsonSerializable(typeof(DiagnosticsFacts))]
 [JsonSerializable(typeof(DiagnosticsRun))]
 [JsonSerializable(typeof(DiagnosticsView))]
-[JsonSerializable(typeof(ShowCard))]
+[JsonSerializable(typeof(ShownCard))]
 internal sealed partial class ScreenJson : JsonSerializerContext;

@@ -54,7 +54,6 @@ internal static class StartupPage
             window.addEventListener('resize', orb);
             show();
             orb();
-            DeniceHost.motion();
           </script>
         </body>
         </html>

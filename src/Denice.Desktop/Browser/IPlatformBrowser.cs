@@ -5,7 +5,7 @@ using SkiaSharp;
 namespace Denice.Desktop.Browser;
 
 /// <summary>Owns the embedded browser on the application main thread.</summary>
-internal interface IPlatformBrowser
+public interface IPlatformBrowser
 {
     /// <summary>Gets a value indicating whether all browsers have closed.</summary>
     bool IsClosed { get; }
@@ -19,9 +19,6 @@ internal interface IPlatformBrowser
     /// <summary>Gets the orb's slot the main page last reported, in the page's points, or <see langword="null"/> before its first report.</summary>
     SKRect? OrbSlot { get; }
 
-    /// <summary>Gets whether the main page last reported that its reader prefers reduced motion, or <see langword="null"/> before its first report.</summary>
-    bool? ReducedMotion { get; }
-
     /// <summary>
     /// Starts transparent GPU rendering into the registered <see cref="IPlatformBrowserFrameSink"/>, which must finish
     /// reading each borrowed surface before returning, with the mixed audio handed to the registered
@@ -30,9 +27,11 @@ internal interface IPlatformBrowser
     /// <param name="url">The document URL.</param>
     /// <param name="width">The width in pixels.</param>
     /// <param name="height">The height in pixels.</param>
-    /// <param name="cachePath">The selected browser profile directory.</param>
-    /// <param name="debugPort">The optional localhost debugging port, or zero.</param>
-    void Start(Uri url, int width, int height, string cachePath, int debugPort);
+    /// <remarks>
+    /// When Chromium's graphics run as their own process (setting webengine.gpuProcess, read here), the graphics process
+    /// announces itself and its state is reported to the status door.
+    /// </remarks>
+    void Start(Uri url, int width, int height);
 
     /// <summary>Runs pending browser work on the main thread.</summary>
     void Pump();

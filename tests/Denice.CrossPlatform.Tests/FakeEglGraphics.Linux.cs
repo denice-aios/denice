@@ -1,10 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Native;
+using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Frames;
+using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using SkiaSharp;
 
@@ -14,7 +16,7 @@ namespace Denice.CrossPlatform.Tests;
 /// A Linux GPU with no GPU: every native step is recorded by name and succeeds unless the test makes it fail, CPU raster
 /// Skia surfaces and images stand in for the GL ones, and GL errors are scripted, so the GPU context, owned-texture and
 /// DMA-BUF import logic runs on any machine. <see cref="Begin"/> puts it, its X11 display (<see cref="Window"/>) and the
-/// real X11 startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them, and
+/// real X11 window and its startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them, and
 /// <see cref="OpenWindow"/> the desktop window.
 /// </summary>
 internal sealed class FakeEglGraphics : IEglGraphics
@@ -24,10 +26,10 @@ internal sealed class FakeEglGraphics : IEglGraphics
     private SKSurface? _windowTarget;
 
     /// <inheritdoc />
-    public nint Display { get; private set; }
+    public Handle? Display { get; private set; }
 
     /// <inheritdoc />
-    public nint NativeContext { get; private set; }
+    public Handle? NativeContext { get; private set; }
 
     /// <inheritdoc />
     public int LastError => Error;
@@ -75,7 +77,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal GlSyncWait FencePoll { get; set; } = GlSyncWait.AlreadySignaled;
 
     /// <summary>Gets the GL sync objects made and not yet deleted.</summary>
-    internal HashSet<nint> LiveFences { get; } = [];
+    internal HashSet<Handle> LiveFences { get; } = [];
 
     /// <summary>Gets or sets what CreateSkia reports.</summary>
     internal SkiaCreation Skia { get; set; } = SkiaCreation.Ready;
@@ -84,7 +86,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal uint NextTexture { get; set; } = 7;
 
     /// <summary>Gets or sets the image CreateDmaBufImage returns.</summary>
-    internal nint Image { get; set; } = 0x1000;
+    internal Handle? Image { get; set; } = new EglImage(0x1000);
 
     /// <summary>Gets or sets a failure thrown from the next FlushSkiaAndWait calls once this many have succeeded.</summary>
     internal int? FlushAndWaitFailsAfter { get; set; }
@@ -111,10 +113,10 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal FakeLinuxWindow Window { get; } = new();
 
     /// <inheritdoc />
-    public bool OpenDisplay(nint x11Display)
+    public bool OpenDisplay(Handle x11Display)
     {
         bool success = Step(nameof(OpenDisplay));
-        Display = success ? 0x500 : 0;
+        Display = success ? new EglDisplay(0x500) : null;
         return success;
     }
 
@@ -156,47 +158,47 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public EglImportState CreateImportContext()
+    public Handle? CreateImportContext()
     {
         bool success = Step(nameof(CreateImportContext));
-        return new EglImportState(success ? 0x700 : 0);
+        return success ? new EglImport(new EglImportState(0x700)) : null;
     }
 
     /// <inheritdoc />
-    public bool CreateImportPbuffer(EglImportState import)
+    public bool CreateImportPbuffer(Handle import)
     {
         ArgumentNullException.ThrowIfNull(import);
         bool success = Step(nameof(CreateImportPbuffer));
-        import.Surface = success ? 0x710 : 0;
+        Import(import).Surface = success ? 0x710 : 0;
         return success;
     }
 
     /// <inheritdoc />
-    public bool MakeImportCurrent(EglImportState import) => Step(nameof(MakeImportCurrent));
+    public bool MakeImportCurrent(Handle import) => Step(nameof(MakeImportCurrent));
 
     /// <inheritdoc />
-    public SkiaCreation CreateImportSkia(EglImportState import)
+    public SkiaCreation CreateImportSkia(Handle import)
     {
         Calls.Add(nameof(CreateImportSkia));
         return ImportSkia;
     }
 
     /// <inheritdoc />
-    public void ReleaseImportSkia(EglImportState import) => Calls.Add(nameof(ReleaseImportSkia));
+    public void ReleaseImportSkia(Handle import) => Calls.Add(nameof(ReleaseImportSkia));
 
     /// <inheritdoc />
-    public bool DestroyImportPbuffer(EglImportState import)
+    public bool DestroyImportPbuffer(Handle import)
     {
         ArgumentNullException.ThrowIfNull(import);
-        import.Surface = 0;
+        Import(import).Surface = 0;
         return Step(nameof(DestroyImportPbuffer));
     }
 
     /// <inheritdoc />
-    public bool DestroyImportContext(EglImportState import)
+    public bool DestroyImportContext(Handle import)
     {
         ArgumentNullException.ThrowIfNull(import);
-        import.Context = 0;
+        Import(import).Context = 0;
         return Step(nameof(DestroyImportContext));
     }
 
@@ -204,12 +206,13 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public bool CreateContext()
     {
         bool success = Step(nameof(CreateContext));
-        NativeContext = success ? 0x600 : 0;
+        NativeContext = success ? new EglContext(0x600) : null;
         return success;
     }
 
     /// <inheritdoc />
-    public bool CreateWindowSurface(nuint window) => Step(nameof(CreateWindowSurface) + ":" + window);
+    public bool CreateWindowSurface(Handle window) =>
+        Step(nameof(CreateWindowSurface) + ":" + (window.TryValue<X11WindowState>(out X11WindowState? state) ? state.Window : 0));
 
     /// <inheritdoc />
     public bool MakeCurrent() => Step(nameof(MakeCurrent));
@@ -273,23 +276,23 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public void Flush() => Calls.Add(nameof(Flush));
 
     /// <inheritdoc />
-    public nint FenceSync()
+    public Handle? FenceSync()
     {
         Calls.Add(nameof(FenceSync));
-        nint fence = 0x900 + _fencesMade++;
+        Handle fence = new GlSync(0x900 + _fencesMade++);
         _ = LiveFences.Add(fence);
         return fence;
     }
 
     /// <inheritdoc />
-    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds)
+    public GlSyncWait ClientWaitSync(Handle sync, bool flushFirst, ulong timeoutNanoseconds)
     {
         Calls.Add(nameof(ClientWaitSync));
         return FencePoll;
     }
 
     /// <inheritdoc />
-    public void DeleteSync(nint sync)
+    public void DeleteSync(Handle sync)
     {
         Calls.Add(nameof(DeleteSync));
         _ = LiveFences.Remove(sync);
@@ -380,7 +383,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public bool WrapImportTexture(EglImportState import, GpuTexture texture)
+    public bool WrapImportTexture(Handle import, GpuTexture texture)
     {
         ArgumentNullException.ThrowIfNull(texture);
         if (!Step(nameof(WrapImportTexture)))
@@ -393,7 +396,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public GlSyncWait CopyToTexture(EglImportState import, uint source, GpuTexture target, ulong timeoutNanoseconds)
+    public GlSyncWait CopyToTexture(Handle import, uint source, GpuTexture target, ulong timeoutNanoseconds)
     {
         ArgumentNullException.ThrowIfNull(target);
         Calls.Add(nameof(CopyToTexture));
@@ -417,7 +420,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public void BindImageImport() => Calls.Add(nameof(BindImageImport));
 
     /// <inheritdoc />
-    public nint CreateDmaBufImage(int[] attributes)
+    public Handle? CreateDmaBufImage(int[] attributes)
     {
         Calls.Add(nameof(CreateDmaBufImage));
         LastAttributes = attributes;
@@ -425,10 +428,10 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public bool DestroyImage(nint image) => Step(nameof(DestroyImage));
+    public bool DestroyImage(Handle image) => Step(nameof(DestroyImage));
 
     /// <inheritdoc />
-    public uint TextureFromImage(nint image)
+    public uint TextureFromImage(Handle image)
     {
         Calls.Add(nameof(TextureFromImage));
         return NextTexture;
@@ -459,16 +462,20 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>Starts a GPU context, 64 by 48 pixels, on this fake and its window, on the layer <see cref="Begin"/> began.</summary>
     /// <returns>The started context.</returns>
-    internal static LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48, new CallbackFailures());
+    internal static LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48);
 
-    /// <summary>Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window.</summary>
+    /// <summary>
+    /// Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window, with the
+    /// browser's GPU copy timeout (browser.gpuCopyTimeoutSeconds) at 1 s.
+    /// </summary>
     /// <param name="t">The layer <see cref="Begin"/> started.</param>
     /// <returns>The open window.</returns>
     internal static LinuxDesktopWindow OpenWindow(TestLayer t)
     {
+        _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(1)));
         var window = new LinuxDesktopWindow();
-        window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(1));
-        t.Use<IDesktopWindow>(window);
+        window.Open(64, 48, new CallbackFailures());
+        t.Use(window).Use<IDesktopWindow>(window).Use<IWindowFrames>(window);
         return window;
     }
 
@@ -493,17 +500,19 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <summary>
-    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
-    /// error scope runs over it; anything else the code asks for fails by name, or is production's.
+    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 window and its
+    /// startup error scope run over it; anything else the code asks for fails by name, or is production's. On a layer that fails
+    /// what it does not fake, the per-user data folder is faked too (<see cref="FakeUserDataFolder"/>): a test's settings
+    /// override (<see cref="OpenWindow"/>) reads the settings.yaml provider below it to tell whether the read value changed.
     /// </summary>
     /// <param name="unfaked">What a service the test does not fake is.</param>
     /// <returns>The layer; dispose it when the test ends.</returns>
     internal TestLayer Begin(Unfaked unfaked = Unfaked.Fail)
     {
-        TestLayer t = TestLookup.Begin(unfaked);
+        TestLayer t = unfaked == Unfaked.Fail ? FakeUserDataFolder.Use(TestLookup.Begin(unfaked)) : TestLookup.Begin(unfaked);
         t.Use<IEglGraphics>(this);
         t.Use<IX11Display>(Window);
-        t.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
+        t.Shared<IX11Window>(_ => new X11Window());
         return t;
     }
 
@@ -526,6 +535,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
         string plain = name.Split(':')[0];
         return !Failing.Contains(plain);
     }
+
+    private static EglImportState Import(Handle import) =>
+        import.TryValue<EglImportState>(out EglImportState? state) ? state : throw new ArgumentException("Not an import side this fake made.", nameof(import));
 
     private static SKSurface Raster(int width, int height) =>
         SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));

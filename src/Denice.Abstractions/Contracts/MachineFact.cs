@@ -3,39 +3,18 @@
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// One fact about the machine: a value, or Unknown with the reason it has none, or does-not-apply (not shown). Reads
-/// and formulas never guess: a value they cannot get is Unknown, with the reason.
+/// One fact about the machine, whatever its value type: whether it has a value, and the reason when it is Unknown.
+/// <see cref="MachineFact{T}"/> adds the value. Reads and formulas never guess: a value they cannot get is Unknown,
+/// with the reason. The factories here are the one way an OS read turns into a fact.
 /// </summary>
-/// <typeparam name="T">The fact's value type.</typeparam>
-public sealed record MachineFact<T>
-    where T : notnull
+public abstract record MachineFact
 {
-    /// <summary>Initializes a new instance of the <see cref="MachineFact{T}"/> class with a value.</summary>
-    /// <param name="value">The fact's value.</param>
-    public MachineFact(T value)
+    /// <summary>Initializes a new instance of the <see cref="MachineFact"/> class. Only <see cref="MachineFact{T}"/>
+    /// derives from it.</summary>
+    /// <param name="state">Whether the fact has a value.</param>
+    /// <param name="reason">Why the fact is Unknown; <see langword="null"/> otherwise.</param>
+    private protected MachineFact(MachineFactState state, string? reason)
     {
-        ArgumentNullException.ThrowIfNull(value);
-        State = MachineFactState.Known;
-        Value = value;
-    }
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="MachineFact{T}"/> class with no value: Unknown with the reason, or
-    /// does-not-apply with none.
-    /// </summary>
-    /// <param name="state"><see cref="MachineFactState.Unknown"/> or <see cref="MachineFactState.NotApplicable"/>.</param>
-    /// <param name="reason">Why there is no value: required for Unknown, and <see langword="null"/> for
-    /// does-not-apply.</param>
-    /// <exception cref="ArgumentException">The state is Known, Unknown has no reason, or does-not-apply has one.</exception>
-    public MachineFact(MachineFactState state, string? reason)
-    {
-        bool unknown = state == MachineFactState.Unknown && !string.IsNullOrWhiteSpace(reason);
-        bool notApplicable = state == MachineFactState.NotApplicable && reason is null;
-        if (!unknown && !notApplicable)
-        {
-            throw new ArgumentException("A fact with no value is Unknown with a reason, or does-not-apply with none.", nameof(state));
-        }
-
         State = state;
         Reason = reason;
     }
@@ -43,10 +22,33 @@ public sealed record MachineFact<T>
     /// <summary>Gets whether the fact has a value.</summary>
     public MachineFactState State { get; }
 
-    /// <summary>Gets the value when <see cref="State"/> is <see cref="MachineFactState.Known"/>; otherwise the
-    /// default.</summary>
-    public T? Value { get; }
-
     /// <summary>Gets why the fact is Unknown; <see langword="null"/> otherwise.</summary>
     public string? Reason { get; }
+
+    /// <summary>A text read: the trimmed text, or Unknown with the reason when there is none.</summary>
+    /// <param name="value">The text read, or <see langword="null"/> when the read gave none.</param>
+    /// <param name="reason">Why there is no value, for Unknown.</param>
+    /// <returns>The fact.</returns>
+    public static MachineFact<string> Text(string? value, string reason) =>
+        value?.Trim() is { Length: > 0 } text ? new MachineFact<string>(text) : Unknown<string>(reason);
+
+    /// <summary>A number read: the number, or Unknown with the reason when there is none.</summary>
+    /// <param name="value">The number read, or <see langword="null"/> when the read gave none.</param>
+    /// <param name="reason">Why there is no value, for Unknown.</param>
+    /// <returns>The fact.</returns>
+    public static MachineFact<int> Number(int? value, string reason) =>
+        value is { } number ? new MachineFact<int>(number) : Unknown<int>(reason);
+
+    /// <summary>Unknown, with the reason.</summary>
+    /// <typeparam name="T">The fact's value type.</typeparam>
+    /// <param name="reason">Why there is no value.</param>
+    /// <returns>The fact.</returns>
+    public static MachineFact<T> Unknown<T>(string reason)
+        where T : notnull => new(MachineFactState.Unknown, reason);
+
+    /// <summary>Does-not-apply: the system has no such value.</summary>
+    /// <typeparam name="T">The fact's value type.</typeparam>
+    /// <returns>The fact.</returns>
+    public static MachineFact<T> NotApplicable<T>()
+        where T : notnull => new(MachineFactState.NotApplicable, null);
 }
