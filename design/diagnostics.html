@@ -107,7 +107,7 @@
   const tools = document.getElementById('tools');
   const playBtn = h('button', { type: 'button', class: 'pg-btn', text: 'Play' });
   tools.append(playBtn);
-  Picker(tools, Object.keys(VIEWS).map((k) => [k, VIEWS[k].name]), view, (v) => { view = v; draw(); }, 'View');
+  Picker(tools, Object.keys(VIEWS).map((k) => [k, VIEWS[k].name]), view, (v) => { view = v; closed = false; draw(); }, 'View');
   Picker(tools, MACHINES, who, (v) => { who = v; draw(); }, 'Machine');
   // The policy, shown: one maker on the opt-out list (Tim: "let them chose to have their logo not indicated").
   const optOut = [];
@@ -121,6 +121,11 @@
   const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
   const runner = D.RunnerPanel({});
   const cv = D.CardsView({});
+  const caption = DeniceUI.SubmenuDisplay();
+  let closed = false;
+  function closeDiagnostics() { closed = true; win.s.set({ mode: 'none' }); win.s.parts.diagnostics.set({ pressed:false }); win.s.parts.diagnostics.el.focus(); }
+  win.s.set({ onDiagnostics: () => { if (closed) { closed=false; draw(); } else closeDiagnostics(); } });
+  win.s.el.addEventListener('keydown', e => { if (e.key === 'Escape' && !closed) { e.preventDefault(); closeDiagnostics(); } });
   const credits = D.Credits({ onToggle: (o) => { credBox.checked = o; } });
   const HEADS = { os: () => D.osHead(D.OS[who], optOut), cpu: () => D.cpuHead(D.CPU[who], optOut) };
   // Golden plays the run, so it holds only the cards the run has shown; Compact and Full show both (the run is in Golden only for now)
@@ -128,8 +133,11 @@
   const R = (r) => r.width + ' \u00d7 ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
   function draw() {
     const V = VIEWS[view];
-    const g = win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
-    D.place(win, cv, V.where);
+    const g = closed ? LayoutShell.compute(V.mode, W, H) : win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
+    if (V.where === 'display') {
+      caption.set({ name:'Diagnostics', child:'', onBack:null, onClose:closeDiagnostics, content:cv.el });
+      win.s.parts.display.empty.replaceChildren(caption.el);
+    } else { caption.el.remove(); D.place(win, cv, V.where); }
     cv.set({ density: view, heads: heads(), footer: view === 'golden' ? runner.el : null, enter: view === 'golden' });
     credits.set({ optOut });
     frame.stage.querySelector('.dn-shell').append(credits.el);   // inside Denice's window: its tokens and its edges

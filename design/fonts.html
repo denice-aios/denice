@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Denice fonts: options</title>
+<link rel="stylesheet" href="components.css">
+<style>
+@font-face{font-family:"Inter";src:url(fonts/inter.ttf)}
+@font-face{font-family:"Nunito";src:url(fonts/nunito.ttf)}
+@font-face{font-family:"Quicksand";src:url(fonts/quicksand.ttf)}
+@font-face{font-family:"Comfortaa";src:url(fonts/comfortaa.ttf)}
+@font-face{font-family:"Lexend";src:url(fonts/lexend.ttf)}
+@font-face{font-family:"Atkinson Hyperlegible";src:url(fonts/atkinsonhyperlegible.ttf)}
+@font-face{font-family:"Outfit";src:url(fonts/outfit.ttf)}
+@font-face{font-family:"Sora";src:url(fonts/sora.ttf)}
+@font-face{font-family:"Manrope";src:url(fonts/manrope.ttf)}
+@font-face{font-family:"Space Grotesk";src:url(fonts/spacegrotesk.ttf)}
+@font-face{font-family:"Noto Sans";src:url(fonts/notosans.ttf)}
+@font-face{font-family:"OpenDyslexic";src:url(fonts/opendyslexic.otf)}
+@font-face{font-family:"OpenDyslexic";font-weight:700;src:url(fonts/opendyslexic-bold.otf)}
+html,body{margin:0;background:var(--dn-ground);color:var(--dn-text);font-family:var(--dn-font)}
+#stage{width:1344px;height:760px;box-sizing:border-box;padding:14px 18px;display:grid;grid-template-columns:270px 1fr;grid-template-rows:auto 1fr;gap:12px}
+h1{grid-column:1/3;margin:0;font-size:16px;font-weight:600}
+#list{display:flex;flex-direction:column;gap:4px;overflow:auto}
+#list button{all:unset;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 10px;border:1px solid var(--dn-secondary);border-radius:5px;background:var(--dn-raised)}
+#list button[aria-pressed=true]{border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 22%,var(--dn-raised))}
+#list .nm{font-size:13px}#list .wm{font-size:22px}
+#list .tag{font-size:10px;color:var(--dn-muted)}
+#view{display:grid;grid-template-columns:1fr 290px;grid-template-rows:auto 1fr;gap:12px;min-height:0}
+#roles{grid-column:2;grid-row:1}#mainp{grid-column:1;grid-row:1}#page{grid-column:1;grid-row:2}#orb{grid-column:2;grid-row:2}
+.cat{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dn-accent);margin:6px 0 1px}
+.rolebtns{display:flex;gap:4px;margin-bottom:8px}.rolebtns button{all:unset;cursor:pointer;font-size:12px;padding:4px 8px;border:1px solid var(--dn-secondary);border-radius:4px}
+.rolebtns button[aria-pressed=true]{border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 25%,transparent)}
+#rolelist div{display:flex;justify-content:space-between;font-size:12px;padding:2px 0;color:var(--dn-muted)}#rolelist b{color:var(--dn-text)}
+.bar{display:flex;align-items:center;gap:14px;padding:6px 10px;border-radius:6px;background:color-mix(in srgb,var(--dn-ground) 60%,transparent);font-size:14px}
+.bar .logo{font-weight:700;font-size:16px}.bar .tab{color:var(--dn-muted)}.bar .tab.on{color:var(--dn-text);border-bottom:2px solid var(--dn-accent)}.bar .sp{flex:1}.bar .pill{font-size:11px;padding:2px 8px;border-radius:9px;background:color-mix(in srgb,var(--dn-secure) 30%,transparent)}
+.menu{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.menu div{display:flex;flex-direction:column;gap:2px;font-size:13px;padding:8px;border:1px solid var(--dn-secondary);border-radius:6px}.menu span{color:var(--dn-muted)}.menu .v{color:var(--dn-text)}
+.btns{display:flex;gap:8px}.btns button{font:inherit;font-size:13px;padding:5px 16px;border-radius:5px;border:1px solid var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 30%,transparent);color:var(--dn-text)}.btns .sec{background:transparent;border-color:var(--dn-secondary)}
+.panel{border:1px solid var(--dn-secondary);border-radius:8px;padding:10px 14px;background:var(--dn-raised);min-height:0}
+.panel h2{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dn-muted)}
+#wordmark{grid-column:1/3;display:flex;align-items:center;gap:28px}
+#wordmark .big{font-size:84px;line-height:1.05;white-space:nowrap}
+#wordmark .big b{font-weight:700}
+#wordmark .about{font-size:12px;color:var(--dn-muted);max-width:330px}
+#page{overflow:hidden}
+#page .ttl{font-size:22px;margin:2px 0 8px}
+#page p{font-size:15px;line-height:1.55;margin:0 0 8px}
+#page .small{font-size:12px;color:var(--dn-muted)}
+#orb{display:flex;flex-direction:column;align-items:center}
+#strip{grid-column:1/3;display:grid;grid-template-columns:repeat(13,1fr);gap:6px}
+#strip div{font-size:14px;text-align:center;padding:4px 0;border-radius:4px;background:var(--dn-raised);white-space:nowrap;overflow:hidden}
+</style>
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="stage">
+<h1>Denice fonts: choices for the main interface, the page, and Orb Art (recommended: up to 3 per category)</h1>
+<div id="list"></div>
+<div id="view">
+  <div class="panel" id="roles"><h2>Choose a role, then a font on the left</h2>
+    <div class="rolebtns"><button data-r="main">Main interface</button><button data-r="page">Page text</button><button data-r="orb">Orb Art</button></div>
+    <div id="rolelist"></div></div>
+  <div class="panel" id="mainp"><h2>Main interface</h2>
+    <div class="bar"><span class="logo">Denice</span><span class="tab on">Home</span><span class="tab">Diagnostics</span><span class="tab">Settings</span><span class="sp"></span><span class="pill">Connected</span></div>
+    <div class="menu"><div><b>WebEngine</b><span>Graphics process</span><span class="v">Own process</span></div><div><b>Updates</b><span>Channel</span><span class="v">working</span></div><div><b>Accessibility</b><span>Reduce motion</span><span class="v">On</span></div></div>
+    <div class="btns"><button>Save</button><button class="sec">Cancel</button></div></div>
+  <div class="panel" id="page"><h2>Page text</h2>
+    <div class="ttl">Good afternoon. Your desktop is ready.</div>
+    <p>Denice keeps your work, your voice and your settings on this machine. Ask for anything, and the orb shows what it is doing while it works.</p>
+    <p class="small">The quick brown fox jumps over the lazy dog. 0123456789 — Il1 O0 rn m — ÄÖÜ é ñ ç — Ελληνικά — Кириллица</p></div>
+  <div class="panel" id="orb"><h2>Orb Art</h2><svg id="orbsvg" width="250" height="250" viewBox="0 0 300 300"></svg></div>
+</div>
+</div>
+<script>
+const SYSTEM="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
+const CATS=[
+ ["Today",[["System","System",SYSTEM,"Each OS's own interface font; looks different per OS."]]],
+ ["Neutral and readable",[
+   ["Inter","Inter","Inter","The best-tested screen interface font; clear at every size, full weight range."],
+   ["Noto Sans","Noto Sans","Noto Sans","Widest language coverage; the safe choice for any language."],
+   ["IBM Plex Sans","IBM Plex Sans","IBM Plex Sans","Neutral but with character; a little engineered, very legible."]]],
+ ["Soft and round",[
+   ["Nunito","Nunito","Nunito","Rounded but still reads well as body text; full weight range."],
+   ["Quicksand","Quicksand","Quicksand","Light and round; best for headings and Orb Art."],
+   ["M PLUS Rounded 1c","M PLUS Rounded 1c","M PLUS Rounded 1c","Rounded, and also covers Japanese."]]],
+ ["Geometric and technical",[
+   ["Outfit","Outfit","Outfit","Clean geometric; strong outlines for Orb Art."],
+   ["Plus Jakarta Sans","Plus Jakarta Sans","Plus Jakarta Sans","Sharp and contemporary; readable as body text."],
+   ["Sora","Sora","Sora","Wide and technical; distinctive."]]],
+ ["Easier to read",[
+   ["OpenDyslexic","OpenDyslexic","OpenDyslexic","For readers with dyslexia."],
+   ["Atkinson Hyperlegible Next","Atkinson Hyperlegible Next","Atkinson Hyperlegible Next","For low vision: letters that can't be confused; newer, more weights and languages."],
+   ["Lexend","Lexend","Lexend","Made to reduce reading strain and improve reading speed."]]]];
+const FILES={"Source Sans 3":"sourcesans3","IBM Plex Sans":"ibmplexsans","Open Sans":"opensans","Roboto":"roboto","Public Sans":"publicsans","DM Sans":"dmsans","Work Sans":"worksans","Figtree":"figtree","Mulish":"mulish","Rubik":"rubik","Plus Jakarta Sans":"plusjakartasans","Red Hat Display":"redhatdisplay","Albert Sans":"albertsans","Andika":"andika","Readex Pro":"readexpro","Atkinson Hyperlegible Next":"atkinsonhyperlegiblenext","Comic Neue":"comicneue","Lexend Exa":"lexendexa","Inclusive Sans":"inclusivesans",
+ "Varela Round":"wordmark/varelaround","Fredoka":"wordmark/fredoka","Baloo 2":"wordmark/baloo2","M PLUS Rounded 1c":"wordmark/mplusrounded1c-Regular","Poppins":"wordmark/poppins-Regular","Montserrat":"wordmark/montserrat","Urbanist":"wordmark/urbanist","Josefin Sans":"wordmark/josefinsans","Lexend Deca":"wordmark/lexenddeca"};
+const st=document.createElement('style');st.textContent=Object.entries(FILES).map(([n,f])=>`@font-face{font-family:"${n}";src:url(fonts/${f}.ttf)}`).join('\n')+'\n@font-face{font-family:"Poppins";font-weight:700;src:url(fonts/wordmark/poppins-Bold.ttf)}@font-face{font-family:"M PLUS Rounded 1c";font-weight:700;src:url(fonts/wordmark/mplusrounded1c-Bold.ttf)}';document.head.appendChild(st);
+const FAM={};CATS.forEach(([,l])=>l.forEach(([n,,fam,about])=>FAM[n]={fam:fam===SYSTEM?SYSTEM:`"${fam}"`,about}));
+const pickd={main:"System",page:"System",orb:"Nunito"};let role="main";
+const L=document.getElementById('list');
+CATS.forEach(([cat,l])=>{const h=document.createElement('div');h.className='cat';h.textContent=cat;L.appendChild(h);
+ l.forEach(([n])=>{const b=document.createElement('button');b.dataset.n=n;b.innerHTML=`<span><span class="nm">${n}</span><br><span class="tag">${FAM[n].about}</span></span><span class="wm">Aa</span>`;
+  b.querySelector('.wm').style.fontFamily=FAM[n].fam;b.onclick=()=>{pickd[role]=n;draw();};L.appendChild(b);});});
+document.querySelectorAll('.rolebtns button').forEach(b=>b.onclick=()=>{role=b.dataset.r;draw();});
+const LIGHT=['rgb(96,128,255)','rgb(40,224,204)','rgb(236,246,255)'];
+function orb(fam){const svg=document.getElementById('orbsvg');
+ svg.innerHTML=`<defs><radialGradient id="g" cx="50%" cy="45%" r="60%"><stop offset="0%" stop-color="#1b2550"/><stop offset="100%" stop-color="#05070f"/></radialGradient></defs><circle cx="150" cy="150" r="146" fill="url(#g)" stroke="rgba(96,128,255,.35)"/>`+
+ [["Hello",120,56,0,1],["I'm ready",190,40,1,0]].map(([w,y,fs,c,bold])=>`<text x="150" y="${y}" text-anchor="middle" font-family='${fam}' font-size="${fs}" font-weight="${bold?700:400}" fill="none" stroke="${LIGHT[c]}" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 3.6">${w}</text>`).join('');
+ [...svg.querySelectorAll('text')].forEach((t,k)=>{let fs=+t.getAttribute('font-size');while(t.getBBox().width>[220,240][k]&&fs>8){fs--;t.setAttribute('font-size',fs);}});}
+function draw(){
+ document.querySelectorAll('.rolebtns button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===role));
+ document.querySelectorAll('#list button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.n===pickd[role]));
+ document.getElementById('rolelist').innerHTML=Object.entries({main:'Main interface',page:'Page text',orb:'Orb Art'}).map(([k,t])=>`<div><span>${t}</span><b>${pickd[k]}</b></div>`).join('');
+ document.getElementById('mainp').style.fontFamily=FAM[pickd.main].fam;document.getElementById('page').style.fontFamily=FAM[pickd.page].fam;
+ document.fonts.ready.then(()=>orb(FAM[pickd.orb].fam));}
+document.fonts.ready.then(draw);
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+/* This page only (orb-planet.html): the orb at the left, the one picker (view and vote) at the right. */
+.pg-band:has(.op-play) { padding-top: 12px; padding-bottom: 16px; }
+.pg-band:has(.op-play) .pg-nav { margin-bottom: 8px; }
+.op-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.op-head h1 { margin: 0; font-size: 26px; }
+.op-quote { margin: 6px 0 10px; font-size: 13px; line-height: 1.4; }
+.op-play { --orb: min(calc(100vh - 200px), 56vw, 720px); display: grid; grid-template-columns: var(--orb) minmax(300px, 1fr); gap: 24px; align-items: start; }
+.op-orb { width: 100%; min-width: 300px; aspect-ratio: 1; display: block; border-radius: 12px; background: var(--dn-ground); }
+.op-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.op-side h2 { margin: 0; font-size: 18px; }
+.op-tally { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.op-side .pg-seg { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.op-side .pg-seg .pg-btn { min-height: 40px; font-size: 15px; text-align: left; padding: 0 14px; }
+.op-side .mf-comment { width: 100%; min-height: 36px; margin-top: 8px; padding: 0 10px; font: inherit; font-size: 14px; border-radius: 8px;
+  border: 1px solid var(--pg-edge); background: Canvas; color: CanvasText; }
+.op-what { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--pg-chip); font-size: 14px; line-height: 1.5; }
+.op-what b { display: block; font-size: 15px; margin-bottom: 2px; }
+.op-what ul { margin: 4px 0 0; padding-left: 18px; }
+.op-what li { margin: 2px 0; }
+.op-what .op-every { margin-top: 10px; }
+.op-left { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.op-layers { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

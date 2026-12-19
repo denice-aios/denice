@@ -1,0 +1,337 @@
+{
+  "title": "Linux speech helper (espeak-ng, GPL-3.0-or-later): legal evaluation of the plan in denice#275",
+  "researched": "2026-12-18",
+  "notLegalAdvice": true,
+  "scope": "Research to inform a lawyer's review. Not legal advice. Sources read on 2026-12-18: the GPL-3.0 text, the FSF GPL FAQ, espeak-ng 1.52.0's own files, Debian's copyright file, and the Denice code on origin/working. Case law marked 'not re-checked' was not read in this research and is for counsel to confirm.",
+  "summary": "The plan's core is sound: a closed program that starts a GPL program as a child process and exchanges text, audio and simple events over pipes is the arrangement the FSF itself describes as 'normally separate programs'. Denice contains no espeak-ng code, is not built against espeak-ng's interface, and works without the helper. Three things in the plan are wrong or overstated. (1) Downloading at run time instead of bundling is not what keeps Denice closed: the GPL expressly allows separate programs on the same medium, and if the two were one program, a run-time download by Denice.ai's own app from Denice.ai's own release would not save it. (2) Denice.ai is the party that conveys the helper in every variant, so all GPL duties (licence text, complete source, notices, no added restrictions) fall on Denice.ai, and the user who never visits the release page must still be shown them. (3) Calling the helper 'general' in a README has no weight by itself; what counts is whether it really is usable and replaceable without Denice. Today the code says the opposite: LinuxHelperProcesses.cs calls it one of \"DENICE's own bundled helpers\", names it denice-speech and loads it from the installation folder. The remaining risk is that the helper is read as a wrapper whose only job is to let closed Denice use espeak-ng. That risk is reduced by substance, not by labels: a standalone command-line use, an engine-neutral versioned protocol, a Settings choice that lets the user point Denice at any program that speaks the protocol, and the option of using the distribution's own espeak-ng. Realistic worst case is bounded: GPL-3 section 8 gives a first-time violator 30 days to cure after notice, and the run-time pin lets Denice.ai switch the feature off for every install.",
+  "verdict": "Go ahead, with changes. On the FSF's own published criteria and on ordinary copyright principles, Denice and the helper are two programs, and Denice does not come under GPL-3. Confidence is moderately high, not certain: no court has ruled on a process boundary like this one, and the facts that both programs come from one company and were designed together are the weak point. Keep the separate repository, the pipe protocol and the no-shared-code rule; treat the run-time download as a product choice with a small tidiness benefit, not as the legal basis; make the helper really independent (standalone use, user-replaceable, neutral protocol and name); and put the GPL notices and source link inside Denice where the user can see them. Have counsel confirm the combined-work conclusion, the EULA carve-out and the patent position before release.",
+  "risks": [
+    {
+      "risk": "The helper is read as a wrapper that makes espeak-ng part of Denice (one combined program), which would require Denice itself to be offered under GPL-3 or the Linux speech feature to be withdrawn.",
+      "severity": "high",
+      "why": "Impact is high, likelihood low. The FSF says a wrapper does not help when everything is 'incorporated' in one larger program: \"The fact that proprietary module A communicates with GPL-covered module C only through X11-licensed module B is legally irrelevant; what matters is the fact that module C is included in the whole.\" Against that, the same FAQ says \"pipes, sockets and command-line arguments are communication mechanisms normally used between two separate programs. So when they are used for communication, the modules normally are separate programs. But if the semantics of the communication are intimate enough, exchanging complex internal data structures, that too could be a basis to consider the two parts as combined into a larger program.\" Text in, PCM audio and start/word/end/error events out is not an exchange of complex internal data structures; it is the same information the Web Speech API and speech-dispatcher expose. The weak facts: one company wrote both, for each other, the helper has no other user yet, and Denice pins one exact build.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLWrapper",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#MereAggregation",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLPlugins",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLInProprietarySystem",
+        "https://www.gnu.org/licenses/gpl-3.0.html"
+      ],
+      "mitigation": "Make the separation real: standalone command-line use, protocol versioned on its own, a Settings entry for a user-chosen engine command, neutral names, no shared memory or file-descriptor passing ever, and Denice working fully without the helper. Get counsel's written view."
+    },
+    {
+      "risk": "The plan relies on the run-time download as if it were what keeps Denice closed.",
+      "severity": "medium",
+      "why": "The GPL permits shipping separate programs together: \"Inclusion of a covered work in an aggregate does not cause this License to apply to the other parts of the aggregate.\" So bundling is allowed if the programs are separate, and if they are not separate the download does not help: Denice.ai writes the app that fetches it and Denice.ai hosts the release. The FSF rejected the nearest historical device, NeXT's plan to ship object files and \"let users link them with the rest of GCC, thinking this might be a way around the GPL's requirements. But our lawyer said that this would not evade the requirements\". The plan's sentence 'Downloading at run time from the helper's own release keeps the distribution with the helper project' describes no legal difference, because the helper project and Denice are the same legal person. Leaning on it also reads as a device.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://www.gnu.org/philosophy/pragmatic.html",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#MereAggregation",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#TwoPartyTivoization",
+        "https://github.com/denice-aios/denice/issues/275"
+      ],
+      "mitigation": "Rewrite section 4 of the plan: the legal basis is separate programs at arm's length. Keep the run-time download if wanted for product reasons (smaller installer, independent helper updates, remote switch-off), and say so."
+    },
+    {
+      "risk": "GPL duties are missed because the user never sees the helper's release page.",
+      "severity": "medium",
+      "why": "Denice.ai conveys the helper (\"To 'convey' a work means any kind of propagation that enables other parties to make or receive copies\"). Section 4 requires that you \"give all recipients a copy of this License along with the Program\". Section 6(d) allows source by download but \"you maintain clear directions next to the object code saying where to find the Corresponding Source\" and \"you remain obligated to ensure that it is available for as long as needed\". A silent background download satisfies neither unless the licence and the source pointer travel in the downloaded archive and are shown in the app. Old Denice builds keep downloading their pinned helper version for years, so every release's source must stay up as long as its binary does.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#SourceAndBinaryOnDifferentSites",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#SourceInCVS",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#HowCanIMakeSureEachDownloadGetsSource",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#DistributingSourceIsInconvenient"
+      ],
+      "mitigation": "Put COPYING, the notices and a SOURCE file (exact URL of the matching source archive) inside the downloaded archive; list the helper, its version, licence and source link in Denice's third-party notices screen; attach a complete source archive to every release and never delete a release."
+    },
+    {
+      "risk": "The source archive is incomplete: espeak-ng's build fetches the Sonic library from the network, and a Rust helper links crates statically.",
+      "severity": "medium",
+      "why": "Corresponding Source is \"all the source code needed to generate, install, and (for an executable work) run the object code and to modify the work, including scripts to control those activities\". espeak-ng 1.52.0's cmake/deps.cmake does FetchContent of https://github.com/waywardgeek/sonic.git when Sonic is not installed, so GitHub's automatic 'Source code' archive and a plain espeak-ng tarball both omit it. Sonic is Apache-2.0 (\"This file is licensed under the Apache 2.0 license\"), which is compatible with GPL-3 but carries its own notice duties. Every statically linked Rust crate is also part of the source, and each crate's licence must be GPL-3-compatible. The compiled voice data (phondata, dictionaries) is object form; its source is espeak-ng's phsource and dictsource.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/cmake/deps.cmake",
+        "https://github.com/waywardgeek/sonic",
+        "https://www.apache.org/licenses/GPL-compatibility.html"
+      ],
+      "mitigation": "Release one explicit source archive per version: helper source, vendored crates (cargo vendor), the full pinned espeak-ng tree, the pinned Sonic source or a build with Sonic off, and the build scripts. Add a licence check for crates to the helper's CI."
+    },
+    {
+      "risk": "The existing Denice code and names contradict the 'separate program' position.",
+      "severity": "medium",
+      "why": "src/Denice.CrossPlatform.Linux/Helpers/LinuxHelperProcesses.cs on origin/working says \"Starts DENICE's own bundled Linux helpers\", has `Bundled = [\"denice-speech\"]`, loads from the installation's `helpers` folder beside the application, and throws \"is not one of DENICE's bundled helpers\". The issue's first comment plans packaging to `<base>/helpers/denice-speech`. The FSF treats description as part of the test: \"The issue is simply one of form: how you describe what you are doing ... If people were to distribute GPL-covered software calling it 'part of' a system that users know is partly proprietary, users might be uncertain of their rights\".",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLInProprietarySystem",
+        "https://github.com/denice-aios/denice/issues/275"
+      ],
+      "mitigation": "Before the helper ships, rename and reword on the Denice side: the helper is a separate third-party-licensed program Denice can use, found in the user data folder or at a user-chosen path; nothing calls it part of Denice."
+    },
+    {
+      "risk": "Written statements of intent read as a scheme to get round the GPL.",
+      "severity": "medium",
+      "why": "Issue #275 has a section 'Why each step matters legally' and wording such as a helper 'published under espeak-ng's licence terms so that any party can use it in compliance'; the brief for this research says it is 'presented as' a general helper. Keeping programs at arm's length is lawful and is what the FSF tells proprietary vendors to do (\"you must make sure that the free and nonfree programs communicate at arms length\"). But documents that show the generality is only presentation would be used against Denice.ai in a dispute, and issue text is not privileged.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLInProprietarySystem",
+        "https://www.gnu.org/philosophy/pragmatic.html",
+        "https://github.com/denice-aios/denice/issues/275"
+      ],
+      "mitigation": "State facts, not framing: what the helper does, that it is GPL because it links espeak-ng, that Denice is a separate program that can use it. Take the legal reasoning out of the public helper README. Run the legal discussion through counsel."
+    },
+    {
+      "risk": "Denice's licence terms or installer restrict the helper.",
+      "severity": "medium",
+      "why": "Section 10: \"You may not impose any further restrictions on the exercise of the rights granted or affirmed under this License.\" An end-user agreement that forbids copying, modification, reverse engineering or redistribution of 'the Software and all components' would breach this if it reaches the helper. If the helper were ever bundled, the aggregate clause adds that \"the compilation and its resulting copyright are not used to limit the access or legal rights of the compilation's users beyond what the individual works permit\".",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html"
+      ],
+      "mitigation": "Add a carve-out to Denice's terms: the helper is a separate program under GPL-3.0-or-later, not part of the licensed software, and nothing in Denice's terms limits rights under its licence. No EULA acceptance gate in front of the helper's source."
+    },
+    {
+      "risk": "A pinned checksum that refuses any other helper looks like lock-down, and becomes a real GPL-3 duty if Denice ever ships on a device.",
+      "severity": "low",
+      "why": "The Installation Information duty applies to a \"User Product\", defined as \"any tangible personal property which is normally used for personal, family, or household purposes\", and only when \"the conveying occurs as part of a transaction in which the right of possession and use of the User Product is transferred\". Software downloaded to the user's own computer is not that transaction, so the duty does not apply to desktop Denice, and signing keys need not be published (FSF: \"The only time you would be required to release signing keys is if you conveyed GPLed software inside a User Product\"). If Denice is ever sold preinstalled on hardware, the user must be able to run a modified helper there.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#Tivoization",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GiveUpKeys",
+        "https://www.law.cornell.edu/uscode/text/15/2301"
+      ],
+      "mitigation": "Give Settings a 'use this speech engine program' entry that accepts a user-built helper without the pinned checksum. It also serves as the strongest evidence of separation."
+    },
+    {
+      "risk": "Parts of espeak-ng with other terms are shipped by accident (MBROLA voices) or old licence doubts are repeated.",
+      "severity": "low",
+      "why": "espeak-ng's README: \"eSpeak NG Text-to-Speech is released under the GPL version 3 or later license.\" Its MBROLA page: MBROLA \"Voices are cost-free for non-commerical purposes, but are not open source.\" MBROLA voices are not in espeak-ng, but must never be added to the helper's data. The old Apple-licensed ieee80.c that Fedora's review flagged as not GPL-compatible was rewritten in 2022 and in 1.52.0 is GPL-3-or-later with a 2-clause BSD alternative. Unicode data is under Unicode's permissive terms. Dictionary source files carry no per-file notices; Debian treats \"The rest of upstream sources\" as GPL-3-or-later and ships espeak-ng in its main archive from a repacked '+dfsg' tarball (what Debian removes was not established in this research).",
+      "sources": [
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/README.md",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/docs/mbrola.md",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/libespeak-ng/ieee80.c",
+        "https://sources.debian.org/data/main/e/espeak-ng/1.52.0%2Bdfsg-5/debian/copyright",
+        "https://bugzilla.redhat.com/show_bug.cgi?id=1376900",
+        "https://bugs.gentoo.org/832778"
+      ],
+      "mitigation": "Build with MBROLA support off and ship only espeak-ng's own data. Find out what Debian's repack removes and remove the same. Keep every upstream notice intact."
+    },
+    {
+      "risk": "Patent licence granted by publishing the helper.",
+      "severity": "low",
+      "why": "As author of the helper's own code Denice.ai is a 'contributor': \"Each contributor grants you a non-exclusive, worldwide, royalty-free patent license under the contributor's essential patent claims\", which are \"all patent claims owned or controlled by the contributor, whether already acquired or hereafter acquired, that would be infringed by ... making, using, or selling its contributor version, but do not include claims that would be infringed only as a consequence of further modification\". It reaches the helper, not Denice. Section 10 also bars suing anyone for patent infringement over the helper.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html"
+      ],
+      "mitigation": "Keep anything Denice.ai may want to patent (mixer-timed event release, the browser bridge) in Denice, where it already is, and out of the helper. Ask counsel about 'hereafter acquired' if the company is sold."
+    },
+    {
+      "risk": "The automatic download raises privacy, security and store-policy questions unrelated to the GPL.",
+      "severity": "low",
+      "why": "A download from a GitHub release shows the user's IP address and request details to GitHub. 'Sends no user data' is true of Denice's own data but not of the connection itself. Fetching and running an executable after install is also something some organisations and some app stores restrict (store rules were not researched).",
+      "sources": [
+        "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
+      ],
+      "mitigation": "Say it precisely in the privacy notice, send a generic client name and nothing else, and give Settings an off switch and a mirror address (both are already in the plan's direction)."
+    }
+  ],
+  "questions": [
+    {
+      "question": "1. Is Denice plus the helper one combined work, or two separate programs?",
+      "answer": "Two separate programs, on the FSF's criteria and on copyright principles. Mechanism: a child process and pipes, which the FSF says are \"normally used between two separate programs\". Semantics: text, a voice name and rate/pitch/volume go in; PCM audio and start, word (character position), end and error events come out. That is data any speech engine exposes, not \"complex internal data structures\". Denice contains no espeak-ng code and is not written against espeak-ng's API; the code on origin/working confirms it (ISpeechEngine takes a SpeechRequest and gets samples and word positions back; the bundled extension only talks to Denice over a local WebSocket and never to the engine). GPL-3 section 5 excludes from the GPL \"separate and independent works, which are not by their nature extensions of the covered work, and which are not combined with it such as to form a larger program\"; a browser shell is not by its nature an extension of a speech synthesiser, and it runs without one. Also, section 2: \"The output from running a covered work is covered by this License only if the output, given its content, constitutes a covered work\", so the audio Denice mixes is not GPL material. Does the 'generic helper' framing matter? Only a little. The FSF calls the test \"partly a matter of substance and partly form\". Form (how it is described) helps only when it matches substance. Same-company, designed-for-each-other authorship is not in the FSF's test and does not by itself merge two works, but it removes the easy argument that the helper exists independently, so independence has to be shown by facts.",
+      "confidence": "Moderately high. No court has decided a case like this.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-faq.en.html#MereAggregation",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLPlugins",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#NFUseGPLPlugins",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLInProprietarySystem",
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://www.law.cornell.edu/uscode/text/17/101"
+      ]
+    },
+    {
+      "question": "2. Does downloading at run time change anything compared with shipping in the installer? Who conveys, and what duties attach?",
+      "answer": "Legally almost nothing changes. If the programs are separate, bundling is allowed (the 'aggregate' paragraph of section 5). If they are not, a download that Denice performs from Denice.ai's own release does not cure it. Denice.ai conveys the helper either way, and conveys espeak-ng inside it. Duties: give the licence text with the program (section 4); keep notices intact; provide complete Corresponding Source, by download from the same place or with \"clear directions next to the object code\" (section 6(d)), for as long as the binary is offered; mark any modified espeak-ng files with \"prominent notices stating that you modified it, and giving a relevant date\" (section 5(a)); add no further restrictions (section 10). A written offer (6(b)) is not needed when source is offered by download beside the binary. Installation Information applies only to a 'User Product', which is \"tangible personal property\" transferred to the user; a desktop program downloaded to the user's own machine is not, so it does not apply now. The download does give three non-legal benefits: clean separation of artefacts, independent helper updates, and the ability to stop offering the helper to every install by changing the pin.",
+      "confidence": "High on the duties and on User Product; moderately high on 'the download changes nothing'.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#SourceAndBinaryOnDifferentSites",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#SourceInCVS",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#Tivoization",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GiveUpKeys"
+      ]
+    },
+    {
+      "question": "3. Could the plan look like a scheme to get round the GPL, and what strengthens or weakens the separation?",
+      "answer": "Yes, if the generality is only on paper. The FSF's view of 'the user does the combining' is the NeXT episode: shipping object files for users to link \"would not evade the requirements\". That concerned linking into one program; here nothing is ever linked on anyone's machine, so the real question is only whether the two are one program, and intent matters as colour, not as the test. Strengthens: the helper is useful alone (a command that speaks text to a WAV file or the sound device, with a man page); the protocol is engine-neutral and versioned on its own schedule; Denice accepts any program that speaks it, chosen in Settings; a second implementation or second client exists (for example an adapter for another engine, or a small example client in the helper's repository); the helper can use the distribution's own libespeak-ng; distribution packaging; neutral naming; Denice is complete without it. Weakens: the name denice-speech and 'bundled helper' wording; a protocol that mirrors Denice's internal types (utterance numbers from the extension, mixer block sizes); exact-checksum-only acceptance with no user override; any later move to shared memory or passed file descriptors (FSF: \"Using shared memory to communicate with complex data structures is pretty much equivalent to dynamic linking\"); Denice docs calling it part of Denice; text that says it is 'presented as' general.",
+      "confidence": "Moderately high.",
+      "sources": [
+        "https://www.gnu.org/philosophy/pragmatic.html",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLPlugins",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLInProprietarySystem",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLWrapper"
+      ]
+    },
+    {
+      "question": "4. What exactly is espeak-ng's licence, including data, dictionaries and trademarks?",
+      "answer": "Code and data: \"released under the GPL version 3 or later license\" (README, 1.52.0, released 2024-12-12). Other terms inside the 1.52.0 tree: getopt.c is 2-clause BSD (Windows only); ieee80.c is GPL-3-or-later or 2-clause BSD (the earlier Apple-notice file is gone); ucd-tools is GPL-3-or-later with Unicode data under Unicode's terms; speechPlayer (NV Access) is GPL-3-or-later; Sonic, fetched at build time, is Apache-2.0, compatible with GPL-3 in that direction; COPYING.APACHE is for the Android app, not used on Linux. Nothing found that is incompatible with GPL-3. MBROLA voices are non-commercial and not included; keep them out. Dictionaries and phoneme data live in the same repository with no separate licence, so they are GPL-3-or-later as part of the work; the provenance of individual word lists is not documented file by file. Trademarks: none found claimed by the project (its README only notes Google's Android mark); the GPL grants no trademark rights, so use the name only descriptively ('uses eSpeak NG') and do not put 'espeak' in the helper's name. A registry search was not done.",
+      "confidence": "High for the licence; medium for dictionary provenance and trademarks.",
+      "sources": [
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/README.md",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/COPYING",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/libespeak-ng/ieee80.c",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/cmake/deps.cmake",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/docs/mbrola.md",
+        "https://sources.debian.org/data/main/e/espeak-ng/1.52.0%2Bdfsg-5/debian/copyright",
+        "https://bugzilla.redhat.com/show_bug.cgi?id=1376900"
+      ]
+    },
+    {
+      "question": "5. Which licence for our own helper code, and what contributor terms?",
+      "answer": "GPL-3.0-or-later for the whole repository, matching espeak-ng. The binary must be GPL-3 in any case (FSF: \"The GPL says that the whole combined program has to be released under the GPL\"), and '-or-later' keeps it combinable with espeak-ng if a later GPL version appears; '-only' buys nothing. Denice.ai, as sole author of the helper's own code, can relicense that code at any time whatever licence it publishes under. That ability is lost for any outside contribution taken under the DCO alone, because the DCO certifies origin and inbound-equals-outbound licensing, not a broader grant. So: DCO sign-off plus a short contributor licence agreement (a licence grant to Denice.ai, not an assignment), or take no outside code until one is in place. Publish the protocol specification and any example client under a permissive licence (CC0 or MIT) so implementing it never raises a question. Notices: 'Copyright (C) 2026 Denice.ai' and an SPDX-License-Identifier line in each file; COPYING at the root; espeak-ng's notices untouched; a --version/--license output is good practice.",
+      "confidence": "High.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-faq.en.html#GPLModuleLicense",
+        "https://www.gnu.org/licenses/gpl-faq.en.html#AssignCopyright",
+        "https://developercertificate.org/",
+        "https://spdx.org/licenses/GPL-3.0-or-later.html"
+      ]
+    },
+    {
+      "question": "6. What does the patent clause (section 11) mean for Denice.ai?",
+      "answer": "Publishing the helper grants every recipient a royalty-free licence to any Denice.ai patent claim that the helper as published would infringe, now or acquired later, for the helper and versions of it. It does not license Denice itself. For espeak-ng's own code Denice.ai is a redistributor, not a contributor, so it grants nothing there, but section 10 still means Denice.ai may not bring a patent claim against anyone over the helper without losing its licence. The clauses on relying on third-party patent licences and on discriminatory patent deals only matter if Denice.ai holds such deals covering speech synthesis.",
+      "confidence": "Medium to high; counsel to confirm against any patent plans.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html"
+      ]
+    },
+    {
+      "question": "7. What must Denice's own terms and notices say or not say, and what about the privacy of the download?",
+      "answer": "Must not: describe the helper as part of the licensed software; apply Denice's restrictions (no copying, no modification, no reverse engineering, no redistribution) to it; require accepting Denice's terms to get its source. Should: carry a clause that open-source components are under their own licences which prevail for those components; list the helper in the in-app third-party notices with version, 'GPL-3.0-or-later', the licence text or a link, and the exact source link; keep the same in the downloaded folder. Privacy: the download reveals the user's IP address and a request to GitHub; disclose that, send nothing identifying, and keep the off switch and address override in Settings.",
+      "confidence": "High.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
+      ]
+    },
+    {
+      "question": "8. Which alternatives lower the risk, and at what cost?",
+      "answer": "(a) Helper uses the distribution's libespeak-ng when installed: Denice.ai then conveys only code it wrote; espeak-ng comes from the user's distribution. Lowest-risk way to keep word events. Cost: needs espeak-ng installed (common on desktops that ship a screen reader, not universal), and behaviour varies by version. Works well as the first choice with the downloaded build as fallback. (b) Denice runs the user's installed `espeak-ng` command directly: the FSF's plainest separate-program case and nothing conveyed, but the command gives audio without live word positions, so pages lose word events. (c) speech-dispatcher: client library is LGPL, but it plays audio itself and returns none, so it cannot feed the mixer (already ruled out in linux-speech-options.json). (d) A permissively licensed engine such as Flite: no GPL question at all and could run in-process, but unmaintained since 2022 and English-centred. (e) Piper: also GPL-3, same structure, bigger and no word timings from its C API. (f) A commercial or cloud engine: licence fees or page text leaving the machine. (g) A commercial licence for espeak-ng: not practical, the copyright is spread over many contributors.",
+      "confidence": "Medium to high.",
+      "sources": [
+        "https://www.gnu.org/licenses/gpl-faq.en.html#MereAggregation",
+        "https://github.com/brailcom/speechd",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/README.md"
+      ]
+    },
+    {
+      "question": "9. What is missing or wrong in the plan?",
+      "answer": "Wrong: the claim that bundling would change the legal position and that the download 'keeps the distribution with the helper project'; the heading 'If any one of these is missed, the legal position changes' (true for shared code and for the pipe protocol, not for the repository or the download). Missing: in-app and in-archive notices; the EULA carve-out; a user-replaceable engine in Settings; standalone use of the helper; a complete source archive that includes Sonic and vendored crates; MBROLA switched off; modified-file notices if espeak-ng is patched; source retention for every release still pinned by an old Denice; contributor terms; renaming and rewording in existing Denice code; a rule that the protocol never moves to shared memory; a written note that the pin doubles as the switch-off if a rights holder objects (section 8 gives 30 days to cure on first notice); a decision on what happens if Denice is ever shipped on hardware.",
+      "confidence": "High.",
+      "sources": [
+        "https://github.com/denice-aios/denice/issues/275",
+        "https://www.gnu.org/licenses/gpl-3.0.html",
+        "https://github.com/espeak-ng/espeak-ng/blob/1.52.0/cmake/deps.cmake"
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "order": 1,
+      "change": "Have counsel confirm in writing that Denice and the helper are separate programs, using the facts in this evaluation, before the helper is released.",
+      "why": "The one high-impact risk rests on a question no court has settled; a written opinion also shows good faith.",
+      "effort": "Small (outside counsel)"
+    },
+    {
+      "order": 2,
+      "change": "Make the helper usable and replaceable without Denice: a standalone command (text to WAV or sound device), a protocol with its own version numbers, and a Settings entry 'speech engine program' that accepts any program speaking the protocol, including a user-built helper, without the pinned checksum.",
+      "why": "Turns 'general helper' from a description into a fact, which is what the FSF's test and a court would look at. Also removes any lock-down argument.",
+      "effort": "Medium"
+    },
+    {
+      "order": 3,
+      "change": "Keep the protocol engine-neutral and coarse: text, voice, rate, pitch, volume in; PCM and start/word/end/error out, using Web Speech API terms. No Denice-internal identifiers or mixer sizes, and never shared memory or passed file descriptors. Publish the specification under CC0 or MIT.",
+      "why": "The FSF's line is 'intimate' communication with 'complex internal data structures'; this keeps well clear of it for good.",
+      "effort": "Small"
+    },
+    {
+      "order": 4,
+      "change": "Rename and reword on the Denice side before shipping: no 'denice-speech', no \"DENICE's own bundled helpers\", no `<base>/helpers`; the helper is found in the user data folder or at the user's chosen path and is described everywhere as a separate GPL program.",
+      "why": "Today's code and the issue's first comment describe it as a part of Denice, which contradicts the position.",
+      "effort": "Small"
+    },
+    {
+      "order": 5,
+      "change": "Rewrite section 4 of the plan and the helper README: the legal basis is separate programs at arm's length; the run-time download is a product choice. Remove 'so that any party can use it in compliance' and similar framing; state plain facts.",
+      "why": "Stops the plan depending on an argument that does not hold, and removes text that reads as a workaround.",
+      "effort": "Small"
+    },
+    {
+      "order": 6,
+      "change": "Show the GPL notices where the user is: COPYING, notices and a SOURCE file inside the downloaded archive; an entry in Denice's third-party notices with version, licence and the exact source link.",
+      "why": "Sections 4 and 6(d) duties fall on Denice.ai, and the user never sees the release page.",
+      "effort": "Small"
+    },
+    {
+      "order": 7,
+      "change": "Publish one complete source archive per helper release: helper source, vendored Rust crates, the full pinned espeak-ng tree, pinned Sonic (or build without it), build scripts. Never delete a release that any Denice version still pins. Add a crate-licence check to the helper's CI.",
+      "why": "Corresponding Source must be complete and stay available as long as the binary is offered; espeak-ng's build pulls Sonic from the network.",
+      "effort": "Medium"
+    },
+    {
+      "order": 8,
+      "change": "Add the carve-out to Denice's terms: the helper is a separate program under GPL-3.0-or-later, not part of the licensed software; open-source licences prevail for their components.",
+      "why": "Section 10 forbids further restrictions.",
+      "effort": "Small (counsel drafts)"
+    },
+    {
+      "order": 9,
+      "change": "Prefer the distribution's own libespeak-ng when present, with the downloaded build as fallback.",
+      "why": "When the system library is used, Denice.ai conveys only its own code. Cost: behaviour differs by installed version.",
+      "effort": "Medium"
+    },
+    {
+      "order": 10,
+      "change": "Build espeak-ng with MBROLA off, ship only its own data, check what Debian's '+dfsg' repack removes and remove the same, keep all upstream notices, and mark any patched file with a dated change notice.",
+      "why": "Keeps non-commercial material out and meets section 5(a).",
+      "effort": "Small"
+    },
+    {
+      "order": 11,
+      "change": "Licence the helper repository GPL-3.0-or-later with SPDX headers and 'Copyright (C) 2026 Denice.ai'; take outside contributions only with DCO sign-off plus a short licence-grant CLA.",
+      "why": "Keeps Denice.ai able to relicense its own helper code later.",
+      "effort": "Small"
+    },
+    {
+      "order": 12,
+      "change": "Keep the pin as a documented switch-off, and keep patentable work in Denice, not in the helper.",
+      "why": "Section 8 allows a 30-day cure on first notice; section 11 licenses patents that read on the helper.",
+      "effort": "Small"
+    },
+    {
+      "order": 13,
+      "change": "Word the privacy notice precisely (GitHub sees the IP address; Denice sends nothing else) and keep the Settings off switch and address override.",
+      "why": "'Sends no user data' is not accurate about the connection itself.",
+      "effort": "Small"
+    }
+  ],
+  "questionsForCounsel": [
+    "Do you agree that Denice and the helper are separate works under GPL-3 section 5's last paragraph and under US and EU copyright law, given a child process, pipes, and a text-in / audio-and-events-out protocol? Does common authorship and design-for-each-other change your view?",
+    "Is there case law we should weigh on works that interoperate without copying (for example Lewis Galoob v. Nintendo, Micro Star v. FormGen, Oracle v. Google, and in the EU SAS Institute v. World Programming under Directive 2009/24/EC)? These were not re-checked in this research.",
+    "Does it matter legally whether the helper is downloaded at run time or shipped in the installer? If not, is there any reason to prefer one?",
+    "Is Denice.ai's hosting of the release plus Denice's automatic download a 'conveying' by Denice.ai in every jurisdiction we sell in, and are in-archive licence files plus an in-app notice enough for sections 4 and 6(d)?",
+    "Please draft the end-user terms carve-out for the helper and other open-source components.",
+    "Confirm that 'User Product' does not reach download-only desktop software, and what changes if Denice is preinstalled on hardware we sell.",
+    "Section 11: which Denice.ai patent claims, present or future (including after an acquisition), would be licensed by publishing the helper? Any effect on existing patent agreements?",
+    "Contributor terms: is DCO plus a licence-grant CLA the right instrument for keeping relicensing rights, and should the protocol specification be CC0 or MIT?",
+    "Dictionary and voice data provenance in espeak-ng is not documented per file. Is reliance on the project's GPL-3-or-later statement and Debian's acceptance enough, or do you want an audit of the languages we ship?",
+    "Is any trademark claimed in 'eSpeak' or 'eSpeak NG' in our markets, and is descriptive use in notices safe?",
+    "Recent enforcement: Artifex v. Hancom (N.D. Cal. 2017) treated the GPL as enforceable in contract and copyright; search results report a December 2025 ruling in SFC v. Vizio. Do these change remedies or who can sue us (rights holders only, or recipients too)?",
+    "Privacy: is disclosure of the GitHub download in the privacy notice sufficient under GDPR and similar laws, or is a first-run notice needed?"
+  ],
+  "codeFindings": [
+    "src/Denice.CrossPlatform.Linux/Browser/Speech/ISpeechEngine.cs: the engine contract is voices, Speak(request, utterance), Cancel(). No espeak-ng types.",
+    "src/Denice.CrossPlatform.Linux/Browser/Speech/SpeechUtterance.cs: resampling, mixer queueing and event timing are done in Denice, after the engine returns samples and word positions. The helper needs none of it.",
+    "src/Denice.CrossPlatform.Linux/Browser/Speech/Extension/*: Denice's own chrome.ttsEngine extension; talks only to Denice over a local WebSocket (/platform/speech). No engine code; not relevant to the GPL question.",
+    "src/Denice.CrossPlatform.Linux/Helpers/LinuxHelperProcesses.cs: says \"DENICE's own bundled Linux helpers\", `Bundled = [\"denice-speech\"]`, `DirectoryName = \"helpers\"` beside the application. Conflicts with the approved plan and with the separate-program position.",
+    "src/Denice.CrossPlatform.Linux/Browser/Speech/LinuxSpeechEngines.cs: `Installed => false`; no engine ships today."
+  ],
+  "sourcesNote": "gnu.org, github.com/espeak-ng and sources.debian.org pages were fetched and quoted directly on 2026-12-18. Fedora's legal-list thread could not be opened (access denied); its content is known only from a search summary. The copyleft.org guide page was unreachable. Case names are given for counsel to verify."
+}

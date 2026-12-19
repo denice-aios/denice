@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Object categories — the problem to solve</title>
+<style>
+:root{color-scheme:dark;--bg:#10151e;--panel:#192230;--ink:#f1f5fc;--muted:#b8c6d9;--line:#344359;--blue:#98c9ff;--green:#8ee1be;--red:#ffb0ad}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:20px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1100px;margin:auto;padding:48px 36px 60px}section{padding:32px 0;border-bottom:1px solid var(--line)}header{padding-bottom:20px}.eyebrow{font-size:14px;letter-spacing:.13em;text-transform:uppercase;color:var(--blue);font-weight:750}h1{font-size:clamp(36px,4.5vw,54px);line-height:1.12;letter-spacing:-.035em;max-width:900px;margin:16px 0 22px}h2{font-size:30px;line-height:1.2;margin:0 0 18px;letter-spacing:-.02em}p{margin:12px 0}.lead{font-size:25px;line-height:1.45;max-width:960px}.muted,small{color:var(--muted)}.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:24px 0}.card{padding:22px 24px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.label{font-size:15px;text-transform:uppercase;letter-spacing:.07em;font-weight:750}.right{color:var(--green)}.wrong{color:var(--red)}.formula{font-size:28px;font-weight:750;margin:14px 0}.card p:last-child{margin-bottom:0}.callout{border-left:4px solid var(--blue);padding:4px 0 4px 22px;margin-top:22px}.flow{display:flex;align-items:center;gap:18px;font-size:23px;font-weight:700;margin:22px 0}.flow span:not(.arrow){padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.arrow{color:var(--blue)}table{border-collapse:collapse;width:100%;margin:20px 0}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:13px 16px}th{width:23%;padding-left:0;color:var(--blue);font-weight:650}td{padding-right:0}.criteria{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.criteria strong{display:block;font-size:23px;margin-bottom:8px}.criteria p{margin:0}footer{font-size:15px;color:var(--muted);padding-top:24px}a{color:var(--blue)}code{font-size:.92em}details{margin-top:12px}summary{cursor:pointer}details p{max-width:950px}@media(max-width:700px){main{padding:28px 22px}.pair,.criteria{grid-template-columns:1fr}.flow{flex-direction:column;align-items:stretch;gap:8px}.arrow{text-align:center}.lead{font-size:23px}th{width:30%}th,td{padding:12px 8px}h2{font-size:28px}}@media print{body{background:white;color:black}main{padding:0}.card,.flow span:not(.arrow){background:#f0f3f6}section{break-inside:avoid}*{color:black!important}}
+</style>
+</head>
+<body><main>
+<header>
+<div class="eyebrow">Problem definition · Object classification</div>
+<h1>We need one category for each type, with clear rules for its use.</h1>
+<p class="lead">Denice lacks a taxonomy that distinguishes services, helpers, data objects and the other kinds of objects an application needs. Without those boundaries, we cannot consistently decide how each type may be constructed, used, tested or mocked.</p>
+</header>
+<section aria-labelledby="reversal">
+<h2 id="reversal">A service requirement became a service definition.</h2>
+<div class="pair">
+<div class="card"><div class="label right">Required direction</div><div class="formula">Service → has an interface</div><p>The interface is a requirement of being a service in Denice’s service-locator design.</p></div>
+<div class="card"><div class="label wrong">Current classification</div><div class="formula">Has an interface → service</div><p>The analyzer uses the interface to decide that a type is a service. That reverses the relationship.</p></div>
+</div>
+<p>A helper or data object may also implement an interface. That alone does not establish that it should be constructed through the service locator or subject to service storage rules.</p>
+<div class="callout"><strong>The missing information is the type’s intended category.</strong><br>An interface describes a contract. It does not, by itself, tell us how instances are allowed to be managed.</div>
+</section>
+<section aria-labelledby="rules">
+<h2 id="rules">Each category must settle these questions.</h2>
+<div class="flow" aria-label="Intended use determines category, which determines applicable rules"><span>Intended use</span><span class="arrow">→</span><span>One category</span><span class="arrow">→</span><span>Applicable rules</span></div>
+<table aria-label="Questions the taxonomy must answer">
+<tbody>
+<tr><th scope="row">Construction</th><td>Who may create an instance? Must it come from the service locator, or may its caller construct it?</td></tr>
+<tr><th scope="row">Use & ownership</th><td>May a caller store or share it? Who owns its lifetime and disposes it when necessary?</td></tr>
+<tr><th scope="row">Contracts</th><td>Does this category require an interface? What does implementing one mean for this category?</td></tr>
+<tr><th scope="row">Testing</th><td>How is the object created and exercised in a test? Which dependencies may the test replace?</td></tr>
+<tr><th scope="row">Mocking</th><td>Should callers be able to substitute this object? If so, where is that substitution made?</td></tr>
+</tbody></table>
+<p class="muted">Service, Helper and Data Object are examples of the categories under discussion. Their complete definitions and the remaining categories are still unresolved.</p>
+</section>
+<section aria-labelledby="complete">
+<h2 id="complete">The taxonomy is incomplete until every type has one answer.</h2>
+<div class="criteria">
+<div class="card"><strong>No overlapping categories.</strong><p>If a type fits both Service and Helper, the definitions must explain which applies and why.</p></div>
+<div class="card"><strong>No unexplained leftovers.</strong><p>If a type fits nowhere, we must identify the missing category or the problem with that type’s responsibilities.</p></div>
+<div class="card"><strong>Rules follow the category.</strong><p>Two types in the same category must receive consistent construction, usage, testing and mocking rules.</p></div>
+</div>
+<p class="callout">Labels such as “coordinates work” or “holds information” describe behavior, but do not settle these rules. The problem is to define categories with boundaries precise enough that developers and analyzers reach the same classification.</p>
+</section>
+<footer>
+This page defines the problem. The category definitions and their enforcement mechanisms remain to be designed.
+<details><summary>Current analyzer evidence</summary><p><code>ServiceType.IsServiceClass</code> classifies a class or struct in a Denice-prefixed assembly as a service when it implements an interface from a Denice-prefixed assembly. COM interfaces and <code>Denice.Composition</code> are excluded. Clock types are also classified as services. DN0024, DN0044 and DN0045 use this shared classifier.</p><p>Source: <code>analyzers/Denice.Analyzers/ServiceType.cs</code>, <code>origin/working</code> at <code>effca4b36e16</code>.</p></details>
+</footer>
+</main></body></html>

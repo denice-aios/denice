@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice type categories (live)</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="types-view.css">
+<style>
+:root{--bg:#f6f5f1;--ink:#1d2430;--muted:#5b6472;--line:#d9d6cc;--card:#fff;--none:#8a8f98}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1300px;margin:0 auto;padding:18px 22px 60px}
+header{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+h1{font-size:26px;margin:0}
+h2{font-size:20px;margin:0 0 10px}
+.sub{color:var(--muted);font-size:15px}
+.live{font-size:13px;color:var(--muted)}
+.live b{color:#2f7d4f}
+nav{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0 0;font-size:14px}
+nav a{color:var(--muted)}
+.progress{height:12px;border-radius:6px;background:#e7e4da;overflow:hidden;margin:12px 0 4px;display:flex}
+.progress span{display:block;height:100%}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-top:16px}
+section.bare{background:none;border:0;padding:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:14px 0 0}
+.tile{background:var(--card);border:1px solid var(--line);border-left:8px solid var(--c);border-radius:8px;padding:10px 12px;cursor:pointer}
+.tile .n{font-size:28px;font-weight:700}
+.tile .name{font-weight:600}
+.tile .m{font-size:14px;color:var(--muted);margin-top:4px}
+.tile.sel{outline:3px solid var(--c)}
+.guide{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px}
+.gcard{border:1px solid var(--line);border-top:6px solid var(--c);border-radius:8px;padding:12px 14px}
+.gcard h3{margin:0 0 6px;font-size:18px}
+.gcard .tell{margin-top:8px;font-size:15px}
+.gcard .missing{color:var(--muted);font-size:14px;font-style:italic}
+pre{background:#f3f1ea;border-radius:6px;padding:8px 10px;margin:8px 0 0;font:13px/1.4 ui-monospace,Menlo,monospace;overflow:auto;white-space:pre}
+.ex{font-size:14px;color:var(--muted);margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top}
+th{background:#faf9f6;font-size:14px;color:var(--muted)}
+.settled{display:inline-block;background:#1f7a3a;color:#fff;font-size:12px;font-weight:600;padding:1px 7px;border-radius:9px;vertical-align:middle;margin-left:4px}
+.rules td:first-child{font-weight:600;white-space:nowrap}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.card h3{margin:0 0 6px;font-size:17px}
+.mx th,.mx td{text-align:center;padding:5px 6px;font-size:14px}
+.mx th:first-child,.mx td:first-child{text-align:left}
+.mx thead th{color:#fff;background:var(--c,#999);border-radius:4px 4px 0 0;font-weight:600}
+.mx thead th.plain{background:none;color:var(--muted)}
+.mx td.cell{cursor:pointer}
+.mx td.cell:hover{background:#f3f1ea}
+.mx td.sel{outline:2px solid var(--c);outline-offset:-2px}
+.mdot{display:inline-block;border-radius:50%;background:var(--c);vertical-align:middle;margin-right:4px}
+.mt{font-weight:700}
+.listcols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px}
+.recent li{list-style:none;padding:6px 0;border-bottom:1px solid #eee;font-size:15px}
+.recent ul{margin:0;padding:0}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--c);margin-right:6px}
+.tools{display:flex;gap:10px;margin-bottom:8px;align-items:center;flex-wrap:wrap}
+.tools .chip{font-size:14px;background:#efece3;border-radius:12px;padding:2px 10px;cursor:pointer}
+input[type=search]{flex:1;min-width:220px;font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:6px}
+details.grp{border-left:6px solid var(--c);margin:6px 0;background:#fcfbf8;border-radius:4px}
+details.grp>summary{cursor:pointer;padding:6px 10px;font-weight:600}
+details.sub{margin:0 0 4px 14px}
+details.sub>summary{cursor:pointer;padding:4px 6px;font-size:15px;color:var(--muted)}
+.lt{table-layout:fixed}
+.lt col.c1{width:26%}.lt col.c2{width:9%}.lt col.c3{width:40%}.lt col.c4{width:25%}
+.lt td.t{font-weight:600;overflow-wrap:anywhere}
+.lt td.f{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.listwrap{max-height:640px;overflow:auto}
+tr.new,li.new{animation:flash 2.5s ease-out}
+@keyframes flash{from{background:#fff3b0}to{background:transparent}}
+.empty{color:var(--muted);font-size:15px}
+.hidden{display:none}
+.dtab{border-collapse:collapse;margin:6px 0;font-size:13px;width:100%}.dtab th,.dtab td{border:1px solid #ddd;padding:3px 6px;text-align:left;vertical-align:top}.dtab th{background:#f4f4f4}
+.dcode{background:#f6f6f6;padding:8px;font-size:12px;overflow:auto;white-space:pre}
+.debt{background:#000;color:#fff;font-size:10px;padding:1px 5px;border-radius:8px;vertical-align:middle}
+.debtnote{margin-top:3px;font-size:12px;color:#333}
+.ovw{display:flex;gap:18px;align-items:stretch}.ovw .tiles{flex:1}
+.marks{width:190px;margin-top:14px;padding:8px;border:2px dashed #000;border-radius:10px;background:#fafafa}
+.markhead{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#000;font-weight:700;margin-bottom:6px}
+.marks .tile{border-left-color:#000;background:#fff}
+.gcard.flag{border:2px dashed #000;border-top:6px solid #000;background:#fafafa;grid-column:1/-1}
+.mx th.flagcol,.mx td.flagcol{border-left:3px double #000;background:#f6f6f6}
+.mx th.flagcol{background:#000;color:#fff}
+.mx .fl{font-size:10px;font-weight:400;text-transform:uppercase}
+/* With the build's types (?source=): the page builds from the categories down to one type's facts. */
+body.built main>section,body.built #progress,body.built nav{display:none}
+#types{margin-top:6px;height:calc(100vh - 58px);min-height:640px;display:grid;grid-template-columns:1fr 268px;gap:12px;font-size:13px;color:var(--dn-text)}
+#types[hidden]{display:none}
+.tc-main{min-height:0;display:flex;flex-direction:column;gap:8px}
+.tc-h{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dn-secondary)}
+.tc-approved{display:grid;grid-template-columns:1fr;gap:10px}
+.tc-card{display:flex;flex-direction:column;gap:4px;text-align:left;font:inherit;color:inherit;background:var(--dn-surface);border:1px solid var(--dn-divider);border-top:4px solid var(--c);border-radius:8px;padding:9px 12px;cursor:pointer;min-height:0;overflow:hidden}
+.tc-card:hover{border-color:var(--c);border-top-color:var(--c)}
+.tc-card .tc-name{display:flex;align-items:baseline;gap:8px;font-size:16px;font-weight:600}
+.tc-card .tc-n{margin-left:auto;font-size:20px;font-weight:600}
+.tc-card .tc-n small{font-size:12px;font-weight:400;color:var(--dn-secondary);margin-left:4px}
+.tc-badge{font-size:11px;font-weight:600;color:var(--dn-secure);border:1px solid var(--dn-secure);border-radius:9px;padding:0 6px}
+.tc-meaning{color:var(--dn-text);line-height:1.35}
+.tc-label{color:var(--dn-secondary);font-size:12px;margin-right:4px}
+.tc-line{line-height:1.35}
+.tc-approved .tc-card{flex-direction:row;align-items:baseline;gap:12px;padding:7px 12px}
+.tc-approved .tc-name{flex:none}
+.tc-approved .tc-meaning{flex:1}
+.tc-proposed{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:1fr;gap:10px}
+.tc-tall{grid-row:span 2}
+.tc-tall .tc-clamp{-webkit-line-clamp:5}
+.tc-open.tc-clamp{-webkit-line-clamp:3}
+.tc-card>*{flex-shrink:0}
+.tc-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.tc-ex{display:flex;flex-wrap:wrap;gap:4px}
+.tc-ex span{background:var(--dn-raised);border-radius:4px;padding:0 6px;font-size:12px}
+.tc-open{color:var(--dn-secondary);font-size:12px;line-height:1.35}
+.tc-open b{color:rgb(var(--dn-warn-rgb));font-weight:600}
+.tc-side{min-height:0;display:flex;flex-direction:column;gap:8px;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:8px;padding:10px 12px;overflow:auto}
+.tc-stat{width:100%;display:flex;align-items:baseline;gap:8px;text-align:left;font:inherit;color:var(--dn-text);background:var(--dn-raised);border:1px solid transparent;border-left:3px solid var(--m,var(--dn-divider));border-radius:6px;padding:5px 9px;cursor:pointer}
+.tc-stat b{font-size:17px;min-width:2.4em;text-align:right}
+.tc-stat:hover,.tc-stat.sel{border-color:var(--m,var(--dn-accent))}
+.tc-sub{color:var(--dn-secondary);font-size:12px;line-height:1.35}
+.tc-detail{flex:1;min-height:0;display:grid;grid-template-columns:330px 1fr 360px;gap:12px}
+.tc-info{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+.tc-info .tc-label{display:block;margin-bottom:1px}
+.tc-count{font-size:13px;font-weight:400;color:var(--dn-secondary);margin-left:10px}
+.tc-dhead{flex-direction:row!important;align-items:baseline;gap:14px!important}
+.tc-back{font:inherit;color:var(--dn-accent);background:none;border:0;padding:0;cursor:pointer}
+.tc-dhead{display:flex;flex-direction:column;gap:4px;border-left:4px solid var(--c);padding-left:10px}
+.tc-dhead .tc-name{font-size:18px;font-weight:600}
+.tc-list{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:3px}
+.tc-list details>summary{cursor:pointer;padding:4px 8px;border-radius:6px;background:var(--dn-surface);font-weight:600;list-style:none;display:flex;gap:8px}
+.tc-list details>summary::-webkit-details-marker{display:none}
+.tc-list details>summary span{color:var(--dn-secondary);font-weight:400}
+.tc-types{columns:250px;column-gap:12px;padding:4px 4px 8px}
+.tc-type{display:block;width:100%;break-inside:avoid;text-align:left;font:inherit;color:var(--dn-text);background:none;border:0;border-left:2px solid var(--m);border-radius:4px;padding:1px 6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-type:hover{background:var(--dn-raised)}
+.tc-type.sel{background:color-mix(in srgb,var(--m) 25%,var(--dn-raised))}
+.tc-type small{color:var(--dn-secondary);font-size:11px;margin-left:4px}
+.tc-item{border-left:3px solid var(--m);padding:4px 8px;margin-bottom:4px;background:var(--dn-surface);border-radius:4px}
+.tc-item .tc-gone{text-decoration:line-through}
+.tc-facts{min-height:0;overflow:auto;background:var(--dn-surface);border-radius:8px;padding:12px;border-top:3px solid var(--m,var(--dn-divider))}
+.tc-note{background:var(--dn-surface);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.tc-note h4{margin:0 0 4px;font-size:14px}
+.tc-note p{margin:4px 0;line-height:1.4}
+.tc-note table{border-collapse:collapse;font-size:12px;margin-top:6px}
+.tc-note th,.tc-note td{border:1px solid var(--dn-divider);padding:3px 6px;text-align:left;vertical-align:top}
+.tc-note pre{background:var(--dn-raised);color:var(--dn-text);padding:6px 8px;border-radius:6px;font-size:12px;white-space:pre-wrap}
+/* With the build's types (?source=): the design site's dark look (components.css), as assemblies.html. */
+body.built{--bg:var(--dn-ground);--ink:var(--dn-text);--muted:var(--dn-secondary);--line:var(--dn-divider);--card:var(--dn-surface);background:var(--dn-ground);color:var(--dn-text)}
+body.built main{max-width:1344px;padding:10px 16px 8px}
+body.built h1{font-size:22px}
+body.built pre,body.built .dcode{background:var(--dn-raised);color:var(--dn-text)}
+body.built th,body.built .dtab th{background:var(--dn-raised);color:var(--dn-secondary)}
+body.built th,body.built td,body.built .dtab th,body.built .dtab td{border-color:var(--dn-divider)}
+body.built .gcard.flag{background:var(--dn-surface);border-color:var(--dn-secondary);border-top-color:var(--dn-text)}
+body.built .gcard.flag h3,body.built .debtnote{color:var(--dn-text)}
+body.built .debt{background:var(--dn-text);color:var(--dn-ground)}
+body.built a{color:var(--dn-accent)}
+body.built code{color:var(--dn-text)}
+body.built .live b{color:var(--dn-secure)}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Denice type categories</h1>
+  <span class="sub" id="summary"></span>
+  <span class="live" id="live"></span>
+</header>
+<div id="types" class="dn-theme" data-dn-theme="dark" hidden></div>
+<nav>
+  <a href="#overview">Overview</a><a href="#guide">Category guide</a><a href="#design">Draft design</a><a href="#decisions">Decisions</a>
+  <a href="#rules">Rules</a><a href="#problems">Problems</a><a href="#list">Full list</a>
+  <a href="#grid">Assemblies × categories</a><a href="#evidence">Evidence</a>
+</nav>
+<div class="progress" id="progress"></div>
+
+<section class="bare" id="overview"><div class="ovw"><div class="tiles" id="tiles"></div><div class="marks"><div class="markhead">Mark, not a category</div><div id="markTiles"></div></div></div></section>
+
+<section id="guide"><h2>Category guide</h2><div class="guide" id="guideCards"></div></section>
+
+<section id="design"><h2>Draft design <span class="sub">(not locked)</span></h2><div class="cards" id="designCards"></div></section>
+
+<section id="decisions"><h2>Decisions for Tim</h2><div class="cards" id="decisionCards"></div></section>
+
+<section id="rules"><h2>Rules per category</h2>
+  <table class="rules"><thead><tr><th>Category</th><th>Belongs here when</th><th>Risk it guards</th><th>Created and owned by</th><th>Interface</th><th>Tested by</th><th>Enforced by</th></tr></thead><tbody id="rulesRows"></tbody></table>
+</section>
+
+<section id="problems"><h2>Problems in today's code</h2><div class="cards" id="problemCards"></div></section>
+
+<section id="list">
+  <div class="listcols">
+    <div class="recent"><h2>Just categorized</h2><ul id="recent"></ul></div>
+    <div>
+      <div class="tools">
+        <h2 id="listTitle" style="margin:0">Full list</h2>
+        <span class="chip hidden" id="clear">Clear selection ✕</span>
+        <input type="search" id="filter" placeholder="Filter by type, assembly or file">
+      </div>
+      <div class="listwrap" id="groups"></div>
+    </div>
+  </div>
+</section>
+
+<section id="grid"><h2>Assemblies × categories</h2>
+  <p class="sub">Each cell counts the types of one category that an assembly declares. Click a cell to list those types. Assembly names start with <code>Denice.</code>, left out here.</p>
+  <div style="overflow:auto"><table class="mx" id="mx"></table></div>
+</section>
+
+<section id="evidence"><details><summary><h2 style="display:inline">Evidence</h2></summary><div id="evidenceBody"></div></details></section>
+</main>
+<script src="types-view.js"></script>
+<script>
+// The categories' definitions (names, colours, meanings, rules, guide, design, decisions, problems) come from
+// type-categories.json. ?source= names the build's types file (eng/obj/types.yaml; design/build-preview is a worktree's
+// eng/obj): every type of production code with the category the build gives it, which then replaces the hand file's own
+// types (the overview, full list and assemblies x categories grid) with the types browser, grouped by category.
+const TYPES = new URLSearchParams(location.search).get('source');
+const DATA = 'type-categories.json';
+const NONE = { name: 'Uncategorized', colour: '#8a8f98', meaning: 'Not categorized yet.' };
+let sel = { category: null, assembly: null };
+let prev = new Map();
+let openGroups = new Set();
+let current = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const shortName = t => t.split('.').pop();
+const asm = a => a.replace(/^Denice\./, '');
+const key = t => t.type + '|' + t.file;
+
+let inCat = () => false;
+function render(d) {
+  current = d;
+  const cats = [...(d.categories || []), NONE];
+  const colour = n => (cats.find(c => c.name === n) || NONE).colour || NONE.colour;
+  const catOf = t => t.category || NONE.name;
+  const isFlag = n => !!((cats.find(c => c.name === n) || {}).flag);
+  inCat = (t, n) => isFlag(n) ? !!t.debt : catOf(t) === n;
+  const total = d.types.length, done = d.types.filter(t => t.category).length;
+  document.getElementById('summary').textContent = `${done} of ${total} categorized · commit ${d.commit}`;
+
+  const counts = new Map(cats.map(c => [c.name, 0]));
+  for (const t of d.types) counts.set(catOf(t), (counts.get(catOf(t)) || 0) + 1);
+  for (const c of cats) if (c.flag) counts.set(c.name, d.types.filter(t => t.debt).length);
+
+  document.getElementById('progress').innerHTML = cats.filter(c => c !== NONE && !c.flag)
+    .map(c => `<span title="${esc(c.name)}: ${counts.get(c.name)}" style="width:${100 * counts.get(c.name) / total}%;background:${c.colour}"></span>`).join('');
+
+  const tileHtml = c =>
+    `<div class="tile ${sel.category === c.name && !sel.assembly ? 'sel' : ''}" style="--c:${c.colour}" data-c="${esc(c.name)}">
+       <div class="n">${counts.get(c.name)}</div><div class="name">${esc(c.name)}</div><div class="m">${esc(c.meaning)}</div></div>`;
+  document.getElementById('tiles').innerHTML = cats.filter(c => !c.flag).map(tileHtml).join('');
+  document.getElementById('markTiles').innerHTML = cats.filter(c => c.flag).map(tileHtml).join('');
+  document.querySelectorAll('.tile').forEach(el => el.onclick = () => choose(el.dataset.c, null));
+
+  document.getElementById('guideCards').innerHTML = (d.categories || []).length ? [...d.categories.filter(c => !c.flag), ...d.categories.filter(c => c.flag)].map(c => `
+    <div class="gcard${c.flag ? ' flag' : ''}" style="--c:${c.colour}"><h3>${esc(c.name)} <span class="sub">(${counts.get(c.name)})</span>${c.settled ? ' <span class="settled">Settled</span>' : ''}</h3>
+      <div>${esc(c.meaning)}</div>
+      ${c.example ? `<div class="ex">Example: <b>${esc(c.example.type)}</b> in <code>${esc(c.example.file)}</code></div><pre>${esc(c.example.code)}</pre>` : '<div class="missing">No example yet.</div>'}
+      ${c.tell ? `<div class="tell"><b>You can tell because</b> ${esc(c.tell)}</div>` : ''}
+    </div>`).join('') : '<div class="empty">No categories yet.</div>';
+
+  document.getElementById('designCards').innerHTML = (d.design || []).length ? d.design.map(x => `
+    <div class="card"><h3>${esc(x.title)}</h3>${(x.text || []).map(t => `<p>${esc(t)}</p>`).join('')}
+    ${x.items ? `<ul>${x.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}
+    ${x.table ? `<table class="dtab"><tr>${x.table.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${x.table.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>` : ''}
+    ${x.code ? `<pre class="dcode"><code>${esc(x.code)}</code></pre>` : ''}</div>`).join('')
+    : '<div class="empty">No draft design yet.</div>';
+
+  document.getElementById('decisionCards').innerHTML = (d.decisions || []).length ? d.decisions.map(x => `
+    <div class="card"><h3>${esc(x.question)}</h3>${(x.options || []).map(o => `<div><b>${esc(o.name)}:</b> ${esc(o.text)}</div>`).join('')}
+    ${x.recommendation ? `<div style="margin-top:6px"><b>Recommended:</b> ${esc(x.recommendation)}</div>` : ''}</div>`).join('')
+    : '<div class="empty">No decisions waiting.</div>';
+
+  const withRules = (d.categories || []).filter(c => c.rules);
+  document.getElementById('rulesRows').innerHTML = withRules.length ? withRules.map(c => `
+    <tr><td><span class="dot" style="--c:${c.colour}"></span>${esc(c.name)}</td><td>${esc(c.rules.belongs)}${c.settled ? ' <span class="settled">Settled</span>' : ''}</td><td>${esc(c.rules.risk || '—')}</td><td>${esc(c.rules.created || '—')}</td>
+    <td>${esc(c.rules.interface || '—')}</td><td>${esc(c.rules.tested || '—')}</td><td>${esc(c.rules.enforced || '—')}</td></tr>`).join('')
+    : '<tr><td colspan="7" class="empty">No rules written yet.</td></tr>';
+
+  document.getElementById('problemCards').innerHTML = (d.problems || []).length ? d.problems.map(p => `
+    <div class="card"><h3>${esc(p.title)} <span class="sub">(${esc(p.count)})</span></h3><div>${esc(p.text)}</div>
+    ${p.examples ? `<div class="ex">Examples: ${p.examples.map(esc).join(', ')}</div>` : ''}</div>`).join('')
+    : '<div class="empty">No problems recorded yet.</div>';
+
+  const recent = d.types.filter(t => t.category && t.at).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 14);
+  document.getElementById('recent').innerHTML = recent.length
+    ? recent.map(t => `<li class="${prev.has(key(t)) && prev.get(key(t)) !== t.category ? 'new' : ''}" style="--c:${colour(t.category)}"><span class="dot"></span><b>${esc(shortName(t.type))}</b> → ${esc(t.category)}<br><span class="empty">${esc(t.reason)}</span></li>`).join('')
+    : '<li class="empty">Nothing categorized yet.</li>';
+
+  renderList(d, cats, colour, catOf);
+  renderGrid(d, cats, catOf);
+  document.getElementById('evidenceBody').innerHTML = (d.evidence || []).length
+    ? '<ul>' + d.evidence.map(e => `<li>${esc(e)}</li>`).join('') + '</ul>' : '<p class="empty">No evidence recorded yet.</p>';
+  prev = new Map(d.types.map(t => [key(t), t.category]));
+}
+
+function renderList(d, cats, colour, catOf) {
+  const q = document.getElementById('filter').value.toLowerCase();
+  const rows = d.types.filter(t =>
+    (!sel.category || inCat(t, sel.category)) && (!sel.assembly || t.assembly === sel.assembly) &&
+    (!q || (t.type + ' ' + t.assembly + ' ' + t.file).toLowerCase().includes(q)));
+  const title = [sel.category, sel.assembly && asm(sel.assembly)].filter(Boolean).join(' in ') || 'Full list';
+  document.getElementById('listTitle').textContent = `${title} (${rows.length})`;
+  document.getElementById('clear').classList.toggle('hidden', !sel.category && !sel.assembly);
+  const forceOpen = !!(sel.category || sel.assembly || q);
+  document.getElementById('groups').innerHTML = cats.filter(c => !c.flag).map(c => {
+    const inCat = rows.filter(t => catOf(t) === c.name);
+    if (!inCat.length) return '';
+    const byAsm = new Map();
+    for (const t of inCat) { if (!byAsm.has(t.assembly)) byAsm.set(t.assembly, []); byAsm.get(t.assembly).push(t); }
+    const gid = 'c:' + c.name;
+    return `<details class="grp" style="--c:${c.colour}" data-g="${esc(gid)}" ${forceOpen || openGroups.has(gid) ? 'open' : ''}>
+      <summary>${esc(c.name)} · ${inCat.length}</summary>
+      ${[...byAsm].sort((a, b) => a[0].localeCompare(b[0])).map(([a, ts]) => {
+        const sid = gid + '|' + a;
+        return `<details class="sub" data-g="${esc(sid)}" ${forceOpen || openGroups.has(sid) ? 'open' : ''}><summary>${esc(asm(a))} · ${ts.length}</summary>
+        <table class="lt"><colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"></colgroup>
+        <thead><tr><th>Type</th><th>Kind</th><th>Why</th><th>File</th></tr></thead><tbody>
+        ${ts.map(t => `<tr class="${prev.has(key(t)) && prev.get(key(t)) !== t.category ? 'new' : ''}"><td class="t" title="${esc(t.type)}">${esc(shortName(t.type))}${t.debt ? ' <span class="debt">Debt</span>' : ''}</td><td>${esc(t.kind)}</td><td>${esc(t.reason)}${t.debt ? `<div class="debtnote"><b>Debt:</b> ${esc(t.debt)}</div>` : ''}</td><td class="f">${esc(t.file.replace(/^src\//, ''))}:${t.line}</td></tr>`).join('')}
+        </tbody></table></details>`;
+      }).join('')}
+    </details>`;
+  }).join('') || '<p class="empty">No types match.</p>';
+  document.querySelectorAll('#groups details').forEach(el => el.ontoggle = () => {
+    if (el.open) openGroups.add(el.dataset.g); else openGroups.delete(el.dataset.g);
+  });
+}
+
+function renderGrid(d, cats, catOf) {
+  const asms = [...new Set(d.types.map(t => t.assembly))].sort();
+  const n = new Map();
+  for (const t of d.types) { const k = t.assembly + '|' + catOf(t); n.set(k, (n.get(k) || 0) + 1); if (t.debt) { const kd = t.assembly + '|' + (cats.find(c => c.flag) || {}).name; n.set(kd, (n.get(kd) || 0) + 1); } }
+  const max = Math.max(1, ...n.values());
+  const size = v => Math.round(8 + 16 * Math.sqrt(v / max));
+  let h = `<thead><tr><th class="plain">Assembly</th>${cats.filter(c => !c.flag).map(c => `<th style="--c:${c.colour}">${esc(c.name)}</th>`).join('')}<th class="plain">Total</th>${cats.filter(c => c.flag).map(c => `<th class="flagcol" style="--c:${c.colour}">${esc(c.name)} <span class="fl">mark</span></th>`).join('')}</tr></thead><tbody>`;
+  for (const a of asms) {
+    let tot = 0;
+    const cell = c => {
+      const v = n.get(a + '|' + c.name) || 0; if (!c.flag) tot += v;
+      const s = sel.category === c.name && sel.assembly === a ? 'sel' : '';
+      const fc = c.flag ? ' flagcol' : '';
+      return v ? `<td class="cell ${s}${fc}" style="--c:${c.colour}" data-a="${esc(a)}" data-c="${esc(c.name)}"><span class="mdot" style="width:${size(v)}px;height:${size(v)}px"></span>${v}</td>` : `<td class="${fc}"></td>`;
+    };
+    h += `<tr><td>${esc(asm(a))}</td>` + cats.filter(c => !c.flag).map(cell).join('') + `<td class="mt">${tot}</td>` + cats.filter(c => c.flag).map(cell).join('') + `</tr>`;
+  }
+  h += `<tr><td class="mt">Total</td>${cats.filter(c => !c.flag).map(c => `<td class="mt">${d.types.filter(t => inCat(t, c.name)).length}</td>`).join('')}<td class="mt">${d.types.length}</td>${cats.filter(c => c.flag).map(c => `<td class="mt flagcol">${d.types.filter(t => inCat(t, c.name)).length}</td>`).join('')}</tr></tbody>`;
+  document.getElementById('mx').innerHTML = h;
+  document.querySelectorAll('#mx td.cell').forEach(el => el.onclick = () => {
+    choose(el.dataset.c, el.dataset.a); document.getElementById('list').scrollIntoView({ behavior: 'smooth' });
+  });
+}
+
+function choose(category, assembly) {
+  const same = sel.category === category && sel.assembly === assembly;
+  sel = same ? { category: null, assembly: null } : { category, assembly };
+  render(current);
+}
+
+let last = null;
+async function poll() {
+  try {
+    const r = await fetch(DATA, { cache: 'no-store' });
+    const text = await r.text();
+    if (text !== last) { last = text; render(JSON.parse(text)); if (TYPES) await built(JSON.parse(text)); }
+    document.getElementById('live').innerHTML = `<b>●</b> live · checked ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
+  } catch (e) {
+    document.getElementById('live').textContent = 'Could not read ' + DATA;
+  }
+}
+// The build's types (?source=): the approved categories, then the proposed ones, then a category's types and a type's
+// facts; the outstanding work (decisions, no category, gone decisions, disagreements) in a side panel.
+let builtData = null;
+async function built(json) {
+  const data = builtData ?? (builtData = await TypesView.load(TYPES));
+  if (!data) return;
+  document.body.classList.add('built', 'dn-theme');
+  document.body.dataset.dnTheme = 'dark';
+  const box = document.getElementById('types'); box.hidden = false;
+  const { el, shortName, label, renderFacts, NONE } = TypesView;
+  const cats = json.categories || [];
+  const flags = cats.filter(c => c.flag), real = cats.filter(c => !c.flag);
+  const colour = n => (cats.find(c => c.name === n) || NONE).colour;
+  const byName = new Map(data.types.map(t => [t.type, t]));
+  const inCat = (t, c) => c.flag ? !!t.debt : t.category === c.name;
+  const r = data.report;
+  document.getElementById('summary').textContent = `${data.types.length} types · ${r.byRule} by a built rule · ${r.byDecision} by a decision · ${r.uncategorized} with no category`;
+
+  // The problems and open questions that name a category's types.
+  const catOfName = n => { const t = data.types.find(x => x.type.endsWith('.' + n) || x.type.endsWith('+' + n) || shortName(x) === n); return t?.category; };
+  const problemsOf = c => (json.problems || []).filter(p => (p.examples || []).some(e => catOfName(e.split('.')[0].split(' ')[0]) === c.name || catOfName(e.split(' ')[0].replace(/\..*$/, '')) === c.name));
+
+  box.replaceChildren();
+  const main = el('div', 'tc-main'), side = el('div', 'tc-side');
+  box.append(main, side);
+
+  const card = (c, approved) => {
+    const these = data.types.filter(t => inCat(t, c));
+    const b = el('button', 'tc-card'); b.style.setProperty('--c', c.colour);
+    const name = el('div', 'tc-name', c.name);
+    if (approved) name.append(el('span', 'tc-badge', 'built rule'));
+    const n = el('span', 'tc-n', String(these.length));
+    if (!approved && !c.flag) {
+      const rule = these.filter(t => t.by === 'rule').length;
+      n.append(el('small', null, rule ? `${rule} by rule, ${these.length - rule} by decision` : 'by decision'));
+    }
+    name.append(n);
+    b.append(name, el('div', 'tc-meaning', c.meaning));
+    if (!approved) {
+      if (c.tell) { const d = el('div', 'tc-line tc-clamp'); d.append(el('span', 'tc-label', 'Tell:'), c.tell); b.append(d); }
+      if (c.rules?.belongs) { const d = el('div', 'tc-line tc-clamp'); d.append(el('span', 'tc-label', 'Rule:'), c.rules.belongs); b.append(d); }
+      const ex = [c.example?.type, ...these.map(shortName)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).slice(0, 4);
+      if (ex.length) { const d = el('div', 'tc-ex'); d.append(...ex.map(x => el('span', null, x))); b.append(d); }
+      for (const q of c.open || []) { const d = el('div', 'tc-open'); d.append(el('b', null, 'Open question: '), q); b.append(d); }
+      const open = problemsOf(c);
+      if (open.length) { const d = el('div', 'tc-open tc-clamp'); d.append(el('b', null, `${open.length} ${open.length === 1 ? 'problem' : 'problems'}: `), open.map(p => p.title).join(' · ')); b.append(d); }
+    }
+    if (!approved && c.rules?.belongs) b.classList.add('tc-tall');
+    b.onclick = () => openCategory(c, these);
+    return b;
+  };
+
+  function overview() {
+    main.replaceChildren();
+    main.append(el('div', 'tc-h', 'Approved'));
+    const ap = el('div', 'tc-approved'); ap.append(...real.filter(c => c.settled).map(c => card(c, true))); main.append(ap);
+    main.append(el('div', 'tc-h', 'Proposed'));
+    const pr = el('div', 'tc-proposed'); pr.append(...real.filter(c => !c.settled).map(c => card(c, false))); main.append(pr);
+    side.querySelectorAll('.sel').forEach(e => e.classList.remove('sel'));
+  }
+
+  // A detail view in the main column: a heading with the way back, a list and a facts pane.
+  function detail(colourOf, title, lines, count) {
+    main.replaceChildren();
+    const back = el('button', 'tc-back', '← Categories'); back.onclick = overview;
+    const head = el('div', 'tc-dhead'); head.style.setProperty('--c', colourOf);
+    const name = el('div', 'tc-name', title); if (count) name.append(el('span', 'tc-count', count));
+    head.append(back, name);
+    const info = el('div', 'tc-info');
+    info.append(...lines.filter(Boolean).map(x => { if (typeof x !== 'string') return x; const m = x.match(/^([A-Z][A-Za-z -]{2,24}): (.*)$/s); const d = el('div', 'tc-line'); if (m) d.append(el('div', 'tc-label', m[1]), m[2]); else d.append(x); return d; }));
+    const body = el('div', 'tc-detail'), list = el('div', 'tc-list'), facts = el('div', 'tv-facts');
+    body.append(info, list, facts); main.append(head, body);
+    return { list, facts };
+  }
+  const typeButton = (t, facts, text) => {
+    const b = el('button', 'tc-type'); b.style.setProperty('--m', colour(t.category)); b.title = t.type;
+    b.append(text ?? shortName(t));
+    if (t.kind !== 'sealed') b.append(el('small', null, t.kind));
+    if (t.debt) b.append(el('small', null, 'debt'));
+    b.onclick = () => { main.querySelectorAll('.tc-type.sel').forEach(e => e.classList.remove('sel')); b.classList.add('sel'); renderFacts(facts, t, data, cats); };
+    return b;
+  };
+  // Types grouped by assembly, each group closed until clicked (the first opens); the first type's facts shown.
+  function grouped(list, facts, types) {
+    const asms = [...new Set(types.map(t => t.assembly))].sort();
+    asms.forEach((a, i) => {
+      const these = types.filter(t => t.assembly === a).sort((x, y) => shortName(x).localeCompare(shortName(y)));
+      const d = el('details'); d.open = i === 0;
+      const s = el('summary', null, label(a)); s.append(el('span', null, String(these.length)));
+      const g = el('div', 'tc-types'); g.append(...these.map(t => typeButton(t, facts)));
+      d.append(s, g); list.append(d);
+    });
+    list.querySelector('.tc-type')?.click();
+  }
+
+  function openCategory(c, types) {
+    const lines = [c.meaning];
+    if (c.tell) lines.push('Tell: ' + c.tell);
+    if (c.rules?.belongs) lines.push('Rule: ' + c.rules.belongs);
+    for (const [k, t] of [['risk', 'Risk it guards'], ['created', 'Created and owned by'], ['interface', 'Interface'], ['tested', 'Tested by'], ['enforced', 'Enforced by']]) if (c.rules?.[k]) lines.push(`${t}: ${c.rules[k]}`);
+    for (const q of c.open || []) lines.push('Open question: ' + q);
+    const open = c.flag ? [] : problemsOf(c);
+    for (const p of open) lines.push(`Problem: ${p.title} (${p.count}). ${p.text}`);
+    const byRule = types.filter(t => t.by === 'rule').length, byDecision = types.filter(t => t.by === 'decision').length;
+    const { list, facts } = detail(c.colour, c.name, lines, c.flag ? `${types.length} types` : `${types.length} types: ${byRule} by a built rule, ${byDecision} by a decision`);
+    grouped(list, facts, types);
+  }
+
+  // The side panel: what the categories leave to do.
+  const stat = (n, text, sub, m, onclick) => { const b = el('button', 'tc-stat'); b.style.setProperty('--m', m); b.append(el('b', null, String(n)), el('span', null, text)); b.onclick = () => { side.querySelectorAll('.sel').forEach(e => e.classList.remove('sel')); b.classList.add('sel'); onclick(); }; const w = el('div'); w.append(b); if (sub) w.append(el('div', 'tc-sub', sub)); return w; };
+  side.append(el('div', 'tc-h', 'Outstanding work'));
+  side.append(stat(r.decisions, 'decisions file entries', 'each is to become a built rule', 'rgb(var(--dn-warn-rgb))', () => {
+    const { list, facts } = detail('rgb(var(--dn-warn-rgb))', 'Decisions file entries', [`${r.decisions} entries in eng/type-decisions.yaml; each is to become a built rule.`]);
+    grouped(list, facts, data.types.filter(t => t.by === 'decision' || t.decision));
+  }));
+  side.append(stat(r.uncategorized, 'types with no category', null, NONE.colour, () => {
+    const { list, facts } = detail(NONE.colour, 'No category', [NONE.meaning]);
+    grouped(list, facts, data.types.filter(t => !t.category));
+  }));
+  side.append(stat(r.orphans.length, 'decisions whose type is gone', null, '#e5484d', () => {
+    const { list, facts } = detail('#e5484d', 'Decisions whose type is gone', ['Each names a type the code no longer has, with the type that most likely replaced it.']);
+    for (const o of r.orphans) {
+      const it = el('div', 'tc-item'); it.style.setProperty('--m', colour(o.category));
+      it.append(el('div', 'tc-gone', o.type), el('div', 'tc-sub', `${o.category} · decided at ${o.commit}`));
+      const lk = el('div', 'tc-sub', o.likely?.length ? 'likely now: ' : (o.note || 'no likely type found'));
+      (o.likely || []).forEach(n => byName.has(n) ? lk.append(typeButton(byName.get(n), facts, n)) : lk.append(n));
+      it.append(lk); list.append(it);
+    }
+  }));
+  side.append(stat(r.disagreements.length, 'rule and decision disagree', null, '#e5484d', () => {
+    const { list, facts } = detail('#e5484d', 'Rule and decision disagree', ['A built rule and the decisions file give these types different categories.']);
+    for (const x of r.disagreements) {
+      const it = el('div', 'tc-item'); it.style.setProperty('--m', colour(x.rule));
+      const t = byName.get(x.type);
+      it.append(t ? typeButton(t, facts, x.type) : el('div', null, x.type), el('div', 'tc-sub', `rule: ${x.rule} · ${x.ruleWhy || ''}`), el('div', 'tc-sub', `decision: ${x.decision} · ${x.decisionWhy || ''}`));
+      list.append(it);
+    }
+    list.querySelector('.tc-type')?.click();
+  }));
+  const stale = data.assemblies.filter(a => a.outOfDate.length || a.none);
+  if (stale.length) side.append(stat(stale.length, 'assemblies out of date', stale.map(a => label(a.name)).join(', '), 'rgb(var(--dn-warn-rgb))', () => {}));
+  for (const f of flags) {
+    side.append(el('div', 'tc-h', 'Mark, not a category'));
+    const these = data.types.filter(t => t.debt);
+    side.append(stat(these.length, f.name, f.meaning, f.colour === '#000000' ? 'var(--dn-text)' : f.colour, () => openCategory(f, these)));
+  }
+  side.append(el('div', 'tc-h', 'Design notes'));
+  side.append(stat((json.design || []).length, 'draft design notes', null, 'var(--dn-accent)', () => notes('Draft design', json.design || [])));
+  side.append(stat((json.decisions || []).length, 'questions for Tim', null, 'var(--dn-accent)', () => notes('Questions for Tim', (json.decisions || []).map(x => ({ title: x.question, text: (x.options || []).map(o => `${o.name}: ${o.text}`).concat(x.recommendation ? ['Recommended: ' + x.recommendation] : []) })))));
+  side.append(stat((json.problems || []).length, 'problems in today\'s code', null, 'var(--dn-accent)', () => notes('Problems in today\'s code', (json.problems || []).map(p => ({ title: `${p.title} (${p.count})`, text: [p.text, p.examples ? 'Examples: ' + p.examples.join(', ') : ''].filter(Boolean) })))));
+  side.append(stat((json.evidence || []).length, 'evidence', null, 'var(--dn-accent)', () => notes('Evidence', (json.evidence || []).map(e => ({ title: '', text: [e] })))));
+
+  function notes(title, items) {
+    main.replaceChildren();
+    const back = el('button', 'tc-back', '← Categories'); back.onclick = overview;
+    const head = el('div', 'tc-dhead'); head.style.setProperty('--c', 'var(--dn-accent)'); head.append(back, el('div', 'tc-name', title));
+    const list = el('div', 'tc-list');
+    for (const x of items) {
+      const n = el('div', 'tc-note');
+      if (x.title) n.append(el('h4', null, x.title));
+      for (const t of [].concat(x.text || [])) n.append(el('p', null, t));
+      if (x.items) { const ul = el('ul'); ul.append(...x.items.map(i => el('li', null, i))); n.append(ul); }
+      if (x.table) { const tb = el('table'); const hr = el('tr'); hr.append(...x.table.head.map(h => el('th', null, h))); tb.append(hr); for (const row of x.table.rows) { const tr = el('tr'); tr.append(...row.map(c => el('td', null, c))); tb.append(tr); } n.append(tb); }
+      if (x.code) n.append(el('pre', null, x.code));
+      list.append(n);
+    }
+    main.append(head, list);
+  }
+
+  overview();
+}
+
+document.getElementById('filter').oninput = () => current && render(current);
+document.getElementById('clear').onclick = () => { sel = { category: null, assembly: null }; render(current); };
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>

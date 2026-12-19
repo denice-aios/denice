@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice architecture: types by category</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="category-cards.css">
+<link rel="stylesheet" href="assemblies-types.css">
+<style>
+html,body{margin:0;background:var(--dn-ground)}
+#stage{width:1344px;box-sizing:border-box;padding:var(--dn-space-4) var(--dn-space-6)}
+h1{margin:0 0 8px;font-size:var(--dn-text-xl);font-weight:600}
+h3{margin:0 0 6px;font-size:13px;color:var(--dn-muted);font-weight:600}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{font:inherit;font-size:13px;color:var(--dn-text);background:var(--dn-raised);border:1px solid var(--dn-secondary);border-radius:4px;padding:5px 12px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--dn-accent) 30%,var(--dn-raised));border-color:var(--dn-accent)}
+.view{display:none}.view.on{display:block}
+.asm{border:1.5px solid color-mix(in srgb,var(--dn-accent) 70%,transparent);border-radius:6px;padding:20px 6px 6px;position:relative;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;min-height:40px;flex:1}
+.asm>.an{position:absolute;top:3px;left:8px;font-size:12px;font-weight:600;color:var(--dn-text)}
+.asm.rust{border-color:color-mix(in srgb,var(--dn-secure) 70%,transparent)}
+.asm.os{border-left:5px solid var(--dn-meter-mid,#d9a441)}
+.row{display:flex;gap:8px;align-items:stretch}
+.stack{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}
+.stack>.asm{flex:1 0 auto}.row>.asm,.stack>.row>.asm{flex:1 1 0;min-width:0}.sx{max-width:100%;box-sizing:border-box}.asm{height:auto}
+.proc{border:3px solid color-mix(in srgb,var(--dn-secure) 70%,transparent);border-radius:10px;padding:24px 8px 8px;position:relative;display:flex;flex-direction:column;gap:8px}
+.proc>.pn{position:absolute;top:5px;left:10px;font-size:11px;color:var(--dn-muted);letter-spacing:.04em;text-transform:uppercase}
+.arrow{font-size:12px;color:var(--dn-muted);padding:6px 0 6px 24px;border-left:2px solid color-mix(in srgb,var(--dn-secure) 70%,transparent);margin-left:40px}
+.arrow.inner{margin:0 0 0 30px;padding:2px 0 2px 16px}
+.cp{border:2px solid var(--dn-meter-mid,#d9a441);border-radius:8px;padding:22px 8px 8px;position:relative;display:flex;flex-direction:column;gap:8px}
+.cp>.ct{position:absolute;top:4px;left:10px;font-size:11px;color:var(--dn-text);letter-spacing:.04em;text-transform:uppercase}
+.door{font-size:11px;color:var(--dn-text);border:1px dashed var(--dn-meter-mid,#d9a441);border-radius:10px;padding:2px 10px;align-self:flex-start}
+.grp{border:1px dashed var(--dn-secondary);border-radius:6px;padding:18px 6px 6px;position:relative;display:flex;flex-direction:column;gap:8px}
+.grp>.gt{position:absolute;top:2px;left:8px;font-size:11px;color:var(--dn-muted)}
+.band{font-size:12px;color:var(--dn-text);text-align:center;padding:4px;border:1px dashed var(--dn-meter-mid,#d9a441);border-radius:4px}
+.netwrap{display:flex;gap:8px}
+.asm.bus{flex:0 0 150px;border-width:2px;border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 22%,var(--dn-raised));justify-content:flex-start}
+.asm.plane{margin-top:8px;background:color-mix(in srgb,var(--dn-accent) 18%,var(--dn-raised))}
+.sub{font-size:12px;color:var(--dn-text);text-align:center}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+svg text{font-family:inherit}
+.box{fill:var(--dn-raised);stroke:color-mix(in srgb,var(--dn-accent) 70%,transparent);stroke-width:1.5}
+.box.os{stroke:var(--dn-meter-mid,#d9a441)}
+.cpbox{fill:none;stroke:var(--dn-meter-mid,#d9a441);stroke-width:2}
+.tx{fill:var(--dn-text);font-size:13px;text-anchor:middle}.tx.s{font-size:11px}.tx.b{font-weight:600}.tx.big{font-size:18px}
+.gx{fill:var(--dn-muted);font-size:11px}
+.hubc{fill:color-mix(in srgb,var(--dn-accent) 30%,var(--dn-raised));stroke:var(--dn-accent);stroke-width:2.5}
+.l{stroke-width:2}.l.both{stroke:var(--dn-accent)}.l.reg{stroke:var(--dn-accent);stroke-dasharray:6 4}.l.contracts{stroke:var(--dn-muted);stroke-dasharray:2 4}
+.ring{fill:color-mix(in srgb,var(--dn-accent) 8%,transparent);stroke:var(--dn-accent);stroke-width:2;stroke-dasharray:8 5}
+.core{fill:color-mix(in srgb,var(--dn-accent) 26%,var(--dn-raised));stroke:var(--dn-accent);stroke-width:2.5}
+.port{fill:var(--dn-ground);stroke:var(--dn-accent);stroke-width:1.5}
+.legend{display:flex;flex-wrap:wrap;gap:var(--dn-space-6);font-size:var(--dn-text-s);color:var(--dn-muted);margin-top:var(--dn-space-3)}
+.legend i{display:inline-block;width:16px;height:11px;border-radius:2px;vertical-align:middle;margin-right:6px;border:1.5px solid}
+.legend i.ln{height:0;border-width:2px 0 0;border-color:var(--dn-accent);border-radius:0}.legend i.reg{border-top-style:dashed}.legend i.contracts{border-top-style:dotted;border-color:var(--dn-muted)}
+.asm .in{display:flex;flex-wrap:wrap;gap:4px}
+.c{flex:1 1 auto;padding:5px 8px;border-radius:3px;background:color-mix(in srgb,var(--dn-accent) 16%,var(--dn-raised));font-size:12px;color:var(--dn-text);text-align:center}
+.c.moved{background:transparent;border:1px dashed var(--dn-accent)}
+/* compact (Tim, Dec 15): names inline with their tags, Composition as a bar */
+#stage{padding:10px 14px}
+h1{font-size:16px;margin:0 0 6px}
+.asm{flex-direction:row!important;flex-wrap:wrap;align-items:center;padding:4px 6px!important;gap:4px 6px!important;min-height:0!important}
+.asm>.an{position:static!important;font-size:12px;margin-right:4px}
+.asm>.asm,.asm>.row,.asm>.grp{flex:1 1 100%!important}
+.asm>.sub{display:none}
+.proc{padding:18px 6px 6px!important;gap:4px!important}
+.proc>.pn{top:3px!important;font-size:10px!important}
+.arrow{padding:2px 0 2px 16px!important;font-size:11px!important}
+.stack{gap:5px!important}.row{gap:5px!important}
+.cp{padding:18px 6px 6px!important;gap:5px!important}.grp{padding:15px 5px 5px!important;gap:5px!important}
+.band{padding:2px!important;font-size:11px!important}
+.netwrap{flex-direction:column!important;gap:5px!important}
+.asm.bus{width:auto!important;min-width:0!important;flex:0 0 auto!important}
+.door{font-size:10px;padding:1px 8px}
+.legend{gap:4px 16px!important;font-size:11px!important;margin-top:6px!important}
+.sxs{display:contents}
+.asm{align-content:flex-start}
+.legend span{white-space:nowrap}
+.toprow{margin-bottom:26px;align-items:stretch}
+.harrow{align-self:center;display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--dn-muted);flex:0 0 auto}
+.harrow span{font-size:20px;line-height:1;color:color-mix(in srgb,var(--dn-secure) 80%,transparent)}
+.proc.entryp{position:relative}
+.varrow{position:absolute;left:50%;bottom:-27px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dn-muted);white-space:nowrap}
+.varrow span{font-size:20px;line-height:1;color:color-mix(in srgb,var(--dn-secure) 80%,transparent)}.toprow>.proc{flex:1 1 auto;min-width:0}
+.row.fit>.asm{flex:1 1 auto!important}
+.proc.hosted{border-style:dashed}
+.asm.plane{align-self:stretch;margin:0!important}
+.sx{font-size:12px!important;font-weight:600;padding:3px 9px!important;min-width:0!important}
+.sxs{display:flex;gap:4px;flex-wrap:wrap}
+.sx.gap{border-style:dashed;border-width:2px;background:transparent}
+.sx{font-size:14px;font-weight:600;color:var(--dn-text);padding:8px 16px;min-width:160px;text-align:center;border-radius:3px;background:color-mix(in srgb,var(--sx) 28%,var(--dn-raised));border:1px solid var(--sx)}
+</style></head><body class="dn-theme" data-dn-theme="dark"><div id="stage"><div id="bar"><h1>Types by category</h1><a class="pagelink" href="borrowed-fields.html">Borrowed fields &rarr;</a><a class="pagelink" href="native-confinement.html">Native confinement &rarr;</a><a class="pagelink" href="pinvokes.html">P/Invokes &rarr;</a></div><div class="row toprow"><div class="proc"><span class="pn">process: denice (the loader)</span><div class="asm rust" style=""><span class="an">denice-loader</span><div class="sxs"><div class="sx" style="--sx:#b38bd6">Version supervision</div></div></div></div><div class="harrow">starts<span>&rarr;</span></div><div class="proc entryp"><span class="pn">process: denice-v&lt;version&gt; (the entry)</span><div class="asm rust" style=""><span class="an">denice-entry</span><div class="asm rust" style="flex:0 0 auto!important"><span class="an">denice-core</span><div class="sxs"><div class="sx" style="--sx:#4caf6a">install</div><div class="sx" style="--sx:#4caf6a">platform</div></div></div></div><div class="varrow">hosts .NET<span>&darr;</span></div></div><div class="proc"><span class="pn">process: denice-browser-helper, one per Chromium process</span><div class="asm rust" style=""><span class="an">denice-browser-helper</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine process</div><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics process</div></div></div></div></div><div class="proc hosted"><span class="pn">.NET, hosted by denice-entry in its process</span><div class="stack"><div class="row"><div class="asm bus" style="flex:0 0 auto"><span class="an">Denice.Composition</span><div class="sxs"><div class="sx" style="--sx:#5b9bd5">Service Locator</div></div></div><div class="asm " style=""><span class="an">Denice.Runtime</span><div class="sxs"><div class="sx" style="--sx:#d65a4a">Run recording</div><div class="sx" style="--sx:#8a9bb0">Diagnostics launch</div><div class="sx" style="--sx:#b38bd6">Update progress</div></div></div></div><div class="row fit"><div class="asm " style=""><span class="an">Denice.Engine</span><div class="sxs"><div class="sx" style="--sx:#d98a3f">Web server</div><div class="sx" style="--sx:#d98a3f">Screen Channel</div><div class="sx" style="--sx:#d98a3f">Screen Protocol</div><div class="sx" style="--sx:#8a9bb0">Diagnostics</div><div class="sx" style="--sx:#8a9bb0">Machine facts</div></div></div><div class="asm " style=""><span class="an">Denice.Scripting</span><div class="sxs"><div class="sx" style="--sx:#8a9bb0">Diagnostics actions</div><div class="sx" style="--sx:#4fb3d9">Script engine</div><div class="sx" style="--sx:#4fb3d9">Diagnostics Language</div><div class="sx" style="--sx:#4fb3d9">Script actions</div></div></div><div class="asm " style=""><span class="an">Denice.Settings</span><div class="sxs"><div class="sx" style="--sx:#7fb24a">Settings</div></div></div><div class="asm " style=""><span class="an">Denice.Updates</span><div class="sxs"><div class="sx" style="--sx:#7fb24a">Settings declarations</div><div class="sx" style="--sx:#b38bd6">Update check</div><div class="sx" style="--sx:#b38bd6">Download</div><div class="sx" style="--sx:#b38bd6">Signature check</div><div class="sx" style="--sx:#b38bd6">Version install</div><div class="sx" style="--sx:#b38bd6">Loader handoff</div></div></div></div><div class="asm " style=""><span class="an">Denice.Desktop</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine</div><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video compositor</div><div class="sx" style="--sx:#d0679a">Orb</div><div class="sx" style="--sx:#d65a4a">Recording</div><div class="sx" style="--sx:#7fb24a">Settings declarations</div><div class="sx" style="--sx:#3fa7a0">WebAudio mixer</div></div></div><div class="cp"><span class="ct">CrossPlatform</span>
+ <div class="asm os" style=""><span class="an">Denice.CrossPlatform</span><div class="sxs"><div class="sx" style="--sx:#3fa7a0">WebAudio helpers</div><div class="sx" style="--sx:#9c8f6e">File system</div></div><div class="door">door: PlatformServices.Register, called once by Engine</div></div>
+ <div class="row">
+  <div class="asm os" style=""><span class="an">CrossPlatform.Windows</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine host</div><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video window</div><div class="sx" style="--sx:#d0679a">Orb reduce motion</div><div class="sx" style="--sx:#d65a4a">Recording encoder</div><div class="sx" style="--sx:#8a9bb0">Machine facts</div><div class="sx" style="--sx:#b38bd6">Signature check</div><div class="sx" style="--sx:#3fa7a0">WebAudio capture</div><div class="sx" style="--sx:#3fa7a0">Audio Mixer Output</div><div class="sx" style="--sx:#9c8f6e">File system</div></div><div class="asm os" style=""><span class="an">CrossPlatform.Windows.Native</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video GPU</div><div class="sx" style="--sx:#d65a4a">Video encoding</div><div class="sx" style="--sx:#3fa7a0">WebAudio hooks</div></div></div></div>
+  <div class="grp" style="flex:2"><span class="gt">POSIX</span><div class="row"><div class="asm os" style=""><span class="an">CrossPlatform.MacOS</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine host</div><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video window</div><div class="sx" style="--sx:#d0679a">Orb reduce motion</div><div class="sx" style="--sx:#d65a4a">Recording encoder</div><div class="sx" style="--sx:#8a9bb0">Machine facts</div><div class="sx" style="--sx:#b38bd6">Signature check</div><div class="sx" style="--sx:#3fa7a0">WebAudio capture</div><div class="sx" style="--sx:#3fa7a0">Audio Mixer Output</div><div class="sx" style="--sx:#9c8f6e">File system</div></div><div class="asm os" style=""><span class="an">CrossPlatform.MacOS.Native</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video GPU</div><div class="sx" style="--sx:#d65a4a">Video encoding</div><div class="sx" style="--sx:#3fa7a0">WebAudio hooks</div></div></div></div><div class="asm os" style=""><span class="an">CrossPlatform.Linux</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine host</div><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video window</div><div class="sx" style="--sx:#d0679a">Orb reduce motion</div><div class="sx" style="--sx:#d65a4a">Recording encoder</div><div class="sx" style="--sx:#8a9bb0">Machine facts</div><div class="sx" style="--sx:#3fa7a0">WebAudio capture</div><div class="sx" style="--sx:#3fa7a0">Audio Mixer Output</div><div class="sx" style="--sx:#3fa7a0">Page speech</div><div class="sx" style="--sx:#9c8f6e">File system</div></div><div class="asm os" style=""><span class="an">CrossPlatform.Linux.Native</span><div class="sxs"><div class="sx" style="--sx:#9b7bd8">WebEngine.Graphics</div><div class="sx" style="--sx:#c9a227">Video GPU</div><div class="sx" style="--sx:#d65a4a">Video encoding</div><div class="sx" style="--sx:#3fa7a0">WebAudio hooks</div></div></div></div></div><div class="asm os" style=""><span class="an">CrossPlatform.Posix</span><div class="sxs"><div class="sx" style="--sx:#9c8f6e">File system</div></div></div></div>
+ </div></div><div class="row"><div class="asm " style=""><span class="an">Denice.Boundaries</span></div><div class="asm " style=""><span class="an">Denice.Yaml</span></div><div class="asm plane" style="flex:2 1 0"><span class="an">Denice.Abstractions</span></div></div></div></div><div id="catbar"><div id="cats" class="bigcards" role="group" aria-label="Category"></div></div><div class="legend"><span id="srcline"></span><span><i style="border-color:var(--dn-accent)"></i>.NET assembly</span><span><i style="border-color:var(--dn-secure)"></i>Rust program or library</span><span><i style="border:3px solid color-mix(in srgb,var(--dn-secure) 70%,transparent)"></i>process</span><span><i style="border-color:var(--dn-accent);border-left:5px solid var(--dn-meter-mid,#d9a441)"></i>CrossPlatform</span><span><i style="background:color-mix(in srgb,#9b7bd8 28%,transparent);border-color:#9b7bd8"></i>WebEngine</span><span><i style="background:color-mix(in srgb,#3fa7a0 28%,transparent);border-color:#3fa7a0"></i>WebAudio</span><span><i style="background:color-mix(in srgb,#4caf6a 28%,transparent);border-color:#4caf6a"></i>denice-core</span><span><i style="background:color-mix(in srgb,#5b9bd5 28%,transparent);border-color:#5b9bd5"></i>Composition</span><span><i style="background:color-mix(in srgb,#d98a3f 28%,transparent);border-color:#d98a3f"></i>Web server</span><span><i style="background:color-mix(in srgb,#c9a227 28%,transparent);border-color:#c9a227"></i>Video</span><span><i style="background:color-mix(in srgb,#d0679a 28%,transparent);border-color:#d0679a"></i>Orb</span><span><i style="background:color-mix(in srgb,#d65a4a 28%,transparent);border-color:#d65a4a"></i>Recording</span><span><i style="background:color-mix(in srgb,#8a9bb0 28%,transparent);border-color:#8a9bb0"></i>Diagnostics</span><span><i style="background:color-mix(in srgb,#7fb24a 28%,transparent);border-color:#7fb24a"></i>Settings</span><span><i style="background:color-mix(in srgb,#4fb3d9 28%,transparent);border-color:#4fb3d9"></i>Scripting</span><span><i style="background:color-mix(in srgb,#b38bd6 28%,transparent);border-color:#b38bd6"></i>Updates</span><span><i style="background:color-mix(in srgb,#9c8f6e 28%,transparent);border-color:#9c8f6e"></i>File system</span></div></div><aside id="panel" hidden><button id="close" aria-label="Close">&times;</button><div id="panelBody"></div></aside>
+<script src="types-view.js"></script>
+<script src="assemblies-types-count.js"></script>
+<script src="assemblies-types.js"></script>
+</body></html>

@@ -1,0 +1,170 @@
+{
+  "question": "Where should page speech audio on Linux come from: an engine DENICE bundles as its speech helper, the speech engine already on the user's system, or both?",
+  "background": {
+    "issue": "denice#275 'Linux page speech does not work in production: no speech engine'. LinuxSpeechEngines.Installed is hard-coded to false, so production registers NoPageSpeech and pages get no voices.",
+    "whatExists": [
+      "src/Denice.CrossPlatform.Linux/Browser/Speech/ISpeechEngine.cs: the engine contract. Voices (name + BCP 47 language), Speak(SpeechRequest, SpeechUtterance), Cancel(). The engine pushes 16-bit mono PCM at any fixed rate per utterance (SpeechUtterance.OnSamples(mono, sampleRate); a LinearResampler converts to IMixer.SampleRate), word positions (OnWord(sampleOffset, charIndex, charLength), offsets in samples at the engine's rate, positions in UTF-16 units), then OnEnd or OnError.",
+      "SpeechBridge.cs: plays the engine's PCM through the mixer's speech queue and sends start, word and end to the page as the mix reaches them; pause, resume and stop handled by the bridge (pause holds the mixer queue, so the engine needs no pause of its own).",
+      "SpeechExtension.cs + Extension/*: the bundled MV3 chrome.ttsEngine extension that gives pages speechSynthesis on Linux.",
+      "Helpers/LinuxHelperProcesses.cs: starts only the named helper 'denice-speech' from <base>/helpers, piped stdin/stdout; LinuxHelperProcess.cs is the one class allowed to start a process (DN0011).",
+      "tests/Denice.CrossPlatform.Tests/AudioRedirectionTtsExtensionTests.Linux.cs: the Docker proof of the production bridge, driven by a stub engine.",
+      "tests/Denice.CrossPlatform.Tests/AudioRedirectionProofTests.Linux.cs + ProofChromiumHost.Linux.cs: the older proof route. Chromium's own speech (switch enable-speech-dispatcher) talks to a private speech-dispatcher daemon with the espeak-ng module, whose audio goes to a private PulseAudio sink that PulseSpeechCapture (in the Proof assembly, not the product) records into the mixer."
+    ],
+    "otherPlatforms": {
+      "macOS": "Chromium's own AVSpeechSynthesizer speech with the system's voices; SpeechSynthesizerHook (src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs) takes the rendered buffers and word markers and plays them through the mixer.",
+      "Windows": "Chromium's own SAPI voice with the system's installed voices; SapiOutputStream (src/Denice.CrossPlatform.Windows.Native/SapiOutputStream.cs) is given to ISpVoice::SetOutput so the PCM goes into the mixer at its rate, and SAPI's word and end events follow playout.",
+      "whatMatchingMeans": "On both, the voices are the operating system's own, the PCM goes through the mixer, and the page gets word events. Linux has no OS speech API that hands PCM back to the caller: speech-dispatcher plays the audio itself."
+    },
+    "chromiumOnLinux": "Chromium loads libspeechd.so.2 at run time. Its speech-dispatcher code (content/browser/speech, tts_linux.cc on main) handles BEGIN, END, PAUSE, RESUME, CANCEL and INDEX_MARK, and never sends a word event. Source: https://chromium.googlesource.com/chromium/src/+/main/content/browser/speech/tts_linux.cc"
+  },
+  "options": [
+    {
+      "name": "A. System speech-dispatcher (what Chromium does on its own)",
+      "source": "https://github.com/brailcom/speechd (latest release 0.12.1, 2025-05-06)",
+      "licence": "libspeechd client library LGPL-2.1-or-later; server 'essentially GPLv2' (project README).",
+      "licenceRisk": "Low. Nothing is shipped; LGPL client library loaded at run time, as Chromium does.",
+      "size": "0 MB shipped. On the user's system: speech-dispatcher plus whichever module it uses (usually espeak-ng).",
+      "quality": "Whatever the user's configured module gives: espeak-ng by default (robotic); RHVoice, Piper or others if the user installed them.",
+      "wordEvents": "No, not through Chromium (no word path in tts_linux.cc). SSIP gives index marks only when the client puts marks into SSML itself. Not confirmed whether every module sends them.",
+      "latency": "Low with espeak-ng; depends on the user's module.",
+      "userInstall": "Requires speech-dispatcher and a module to be installed and running. Ubuntu desktop is believed to ship it for Orca; other distributions vary (not confirmed per distribution).",
+      "maintenance": "Active (brailcom/speechd).",
+      "viable": false,
+      "why": "speech-dispatcher plays the audio to the user's sound server itself; no client API returns PCM. So the audio cannot go through the mixer and its word events do not exist. The proof's route around this (a private daemon playing to a private Pulse sink, captured by PulseSpeechCapture) only works with a PulseAudio-compatible server and a daemon DENICE starts and configures, and PulseSpeechCapture lives in the Proof assembly, not the product. It also leaves pages with no word events, unlike macOS and Windows."
+    },
+    {
+      "name": "B. espeak-ng as the bundled helper (denice-speech links libespeak-ng)",
+      "source": "https://github.com/espeak-ng/espeak-ng (latest release 1.52.0, 2024-12-12); API: src/include/espeak-ng/speak_lib.h",
+      "licence": "GPL-3.0-or-later.",
+      "licenceRisk": "Medium, manageable. The helper that links libespeak-ng must itself be GPL-3 with its source offered. DENICE stays closed because it only talks to the helper as a separate program over stdin/stdout (the FSF's 'mere aggregation' case). Needs legal sign-off before shipping (not confirmed).",
+      "size": "Debian espeak-ng-data 1.52 package is 8.3 MB download (all languages); the library is about 1 MB more (not measured). Installed size of the data is not confirmed; it can be cut down to chosen languages.",
+      "quality": "Formant synthesis: clear and fast, plainly robotic. Comparable to Windows' oldest SAPI voices, below macOS and modern Windows voices.",
+      "wordEvents": "Yes, natively. espeak_SetSynthCallback gives PCM blocks with espeakEVENT_WORD (text_position, length, audio_position), SENTENCE, MARK, END and MSG_TERMINATED. This matches SpeechUtterance.OnSamples/OnWord/OnEnd directly; text_position is in characters and must be converted to UTF-16 indexes.",
+      "latency": "Very low (milliseconds to first audio; not measured here).",
+      "userInstall": "Nothing.",
+      "maintenance": "Active; 1.52.0 released 2024-12-12.",
+      "viable": true,
+      "why": "Small, more than 100 languages and accents, streaming PCM with native word positions, rate/pitch/volume settable per utterance, tiny CPU. It fits ISpeechEngine without new machinery. The cost is voice quality and the GPL helper."
+    },
+    {
+      "name": "C. Piper as the bundled helper (neural voices)",
+      "source": "https://github.com/OHF-Voice/piper1-gpl (latest v1.9.2, 2026-12-15). The old rhasspy/piper (MIT) was archived on 2025-10-06 and points here.",
+      "licence": "Engine GPL-3.0 (it embeds espeak-ng for phonemization, which is why the maintained line is GPL). Needs onnxruntime (MIT). Each voice has its own licence in its MODEL_CARD; VOICES.md warns 'Some voices may have restrictive licenses'.",
+      "licenceRisk": "Medium to high. Same GPL helper boundary as B, plus checking every shipped voice's model card and training-data licence one by one. The old MIT Piper is no escape: it still linked espeak-ng through piper-phonemize.",
+      "size": "One medium voice is about 63 MB (en_US-lessac-medium.onnx 63.2 MB); onnxruntime about 4 MB packaged in Debian (installed size not confirmed); plus espeak-ng-data. One language costs roughly 70 to 80 MB; each extra language adds about 20 to 75 MB.",
+      "quality": "Good neural voices; clearly better than espeak-ng.",
+      "wordEvents": "Not directly. piper1-gpl returns phoneme alignments (include_alignments=True, release notes v1.5 to v1.9) in the Python API, and only for voices patched to output durations; no release note mentions alignments in the C API (libpiper). DENICE would have to map phonemes back to words and text positions itself. Not confirmed workable in C.",
+      "latency": "Sentence at a time; tens to hundreds of milliseconds before the first audio on a desktop CPU (not measured).",
+      "userInstall": "Nothing, if bundled.",
+      "maintenance": "Active (Open Home Foundation).",
+      "viable": true,
+      "why": "Best quality that can be bundled, but word events are not available from its C API today, the download is large, and voices need licence review one by one. Suits a later optional 'better voices' download, not the first engine."
+    },
+    {
+      "name": "D. RHVoice as the bundled helper",
+      "source": "https://github.com/RHVoice/RHVoice (latest 1.18.5, 2026-11-06)",
+      "licence": "Mixed: the repository LICENSE.md is GPL-2.0; the public header src/include/RHVoice.h says LGPL-2.1-or-later. The repository's licenses/ folder includes CC BY-NC-ND 4.0 and CC BY-NC-SA 4.0, so some voices are non-commercial (which ones not confirmed).",
+      "licenceRisk": "High: non-commercial voice licences rule out some voices for a commercial product; engine licence needs checking file by file.",
+      "size": "Not confirmed; each voice is a separate package.",
+      "quality": "Good for its languages (statistical parametric voices).",
+      "wordEvents": "Yes: RHVoice_callbacks has play_speech, word_starts, word_ends, sentence_starts, sentence_ends, process_mark, done.",
+      "latency": "Low (not measured).",
+      "userInstall": "Nothing, if bundled.",
+      "maintenance": "Active.",
+      "viable": false,
+      "why": "About a dozen languages, mostly Eastern European plus English and Brazilian Portuguese, and the voice licences are mixed with non-commercial terms. Good API, but cannot be the general engine."
+    },
+    {
+      "name": "E. Flite as the bundled helper",
+      "source": "https://github.com/festvox/flite (2.3, March 2022; last commit 2022-05-16)",
+      "licence": "CMU BSD-like: 'Permission is hereby granted, free of charge, to use and distribute this software and its documentation without restriction', keeping notices; GPL code only in the build process (COPYING).",
+      "licenceRisk": "Low. Could even be linked into a closed helper.",
+      "size": "Very small: runtime under 1 MB, a diphone voice about 1.8 MB (project README); clustergen voices larger.",
+      "quality": "Dated; English voices plus some Indic.",
+      "wordEvents": "No streaming word event API documented. Word end times exist in the utterance after synthesis (Word/Segment relations), so word events could be computed per utterance, not streamed (not confirmed).",
+      "latency": "Low.",
+      "userInstall": "Nothing.",
+      "maintenance": "Stale: no commits since May 2022.",
+      "viable": false,
+      "why": "Only worth it if legal rules out any GPL helper. English-centric, unmaintained, and word events would need extra work."
+    },
+    {
+      "name": "F. Kokoro-82M (neural) as the bundled helper",
+      "source": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "licence": "Weights Apache-2.0. Its G2P (misaki) installs espeak-ng in the official usage; whether espeak-ng is needed for every language is not confirmed.",
+      "licenceRisk": "Medium: same GPL question as soon as espeak-ng is used.",
+      "size": "82 million parameters; file size not stated on the model page (several hundred MB in fp32 is expected, not confirmed).",
+      "quality": "Very good.",
+      "wordEvents": "Not documented on the model page.",
+      "latency": "Highest CPU cost of these options (not measured).",
+      "userInstall": "Nothing, if bundled.",
+      "maintenance": "Active community model; runtime ecosystem is mostly Python.",
+      "viable": false,
+      "why": "Large, CPU-heavy, Python-first, word events undocumented. Not a fit for a small native helper now."
+    },
+    {
+      "name": "G. SVOX Pico",
+      "source": "Debian package libttspico0t64 (trixie)",
+      "licence": "Apache-2.0 code (from AOSP), but Debian files it under non-free, because its language data files are not built from source.",
+      "licenceRisk": "Low licence risk, high practical risk (binary data blobs, no upstream).",
+      "size": "Library about 350 kB installed; language data extra.",
+      "quality": "Fair.",
+      "wordEvents": "Not confirmed.",
+      "latency": "Low.",
+      "userInstall": "Nothing, if bundled.",
+      "maintenance": "Unmaintained.",
+      "viable": false,
+      "why": "Six languages (de, en-GB, en-US, es, fr, it), no upstream, word events unconfirmed."
+    },
+    {
+      "name": "H. Both: system engine first, bundled fallback",
+      "source": "Combination of A and B.",
+      "licence": "As A and B.",
+      "licenceRisk": "As B.",
+      "size": "As B.",
+      "quality": "Would let users with better installed voices use them.",
+      "wordEvents": "Only from the bundled engine; a system path through speech-dispatcher has none and its audio bypasses the mixer.",
+      "latency": "As the engine used.",
+      "userInstall": "Optional.",
+      "maintenance": "Two paths to keep working.",
+      "viable": false,
+      "why": "The 'system' half cannot meet the bridge's contract (no PCM back, no word events), so it would be a second, weaker route with different behaviour. A real 'use the user's voices' path is only possible by loading the system's own engine library (for example the installed libespeak-ng.so.1) inside the GPL helper, which gives the same result as B with a different file. Not recommended now."
+    }
+  ],
+  "recommendation": {
+    "choice": "B: bundle espeak-ng as the helper 'denice-speech', with Settings ready to add Piper voices later.",
+    "mainReason": "It is the only maintained engine that streams PCM with native word positions, covers more than 100 languages, and is small, so pages get voices, speech through the mixer, and start, word and end events like macOS and Windows, with nothing for the user to install.",
+    "tradeOffs": [
+      "Voice quality is robotic next to macOS and Windows voices.",
+      "The helper must be GPL-3 with its source published; DENICE stays closed across the process boundary. Needs legal sign-off.",
+      "A later 'better voices' option (Piper) needs its own word-event work and per-voice licence review."
+    ]
+  },
+  "cost": {
+    "newFiles": [
+      "Helper program 'denice-speech' (new, C or Rust; the language is a choice for Tim): reads one request per line on stdin (speak text/voice/language/rate/pitch/volume, cancel, list voices), drives libespeak-ng in synchronous mode, writes framed messages on stdout: voices, PCM blocks with their sample rate, word(sampleOffset, charIndex, charLength), end, error. Its own repository or folder with a GPL-3 licence file.",
+      "src/Denice.CrossPlatform.Linux/Browser/Speech/HelperSpeechEngine.cs (new ISpeechEngine): starts 'denice-speech' through IPlatformHelperProcesses, writes requests, reads frames on a background thread and calls SpeechUtterance.OnSamples/OnWord/OnEnd/OnError; Cancel sends cancel; restarts the helper if it exits.",
+      "Frame reader/writer for the helper protocol (new class beside it), shared by the engine and its tests."
+    ],
+    "changedFiles": [
+      "LinuxSpeechEngines.cs: Installed becomes 'the helper file exists in <base>/helpers' (through IFileReader), not false.",
+      "Registration.cs (Linux): register HelperSpeechEngine as ISpeechEngine when installed.",
+      "LinuxHelperProcesses.cs: comment 'No helper is shipped yet' goes; the data directory (espeak-ng-data) is passed as an argument.",
+      "Settings: a speech voice or engine choice if one is offered (rule: nothing through .env)."
+    ],
+    "packaging": "Build denice-speech for linux-x64 (and linux-arm64 if shipped) in CI, against a pinned espeak-ng 1.52 source build, so no system package is needed. Install as <base>/helpers/denice-speech plus <base>/helpers/espeak-ng-data/, with the GPL-3 licence text and a written source offer in the package.",
+    "ciProof": "On the Linux Docker legs, AudioRedirectionTtsExtensionTests runs with the real helper instead of the stub engine: a page lists voices, speaks, and the evidence shows start, word and end events in order and the speech in the mixer's output. Replace DesktopBehaviorTests.TheProductionDesktopGetsPageSpeechOnlyFromAnInstalledSpeechEngine_WhichShipsNone and LinuxHelperProcessTests.Start_ForAnInstallation_RefusesEveryHelperThatIsNotInstalled with tests of the installed engine. Add unit tests of the frame protocol and of HelperSpeechEngine against a fake helper process on every leg.",
+    "sizeAdded": "About 10 MB per architecture for all espeak-ng languages (estimate from the 8.3 MB Debian data package plus the library and helper)."
+  },
+  "unconfirmed": [
+    "Legal view that a GPL-3 helper started as a separate process keeps DENICE closed-source (FSF 'mere aggregation' reading); needs counsel.",
+    "Installed (unpacked) size of espeak-ng-data and onnxruntime; only Debian download sizes were checked.",
+    "Which Linux distributions install speech-dispatcher and espeak-ng by default.",
+    "Whether piper1-gpl's C API (libpiper) can return alignments; only its Python API is documented to.",
+    "Which RHVoice voices carry the non-commercial licences.",
+    "Kokoro-82M file sizes and whether its G2P needs espeak-ng for every language.",
+    "Flite word timings: whether they can be read per word after synthesis through its public API.",
+    "Pico TTS word events.",
+    "Latency and CPU figures for every engine: none were measured here."
+  ]
+}

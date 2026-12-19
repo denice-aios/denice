@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Denice — web audio start sound</title>
+<style>
+  :root { --bg:#050812; --panel:#0d1424; --line:#1e2a44; --text:#e6ecf8; --dim:#8fa0c0; --accent:#6fb4ff; --pick:#7ee0a8; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1280px; margin:0 auto; padding:22px 28px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.lead { color:var(--dim); margin:0 0 16px; max-width:900px; }
+  .controls { display:flex; gap:22px; align-items:center; margin-bottom:16px; color:var(--dim); flex-wrap:wrap; }
+  .controls label { display:flex; gap:8px; align-items:center; }
+  .grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; }
+  .card { background:var(--panel); border:2px solid var(--line); border-radius:12px; padding:14px; cursor:pointer; transition:border-color .15s; }
+  .card:hover { border-color:#34507f; }
+  .card.picked { border-color:var(--pick); }
+  .card h2 { font-size:16px; margin:0 0 6px; display:flex; justify-content:space-between; }
+  .card .len { color:var(--dim); font-weight:400; font-size:13px; }
+  .card p { margin:0; color:var(--dim); font-size:13.5px; }
+  .card .tag { display:inline-block; margin-top:8px; font-size:12px; color:var(--pick); visibility:hidden; }
+  .card.picked .tag { visibility:visible; }
+  .answer { margin-top:16px; padding:12px 14px; border:1px dashed var(--line); border-radius:10px; color:var(--dim); }
+  .answer b { color:var(--text); }
+  input[type=range] { width:140px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Web audio start sound</h1>
+  <p class="lead">The page plays this short sound to start web audio before the thump, so the run proves sound works on each system before the show. Click a card to hear it and pick it. Turn on “Then the thump” to hear it followed by the real startup sound.</p>
+
+  <div class="controls">
+    <label><input type="checkbox" id="withThump"> Then the thump (inviting.wav)</label>
+    <label>Gap before the thump <input type="range" id="gap" min="0" max="1500" step="50" value="400"> <span id="gapV">400 ms</span></label>
+    <label>Level <input type="range" id="level" min="0" max="100" step="1" value="60"> <span id="levelV">60%</span></label>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="answer" id="answer">Nothing picked yet.</div>
+</main>
+
+<script>
+// Every candidate is synthesized with the Web Audio API — the same API the page would use to start web audio.
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+let thumpBuffer = null;
+fetch('sounds/inviting.wav').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(b => thumpBuffer = b).catch(() => {});
+
+const level = () => document.getElementById('level').value / 100;
+
+function env(g, t, a, peak, d) {           // attack to peak, then exponential decay over d seconds
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
+}
+function tone(t, freq, type, a, peak, d, out, detune = 0) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.detune.value = detune;
+  env(g, t, a, peak, d); o.connect(g).connect(out); o.start(t); o.stop(t + a + d + 0.05);
+  return o;
+}
+function noise(seconds) {
+  const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * seconds), ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const s = ctx.createBufferSource(); s.buffer = b; return s;
+}
+
+const SOUNDS = [
+  { name:'Glass tick', len:0.25, what:'One bright, soft tick, like a fingertip on glass. Barely there, very clean.',
+    play(t, out) { tone(t, 2637, 'sine', 0.003, 0.5, 0.22, out); tone(t, 5274, 'sine', 0.002, 0.12, 0.08, out); } },
+  { name:'Two-note rise', len:0.45, what:'Two soft sine notes rising a fifth. Says “ready” without being a chime.',
+    play(t, out) { tone(t, 523.25, 'sine', 0.01, 0.35, 0.22, out); tone(t + 0.16, 783.99, 'sine', 0.01, 0.35, 0.28, out); } },
+  { name:'Soft chime', len:0.9, what:'A warm bell: a few harmonics with a gentle shimmer, fading out.',
+    play(t, out) { [[880,0.30],[1320,0.12],[1760,0.08],[2640,0.04]].forEach(([f,p],i) => tone(t, f, 'sine', 0.004, p, 0.85 - i*0.12, out, i ? 4 : 0)); } },
+  { name:'Breath in', len:0.6, what:'Filtered air swelling up, like a quiet inhale before the thump.',
+    play(t, out) {
+      const s = noise(0.7), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(2400, t + 0.55);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.62);
+      s.connect(f).connect(g).connect(out); s.start(t); s.stop(t + 0.7); } },
+  { name:'Low swell', len:0.8, what:'A low hum that rises into the thump, so the two feel like one gesture.',
+    play(t, out) {
+      const o = tone(t, 55, 'sine', 0.6, 0.45, 0.2, out); o.frequency.exponentialRampToValueAtTime(82.4, t + 0.75);
+      tone(t, 110, 'triangle', 0.6, 0.08, 0.2, out); } },
+  { name:'Power-on blip', len:0.2, what:'A short pitch drop, like electronics waking. Clear and quick.',
+    play(t, out) { const o = tone(t, 1600, 'sine', 0.004, 0.4, 0.16, out); o.frequency.exponentialRampToValueAtTime(600, t + 0.15); } },
+  { name:'Crystal sparkle', len:0.7, what:'Three tiny high notes in a quick run, light and airy.',
+    play(t, out) { [2093, 2637, 3136].forEach((f, i) => tone(t + i * 0.07, f, 'sine', 0.003, 0.22, 0.45, out)); } },
+  { name:'Pulse pair', len:0.4, what:'Two soft low pulses, like a heartbeat leading into the thump.',
+    play(t, out) { [0, 0.2].forEach(d => { const o = tone(t + d, 130, 'sine', 0.008, 0.5, 0.14, out); o.frequency.exponentialRampToValueAtTime(70, t + d + 0.14); }); } },
+];
+
+let picked = null;
+async function play(i) {
+  if (ctx.state === 'suspended') await ctx.resume();
+  const s = SOUNDS[i], out = ctx.createGain(); out.gain.value = level(); out.connect(ctx.destination);
+  const t = ctx.currentTime + 0.05; s.play(t, out);
+  if (document.getElementById('withThump').checked && thumpBuffer) {
+    const b = ctx.createBufferSource(); b.buffer = thumpBuffer; b.connect(ctx.destination);
+    b.start(t + s.len + document.getElementById('gap').value / 1000);
+  }
+}
+const grid = document.getElementById('grid');
+SOUNDS.forEach((s, i) => {
+  const c = document.createElement('div'); c.className = 'card';
+  c.innerHTML = `<h2>${i + 1}. ${s.name}<span class="len">${Math.round(s.len * 1000)} ms</span></h2><p>${s.what}</p><span class="tag">Picked</span>`;
+  c.onclick = () => {
+    picked = i; document.querySelectorAll('.card').forEach((e, j) => e.classList.toggle('picked', j === i)); play(i);
+    document.getElementById('answer').innerHTML = `Picked: <b>${i + 1}. ${s.name}</b> at level <b>${document.getElementById('level').value}%</b>` +
+      (document.getElementById('withThump').checked ? `, gap before the thump <b>${document.getElementById('gap').value} ms</b>` : '') + '.';
+  };
+  grid.appendChild(c);
+});
+['gap', 'level'].forEach(id => document.getElementById(id).oninput = e =>
+  document.getElementById(id + 'V').textContent = e.target.value + (id === 'gap' ? ' ms' : '%'));
+</script>
+</body>
+</html>

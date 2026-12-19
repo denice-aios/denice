@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Orb: a stronger Degraded</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="orb-planet.css">
+<style>
+  .od-stage { position: relative; }
+  .od-stage canvas#orb { position: absolute; left: -10000px; top: 0; }
+  .od-view { display: block; }
+  .od-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .od-what p { margin: 0 0 10px; }
+  .od-state { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <div class="op-head"><h1>Orb: a stronger Degraded</h1><span class="pg-small pg-soft">The decided idle orb, going into Degraded and out again on a loop: 1 s normal, then Degraded for 3 s, with 4 shoves a second, each held its whole 0.25 s (the faster mode). Pick an option to see it; pick a size on top.</span></div>
+  <div class="pg-quote op-quote">Tim: "THe degraded is still too sbutle but it is much better, we need it to be a little more distoreted, what or our options (in addtion to rasing it from .35)?"</div>
+  <div class="op-play">
+    <div class="op-left od-stage">
+      <canvas id="orb" aria-hidden="true"></canvas>
+      <canvas class="op-orb od-view" id="view" aria-label="The orb in Degraded"></canvas>
+      <div class="od-row" id="options"></div>
+      <div class="od-row" id="sizes"></div>
+    </div>
+    <aside class="op-side">
+      <h2>What you are seeing</h2>
+      <div class="pg-small od-state" id="state"></div>
+      <div class="op-what od-what" id="what" aria-live="polite"></div>
+    </aside>
+  </div>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="orb-planet.js"></script>
+<script src="orb-degraded-options.js"></script>
+</body>
+</html>

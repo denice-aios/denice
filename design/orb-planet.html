@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Orb: decided</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="orb-planet.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <div class="op-head"><h1>Orb: decided</h1><span class="pg-small pg-soft">Denice's idle orb, drawn from its renderer's numbers and its stored motion. Every choice made so far, together in one orb. This is the idle orb; the active core is not shown here.</span></div>
+  <div class="pg-quote op-quote">Tim: "Feeding heart looks the best."</div>
+  <div class="op-play">
+    <div class="op-left">
+      <canvas class="op-orb" id="orb" aria-label="The orb"></canvas>
+      <div class="op-layers" id="layers"><span class="pg-small pg-soft">Show</span></div>
+    </div>
+    <aside class="op-side">
+      <h2>Decided</h2>
+      <div class="op-what" id="what" aria-live="polite"></div>
+    </aside>
+  </div>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="orb-planet.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h } = DeniceUI;
+  const orb = DeniceOrbPlanet.create(document.getElementById('orb'));
+  orb.set('decided');
+  // The layer toggle: only what is drawn; it records nothing.
+  DesignPages.Picker(document.getElementById('layers'), [['all', 'Whole orb'], ['fog', 'Fog only'], ['crust', 'Crust only'], ['core', 'Core only']], 'all', (v) => orb.layer(v), 'Show');
+  // Every decision, with Tim's words.
+  const list = (title, items) => [h('b', { class: 'op-every', text: title }), h('ul', {}, items.map((t) => h('li', { text: t })))];
+  document.getElementById('what').append(
+    ...list('The shell', [
+      'The shell turns, not the core: the crust turns as one body, about an axis that leans a little to the right and toward you. Tim: "Try more of a rotation of the shell as I asked orgianlaly for fucks sake.."',
+      'The crust turns once every 25 seconds. Tim: "LOOK the spin shoudl be about 25s / revolution."',
+      'The edge is locked: no point moves in or out, so the edge is always a perfect circle. No breath: the orb never comes toward you and away. Tim: "THIS is bouncing not breathign."',
+      'The crust is a thin, crisp shell of round dots of mixed sizes and brightness, clustered with gaps, with faint links. Tim: "you are trying to be too consistent with the dots for the crsut and nto variing it up like it shoudl be."',
+      'The crust has surface features: large light and dark regions carried round as it turns. Tim: "Okay so surface features (C)..."',
+      'A fixed light from the upper left: a bright day side, a dark night side, a clean edge line, the far side dimmer and smaller. Tim: "I agree with all"',
+    ]),
+    ...list('The fog', [
+      'The fog is a flow: 4,000 particles leave the core, travel out to the crust in about 2½ to 4½ seconds and are taken in there; the crust brightens a little where they land. Tim: "THE particles are moving from the core OUT TO THE crust."',
+      'Many fine currents: lots of thin streams that fill the ball fairly evenly, slowly drifting, merging and parting. Tim: "Great many fine curents looks good..."',
+      'Each path is jagged: straight runs and sharp corners at random moments. Tim: "can you make the mmore jagged and less predicatble on their paths?"',
+      'Drawn only as light trails: one soft ribbon per particle, brightest at the front, fading behind. No dots. Tim: "how you are constructing the lines is still to dot based"',
+      'Each ribbon\'s thickness changes unevenly along it and over time. Tim: "The thickness shifts... IN an unpredictable patterns.."',
+      'Particles that break away from a stream keep going to the crust. Tim: "the pits that go out from the filiment shoudl find thie way into the orb."',
+      'The fog turns with the orb, about the same axis, a little slower than the crust (once every 38 seconds). Tim: "it shoudl at least move with the orb a bit."',
+    ]),
+    ...list('The idle core', [
+      'The feeding heart: no separate object; near the centre the fog\'s own ribbons grow wider and brighter and crowd together, and the tangle swells a little when the core sends out more, at uneven times. Tim: "Feeding heart looks the best."',
+      'It is the idle core only; the active core stays as it is. Tim: "NOT somethign that replaces active but somethign."',
+    ]));
+})();
+</script>
+</body>
+</html>

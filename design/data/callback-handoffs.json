@@ -1,0 +1,6308 @@
+{
+ "rule": "DN0117",
+ "generatedBy": "design/tools/callback-handoffs.py",
+ "classifications": {
+  "a": "stays at the boundary",
+  "b": "converted to a managed value",
+  "c": "kept inside owner, not converted",
+  "d": "leaks to managed code",
+  "?": "not classified"
+ },
+ "built": {
+  "osx-arm64": [
+   "Denice.Abstractions",
+   "Denice.Boundaries",
+   "Denice.Composition",
+   "Denice.CrossPlatform.MacOS.Native",
+   "Denice.CrossPlatform.MacOS",
+   "Denice.CrossPlatform.Posix",
+   "Denice.CrossPlatform",
+   "Denice.Desktop",
+   "Denice.Engine",
+   "Denice.Runtime",
+   "Denice.Scripting",
+   "Denice.Settings",
+   "Denice.Updates",
+   "Denice.Yaml"
+  ],
+  "win-x64": [
+   "Denice.Abstractions",
+   "Denice.Boundaries",
+   "Denice.Composition",
+   "Denice.CrossPlatform.Posix",
+   "Denice.CrossPlatform.Windows.Native",
+   "Denice.CrossPlatform.Windows",
+   "Denice.CrossPlatform",
+   "Denice.Desktop",
+   "Denice.Engine",
+   "Denice.Runtime",
+   "Denice.Scripting",
+   "Denice.Settings",
+   "Denice.Updates",
+   "Denice.Yaml"
+  ],
+  "linux-x64": [
+   "Denice.Abstractions",
+   "Denice.Boundaries",
+   "Denice.Composition",
+   "Denice.CrossPlatform.Linux.Native",
+   "Denice.CrossPlatform.Linux",
+   "Denice.CrossPlatform.Posix",
+   "Denice.CrossPlatform",
+   "Denice.Desktop",
+   "Denice.Engine",
+   "Denice.Runtime",
+   "Denice.Scripting",
+   "Denice.Settings",
+   "Denice.Updates",
+   "Denice.Yaml"
+  ]
+ },
+ "all": {
+  "callbacks": 95,
+  "values": 237,
+  "callbacksWithC": 48,
+  "callbacksWithD": 45,
+  "byClassification": {
+   "a": 70,
+   "b": 26,
+   "c": 88,
+   "d": 53,
+   "?": 0,
+   "total": 237
+  },
+  "byAssembly": {
+   "Denice.CrossPlatform.Linux.Native": {
+    "a": 29,
+    "b": 19,
+    "c": 64,
+    "d": 38,
+    "?": 0,
+    "total": 150
+   },
+   "Denice.CrossPlatform.MacOS.Native": {
+    "a": 29,
+    "b": 4,
+    "c": 3,
+    "d": 15,
+    "?": 0,
+    "total": 51
+   },
+   "Denice.CrossPlatform.Windows.Native": {
+    "a": 12,
+    "b": 3,
+    "c": 21,
+    "d": 0,
+    "?": 0,
+    "total": 36
+   }
+  },
+  "byClass": {
+   "Denice.CrossPlatform.Linux.Native.AlsaPcm": {
+    "a": 4,
+    "b": 3,
+    "c": 46,
+    "d": 10,
+    "?": 0,
+    "total": 63
+   },
+   "Denice.CrossPlatform.Linux.Native.LinuxImagePatcher": {
+    "a": 2,
+    "b": 1,
+    "c": 1,
+    "d": 2,
+    "?": 0,
+    "total": 6
+   },
+   "Denice.CrossPlatform.Linux.Native.PulseAudio": {
+    "a": 23,
+    "b": 14,
+    "c": 17,
+    "d": 25,
+    "?": 0,
+    "total": 79
+   },
+   "Denice.CrossPlatform.Linux.Native.X11Display": {
+    "a": 0,
+    "b": 1,
+    "c": 0,
+    "d": 1,
+    "?": 0,
+    "total": 2
+   },
+   "Denice.CrossPlatform.MacOS.Native.AccessibilityDisplay": {
+    "a": 2,
+    "b": 0,
+    "c": 0,
+    "d": 0,
+    "?": 0,
+    "total": 2
+   },
+   "Denice.CrossPlatform.MacOS.Native.AppKitApplication": {
+    "a": 7,
+    "b": 0,
+    "c": 0,
+    "d": 3,
+    "?": 0,
+    "total": 10
+   },
+   "Denice.CrossPlatform.MacOS.Native.AudioToolbox": {
+    "a": 4,
+    "b": 4,
+    "c": 1,
+    "d": 7,
+    "?": 0,
+    "total": 16
+   },
+   "Denice.CrossPlatform.MacOS.Native.SpeechSynthesizerHook": {
+    "a": 16,
+    "b": 0,
+    "c": 2,
+    "d": 5,
+    "?": 0,
+    "total": 23
+   },
+   "Denice.CrossPlatform.Windows.Native.ComRuntime": {
+    "a": 9,
+    "b": 3,
+    "c": 6,
+    "d": 0,
+    "?": 0,
+    "total": 18
+   },
+   "Denice.CrossPlatform.Windows.Native.WaveOutHooks": {
+    "a": 3,
+    "b": 0,
+    "c": 11,
+    "d": 0,
+    "?": 0,
+    "total": 14
+   },
+   "Denice.CrossPlatform.Windows.Native.Win32Window": {
+    "a": 0,
+    "b": 0,
+    "c": 4,
+    "d": 0,
+    "?": 0,
+    "total": 4
+   }
+  }
+ },
+ "perOs": {
+  "macOS": {
+   "callbacks": 20,
+   "values": 51,
+   "callbacksWithC": 2,
+   "callbacksWithD": 11,
+   "byClassification": {
+    "a": 29,
+    "b": 4,
+    "c": 3,
+    "d": 15,
+    "?": 0,
+    "total": 51
+   },
+   "byAssembly": {
+    "Denice.CrossPlatform.MacOS.Native": {
+     "a": 29,
+     "b": 4,
+     "c": 3,
+     "d": 15,
+     "?": 0,
+     "total": 51
+    }
+   },
+   "byClass": {
+    "Denice.CrossPlatform.MacOS.Native.AccessibilityDisplay": {
+     "a": 2,
+     "b": 0,
+     "c": 0,
+     "d": 0,
+     "?": 0,
+     "total": 2
+    },
+    "Denice.CrossPlatform.MacOS.Native.AppKitApplication": {
+     "a": 7,
+     "b": 0,
+     "c": 0,
+     "d": 3,
+     "?": 0,
+     "total": 10
+    },
+    "Denice.CrossPlatform.MacOS.Native.AudioToolbox": {
+     "a": 4,
+     "b": 4,
+     "c": 1,
+     "d": 7,
+     "?": 0,
+     "total": 16
+    },
+    "Denice.CrossPlatform.MacOS.Native.SpeechSynthesizerHook": {
+     "a": 16,
+     "b": 0,
+     "c": 2,
+     "d": 5,
+     "?": 0,
+     "total": 23
+    }
+   }
+  },
+  "Windows": {
+   "callbacks": 14,
+   "values": 36,
+   "callbacksWithC": 12,
+   "callbacksWithD": 0,
+   "byClassification": {
+    "a": 12,
+    "b": 3,
+    "c": 21,
+    "d": 0,
+    "?": 0,
+    "total": 36
+   },
+   "byAssembly": {
+    "Denice.CrossPlatform.Windows.Native": {
+     "a": 12,
+     "b": 3,
+     "c": 21,
+     "d": 0,
+     "?": 0,
+     "total": 36
+    }
+   },
+   "byClass": {
+    "Denice.CrossPlatform.Windows.Native.ComRuntime": {
+     "a": 9,
+     "b": 3,
+     "c": 6,
+     "d": 0,
+     "?": 0,
+     "total": 18
+    },
+    "Denice.CrossPlatform.Windows.Native.WaveOutHooks": {
+     "a": 3,
+     "b": 0,
+     "c": 11,
+     "d": 0,
+     "?": 0,
+     "total": 14
+    },
+    "Denice.CrossPlatform.Windows.Native.Win32Window": {
+     "a": 0,
+     "b": 0,
+     "c": 4,
+     "d": 0,
+     "?": 0,
+     "total": 4
+    }
+   }
+  },
+  "Linux": {
+   "callbacks": 61,
+   "values": 150,
+   "callbacksWithC": 34,
+   "callbacksWithD": 34,
+   "byClassification": {
+    "a": 29,
+    "b": 19,
+    "c": 64,
+    "d": 38,
+    "?": 0,
+    "total": 150
+   },
+   "byAssembly": {
+    "Denice.CrossPlatform.Linux.Native": {
+     "a": 29,
+     "b": 19,
+     "c": 64,
+     "d": 38,
+     "?": 0,
+     "total": 150
+    }
+   },
+   "byClass": {
+    "Denice.CrossPlatform.Linux.Native.AlsaPcm": {
+     "a": 4,
+     "b": 3,
+     "c": 46,
+     "d": 10,
+     "?": 0,
+     "total": 63
+    },
+    "Denice.CrossPlatform.Linux.Native.LinuxImagePatcher": {
+     "a": 2,
+     "b": 1,
+     "c": 1,
+     "d": 2,
+     "?": 0,
+     "total": 6
+    },
+    "Denice.CrossPlatform.Linux.Native.PulseAudio": {
+     "a": 23,
+     "b": 14,
+     "c": 17,
+     "d": 25,
+     "?": 0,
+     "total": 79
+    },
+    "Denice.CrossPlatform.Linux.Native.X11Display": {
+     "a": 0,
+     "b": 1,
+     "c": 0,
+     "d": 1,
+     "?": 0,
+     "total": 2
+    }
+   }
+  }
+ },
+ "receiversOutsideOwner": [
+  {
+   "receiver": "AlsaEngineRedirection.Available",
+   "from": [
+    {
+     "callback": "AlsaPcm.AvailUpdate",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:155"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.CaptureOpened",
+   "from": [
+    {
+     "callback": "AlsaPcm.Open",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:89"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.Close",
+   "from": [
+    {
+     "callback": "AlsaPcm.CloseHandle",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:142"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.Delay",
+   "from": [
+    {
+     "callback": "AlsaPcm.Delay",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:183"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.FrameBytes",
+   "from": [
+    {
+     "callback": "AlsaPcm.WriteReplacement",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:162"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.Holds",
+   "from": [
+    {
+     "callback": "AlsaPcm.Name",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:203"
+    },
+    {
+     "callback": "AlsaPcm.ReadInterleaved",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:176"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.Recover",
+   "from": [
+    {
+     "callback": "AlsaPcm.RecoverReplacement",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:196"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.Refuse",
+   "from": [
+    {
+     "callback": "AlsaPcm.ReadInterleaved",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:176"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.SetParams",
+   "from": [
+    {
+     "callback": "AlsaPcm.SetParamsReplacement",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:117"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.TryGetParams",
+   "from": [
+    {
+     "callback": "AlsaPcm.GetParams",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:210"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaEngineRedirection.Write",
+   "from": [
+    {
+     "callback": "AlsaPcm.WriteReplacement",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:162"
+    }
+   ]
+  },
+  {
+   "receiver": "CollectionExtensions.GetValueOrDefault",
+   "from": [
+    {
+     "callback": "PulseAudio.BeginWrite",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:270"
+    }
+   ]
+  },
+  {
+   "receiver": "Dictionary<nint, WriteBuffer>.Remove",
+   "from": [
+    {
+     "callback": "PulseAudio.Unref",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:373"
+    }
+   ]
+  },
+  {
+   "receiver": "HashSet<nint>.Remove",
+   "from": [
+    {
+     "callback": "PulseAudio.OwnOrRealOperationUnref",
+     "parameter": "operation",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:395"
+    }
+   ]
+  },
+  {
+   "receiver": "IObjectiveCRuntime.Call",
+   "from": [
+    {
+     "callback": "SpeechSynthesizerHook.OnBuffer",
+     "parameter": "buffer",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:268"
+    },
+    {
+     "callback": "SpeechSynthesizerHook.OnMarkers",
+     "parameter": "markers",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:296"
+    },
+    {
+     "callback": "SpeechSynthesizerHook.SpeakUtterance",
+     "parameter": "utterance",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:239"
+    }
+   ]
+  },
+  {
+   "receiver": "IObjectiveCRuntime.SendSuper",
+   "from": [
+    {
+     "callback": "AppKitApplication.SendEventNested",
+     "parameter": "command",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:144"
+    },
+    {
+     "callback": "AppKitApplication.SendEventNested",
+     "parameter": "evt",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:144"
+    },
+    {
+     "callback": "AppKitApplication.SendEventNested",
+     "parameter": "self",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:144"
+    }
+   ]
+  },
+  {
+   "receiver": "IPulseStreamReader.ReadAvailable",
+   "from": [
+    {
+     "callback": "PulseAudio.ReadAvailable",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:120"
+    }
+   ]
+  },
+  {
+   "receiver": "IPulseStreamWriter.WriteRequested",
+   "from": [
+    {
+     "callback": "PulseAudio.WriteRequested",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:111"
+    }
+   ]
+  },
+  {
+   "receiver": "ISymbolLookupTarget.Resolve",
+   "from": [
+    {
+     "callback": "LinuxImagePatcher.Dlsym",
+     "parameter": "(return)",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:112"
+    }
+   ]
+  },
+  {
+   "receiver": "IX11ErrorTarget.OnError",
+   "from": [
+    {
+     "callback": "X11Display.OnError",
+     "parameter": "display",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/X11Display.cs:364"
+    }
+   ]
+  },
+  {
+   "receiver": "OutputCycle.Begin",
+   "from": [
+    {
+     "callback": "AudioToolbox.RenderOutput",
+     "parameter": "timestamp",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:278"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.ConnectPlayback",
+   "from": [
+    {
+     "callback": "PulseAudio.ConnectPlayback",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.ContextCreated",
+   "from": [
+    {
+     "callback": "PulseAudio.ContextNewReplacement",
+     "parameter": "api",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:173"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.Disconnect",
+   "from": [
+    {
+     "callback": "PulseAudio.Disconnect",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:366"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.RecordConnecting",
+   "from": [
+    {
+     "callback": "PulseAudio.ConnectRecord",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:255"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.Release",
+   "from": [
+    {
+     "callback": "PulseAudio.Unref",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:373"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.StreamCreated",
+   "from": [
+    {
+     "callback": "PulseAudio.StreamNewReplacement",
+     "parameter": "context",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+    },
+    {
+     "callback": "PulseAudio.StreamNewWithProplist",
+     "parameter": "context",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.Taken",
+   "from": [
+    {
+     "callback": "PulseAudio.BeginWrite",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:270"
+    },
+    {
+     "callback": "PulseAudio.Cork",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+    },
+    {
+     "callback": "PulseAudio.Flush",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+    },
+    {
+     "callback": "PulseAudio.GetDeviceIndex",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:359"
+    },
+    {
+     "callback": "PulseAudio.GetLatency",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:341"
+    },
+    {
+     "callback": "PulseAudio.GetState",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:263"
+    },
+    {
+     "callback": "PulseAudio.Write",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:297"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseEngineRedirection.TimerFired",
+   "from": [
+    {
+     "callback": "PulseAudio.TimerFired",
+     "parameter": "timeEvent",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:424"
+    },
+    {
+     "callback": "PulseAudio.TimerFired",
+     "parameter": "userdata",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:424"
+    }
+   ]
+  },
+  {
+   "receiver": "new AudioUnitReference",
+   "from": [
+    {
+     "callback": "AudioToolbox.ReplaceDispose",
+     "parameter": "unit",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:369"
+    },
+    {
+     "callback": "AudioToolbox.ReplaceInstanceNew",
+     "parameter": "instance",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:318"
+    },
+    {
+     "callback": "AudioToolbox.ReplaceSetProperty",
+     "parameter": "unit",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:330"
+    },
+    {
+     "callback": "AudioToolbox.ReplaceStart",
+     "parameter": "unit",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:361"
+    },
+    {
+     "callback": "AudioToolbox.ReplaceStop",
+     "parameter": "unit",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:365"
+    }
+   ]
+  },
+  {
+   "receiver": "new ClientRenderCallback",
+   "from": [
+    {
+     "callback": "AudioToolbox.ReplaceSetProperty",
+     "parameter": "data",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:330"
+    }
+   ]
+  },
+  {
+   "receiver": "new LoadedImage",
+   "from": [
+    {
+     "callback": "LinuxImagePatcher.Visit",
+     "parameter": "info",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:100"
+    }
+   ]
+  },
+  {
+   "receiver": "new PulseCallback",
+   "from": [
+    {
+     "callback": "PulseAudio.GetServerInfo",
+     "parameter": "callback",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:182"
+    },
+    {
+     "callback": "PulseAudio.GetServerInfo",
+     "parameter": "userdata",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:182"
+    },
+    {
+     "callback": "PulseAudio.SetStateCallback",
+     "parameter": "callback",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:230"
+    },
+    {
+     "callback": "PulseAudio.SetStateCallback",
+     "parameter": "userdata",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:230"
+    },
+    {
+     "callback": "PulseAudio.SetWriteCallback",
+     "parameter": "callback",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:234"
+    },
+    {
+     "callback": "PulseAudio.SetWriteCallback",
+     "parameter": "userdata",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:234"
+    }
+   ]
+  },
+  {
+   "receiver": "new SpeechSynthesizerReference",
+   "from": [
+    {
+     "callback": "SpeechSynthesizerHook.SpeakUtterance",
+     "parameter": "self",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:239"
+    },
+    {
+     "callback": "SpeechSynthesizerHook.StopSpeaking",
+     "parameter": "self",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:256"
+    }
+   ]
+  },
+  {
+   "receiver": "new SpeechUtteranceReference",
+   "from": [
+    {
+     "callback": "SpeechSynthesizerHook.SpeakUtterance",
+     "parameter": "utterance",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:239"
+    }
+   ]
+  }
+ ],
+ "receiversInsideOwner": [
+  {
+   "receiver": "AlsaPcm.Control",
+   "from": [
+    {
+     "callback": "AlsaPcm.Drain",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:130"
+    },
+    {
+     "callback": "AlsaPcm.DropReplacement",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:127"
+    },
+    {
+     "callback": "AlsaPcm.Prepare",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:124"
+    },
+    {
+     "callback": "AlsaPcm.Resume",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:136"
+    },
+    {
+     "callback": "AlsaPcm.Start",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:133"
+    },
+    {
+     "callback": "AlsaPcm.State",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:139"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaPcm.Guarded2",
+   "from": [
+    {
+     "callback": "AlsaPcm.HwParams",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:227"
+    },
+    {
+     "callback": "AlsaPcm.HwParams",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:227"
+    },
+    {
+     "callback": "AlsaPcm.HwParamsAny",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:224"
+    },
+    {
+     "callback": "AlsaPcm.HwParamsAny",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:224"
+    },
+    {
+     "callback": "AlsaPcm.SwParams",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:233"
+    },
+    {
+     "callback": "AlsaPcm.SwParams",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:233"
+    },
+    {
+     "callback": "AlsaPcm.SwParamsCurrent",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:230"
+    },
+    {
+     "callback": "AlsaPcm.SwParamsCurrent",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:230"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaPcm.Guarded3",
+   "from": [
+    {
+     "callback": "AlsaPcm.SetAccess",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:236"
+    },
+    {
+     "callback": "AlsaPcm.SetAccess",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:236"
+    },
+    {
+     "callback": "AlsaPcm.SetAccess",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:236"
+    },
+    {
+     "callback": "AlsaPcm.SetAvailMin",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:254"
+    },
+    {
+     "callback": "AlsaPcm.SetAvailMin",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:254"
+    },
+    {
+     "callback": "AlsaPcm.SetAvailMin",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:254"
+    },
+    {
+     "callback": "AlsaPcm.SetBufferSizeNear",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:251"
+    },
+    {
+     "callback": "AlsaPcm.SetBufferSizeNear",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:251"
+    },
+    {
+     "callback": "AlsaPcm.SetBufferSizeNear",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:251"
+    },
+    {
+     "callback": "AlsaPcm.SetChannels",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:242"
+    },
+    {
+     "callback": "AlsaPcm.SetChannels",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:242"
+    },
+    {
+     "callback": "AlsaPcm.SetChannels",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:242"
+    },
+    {
+     "callback": "AlsaPcm.SetFormat",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:239"
+    },
+    {
+     "callback": "AlsaPcm.SetFormat",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:239"
+    },
+    {
+     "callback": "AlsaPcm.SetFormat",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:239"
+    },
+    {
+     "callback": "AlsaPcm.SetRateResample",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:245"
+    },
+    {
+     "callback": "AlsaPcm.SetRateResample",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:245"
+    },
+    {
+     "callback": "AlsaPcm.SetRateResample",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:245"
+    },
+    {
+     "callback": "AlsaPcm.SetStartThreshold",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:257"
+    },
+    {
+     "callback": "AlsaPcm.SetStartThreshold",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:257"
+    },
+    {
+     "callback": "AlsaPcm.SetStartThreshold",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:257"
+    },
+    {
+     "callback": "AlsaPcm.TestFormat",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:248"
+    },
+    {
+     "callback": "AlsaPcm.TestFormat",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:248"
+    },
+    {
+     "callback": "AlsaPcm.TestFormat",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:248"
+    }
+   ]
+  },
+  {
+   "receiver": "AlsaPcm.Guarded4",
+   "from": [
+    {
+     "callback": "AlsaPcm.SetPeriodSizeNear",
+     "parameter": "direction",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+    },
+    {
+     "callback": "AlsaPcm.SetPeriodSizeNear",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+    },
+    {
+     "callback": "AlsaPcm.SetPeriodSizeNear",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+    },
+    {
+     "callback": "AlsaPcm.SetPeriodSizeNear",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+    },
+    {
+     "callback": "AlsaPcm.SetRateNear",
+     "parameter": "direction",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+    },
+    {
+     "callback": "AlsaPcm.SetRateNear",
+     "parameter": "parameters",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+    },
+    {
+     "callback": "AlsaPcm.SetRateNear",
+     "parameter": "pcm",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+    },
+    {
+     "callback": "AlsaPcm.SetRateNear",
+     "parameter": "value",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+    }
+   ]
+  },
+  {
+   "receiver": "AudioToolbox.ReadChannelLabels",
+   "from": [
+    {
+     "callback": "AudioToolbox.ReplaceSetProperty",
+     "parameter": "data",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:330"
+    }
+   ]
+  },
+  {
+   "receiver": "AudioToolbox.SetBuffer",
+   "from": [
+    {
+     "callback": "AudioToolbox.ProvideInput",
+     "parameter": "data",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:300"
+    }
+   ]
+  },
+  {
+   "receiver": "ComRuntime.ClassName",
+   "from": [
+    {
+     "callback": "ComRuntime.ActivateInstanceReplacement",
+     "parameter": "classId",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:222"
+    },
+    {
+     "callback": "ComRuntime.GetActivationFactoryReplacement",
+     "parameter": "classId",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:229"
+    }
+   ]
+  },
+  {
+   "receiver": "ComRuntime.CreateInstanceCall",
+   "from": [
+    {
+     "callback": "ComRuntime.CreateInstanceReplacement",
+     "parameter": "clsid",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+    },
+    {
+     "callback": "ComRuntime.CreateInstanceReplacement",
+     "parameter": "iid",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+    },
+    {
+     "callback": "ComRuntime.CreateInstanceReplacement",
+     "parameter": "instance",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+    },
+    {
+     "callback": "ComRuntime.CreateInstanceReplacement",
+     "parameter": "outer",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+    }
+   ]
+  },
+  {
+   "receiver": "LinuxImagePatcher.Text",
+   "from": [
+    {
+     "callback": "LinuxImagePatcher.Dlsym",
+     "parameter": "symbol",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:112"
+    },
+    {
+     "callback": "LinuxImagePatcher.Visit",
+     "parameter": "info",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:100"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseAudio.Complete",
+   "from": [
+    {
+     "callback": "PulseAudio.Cork",
+     "parameter": "(return)",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+    },
+    {
+     "callback": "PulseAudio.Cork",
+     "parameter": "callback",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+    },
+    {
+     "callback": "PulseAudio.Cork",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+    },
+    {
+     "callback": "PulseAudio.Cork",
+     "parameter": "userdata",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+    },
+    {
+     "callback": "PulseAudio.Flush",
+     "parameter": "(return)",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+    },
+    {
+     "callback": "PulseAudio.Flush",
+     "parameter": "callback",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+    },
+    {
+     "callback": "PulseAudio.Flush",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+    },
+    {
+     "callback": "PulseAudio.Flush",
+     "parameter": "userdata",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseAudio.IsOwnOperation",
+   "from": [
+    {
+     "callback": "PulseAudio.OwnOrRealOperationCancel",
+     "parameter": "operation",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:414"
+    },
+    {
+     "callback": "PulseAudio.OwnOrRealOperationState",
+     "parameter": "operation",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:388"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseAudio.SetCallback",
+   "from": [
+    {
+     "callback": "PulseAudio.SetStateCallback",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:230"
+    },
+    {
+     "callback": "PulseAudio.SetWriteCallback",
+     "parameter": "stream",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:234"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseAudio.SignalMainloop",
+   "from": [
+    {
+     "callback": "PulseAudio.Signal",
+     "parameter": "mainloop",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:105"
+    },
+    {
+     "callback": "PulseAudio.Succeeded",
+     "parameter": "mainloop",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:108"
+    }
+   ]
+  },
+  {
+   "receiver": "PulseAudio.Text",
+   "from": [
+    {
+     "callback": "PulseAudio.ConnectPlayback",
+     "parameter": "device",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+    },
+    {
+     "callback": "PulseAudio.ConnectRecord",
+     "parameter": "device",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:255"
+    },
+    {
+     "callback": "PulseAudio.ContextNewReplacement",
+     "parameter": "name",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:173"
+    },
+    {
+     "callback": "PulseAudio.StreamNewReplacement",
+     "parameter": "name",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+    },
+    {
+     "callback": "PulseAudio.StreamNewWithProplist",
+     "parameter": "name",
+     "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+    }
+   ]
+  },
+  {
+   "receiver": "SpeechSynthesizerHook.CopyFirstChannel",
+   "from": [
+    {
+     "callback": "SpeechSynthesizerHook.OnBuffer",
+     "parameter": "buffer",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:268"
+    }
+   ]
+  },
+  {
+   "receiver": "SpeechSynthesizerHook.ReadFormat",
+   "from": [
+    {
+     "callback": "SpeechSynthesizerHook.OnBuffer",
+     "parameter": "buffer",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:268"
+    }
+   ]
+  },
+  {
+   "receiver": "SpeechSynthesizerHook.Text",
+   "from": [
+    {
+     "callback": "SpeechSynthesizerHook.OnWillSpeak",
+     "parameter": "length",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+    },
+    {
+     "callback": "SpeechSynthesizerHook.OnWillSpeak",
+     "parameter": "location",
+     "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+    }
+   ]
+  },
+  {
+   "receiver": "WaveOutHooks.CloseCall",
+   "from": [
+    {
+     "callback": "WaveOutHooks.Close",
+     "parameter": "handle",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:181"
+    }
+   ]
+  },
+  {
+   "receiver": "WaveOutHooks.ControlCall",
+   "from": [
+    {
+     "callback": "WaveOutHooks.Pause",
+     "parameter": "handle",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:175"
+    },
+    {
+     "callback": "WaveOutHooks.Reset",
+     "parameter": "handle",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:172"
+    },
+    {
+     "callback": "WaveOutHooks.Restart",
+     "parameter": "handle",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:178"
+    }
+   ]
+  },
+  {
+   "receiver": "WaveOutHooks.OpenCall",
+   "from": [
+    {
+     "callback": "WaveOutHooks.Open",
+     "parameter": "callback",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+    },
+    {
+     "callback": "WaveOutHooks.Open",
+     "parameter": "format",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+    },
+    {
+     "callback": "WaveOutHooks.Open",
+     "parameter": "handle",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+    }
+   ]
+  },
+  {
+   "receiver": "WaveOutHooks.PrepareCall",
+   "from": [
+    {
+     "callback": "WaveOutHooks.PrepareHeader",
+     "parameter": "header",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:163"
+    },
+    {
+     "callback": "WaveOutHooks.UnprepareHeader",
+     "parameter": "header",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:166"
+    }
+   ]
+  },
+  {
+   "receiver": "WaveOutHooks.WriteCall",
+   "from": [
+    {
+     "callback": "WaveOutHooks.Write",
+     "parameter": "handle",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:169"
+    },
+    {
+     "callback": "WaveOutHooks.Write",
+     "parameter": "header",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:169"
+    }
+   ]
+  },
+  {
+   "receiver": "Win32Window.Dispatch",
+   "from": [
+    {
+     "callback": "Win32Window.WindowProcedure",
+     "parameter": "(return)",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+    },
+    {
+     "callback": "Win32Window.WindowProcedure",
+     "parameter": "lParam",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+    },
+    {
+     "callback": "Win32Window.WindowProcedure",
+     "parameter": "wParam",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+    },
+    {
+     "callback": "Win32Window.WindowProcedure",
+     "parameter": "window",
+     "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+    }
+   ]
+  }
+ ],
+ "notClassified": [],
+ "items": [
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.AvailUpdate",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.Available",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.Available",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.Available'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:155"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.CloseHandle",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.Close",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.Close",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.Close'",
+    "passed to a native function pointer call",
+    "used by 'NativeMemory.Free'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:142"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Delay",
+   "parameter": "delay",
+   "type": "long*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:183"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Delay",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.Delay",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.Delay",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.Delay'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:183"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Drain",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Control",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Control",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Control'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:130"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.DropReplacement",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Control",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Control",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Control'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:127"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.GetParams",
+   "parameter": "buffer",
+   "type": "ulong*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:210"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.GetParams",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.TryGetParams",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.TryGetParams",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.TryGetParams'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:210"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.GetParams",
+   "parameter": "period",
+   "type": "ulong*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:210"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.HwParams",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:227"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.HwParams",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:227"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.HwParamsAny",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:224"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.HwParamsAny",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:224"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Name",
+   "parameter": "(return)",
+   "type": "byte*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "made by 'GCHandle.AddrOfPinnedObject'",
+    "a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:203"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Name",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.Holds",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.Holds",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.Holds'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:203"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Open",
+   "parameter": "name",
+   "type": "byte*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'Marshal.PtrToStringUTF8'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:89"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Open",
+   "parameter": "pcm",
+   "type": "nint*",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.CaptureOpened",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.CaptureOpened",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'AlsaEngineRedirection.CaptureOpened'",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:89"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Prepare",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Control",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Control",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Control'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:124"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.ReadInterleaved",
+   "parameter": "buffer",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:176"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.ReadInterleaved",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.Holds ; AlsaEngineRedirection.Refuse",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.Holds",
+     "classification": "d"
+    },
+    {
+     "name": "AlsaEngineRedirection.Refuse",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.Holds'",
+    "passed raw to 'AlsaEngineRedirection.Refuse'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:176"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.RecoverReplacement",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.Recover",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.Recover",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.Recover'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:196"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Resume",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Control",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Control",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Control'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:136"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetAccess",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:236"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetAccess",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:236"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetAccess",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:236"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetAvailMin",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:254"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetAvailMin",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:254"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetAvailMin",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:254"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetBufferSizeNear",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:251"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetBufferSizeNear",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:251"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetBufferSizeNear",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:251"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetChannels",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:242"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetChannels",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:242"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetChannels",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:242"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetFormat",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:239"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetFormat",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:239"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetFormat",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:239"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetParamsReplacement",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.SetParams",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.SetParams",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.SetParams'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:117"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetPeriodSizeNear",
+   "parameter": "direction",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetPeriodSizeNear",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetPeriodSizeNear",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetPeriodSizeNear",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:263"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateNear",
+   "parameter": "direction",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateNear",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateNear",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateNear",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded4",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded4",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded4'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:260"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateResample",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:245"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateResample",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:245"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetRateResample",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:245"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetStartThreshold",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:257"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetStartThreshold",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:257"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SetStartThreshold",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:257"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.Start",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Control",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Control",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Control'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:133"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.State",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Control",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Control",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Control'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:139"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SwParams",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:233"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SwParams",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:233"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SwParamsCurrent",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:230"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.SwParamsCurrent",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded2",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded2",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded2'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:230"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.TestFormat",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.TestFormat",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.TestFormat",
+   "parameter": "value",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AlsaPcm.Guarded3",
+   "receivers": [
+    {
+     "name": "AlsaPcm.Guarded3",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaPcm.Guarded3'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.WriteReplacement",
+   "parameter": "buffer",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "compared",
+    "converted by 'new ReadOnlySpan<byte>'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:162"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "AlsaPcm",
+   "callback": "AlsaPcm.WriteReplacement",
+   "parameter": "pcm",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "AlsaEngineRedirection.FrameBytes ; AlsaEngineRedirection.Write",
+   "receivers": [
+    {
+     "name": "AlsaEngineRedirection.FrameBytes",
+     "classification": "d"
+    },
+    {
+     "name": "AlsaEngineRedirection.Write",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'AlsaEngineRedirection.FrameBytes'",
+    "passed to a native function pointer call",
+    "passed raw to 'AlsaEngineRedirection.Write'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:162"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "LinuxImagePatcher",
+   "callback": "LinuxImagePatcher.Dlsym",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "ISymbolLookupTarget.Resolve",
+   "receivers": [
+    {
+     "name": "ISymbolLookupTarget.Resolve",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "a native function pointer call",
+    "taken raw from 'ISymbolLookupTarget.Resolve'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:112"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "LinuxImagePatcher",
+   "callback": "LinuxImagePatcher.Dlsym",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:112"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "LinuxImagePatcher",
+   "callback": "LinuxImagePatcher.Dlsym",
+   "parameter": "symbol",
+   "type": "byte*",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "LinuxImagePatcher.Text",
+   "receivers": [
+    {
+     "name": "LinuxImagePatcher.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "compared",
+    "passed raw to 'LinuxImagePatcher.Text'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:112"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "LinuxImagePatcher",
+   "callback": "LinuxImagePatcher.Visit",
+   "parameter": "data",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:100"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "LinuxImagePatcher",
+   "callback": "LinuxImagePatcher.Visit",
+   "parameter": "info",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new LoadedImage ; LinuxImagePatcher.Text",
+   "receivers": [
+    {
+     "name": "new LoadedImage",
+     "classification": "d"
+    },
+    {
+     "name": "LinuxImagePatcher.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'LinuxImagePatcher.Text'",
+    "passed raw to 'new LoadedImage'",
+    "read through the pointer as 'ushort'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:100"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "LinuxImagePatcher",
+   "callback": "LinuxImagePatcher.Visit",
+   "parameter": "size",
+   "type": "nuint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/LinuxImagePatcher.cs:100"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.BeginWrite",
+   "parameter": "bytes",
+   "type": "nuint*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "compared",
+    "cast to 'int'",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:270"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.BeginWrite",
+   "parameter": "data",
+   "type": "nint*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:270"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.BeginWrite",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken ; CollectionExtensions.GetValueOrDefault",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    },
+    {
+     "name": "CollectionExtensions.GetValueOrDefault",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call",
+    "passed raw to 'CollectionExtensions.GetValueOrDefault'",
+    "an argument of a PropertyReference operation"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:270"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectPlayback",
+   "parameter": "attributes",
+   "type": "PulseBufferAttributes*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "read through the pointer as 'PulseBufferAttributes'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectPlayback",
+   "parameter": "device",
+   "type": "byte*",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Text",
+   "receivers": [
+    {
+     "name": "PulseAudio.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.Text'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectPlayback",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.ConnectPlayback",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.ConnectPlayback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.ConnectPlayback'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectPlayback",
+   "parameter": "sync",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectPlayback",
+   "parameter": "volume",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:248"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectRecord",
+   "parameter": "attributes",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:255"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectRecord",
+   "parameter": "device",
+   "type": "byte*",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Text",
+   "receivers": [
+    {
+     "name": "PulseAudio.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.Text'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:255"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ConnectRecord",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.RecordConnecting",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.RecordConnecting",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.RecordConnecting'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:255"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ContextNewReplacement",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:173"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ContextNewReplacement",
+   "parameter": "api",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.ContextCreated",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.ContextCreated",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseEngineRedirection.ContextCreated'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:173"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ContextNewReplacement",
+   "parameter": "name",
+   "type": "byte*",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Text",
+   "receivers": [
+    {
+     "name": "PulseAudio.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Text'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:173"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Cork",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "a native function pointer call",
+    "taken raw from 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Cork",
+   "parameter": "callback",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Cork",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken ; PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    },
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Cork",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:315"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Disconnect",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Disconnect",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Disconnect",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Disconnect'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:366"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Flush",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "a native function pointer call",
+    "taken raw from 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Flush",
+   "parameter": "callback",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Flush",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken ; PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    },
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Flush",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Complete",
+   "receivers": [
+    {
+     "name": "PulseAudio.Complete",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Complete'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:328"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetDeviceIndex",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:359"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetLatency",
+   "parameter": "microseconds",
+   "type": "ulong*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:341"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetLatency",
+   "parameter": "negative",
+   "type": "int*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "compared",
+    "written to native memory"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:341"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetLatency",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:341"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetServerInfo",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:182"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetServerInfo",
+   "parameter": "callback",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new PulseCallback",
+   "receivers": [
+    {
+     "name": "new PulseCallback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new PulseCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:182"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetServerInfo",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:182"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetServerInfo",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new PulseCallback",
+   "receivers": [
+    {
+     "name": "new PulseCallback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new PulseCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:182"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.GetState",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:263"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ModuleListed",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:129"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ModuleListed",
+   "parameter": "info",
+   "type": "byte*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "read through the pointer as 'uint'",
+    "converted by 'Marshal.PtrToStringUTF8'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:129"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ModuleListed",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:129"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ModuleLoaded",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:147"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ModuleLoaded",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:147"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.OwnOrRealOperationCancel",
+   "parameter": "operation",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.IsOwnOperation",
+   "receivers": [
+    {
+     "name": "PulseAudio.IsOwnOperation",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.IsOwnOperation'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:414"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.OwnOrRealOperationState",
+   "parameter": "operation",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.IsOwnOperation",
+   "receivers": [
+    {
+     "name": "PulseAudio.IsOwnOperation",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.IsOwnOperation'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:388"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.OwnOrRealOperationUnref",
+   "parameter": "operation",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "HashSet<nint>.Remove",
+   "receivers": [
+    {
+     "name": "HashSet<nint>.Remove",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'HashSet<nint>.Remove'",
+    "used by 'NativeMemory.Free'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:395"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ReadAvailable",
+   "parameter": "bytes",
+   "type": "nuint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:120"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ReadAvailable",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IPulseStreamReader.ReadAvailable",
+   "receivers": [
+    {
+     "name": "IPulseStreamReader.ReadAvailable",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IPulseStreamReader.ReadAvailable'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:120"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ReadAvailable",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:120"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ServerInfoArrived",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:192"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ServerInfoArrived",
+   "parameter": "info",
+   "type": "byte*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "passed to a native function pointer call",
+    "converted by 'new ReadOnlySpan<byte>'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:192"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.ServerInfoArrived",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:192"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.SetStateCallback",
+   "parameter": "callback",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new PulseCallback",
+   "receivers": [
+    {
+     "name": "new PulseCallback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new PulseCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:230"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.SetStateCallback",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.SetCallback",
+   "receivers": [
+    {
+     "name": "PulseAudio.SetCallback",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.SetCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:230"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.SetStateCallback",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new PulseCallback",
+   "receivers": [
+    {
+     "name": "new PulseCallback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new PulseCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:230"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.SetWriteCallback",
+   "parameter": "callback",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new PulseCallback",
+   "receivers": [
+    {
+     "name": "new PulseCallback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new PulseCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:234"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.SetWriteCallback",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.SetCallback",
+   "receivers": [
+    {
+     "name": "PulseAudio.SetCallback",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.SetCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:234"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.SetWriteCallback",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new PulseCallback",
+   "receivers": [
+    {
+     "name": "new PulseCallback",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new PulseCallback'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:234"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Signal",
+   "parameter": "mainloop",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.SignalMainloop",
+   "receivers": [
+    {
+     "name": "PulseAudio.SignalMainloop",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.SignalMainloop'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:105"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Signal",
+   "parameter": "source",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:105"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewReplacement",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewReplacement",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.StreamCreated",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.StreamCreated",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseEngineRedirection.StreamCreated'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewReplacement",
+   "parameter": "map",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewReplacement",
+   "parameter": "name",
+   "type": "byte*",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Text",
+   "receivers": [
+    {
+     "name": "PulseAudio.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Text'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewReplacement",
+   "parameter": "spec",
+   "type": "PulseSampleSpec*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "read through the pointer as 'PulseSampleSpec'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:212"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewWithProplist",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewWithProplist",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.StreamCreated",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.StreamCreated",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseEngineRedirection.StreamCreated'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewWithProplist",
+   "parameter": "map",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewWithProplist",
+   "parameter": "name",
+   "type": "byte*",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.Text",
+   "receivers": [
+    {
+     "name": "PulseAudio.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'PulseAudio.Text'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewWithProplist",
+   "parameter": "properties",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.StreamNewWithProplist",
+   "parameter": "spec",
+   "type": "PulseSampleSpec*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "read through the pointer as 'PulseSampleSpec'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:221"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Succeeded",
+   "parameter": "mainloop",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "PulseAudio.SignalMainloop",
+   "receivers": [
+    {
+     "name": "PulseAudio.SignalMainloop",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseAudio.SignalMainloop'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:108"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Succeeded",
+   "parameter": "source",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:108"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.TimerFired",
+   "parameter": "api",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "called as a native function pointer"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:424"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.TimerFired",
+   "parameter": "time",
+   "type": "PulseTimeValue*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:424"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.TimerFired",
+   "parameter": "timeEvent",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.TimerFired",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.TimerFired",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.TimerFired'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:424"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.TimerFired",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.TimerFired",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.TimerFired",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.TimerFired'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:424"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Unref",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Release ; Dictionary<nint, WriteBuffer>.Remove",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Release",
+     "classification": "d"
+    },
+    {
+     "name": "Dictionary<nint, WriteBuffer>.Remove",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Release'",
+    "passed raw to 'Dictionary<nint, WriteBuffer>.Remove'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:373"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Write",
+   "parameter": "bytes",
+   "type": "nuint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "cast to 'int'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:297"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Write",
+   "parameter": "data",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "converted by 'new ReadOnlySpan<byte>'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:297"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Write",
+   "parameter": "free",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call",
+    "compared",
+    "called as a native function pointer"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:297"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.Write",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "PulseEngineRedirection.Taken",
+   "receivers": [
+    {
+     "name": "PulseEngineRedirection.Taken",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'PulseEngineRedirection.Taken'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:297"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.WriteRequested",
+   "parameter": "bytes",
+   "type": "nuint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "cast to 'int'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:111"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.WriteRequested",
+   "parameter": "stream",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IPulseStreamWriter.WriteRequested",
+   "receivers": [
+    {
+     "name": "IPulseStreamWriter.WriteRequested",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IPulseStreamWriter.WriteRequested'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:111"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "PulseAudio",
+   "callback": "PulseAudio.WriteRequested",
+   "parameter": "userdata",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:111"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "X11Display",
+   "callback": "X11Display.OnError",
+   "parameter": "display",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IX11ErrorTarget.OnError",
+   "receivers": [
+    {
+     "name": "IX11ErrorTarget.OnError",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IX11ErrorTarget.OnError'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/X11Display.cs:364"
+  },
+  {
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "class": "X11Display",
+   "callback": "X11Display.OnError",
+   "parameter": "error",
+   "type": "byte*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "read through the pointer as 'byte'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/X11Display.cs:364"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AccessibilityDisplay",
+   "callback": "AccessibilityDisplay.OnOptionsChanged",
+   "parameter": "block",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AccessibilityDisplay.cs:68"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AccessibilityDisplay",
+   "callback": "AccessibilityDisplay.OnOptionsChanged",
+   "parameter": "notification",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AccessibilityDisplay.cs:68"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.IsHandling",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:128"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.IsHandling",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:128"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.SendEventNested",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IObjectiveCRuntime.SendSuper",
+   "receivers": [
+    {
+     "name": "IObjectiveCRuntime.SendSuper",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IObjectiveCRuntime.SendSuper'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:144"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.SendEventNested",
+   "parameter": "evt",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IObjectiveCRuntime.SendSuper",
+   "receivers": [
+    {
+     "name": "IObjectiveCRuntime.SendSuper",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IObjectiveCRuntime.SendSuper'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:144"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.SendEventNested",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IObjectiveCRuntime.SendSuper",
+   "receivers": [
+    {
+     "name": "IObjectiveCRuntime.SendSuper",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IObjectiveCRuntime.SendSuper'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:144"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.SetHandling",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:131"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.SetHandling",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:131"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.Terminate",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:134"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.Terminate",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:134"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "callback": "AppKitApplication.Terminate",
+   "parameter": "sender",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:134"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ProvideInput",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:300"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ProvideInput",
+   "parameter": "converter",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:300"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ProvideInput",
+   "parameter": "data",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "AudioToolbox.SetBuffer",
+   "receivers": [
+    {
+     "name": "AudioToolbox.SetBuffer",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "written to native memory",
+    "passed raw to 'AudioToolbox.SetBuffer'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:300"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ProvideInput",
+   "parameter": "descriptions",
+   "type": "nint*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:300"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ProvideInput",
+   "parameter": "packets",
+   "type": "uint*",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "written to native memory",
+    "read through the pointer as 'uint'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:300"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.RenderOutput",
+   "parameter": "bufferList",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'new Span<float>'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:278"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.RenderOutput",
+   "parameter": "context",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "converted by 'GCHandle.FromIntPtr'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:278"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.RenderOutput",
+   "parameter": "flags",
+   "type": "uint*",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:278"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.RenderOutput",
+   "parameter": "timestamp",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "OutputCycle.Begin",
+   "receivers": [
+    {
+     "name": "OutputCycle.Begin",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'OutputCycle.Begin'",
+    "read through the pointer as 'double'",
+    "read through the pointer as 'ulong'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:278"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceDispose",
+   "parameter": "unit",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new AudioUnitReference",
+   "receivers": [
+    {
+     "name": "new AudioUnitReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new AudioUnitReference'",
+    "passed to native call 'AudioToolbox.AudioComponentInstanceDispose'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:369"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceInstanceNew",
+   "parameter": "component",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'AudioToolbox.AudioComponentInstanceNew'",
+    "passed to native call 'AudioToolbox.AudioComponentGetDescription'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:318"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceInstanceNew",
+   "parameter": "instance",
+   "type": "nint*",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new AudioUnitReference",
+   "receivers": [
+    {
+     "name": "new AudioUnitReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to native call 'AudioToolbox.AudioComponentInstanceNew'",
+    "passed raw to 'new AudioUnitReference'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:318"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceSetProperty",
+   "parameter": "data",
+   "type": "void*",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new ClientRenderCallback ; AudioToolbox.ReadChannelLabels",
+   "receivers": [
+    {
+     "name": "new ClientRenderCallback",
+     "classification": "d"
+    },
+    {
+     "name": "AudioToolbox.ReadChannelLabels",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "compared",
+    "passed raw to 'new ClientRenderCallback'",
+    "passed raw to 'AudioToolbox.ReadChannelLabels'",
+    "read through the pointer as 'AudioStreamFormat'",
+    "read through the pointer as 'uint'",
+    "passed to native call 'AudioToolbox.AudioUnitSetProperty'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:330"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceSetProperty",
+   "parameter": "unit",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new AudioUnitReference",
+   "receivers": [
+    {
+     "name": "new AudioUnitReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new AudioUnitReference'",
+    "passed to native call 'AudioToolbox.AudioUnitSetProperty'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:330"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceStart",
+   "parameter": "unit",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new AudioUnitReference",
+   "receivers": [
+    {
+     "name": "new AudioUnitReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new AudioUnitReference'",
+    "passed to native call 'AudioToolbox.AudioOutputUnitStart'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:361"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AudioToolbox",
+   "callback": "AudioToolbox.ReplaceStop",
+   "parameter": "unit",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new AudioUnitReference",
+   "receivers": [
+    {
+     "name": "new AudioUnitReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new AudioUnitReference'",
+    "passed to native call 'AudioToolbox.AudioOutputUnitStop'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:365"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.ContinueSpeaking",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:262"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.ContinueSpeaking",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:262"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnBuffer",
+   "parameter": "block",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:268"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnBuffer",
+   "parameter": "buffer",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IObjectiveCRuntime.Call ; SpeechSynthesizerHook.ReadFormat ; SpeechSynthesizerHook.CopyFirstChannel",
+   "receivers": [
+    {
+     "name": "IObjectiveCRuntime.Call",
+     "classification": "d"
+    },
+    {
+     "name": "SpeechSynthesizerHook.ReadFormat",
+     "classification": "c"
+    },
+    {
+     "name": "SpeechSynthesizerHook.CopyFirstChannel",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IObjectiveCRuntime.Call'",
+    "passed raw to 'SpeechSynthesizerHook.ReadFormat'",
+    "passed raw to 'SpeechSynthesizerHook.CopyFirstChannel'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:268"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnMarkers",
+   "parameter": "block",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:296"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnMarkers",
+   "parameter": "markers",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IObjectiveCRuntime.Call",
+   "receivers": [
+    {
+     "name": "IObjectiveCRuntime.Call",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'IObjectiveCRuntime.Call'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:296"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnWillSpeak",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnWillSpeak",
+   "parameter": "length",
+   "type": "nuint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "SpeechSynthesizerHook.Text",
+   "receivers": [
+    {
+     "name": "SpeechSynthesizerHook.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'SpeechSynthesizerHook.Text'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnWillSpeak",
+   "parameter": "location",
+   "type": "nuint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "SpeechSynthesizerHook.Text",
+   "receivers": [
+    {
+     "name": "SpeechSynthesizerHook.Text",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'SpeechSynthesizerHook.Text'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnWillSpeak",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnWillSpeak",
+   "parameter": "synthesizer",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.OnWillSpeak",
+   "parameter": "utterance",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:320"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.PauseSpeaking",
+   "parameter": "boundary",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:259"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.PauseSpeaking",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:259"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.PauseSpeaking",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:259"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.SpeakUtterance",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:239"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.SpeakUtterance",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new SpeechSynthesizerReference",
+   "receivers": [
+    {
+     "name": "new SpeechSynthesizerReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'new SpeechSynthesizerReference'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:239"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.SpeakUtterance",
+   "parameter": "utterance",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "IObjectiveCRuntime.Call ; new SpeechUtteranceReference",
+   "receivers": [
+    {
+     "name": "IObjectiveCRuntime.Call",
+     "classification": "d"
+    },
+    {
+     "name": "new SpeechUtteranceReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed to a native function pointer call",
+    "passed raw to 'IObjectiveCRuntime.Call'",
+    "passed raw to 'new SpeechUtteranceReference'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:239"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.Speaking",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:265"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.Speaking",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:265"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.StopSpeaking",
+   "parameter": "boundary",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:256"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.StopSpeaking",
+   "parameter": "command",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:256"
+  },
+  {
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "SpeechSynthesizerHook",
+   "callback": "SpeechSynthesizerHook.StopSpeaking",
+   "parameter": "self",
+   "type": "nint",
+   "classification": "d",
+   "label": "leaks to managed code",
+   "receiver": "new SpeechSynthesizerReference",
+   "receivers": [
+    {
+     "name": "new SpeechSynthesizerReference",
+     "classification": "d"
+    }
+   ],
+   "uses": [
+    "passed raw to 'new SpeechSynthesizerReference'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:256"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateAudioInterfaceReplacement",
+   "parameter": "handler",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:236"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateAudioInterfaceReplacement",
+   "parameter": "iid",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "read through the pointer as 'Guid'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:236"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateAudioInterfaceReplacement",
+   "parameter": "operation",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:236"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateAudioInterfaceReplacement",
+   "parameter": "parameters",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:236"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateAudioInterfaceReplacement",
+   "parameter": "path",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "converted by 'new string'",
+    "passed to a native function pointer call"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:236"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateInstanceReplacement",
+   "parameter": "classId",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "ComRuntime.ClassName",
+   "receivers": [
+    {
+     "name": "ComRuntime.ClassName",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'ComRuntime.ClassName'",
+    "passed to native call 'ComRuntime.RoActivateInstance'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:222"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.ActivateInstanceReplacement",
+   "parameter": "instance",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'ComRuntime.RoActivateInstance'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:222"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.CreateInstanceReplacement",
+   "parameter": "clsid",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "ComRuntime.CreateInstanceCall",
+   "receivers": [
+    {
+     "name": "ComRuntime.CreateInstanceCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'ComRuntime.CreateInstanceCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.CreateInstanceReplacement",
+   "parameter": "iid",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "ComRuntime.CreateInstanceCall",
+   "receivers": [
+    {
+     "name": "ComRuntime.CreateInstanceCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'ComRuntime.CreateInstanceCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.CreateInstanceReplacement",
+   "parameter": "instance",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "ComRuntime.CreateInstanceCall",
+   "receivers": [
+    {
+     "name": "ComRuntime.CreateInstanceCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'ComRuntime.CreateInstanceCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.CreateInstanceReplacement",
+   "parameter": "outer",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "ComRuntime.CreateInstanceCall",
+   "receivers": [
+    {
+     "name": "ComRuntime.CreateInstanceCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'ComRuntime.CreateInstanceCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:201"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetActivationFactoryReplacement",
+   "parameter": "classId",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "ComRuntime.ClassName",
+   "receivers": [
+    {
+     "name": "ComRuntime.ClassName",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'ComRuntime.ClassName'",
+    "passed to native call 'ComRuntime.RoGetActivationFactory'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:229"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetActivationFactoryReplacement",
+   "parameter": "factory",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'ComRuntime.RoGetActivationFactory'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:229"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetActivationFactoryReplacement",
+   "parameter": "iid",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'ComRuntime.RoGetActivationFactory'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:229"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetClassObjectReplacement",
+   "parameter": "clsid",
+   "type": "nint",
+   "classification": "b",
+   "label": "converted to a managed value",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "compared",
+    "read through the pointer as 'Guid'",
+    "passed to native call 'ComRuntime.CoGetClassObject'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:205"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetClassObjectReplacement",
+   "parameter": "iid",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'ComRuntime.CoGetClassObject'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:205"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetClassObjectReplacement",
+   "parameter": "instance",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'ComRuntime.CoGetClassObject'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:205"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "ComRuntime",
+   "callback": "ComRuntime.GetClassObjectReplacement",
+   "parameter": "server",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "passed to native call 'ComRuntime.CoGetClassObject'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:205"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Close",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.CloseCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.CloseCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.CloseCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:181"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Open",
+   "parameter": "callback",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.OpenCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.OpenCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.OpenCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Open",
+   "parameter": "format",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.OpenCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.OpenCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.OpenCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Open",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.OpenCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.OpenCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.OpenCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Open",
+   "parameter": "instance",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:159"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Pause",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.ControlCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.ControlCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.ControlCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:175"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.PrepareHeader",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:163"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.PrepareHeader",
+   "parameter": "header",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.PrepareCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.PrepareCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.PrepareCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:163"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Reset",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.ControlCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.ControlCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.ControlCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:172"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Restart",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.ControlCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.ControlCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.ControlCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:178"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.UnprepareHeader",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "a",
+   "label": "stays at the boundary",
+   "receiver": "",
+   "receivers": [],
+   "uses": [
+    "not used"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:166"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.UnprepareHeader",
+   "parameter": "header",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.PrepareCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.PrepareCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.PrepareCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:166"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Write",
+   "parameter": "handle",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.WriteCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.WriteCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.WriteCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:169"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "WaveOutHooks",
+   "callback": "WaveOutHooks.Write",
+   "parameter": "header",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "WaveOutHooks.WriteCall",
+   "receivers": [
+    {
+     "name": "WaveOutHooks.WriteCall",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'WaveOutHooks.WriteCall'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:169"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "Win32Window",
+   "callback": "Win32Window.WindowProcedure",
+   "parameter": "(return)",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "Win32Window.Dispatch",
+   "receivers": [
+    {
+     "name": "Win32Window.Dispatch",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "taken raw from 'Win32Window.Dispatch'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "Win32Window",
+   "callback": "Win32Window.WindowProcedure",
+   "parameter": "lParam",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "Win32Window.Dispatch",
+   "receivers": [
+    {
+     "name": "Win32Window.Dispatch",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "checked",
+    "passed raw to 'Win32Window.Dispatch'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "Win32Window",
+   "callback": "Win32Window.WindowProcedure",
+   "parameter": "wParam",
+   "type": "nuint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "Win32Window.Dispatch",
+   "receivers": [
+    {
+     "name": "Win32Window.Dispatch",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed raw to 'Win32Window.Dispatch'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+  },
+  {
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "Win32Window",
+   "callback": "Win32Window.WindowProcedure",
+   "parameter": "window",
+   "type": "nint",
+   "classification": "c",
+   "label": "kept inside owner, not converted",
+   "receiver": "Win32Window.Dispatch",
+   "receivers": [
+    {
+     "name": "Win32Window.Dispatch",
+     "classification": "c"
+    }
+   ],
+   "uses": [
+    "passed to native call 'Win32Window.SetWindowLongNative'",
+    "passed to native call 'Win32Window.GetWindowLongNative'",
+    "passed raw to 'Win32Window.Dispatch'"
+   ],
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/Win32Window.cs:357"
+  }
+ ]
+}

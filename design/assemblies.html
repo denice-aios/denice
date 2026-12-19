@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Denice assemblies</title>
 <link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="types-view.css">
 <style>
 html,body{margin:0;height:100%;background:var(--dn-ground)}
 body{overflow-x:hidden;overflow-y:auto}
@@ -48,19 +49,28 @@ header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
 .key .grant{color:#e5484d}
 .key i{font-style:normal;color:rgb(var(--dn-warn-rgb))}
 #err{color:var(--dn-error);font-size:var(--dn-text-l)}
+header .jump{margin-left:auto;color:var(--dn-accent);font-size:var(--dn-text-s);text-decoration:none}
+#types{display:none}
+#types.on{display:flex}
 </style>
 </head>
 <body class="dn-theme" data-dn-theme="dark">
 <div id="stage">
-  <header><h1>Denice assemblies</h1><span class="src" id="src"></span></header>
+  <header><h1>Denice assemblies</h1><span class="src" id="src"></span><a class="jump" id="jump" href="#types" hidden>Types ↓</a></header>
   <div id="tests"><div id="map"></div><div id="analyzers"></div></div>
   <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds production's Rust binaries (each binary's language comes from the file). A box takes its group's colour. <span class="grant">Red arrows</span> are InternalsVisibleTo grants between production binaries, pointing from the binary whose internals are opened to the binary they are opened to.</div>
+  <section id="types"></section>
   <svg id="grants"><defs><marker id="grant-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs><g></g></svg>
   <svg id="lines"></svg>
 </div>
+<script src="types-view.js"></script>
 <script>
-// Data: the build's own categorization (eng/obj/binary-categories.yaml, served here through design/build).
-const SOURCE = "build/binary-categories.yaml";
+// Data: the build's own categorization (eng/obj/binary-categories.yaml, served here through design/build); ?source= names
+// another copy (design/build-preview is a worktree's eng/obj). The types come from eng/obj/types.yaml beside it, which
+// the build's types join writes (types-view.js), with the categories' names and colours from type-categories.json; the
+// Types section shows when that file is there.
+const SOURCE = new URLSearchParams(location.search).get("source") || "build/binary-categories.yaml";
+const TYPES = SOURCE.replace(/[^/]*$/, "types.yaml");
 
 function parse(yaml) {
   const out = []; let cur = null;
@@ -194,6 +204,52 @@ function unfocus() {
   document.getElementById("lines").replaceChildren();
 }
 
+// ---- Types: every type of production code by assembly (types-view.js), with the services marks and findings. ----
+const WORK_IO = ["native", "file", "network", "process", "thread"];
+const isRegistered = c => c.mark.startsWith("registered");
+// Uses the lookup, does I/O or native calls, or holds a native or I/O handle (the research's signals).
+const works = c => (c.lookups ?? 0) > 0 || WORK_IO.some(k => c.io?.[k]) || (c.fields?.native ?? 0) > 0 || (c.fields?.io ?? 0) > 0;
+const count = o => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
+const sum = (list, f) => list.reduce((a, c) => a + f(c), 0);
+const MARK_COLOURS = { "registered-by-contract": "var(--dn-accent)", "registered-by-class": "var(--dn-secure)", "made-by-maker": "rgb(var(--dn-warn-rgb))", "unregistered-service-work": "#e5484d" };
+
+// The services findings (the research's nine): each a count, and the types behind it.
+function findings(all) {
+  const reg = all.filter(isRegistered);
+  const unlocated = all.filter(c => c.mark === "unregistered-service-work" || (c.mark === "made-by-maker" && (c.made ?? []).some(m => m.includes(" maker ")) && works(c)));
+  const held = reg.filter(c => c.holds?.length), byClass = all.filter(c => c.mark === "registered-by-class");
+  const twice = reg.filter(c => (c.made ?? []).filter(m => m.includes(" new ")).length > 1);
+  const statics = all.filter(c => c.staticMutable?.length), added = reg.filter(c => (c.made ?? []).some(m => m.startsWith("Add ")));
+  const based = reg.filter(c => !count(c.fields) && c.baseFields), bare = reg.filter(c => !count(c.fields));
+  const maker = all.filter(c => c.mark === "made-by-maker");
+  return [
+    [maker, maker.length, "made by a maker: not located"],
+    [unlocated, unlocated.length, `unregistered with service work; ${unlocated.filter(c => c.newAt?.length).length} made with new outside Register`],
+    [held, sum(held, c => c.holds.length), `fields of ${held.length} registered classes hold those`],
+    [twice, twice.length, "registered under several contracts, one new each"],
+    [byClass, byClass.length, `registered by class; ${sum(all, c => c.getsByClass ?? 0)} Get sites ask by class`],
+    [bare, bare.length, `of ${reg.length} registered have no field; ${reg.length - bare.length} hold ${sum(reg, c => count(c.fields))}`],
+    [statics, statics.length, `with static mutable state (${sum(statics, c => c.staticMutable.length)} fields)`],
+    [added, added.length, "registered with Add, which the rules leave out"],
+    [based, based.length, "registered, state in an unregistered base"],
+  ];
+}
+
+function drawTypes(data, categories) {
+  if (!data) return;
+  const section = document.getElementById("types");
+  section.classList.add("on");
+  document.getElementById("jump").hidden = false;
+  const services = data.types.filter(t => t.mark);
+  TypesView.mount(section, {
+    data, categories, groupBy: "assembly", first: "Denice.Desktop",
+    extra: [
+      { title: "Service marks", tiles: Object.entries(TypesView.MARKS).map(([mark, text]) => ({ n: services.filter(t => t.mark === mark).length, text, colour: MARK_COLOURS[mark], types: services.filter(t => t.mark === mark) })) },
+      { title: "Service findings", tiles: findings(services).map(([types, n, text], i) => ({ n, text, title: `Finding ${i + 1}: ${text}`, colour: "var(--dn-muted)", types })) },
+    ],
+  });
+}
+
 function fit() {
   // Fits the window's width; the page scrolls vertically when the stage is taller than the window.
   const stage = document.getElementById("stage"), s = innerWidth / 1344;
@@ -203,6 +259,8 @@ function fit() {
 addEventListener("resize", fit); fit();
 fetch(SOURCE, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(`${SOURCE}: HTTP ${r.status}`); return r.text(); })
   .then(t => { draw(parse(t)); fit(); drawGrants(); })
+  .then(() => Promise.all([TypesView.load(TYPES), fetch("type-categories.json", { cache: "no-store" }).then(r => r.ok ? r.json() : { categories: [] })]))
+  .then(([data, json]) => { drawTypes(data, json.categories ?? []); fit(); drawGrants(); })
   .catch(e => { const d = document.createElement("div"); d.id = "err"; d.textContent = `Could not read ${SOURCE} (${e.message}). Run dotnet build in ~/code/macos/denice/denice.`; document.getElementById("map").append(d); });
 </script>
 </body>

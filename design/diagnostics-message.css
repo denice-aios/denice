@@ -1,0 +1,34 @@
+/* This page's own layout (diagnostics-message.html). The message card's style is in diagnostics.css. */
+
+
+/* MessageView: the cards fill the top half and scroll, the newest kept in view; the run keeps the bottom half */
+.dn-dg-msg-cards { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--dn-space-4); scrollbar-width: none; }
+.dn-dg-msg-cards::-webkit-scrollbar { display: none; }
+
+/* ── This page (design pages only): the window at the left, the script being played at the right ── */
+.dm-play { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); gap: 24px; align-items: start; }
+.dm-fit .pg-viewport { height: max(440px, calc(100vh - 232px)); }
+.pg-band:has(.dm-play) { padding-top: 16px; }
+.pg-band:has(.dm-play) .pg-nav { margin-bottom: 12px; }
+.pg-band:has(.dm-play) .pg-lede { margin-bottom: 4px; }
+.dm-quote { margin: 0 0 12px; font-size: 13px; line-height: 1.45; }
+.dm-side .pg-tools { margin: 0; }
+.dm-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dm-side h3 { margin: 4px 0 0; }
+.dm-script { margin: 0; padding: 8px 0; list-style: none; font: 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--pg-chip); border-radius: 8px; }
+.dm-script li { max-width: none; display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: 0 8px 0 0; border-left: 4px solid transparent; }
+.dm-script li > span:first-child { color: var(--pg-soft); text-align: right; padding-right: 8px; font-variant-numeric: tabular-nums; }
+.dm-script li > span:last-child { white-space: pre-wrap; padding-left: 2ch; text-indent: -2ch; }
+.dm-script li[data-state="waiting"] > span:last-child { color: var(--pg-soft); }
+.dm-script li[data-state="running"] { border-left-color: var(--pg-pick); background: color-mix(in srgb, var(--pg-pick) 18%, transparent); }
+.dm-script li[data-msg="true"] > span:last-child b { font-weight: 700; }
+.dm-fact { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dm-fact code[data-v="down"] { color: #dc2626; }
+.dm-spec ol > li { margin: 8px 0; }
+
+/* PROPOSAL: the status card (this page only, ?status=1). The message card's frame; the part's name, then its state. */
+.dm-status { flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.dm-status-part { margin: 0; font-size: 18px; color: var(--dn-text-soft, var(--dn-text)); font-family: var(--dn-mono, monospace); }
+.dm-status-state { margin: 0; font-size: 48px; font-weight: 600; line-height: 1; }
+.dm-status[data-v="down"] .dm-status-state { color: var(--dn-danger); }

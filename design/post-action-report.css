@@ -1,0 +1,27 @@
+/* post-action-report.html: a reviewer's report on one agent's finished work (?run=<id>), or the list of reports. */
+#head{align-items:center}
+#banner{border-radius:6px;padding:8px 14px;font-size:17px;border:2px solid var(--m);background:color-mix(in srgb,var(--m) 14%,var(--dn-ground))}
+#banner b{font-size:19px;color:var(--m);margin-right:10px}
+#banner span{color:var(--dn-muted);font-size:15px}
+.scroll{overflow:auto;font-size:16px}
+.pane-list button{border-left-color:var(--m)}
+.pane-list button .st{color:var(--m)}
+.pane-view .finding{background:var(--dn-raised);border-left:5px solid var(--m);border-radius:4px;padding:8px 12px;margin:0 0 8px}
+.pane-view .finding p{margin:0 0 4px}
+.pane-view .finding .lbl{font-weight:700}
+.pane-view .none{color:var(--dn-muted)}
+.decision{background:var(--dn-raised);border-left:5px solid #e6b450;border-radius:4px;padding:8px 12px;margin:0 0 12px}
+.decision h4{margin:0 0 4px;font-size:18px}
+.options{display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.options button{font:inherit;font-size:16px;text-align:left;color:var(--dn-text);background:var(--dn-ground);border:2px solid var(--dn-secondary);border-radius:6px;padding:7px 12px;cursor:pointer;display:flex;gap:10px;align-items:baseline}
+.options button .rec{font-size:14px;font-weight:700;color:var(--dn-ground);background:var(--dn-secure);border-radius:8px;padding:0 8px}
+.options button:hover{border-color:var(--dn-accent)}
+.options button.on{border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 22%,var(--dn-raised))}
+.decision .why{color:var(--dn-secure);font-size:15px}
+.decision textarea{font:inherit;font-size:15px;color:var(--dn-text);background:var(--dn-ground);border:1px solid var(--dn-secondary);border-radius:4px;padding:6px 8px;width:100%;box-sizing:border-box;min-height:52px;resize:vertical}
+#index table{border-collapse:collapse;width:100%;font-size:16px}
+#index th,#index td{text-align:left;padding:6px 10px;border-bottom:1px solid color-mix(in srgb,var(--dn-text) 10%,transparent)}
+#index th{color:var(--dn-muted);font-size:15px}
+#index a{color:var(--dn-accent)}
+.verdict{font-weight:700;color:var(--m)}
+#about{font-size:14px}

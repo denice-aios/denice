@@ -658,6 +658,30 @@
     return c;
   }
 
+  /** SubmenuDisplay: approved border caption; a fixed title above one positioned content slot.
+   * name identifies the menu; child is subordinate. Content owns its own scrolling. */
+  function SubmenuDisplay(props) {
+    const el = h('section', { class: 'dn-submenu' });
+    const header = h('header', { class: 'dn-submenu-title' });
+    const body = h('div', { class: 'dn-submenu-body', tabindex: '-1' });
+    const state = {};
+    el.append(header, body);
+    const c = { el, body, set(next) {
+      Object.assign(state, next);
+      const { name, child, onBack, onClose, content, backLabel = 'Back' } = state;
+      el.setAttribute('aria-label', name);
+      header.replaceChildren(h('span', { class: 'dn-submenu-identity', text: name }),
+        ...(child ? [h('span', { class: 'dn-submenu-child', text: ' / ' + child })] : []),
+        h('span', { class: 'dn-submenu-spacer', 'aria-hidden': 'true' }),
+        ...(onBack ? [IconButton({ label: backLabel, icon: Icons.back(), size: 'small', onClick: onBack }).el] : []),
+        IconButton({ label: 'Close ' + name, icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>', size: 'small', onClick: onClose }).el);
+      body.replaceChildren(content);
+      return c;
+    } };
+    if (props) c.set(props);
+    return c;
+  }
+
   // ─────────────────────────── BrowserDisplay ───────────────────────────
   /** BrowserDisplay: the approved display. Panel(strong) > browser box > toolbar [IconButton back, forward, reload |
    *  TextField(address, leading SecurityIndicator) | IconButton move away] + ProgressLine + view slot.
@@ -818,5 +842,5 @@
   }
 
   window.DeniceUI = { ORB_STATES, applyTheme, h, esc, token, Icons, IconButton, Panel, Orb, Transcript, VoiceControls, SpeechRegion, PIcons, speechView, StatusChip, applyLook, Expander, follow, SecurityIndicator,
-    ProgressLine, TextField, BrowserDisplay, LayoutShell, SpeakingClock, reducedMotion };
+    ProgressLine, TextField, SubmenuDisplay, BrowserDisplay, LayoutShell, SpeakingClock, reducedMotion };
 })();

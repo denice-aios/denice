@@ -1,0 +1,3 @@
+claude.svg: https://claude.com/icon.svg
+openai.svg: https://openai.com/favicon.svg
+Official site icons identify Anthropic Claude and OpenAI.

@@ -1,0 +1,38 @@
+/* linux-speech-options.html: a briefing on where Linux page speech gets its voices (report-page.css tabs and panes). */
+#head{align-items:center}
+#head h1{flex:1;min-width:0;font-size:17px}
+#head .tabs{flex:none}
+#head .tabs button,.pagelinks{white-space:nowrap}
+#banner{border:2px solid #3fb950;border-radius:6px;padding:6px 12px;background:color-mix(in srgb,#3fb950 10%,var(--dn-ground));font-size:16px;line-height:1.45}
+#banner summary{cursor:pointer}
+#banner summary .q{display:block;color:var(--dn-muted);font-size:15px}
+#banner summary b{color:#3fb950}
+#banner summary .more{font-size:14px;color:var(--dn-accent);margin-left:8px}
+#bannerMore{max-height:240px;overflow:auto;margin-top:4px}
+#bannerMore p{margin:0 0 4px}
+#bannerMore ul{margin:0 0 4px;padding-left:20px}
+#options{display:grid;grid-template-columns:760px 1fr;gap:14px}
+#left{overflow:auto;display:flex;flex-direction:column;gap:10px}
+#compare{border-collapse:collapse;width:100%;font-size:14px}
+#compare th{position:sticky;top:0;background:var(--dn-ground);color:var(--dn-muted);font-weight:600;text-align:left;padding:4px 6px;border-bottom:1px solid var(--dn-secondary)}
+#compare td{padding:5px 6px;vertical-align:top;border-bottom:1px solid color-mix(in srgb,var(--dn-text) 8%,transparent)}
+#compare tr.opt{cursor:pointer}
+#compare tr.opt:hover td{background:color-mix(in srgb,var(--dn-accent) 8%,transparent)}
+#compare tr.opt.on td{background:color-mix(in srgb,var(--dn-accent) 20%,var(--dn-raised))}
+#compare tr.opt.rec td:first-child{box-shadow:inset 4px 0 0 #3fb950}
+#compare td.name{font-weight:700;font-size:15px}
+#compare .yes{color:#3fb950;font-weight:700}
+#compare .no{color:#ff4d4f;font-weight:700}
+#compare .recTag{display:block;font-size:14px;color:#3fb950;font-weight:700}
+#systemWhy{border:2px solid #e6b450;border-radius:6px;padding:6px 12px;font-size:15px;line-height:1.45;background:color-mix(in srgb,#e6b450 8%,var(--dn-ground))}
+#systemWhy b{color:#e6b450;display:block}
+#detail dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:15px}
+#detail dt{color:var(--dn-muted)}
+#detail dd{margin:0}
+#detail a{color:var(--dn-accent);word-break:break-all}
+#detail .verdict{font-weight:700}
+.scroll{overflow:auto;font-size:16px;line-height:1.5}
+.scroll h3{font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:var(--dn-muted);margin:12px 0 4px}
+.scroll ul,.scroll ol{margin:0;padding-left:22px}
+.scroll li{margin:0 0 6px}
+.scroll p{margin:0 0 6px}

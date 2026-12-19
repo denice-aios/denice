@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice: native callback handoffs (DN0117)</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="report-page.css">
+<link rel="stylesheet" href="callback-handoffs.css">
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="page" class="full">
+  <div id="head">
+    <h1>Native callback handoffs</h1>
+    <div id="tabs" class="tabs" role="tablist"><button data-tab="problemsTab" role="tab">Problems</button><button data-tab="byClass" role="tab">By class</button><button data-tab="counts" role="tab">Counts</button></div>
+    <nav class="pagelinks"><a href="native-confinement.html">Native confinement</a><a href="pinvoke-markings.html">Ownership markings</a></nav>
+  </div>
+  <div id="problemsTab" class="panel scroll"></div>
+  <div id="byClass" class="panel twopane" hidden><nav id="classList" class="pane-list"></nav><article id="classView" class="pane-view"></article></div>
+  <div id="counts" class="panel scroll" hidden></div>
+</div>
+<script src="report-page.js"></script>
+<script src="callback-handoffs.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+/* Large picker cards, sized like the category cards of type-categories.html: big bold count, the name under it, a short
+   status line, a thick colour edge (--m). Used by assemblies-types.html and borrowed-fields.html. Status classes:
+   approved, proposed (dashed), provisional (dotted), error and check (red outline), mark (dotted). */
+.bigcards{display:flex;gap:10px;flex-wrap:wrap}
+.bigcards button{font:inherit;color:var(--dn-text);background:var(--dn-raised);border:1px solid var(--dn-secondary);border-left:8px solid var(--m);border-radius:6px;padding:10px 16px 10px 14px;min-width:124px;cursor:pointer;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left}
+.bigcards button b{font-size:28px;font-weight:700;line-height:1.1}
+.bigcards button span{font-size:17px;font-weight:600}
+.bigcards button i{font-style:normal;font-size:13px;color:var(--dn-muted)}
+.bigcards button i.ok{color:var(--dn-secure)}
+.bigcards button.proposed{border-style:dashed;border-left-style:solid}
+.bigcards button.provisional{border-style:dotted;border-width:2px;border-left:8px solid var(--m)}
+.bigcards button.provisional i{color:#e6b450}
+.bigcards button.error{border:2px solid var(--m);border-left:8px solid var(--m);background:color-mix(in srgb,var(--m) 18%,var(--dn-raised))}
+.bigcards button.error i{color:#ff8a8c}
+.bigcards button.mark{border-style:dotted;border-left-style:solid}
+.bigcards button.check{border:2px solid var(--m);border-left:8px solid var(--m)}
+.bigcards button.check i{color:#ff8a8c}
+.bigcards button:hover{border-color:var(--m)}
+.bigcards button[aria-pressed=true]{background:color-mix(in srgb,var(--m) 45%,var(--dn-raised));border-color:var(--m);box-shadow:0 0 0 2px var(--m)}

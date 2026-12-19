@@ -77,3 +77,13 @@
 .dn-dg-list-cmd { font-weight: 600; }
 .dn-dg-list li[data-state="waiting"] .dn-dg-list-cmd { color: var(--dn-secondary); font-weight: 400; }
 .dn-dg-list-stage { grid-column: 2 / -1; color: var(--dn-text); font-size: var(--dn-text-xl); line-height: 24px; margin-top: var(--dn-space-1); }
+
+/* MessageCard (Tim, 2026-12-06): the OS card's Golden frame and size (1px divider, radius 16, padding 16, 112 tall);
+   the message centred, weight 600, sized by MessageCard to fit (18 to 48), wrapping between words, never cut. It
+   enters like the OS card. */
+.dn-dg-msg { flex: none; height: 112px; padding: var(--dn-space-4); display: flex;
+  border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-msg-text { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  text-align: center; font-weight: 600; line-height: 1.15; overflow: hidden; }
+.dn-dg-msg[data-enter="true"] { animation: dn-dg-enter var(--dn-motion-display) ease-out both; }
+@media (prefers-reduced-motion: reduce) { .dn-dg-msg[data-enter="true"] { animation-name: dn-dg-fade; } }

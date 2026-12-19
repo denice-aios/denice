@@ -1,0 +1,81 @@
+/* The report pages (borrowed-fields.html, native-confinement.html): the dark look and text sizes of
+   assemblies-types.html; their cards are category-cards.css. */
+html,body{margin:0;background:var(--dn-ground);color:var(--dn-text)}
+#page{width:1344px;box-sizing:border-box;padding:6px 14px 8px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+#head{display:flex;align-items:baseline;gap:14px}
+#head h1{margin:0;font-size:18px;font-weight:600}
+#about{color:var(--dn-muted);font-size:13px}
+.pagelinks{margin-left:auto;display:flex;gap:16px;font-size:14px}
+.pagelinks a{color:var(--dn-accent)}
+h2{margin:0 0 4px;font-size:15px;font-weight:600}
+
+#problems{border:2px solid #ff4d4f;border-radius:6px;padding:6px 12px;background:color-mix(in srgb,#ff4d4f 10%,var(--dn-ground))}
+#problems h2{color:#ff8a8c}
+#problemList{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+#problemList li{cursor:pointer;line-height:1.35}
+#problemList li:hover,#problemList li.on{text-decoration:underline}
+#problemList b{color:#ff8a8c}
+#problemList code{font:inherit;font-weight:600}
+
+.bigcards i.sub{color:#e6b450}
+
+#body{display:grid;grid-template-columns:var(--grid-w,520px) 1fr;gap:14px;min-height:0}
+#grid table{border-collapse:collapse;width:100%;font-size:14px}
+#grid th,#grid td{padding:4px 5px;border-bottom:1px solid color-mix(in srgb,var(--dn-text) 10%,transparent);text-align:right}
+#grid th{font-weight:600;color:var(--dn-muted);font-size:13px;vertical-align:bottom}
+#grid th:first-child,#grid td:first-child{text-align:left}
+#grid td button{font:inherit;color:var(--dn-accent);background:none;border:0;cursor:pointer;padding:0 3px;font-weight:600}
+#grid td button.asm{color:var(--dn-text);font-weight:600;text-align:left;padding:0}
+#grid td button:disabled{color:var(--dn-muted);font-weight:400;cursor:default}
+#grid td button.on{background:var(--dn-accent);color:var(--dn-ground);border-radius:3px}
+#grid tr.total td{border-top:1px solid var(--dn-secondary);font-weight:600}
+
+#fields{display:flex;flex-direction:column;min-height:0}
+#listHead{display:flex;gap:10px;align-items:baseline;font-size:15px;font-weight:600;padding-bottom:4px;border-bottom:1px solid var(--dn-secondary)}
+#listHead button{font:inherit;font-size:13px;font-weight:400;color:var(--dn-accent);background:none;border:0;cursor:pointer;margin-left:auto}
+#listHead .note{font-size:13px;font-weight:400;color:var(--dn-muted)}
+#list{overflow:auto;display:flex;flex-direction:column;gap:4px;padding-top:4px;max-height:var(--list-h,420px)}
+.f{background:var(--dn-raised);border-left:5px solid var(--m);border-radius:4px;padding:5px 9px;line-height:1.35}
+.f .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.f a{color:var(--dn-accent);font-weight:600;text-decoration:none}
+.f a:hover{text-decoration:underline}
+.f .field{font-weight:600}
+.f .type{color:var(--dn-muted)}
+.f .v{font-size:13px;font-weight:600;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--m) 40%,transparent)}
+.f .own{font-size:13px;color:#e6b450}
+.f .at{margin-left:auto;font-size:13px;color:var(--dn-muted)}
+.f .why{margin-top:2px}
+.f .to{margin-top:1px;color:var(--dn-muted)}
+.warn{color:rgb(var(--dn-warn-rgb))}
+
+/* A list grouped by class (native-confinement.html): one collapsible group per class. */
+.grp{border-left:5px solid var(--dn-secondary);border-radius:4px;background:color-mix(in srgb,var(--dn-raised) 60%,transparent)}
+.grp>summary{cursor:pointer;padding:5px 9px;display:flex;gap:10px;align-items:baseline;font-weight:600}
+.grp>summary .n{color:var(--dn-muted);font-weight:400}
+.grp>summary .asm{margin-left:auto;font-size:13px;font-weight:400;color:var(--dn-muted)}
+.grp .f{margin:0 6px 4px 10px}
+.chip{font-size:13px;font-weight:600;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--m,var(--dn-secondary)) 40%,transparent)}
+#search{font:inherit;font-size:14px;color:var(--dn-text);background:var(--dn-raised);border:1px solid var(--dn-secondary);border-radius:4px;padding:2px 8px;width:200px}
+.bigcards>.note{align-self:flex-end;font-size:13px;color:var(--dn-muted);padding-bottom:4px}
+#grid th{text-transform:none}
+#problemList .quote{color:var(--dn-muted)}
+
+/* Tabbed report pages (pinvoke-markings.html, callback-handoffs.html): the page fills the window; tabs; a panel per
+   tab; a two-pane panel with a list on the left and the selected item filling the rest. */
+#page.full{height:100vh;font-size:15px}
+.tabs{display:flex;gap:4px;margin-left:12px}
+.tabs button,#head #export{font:inherit;font-size:15px;color:var(--dn-text);background:var(--dn-raised);border:1px solid var(--dn-secondary);border-radius:5px;padding:5px 14px;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--dn-accent);color:var(--dn-ground);border-color:var(--dn-accent);font-weight:700}
+.panel{flex:1;min-height:0}
+.panel[hidden]{display:none!important}
+.twopane{display:grid;grid-template-columns:300px 1fr;gap:14px}
+.pane-list{overflow:auto;display:flex;flex-direction:column;gap:4px}
+.pane-list button{font:inherit;font-size:15px;text-align:left;color:var(--dn-text);background:var(--dn-raised);border:1px solid transparent;border-left:5px solid var(--dn-secondary);border-radius:4px;padding:7px 10px;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+.pane-list button.on{border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 18%,var(--dn-raised))}
+.pane-list button span{font-size:14px;color:var(--dn-muted)}
+.pane-list button span.done{color:var(--dn-secure)}
+.pane-view{overflow:auto;font-size:16px;line-height:1.5;padding-right:6px}
+.pane-view h2{font-size:22px;margin:0 0 2px}
+.pane-view h3{font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:var(--dn-muted);margin:14px 0 3px}
+.pane-view p{margin:0 0 4px}
+.pane-view .where{font-size:14px;color:var(--dn-muted);margin-top:2px}

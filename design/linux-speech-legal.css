@@ -1,0 +1,22 @@
+/* linux-speech-legal.html: legal research on the Linux speech helper (report-page.css tabs and panes). */
+#notAdvice{font-size:15px;font-weight:700;color:#e6b450;letter-spacing:.03em}
+#head{align-items:center}
+#head h1{font-size:17px}
+#banner{border:2px solid var(--m,#e6b450);border-radius:6px;padding:6px 12px;background:color-mix(in srgb,var(--m,#e6b450) 10%,var(--dn-ground));font-size:16px}
+#banner summary{cursor:pointer;line-height:1.45}
+#banner summary b{color:var(--m,#e6b450)}
+#banner summary .more{font-size:14px;color:var(--dn-accent);margin-left:8px}
+#bannerMore{max-height:260px;overflow:auto;margin-top:4px;line-height:1.5}
+#bannerMore p{margin:0 0 6px}
+.pane-list button{border-left-color:var(--m,var(--dn-secondary))}
+.pane-list button b{font-weight:600}
+.pane-view .sev{display:inline-block;font-size:14px;font-weight:700;border-radius:8px;padding:0 8px;color:#fff;background:var(--m)}
+.pane-view ul.sources{margin:0;padding-left:18px;font-size:15px}
+.pane-view ul.sources a{color:var(--dn-accent);word-break:break-all}
+.scroll{overflow:auto;font-size:16px;line-height:1.5}
+.scroll h3{font-size:15px;text-transform:uppercase;letter-spacing:.05em;color:var(--dn-muted);margin:12px 0 4px}
+.scroll ol,.scroll ul{margin:0;padding-left:22px}
+.scroll li{margin:0 0 6px}
+#head h1{flex:1;min-width:0}
+#head .tabs{flex:none}
+#head .tabs button,.pagelinks{white-space:nowrap}

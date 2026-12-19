@@ -3,6 +3,7 @@
  *
  * Built from the library (components.js). New here:
  *   HeadCard(props)             ONE card naming one part of the machine (the OS card, the CPU card): the maker's logo, two lines
+ *   MessageCard(props)          ONE card showing one message from the diagnostics script: the OS card's frame and size
  *   osHead(os), cpuHead(cpu)    the OS card's and the CPU card's data for HeadCard
  *   CardsView(props)            the cards, in the place the window gives Diagnostics: the right bar (Compact) or the display
  *   BRANDS, logoFor(key, out)   each logo, its caption and its maker's trademark line; a maker on the opt-out list shows no logo
@@ -75,6 +76,32 @@
       cores: { v: '4' }, threads: { v: '4' },
       source: 'Linux GPU runner, run 47249040254: linux-host.txt (lscpu: x86_64, 4 CPUs, 4 cores, 1 thread per core)' },
   };
+  // ─────────────────────────── MessageCard: a message from the diagnostics script ───────────────────────────
+  /** MessageCard: the card the step diagnostics.show { card: message, message: "..." } shows (Tim, 2026-12-06).
+   *  The same frame and size as the OS card in Golden: 1px divider, radius 16, padding 16, 112 tall. Its only content
+   *  is the message, exactly as the script wrote it, centred, weight 600. The text is drawn at the largest size that
+   *  fits inside the card's padding, never larger than 48 and never smaller than the OS card's line-1 size (18);
+   *  it wraps between words and is never cut. No logo, no title, no other field.
+   *  props: message. */
+  function MessageCard(props) {
+    const text = h('p', { class: 'dn-dg-msg-text' });
+    const el = h('section', { class: 'dn-dg-msg', 'aria-label': 'Message' }, [text]);
+    const c = { props: Object.assign({ message: '' }, props) };
+    const fit = () => {
+      let size = MESSAGE_LARGEST;
+      text.style.fontSize = size + 'px';
+      while (size > MESSAGE_SMALLEST && (text.scrollHeight > text.clientHeight || text.scrollWidth > text.clientWidth)) {
+        size -= 1;
+        text.style.fontSize = size + 'px';
+      }
+    };
+    c.set = (p) => { Object.assign(c.props, p); text.textContent = c.props.message; fit(); return c; };
+    new ResizeObserver(fit).observe(el);
+    c.el = el; c.set({});
+    return c;
+  }
+  const MESSAGE_LARGEST = 48, MESSAGE_SMALLEST = 18;
+
   // ─────────────────────────── HeadCard: the OS card and the CPU card ───────────────────────────
   /** HeadCard: one card that names one part of the machine: the maker's logo at the left, then line 1 (a name with a
    *  qualifier as a subscript) and line 2. The OS card and the CPU card are this one component with different data.
@@ -271,5 +298,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { UNKNOWN, OS, CPU, BRANDS, logoFor, HeadCard, osHead, cpuHead, CardsView, STEP_STATES, MOVES, COMMANDS, run, RunnerPanel, Credits, place };
+  window.DeniceDiagnostics = { UNKNOWN, OS, CPU, BRANDS, logoFor, HeadCard, MessageCard, osHead, cpuHead, CardsView, STEP_STATES, MOVES, COMMANDS, run, RunnerPanel, Credits, place };
 })();
