@@ -40,8 +40,7 @@ internal sealed partial class CodeSigning : ICodeSigning
     // first. Read from the Security framework's export table, never re-spelled as its string value.
     private const string CertificatesKeySymbol = "kSecCodeInfoCertificates";
 
-    // A system framework is never unloaded while the process runs: it is loaded once, on first use, and its handle
-    // kept for the process here, in its owner.
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
     private static readonly Lazy<IntPtr> SecurityLibrary = new(() => NativeLibrary.Load(Security));
 
     /// <summary>

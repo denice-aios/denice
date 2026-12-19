@@ -247,31 +247,43 @@ internal sealed class Layer : Registrar
     internal Built? Kept(Type type) => kept.GetValueOrDefault(type);
 
     /// <summary>
-    /// Keeps a <see cref="Registrar.Shared{T}"/> in this layer. Call it holding <see cref="Gate"/>.
+    /// Keeps a <see cref="Registrar.Shared{T}"/> in this layer. Call it holding <see cref="Gate"/>. A layer that has begun
+    /// to end takes on nothing new to dispose: a service it would have to dispose that is first built then is disposed at
+    /// once and the build fails naming its type, so nothing is left undisposed. A service it does not dispose (handed in,
+    /// or not disposable) is still kept until the layer forgets what it kept.
     /// </summary>
     /// <param name="registration">The registration it was built from.</param>
     /// <param name="built">The service and what it needed.</param>
+    /// <exception cref="InvalidOperationException">The layer has begun to end and would have to dispose the service.</exception>
     internal void Keep(Registration registration, Built built)
     {
-        kept.Add(registration.Type, built);
-        if (registration.IsOwned && built.Instance is IDisposable disposable)
+        IDisposable? toDispose = registration.IsOwned ? built.Instance as IDisposable : null;
+        if (disposed && toDispose is not null)
         {
-            owned.Add(disposable);
+            toDispose.Dispose();
+            throw new InvalidOperationException(Problem.About(registration.Type, "first built while its layer is ending; a layer takes on nothing new to dispose once its disposal has begun"));
+        }
+
+        kept.Add(registration.Type, built);
+        if (toDispose is not null)
+        {
+            owned.Add(toDispose);
         }
     }
 
     /// <summary>
-    /// Ends the layer: it takes no more registrations, and every disposable service it built and kept is disposed, newest
-    /// first, while the layer still answers what it kept, so a service's Dispose gets the same services it was built with
-    /// (a service first built during that disposal is disposed after it). A service kept under several registrations is
-    /// disposed once. A Dispose that throws does not stop the others: it is listed in what this returns. Once every
-    /// service is disposed, <paramref name="ended"/> hears what was, while the layer still answers what it kept; only then
-    /// does the layer forget it. Ending it twice does nothing.
+    /// Ends the layer: it takes no more registrations and keeps no new service (<see cref="Keep"/>), and every disposable
+    /// service it built and kept is disposed, newest first, while the layer still answers what it kept, so a service's
+    /// Dispose gets the same services it was built with. A service kept under several registrations is disposed once. A
+    /// Dispose that throws does not stop the others: it is listed in what this returns. Once every service is disposed,
+    /// <paramref name="ended"/> hears what was, while the layer still answers what it kept; only then does the layer forget
+    /// it. Ending it twice does nothing.
     /// </summary>
     /// <param name="ended">Hears what was disposed, while the layer still answers what it kept; null for no one.</param>
     /// <returns>What was disposed, and each Dispose that threw.</returns>
     internal ServiceDisposal End(Action<ServiceDisposal>? ended = null)
     {
+        IDisposable[] toDispose;
         lock (Gate)
         {
             if (disposed)
@@ -281,11 +293,13 @@ internal sealed class Layer : Registrar
 
             disposed = true;
             locked = true;
+            toDispose = [.. owned];
+            owned.Clear();
         }
 
         try
         {
-            ServiceDisposal disposal = DisposeOwned();
+            ServiceDisposal disposal = Dispose(toDispose);
             ended?.Invoke(disposal);
             return disposal;
         }
@@ -321,45 +335,32 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
-    /// Disposes every disposable service the layer built and kept, newest first, each once, until none is left (a service
-    /// first built while they are disposed is disposed after them); a Dispose that throws is listed, and the rest go on.
+    /// Disposes the services the layer built and kept, newest first, each once; a Dispose that throws is listed, and the
+    /// rest go on.
     /// </summary>
-    private ServiceDisposal DisposeOwned()
+    private static ServiceDisposal Dispose(IDisposable[] toDispose)
     {
         var done = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
         var failures = new List<DisposeFailure>();
-        while (TakeOwned() is { Length: > 0 } toDispose)
+        for (int index = toDispose.Length - 1; index >= 0; index--)
         {
-            for (int index = toDispose.Length - 1; index >= 0; index--)
+            IDisposable service = toDispose[index];
+            if (!done.Add(service))
             {
-                IDisposable service = toDispose[index];
-                if (!done.Add(service))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                try
-                {
-                    service.Dispose();
-                }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    failures.Add(new DisposeFailure(service.GetType(), error));
-                }
+            try
+            {
+                service.Dispose();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                failures.Add(new DisposeFailure(service.GetType(), error));
             }
         }
 
         return new ServiceDisposal(done.Count, failures);
-    }
-
-    private IDisposable[] TakeOwned()
-    {
-        lock (Gate)
-        {
-            IDisposable[] taken = [.. owned];
-            owned.Clear();
-            return taken;
-        }
     }
 
     private void ThrowIfLocked(Type type)

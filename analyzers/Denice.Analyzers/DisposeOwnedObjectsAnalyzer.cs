@@ -149,10 +149,35 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeBlock(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported)
     {
-        if (context.OwningSymbol is not IMethodSymbol method
-            || !(types.HasDisposableCreation(context.OperationBlocks, method) || types.HasNativeCreation(context.OperationBlocks)
-                || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
-            || OwnershipRun.BodyGraphOf(context.OperationBlocks, context.GetControlFlowGraph) is not { } graph || !OwnershipRun.SupportsFlowAnalysis(graph))
+        if (context.OwningSymbol is IMethodSymbol method)
+        {
+            if ((types.HasDisposableCreation(context.OperationBlocks, method) || types.HasNativeCreation(context.OperationBlocks)
+                    || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
+                && OwnershipRun.BodyGraphOf(context.OperationBlocks, context.GetControlFlowGraph) is { } graph)
+            {
+                Analyze(context, types, reported, graph, method, initializer: false);
+            }
+
+            return;
+        }
+
+        // DN0109's departure from CA2000 (DisposeOwnedObjectsAnalyzer.md): a field or property initializer runs as part of
+        // its type's constructor, and a native value it makes is released, stored or handed on there like anywhere else.
+        if (context.OwningSymbol is IFieldSymbol or IPropertySymbol && types.HasNativeCreation(context.OperationBlocks)
+            && InitializerOwner(context.OwningSymbol) is { } constructor
+            && context.OperationBlocks.FirstOrDefault(block => block is IFieldInitializerOperation or IPropertyInitializerOperation) is { } initializer)
+        {
+            Analyze(context, types, reported, context.GetControlFlowGraph(initializer), constructor, initializer: true);
+        }
+    }
+
+    // The constructor an initializer runs in: the static constructor for a static member, else an instance constructor.
+    private static IMethodSymbol? InitializerOwner(ISymbol member) =>
+        member.IsStatic ? member.ContainingType.StaticConstructors.FirstOrDefault() : member.ContainingType.InstanceConstructors.FirstOrDefault();
+
+    private static void Analyze(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported, ControlFlowGraph graph, IMethodSymbol method, bool initializer)
+    {
+        if (!OwnershipRun.SupportsFlowAnalysis(graph))
         {
             return;
         }
@@ -173,9 +198,16 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        report.AddOwnedParameters(method, OwnedParameterNotDisposedRule);
-        report.AddBorrowedDisposals(run.BorrowedDisposals, BorrowedParameterDisposedRule);
-        foreach (Diagnostic diagnostic in notDisposed.Concat(mayBeDisposed).Where(diagnostic => reported.TryAdd(diagnostic.Location, true)))
+        if (!initializer)
+        {
+            report.AddOwnedParameters(method, OwnedParameterNotDisposedRule);
+            report.AddBorrowedDisposals(run.BorrowedDisposals, BorrowedParameterDisposedRule);
+        }
+
+        // An initializer is read for native values only: disposables made in one keep CA2000's decision (it reads methods).
+        foreach (Diagnostic diagnostic in notDisposed.Concat(mayBeDisposed)
+            .Where(diagnostic => !initializer || ReferenceEquals(diagnostic.Descriptor, NotReleasedRule) || ReferenceEquals(diagnostic.Descriptor, MayBeReleasedRule))
+            .Where(diagnostic => reported.TryAdd(diagnostic.Location, true)))
         {
             context.ReportDiagnostic(diagnostic);
         }

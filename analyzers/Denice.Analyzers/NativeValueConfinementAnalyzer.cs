@@ -82,6 +82,13 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
+    // Whether every value written to a field is a library handle (NativeLibrary.Load or TryLoad made it) or an export
+    // looked up in a library (GetExport, TryGetExport): what a native owner keeps for the whole process.
+    private static bool IsLibraryHandle(IReadOnlyList<FieldWrite> writes) =>
+        writes.Count > 0 && writes.SelectMany(write => write.Origins).All(origin =>
+            (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
+            || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source)));
+
     private static string NameOf(ISymbol member) => member switch
     {
         IParameterSymbol parameter => parameter.Name + "' of '" + parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
@@ -138,13 +145,13 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
     {
         INamedTypeSymbol holder = field.ContainingType;
         bool processLifetime = field.IsStatic || field.Type is IFunctionPointerTypeSymbol;
-        if (_table.KeepsForProcess(compilation, field))
+        IReadOnlyList<FieldWrite> writes = StoredSlot.Of(field) is { } slot && facts is not null ? facts.WritesOf(slot) : Array.Empty<FieldWrite>();
+        if (_table.KeepsForProcess(compilation, field) && IsLibraryHandle(writes))
         {
             return null;
         }
 
         var problems = new List<string>();
-        IReadOnlyList<FieldWrite> writes = StoredSlot.Of(field) is { } slot && facts is not null ? facts.WritesOf(slot) : Array.Empty<FieldWrite>();
         string[] notCreated = writes.SelectMany(write => write.Origins).Where(origin => origin.Kind != ValueOriginKind.Created)
             .Select(origin => origin.Detail).Distinct(StringComparer.Ordinal).OrderBy(detail => detail, StringComparer.Ordinal).ToArray();
         if (notCreated.Length > 0)

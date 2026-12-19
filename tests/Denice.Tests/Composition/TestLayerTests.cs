@@ -379,22 +379,51 @@ public sealed class TestLayerTests
     }
 
     [Fact]
-    public void EndingALayer_DisposesNewestFirst_AndAServiceFirstBuiltWhileItEndsIsDisposedToo()
+    public void EndingALayer_DisposesNewestFirst_AndRefusesAServiceFirstBuiltWhileItEnds_DisposingIt()
     {
         StartProduction();
         Layer test = lookup.Begin(fallsThrough: true);
         var order = new List<string>();
+        InvalidOperationException? refused = null;
         test.Shared<IDep>(_ => new Dep("fake"));
         test.Shared<IDisposesOnEnd>(_ => new SeesOnDispose(() => order.Add("first")));
-        test.Shared<ISecond>(_ => new DisposedAs(() => order.Add("second, then builds the late one"), () => lookup.Fast<ILate>()));
-        test.Shared<ILate>(_ => new Late(() => order.Add("late")));
+        test.Shared<ISecond>(_ => new DisposedAs(() => order.Add("second"), () => refused = Assert.Throws<InvalidOperationException>(() => lookup.Fast<ILate>())));
+        test.Shared<ILate>(_ => new Late(() => order.Add("late, disposed as it is refused")));
         _ = lookup.Fast<IDisposesOnEnd>();
         _ = lookup.Fast<ISecond>();
 
         lookup.End(test);
 
-        Assert.Equal(["second, then builds the late one", "first", "late"], order);
+        Assert.Equal(["second", "late, disposed as it is refused", "first"], order);
+        Assert.Contains(nameof(ILate), refused!.Message, StringComparison.Ordinal);
         Assert.Equal("real", lookup.Fast<IDep>().Name);
+    }
+
+    [Fact]
+    public async Task AServiceBuiltFromAnotherThreadWhileTheLayerIsDisposing_IsRefusedAndDisposed_NotLeft()
+    {
+        StartProduction();
+        Layer test = lookup.Begin(fallsThrough: true);
+        using var disposing = new ManualResetEventSlim();
+        using var built = new ManualResetEventSlim();
+        var order = new List<string>();
+        test.Shared<IDisposesOnEnd>(_ => new SeesOnDispose(() =>
+        {
+            disposing.Set();
+            built.Wait();
+        }));
+        test.Shared<ILate>(_ => new Late(() => order.Add("late")));
+        _ = lookup.Fast<IDisposesOnEnd>();
+
+        Task ending = Task.Run(() => lookup.End(test));
+        disposing.Wait();
+        Exception? refused = await Record.ExceptionAsync(() => Task.Run(() => lookup.Fast<ILate>()));
+        built.Set();
+        await ending;
+
+        Assert.IsType<InvalidOperationException>(refused);
+        Assert.Contains(nameof(ILate), refused.Message, StringComparison.Ordinal);
+        Assert.Equal(["late"], order);
     }
 
     [Fact]
@@ -446,12 +475,12 @@ public sealed class TestLayerTests
         public void Dispose() => onDispose();
     }
 
-    private sealed class DisposedAs(Action onDispose, Func<ILate> buildLate) : ISecond, IDisposable
+    private sealed class DisposedAs(Action onDispose, Action buildLate) : ISecond, IDisposable
     {
         public void Dispose()
         {
             onDispose();
-            _ = buildLate();
+            buildLate();
         }
     }
 

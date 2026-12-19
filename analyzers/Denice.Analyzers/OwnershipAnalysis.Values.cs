@@ -63,8 +63,9 @@ internal sealed partial class OwnershipAnalysis
             return value.MakeNonNull();
         }
 
-        // A Denice Handle record and the native value it boxes are one native thing: its Value is the box itself.
-        if (operation.Instance is { } box && _types.Natives.IsValueBox(box.Type)
+        // A Denice Handle record, or a Lazy<T> of a native value, and the native value it boxes are one native thing: its
+        // Value is the box itself.
+        if (operation.Instance is { } box && (_types.Natives.IsValueBox(box.Type) || _types.Natives.IsLazyNative(box.Type))
             && (NativeThings.IsRawValue(operation.Type) || operation.Type is ITypeParameterSymbol)
             && string.Equals(operation.Property.Name, "Value", StringComparison.Ordinal))
         {
@@ -593,15 +594,16 @@ internal sealed partial class OwnershipAnalysis
     private void EscapeIfStored(IOperation target, IOperation value, IOperation escaping)
     {
         // A value assigned to a field, a property or an array element leaves the method (CA2000 follows FxCop here). A
-        // native value stored in a static field is kept for the process only when a native owner class holds the field;
-        // stored in any other static field it stays this method's to release.
+        // native value stored in a static field is kept for the process only when it is a library handle and a native
+        // owner class holds the field; any other native value stored in a static field stays this method's to release.
         if (target is IMemberReferenceOperation || target.Kind == OperationKind.ArrayElementReference)
         {
             EscapeThrough(escaping, value);
             EscapeNativeKeys(target);
-            if (target is IFieldReferenceOperation { Field.IsStatic: true } kept && !_types.KeepsForProcess(kept.Field) && _escapes.TryGetValue(escaping, out HashSet<ObjectLocation>? escaped))
+            if (target is IFieldReferenceOperation { Field.IsStatic: true } kept && _escapes.TryGetValue(escaping, out HashSet<ObjectLocation>? escaped))
             {
-                escaped.RemoveWhere(location => _types.IsReleasedNative(location.Type));
+                bool keeps = _types.KeepsForProcess(kept.Field);
+                escaped.RemoveWhere(location => _types.IsReleasedNative(location.Type) && !(keeps && NativeThings.IsLibraryLoad(location.Creation)));
             }
         }
     }

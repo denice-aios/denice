@@ -61,9 +61,9 @@ internal sealed class NativeOwnerTable
         Entries.Any(entry => OwnerClass.IsRowOwner(compilation, enclosingType, entry.Owner));
 
     /// <summary>
-    /// Gets a value indicating whether a field keeps a native value for the whole process: a static or function-pointer
-    /// field of a native owner class (a loaded library, a resolved function pointer). Such a value needs no release; the
-    /// ownership rules (DN0109, DN0113) read it here alone.
+    /// Gets a value indicating whether a field may keep a native value for the whole process: a static or function-pointer
+    /// field of a native owner class. Only a library handle (<see cref="NativeThings.IsLibraryLoad(IMethodSymbol)"/>) is
+    /// kept there; the ownership rules (DN0109, DN0113) read this field test here alone and the value test there.
     /// </summary>
     /// <param name="compilation">The compilation under analysis.</param>
     /// <param name="field">The field.</param>

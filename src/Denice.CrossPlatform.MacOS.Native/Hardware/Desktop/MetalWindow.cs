@@ -37,8 +37,7 @@ internal sealed partial class MetalWindow : IMetalWindow
 
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
-    // A system framework is never unloaded while the process runs: it is loaded once, on first use, and its handle
-    // kept for the process here, in its owner.
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
     private static readonly Lazy<nint> QuartzCoreLibrary = new(() => NativeLibrary.Load(QuartzCore));
 
     /// <summary>
