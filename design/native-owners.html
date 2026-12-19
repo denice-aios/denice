@@ -38,8 +38,11 @@
 <table id="byArea"><thead></thead><tbody></tbody></table>
 
 <h2>Owner-to-owner crossings: settled, never (Tim's rule, no exception)</h2>
-<p class="small">An owner never hands a raw native value (or a Handle) to another owner, not even for one call. Every call that hands one between two native owner classes or Resources, from DN0118, with how the pair is restructured so the value never crosses. <span id="crossCount"></span></p>
+<p class="small">An owner never hands a raw native value (or a Handle) to another owner, not even for one call. Every call that hands one between two native owner classes or Resources, from DN0119, with how the pair is restructured so the value never crosses. <span id="crossCount"></span></p>
 <table id="crossOwners"><thead><tr><th>Caller</th><th>Callee</th><th>What crosses</th><th class="n">Sites</th><th>Restructured so it never crosses</th></tr></thead><tbody></tbody></table>
+<h3>Native names (GL textures, CUDA device pointers) and DXGI shared handles</h3>
+<p class="small">A native name is an integer a native library hands back as the name of a resource it made (glGenTextures, glCreateProgram, cuMemAlloc); DN0119 follows it like a native value. DXGI shared NT handles are nint and cross as Handle records today. <span id="nameCount"></span></p>
+<table id="crossNames"><thead><tr><th>Caller</th><th>Callee</th><th>What crosses</th><th>Kind</th><th>File:line</th><th>Restructured so it never crosses</th></tr></thead><tbody></tbody></table>
 <h3>All crossings by area and kind</h3>
 <table id="crossAreas"><thead></thead><tbody></tbody></table>
 <p class="small" id="unreported"></p>
@@ -91,10 +94,13 @@
   document.getElementById("crossCount").textContent = `${X.count} calls hand a native value from one type to another: ` + Object.entries(X.byKind).map(([k, n]) => `${n} ${X.kinds[k]}`).join("; ") + ".";
   const co = document.querySelector("#crossOwners tbody");
   for (const g of X.ownerPairs) co.append(h("tr", null, td(code(short(g.caller))), td(code(short(g.callee.split("::")[0]) + "." + g.callee.split("::")[1])), td(g.crosses.join("; "), "small"), td(String(g.sites.length), "n"), td(g.restructure, "small")));
+  document.getElementById("nameCount").textContent = `${X.nativeNames.length} native-name crossings (${X.names} members carry a native name; ${X.nameCandidates} cross-assembly candidates joined); ${X.dxgiShared.length} DXGI shared-handle crossings.`;
+  const cn = document.querySelector("#crossNames tbody");
+  for (const e of [...X.nativeNames, ...X.dxgiShared]) cn.append(h("tr", null, td(code(short(e.caller))), td(code(short(e.callee.split("::")[0]) + "." + e.callee.split("::")[1])), td(e.crosses, "small"), td(e.kind, "small"), td(code(e.fileLine), "small"), td(e.restructure || "", "small")));
   const ca = document.getElementById("crossAreas"); const kinds = Object.keys(X.kinds);
   ca.tHead.append(h("tr", null, h("th", null, "Area"), ...kinds.map(k => h("th", "n", k))));
   for (const a of order) if (X.byArea[a]) ca.tBodies[0].append(h("tr", null, td(area(a)), ...kinds.map(k => td(String(X.byArea[a][k] || ""), "n"))));
-  document.getElementById("unreported").textContent = `Check: methods and properties whose signature carries a native value or a Handle (DN0118) that DN0113 does not report: ${d.unreportedSignatures.length}.`;
+  document.getElementById("unreported").textContent = `Check: methods and properties whose signature carries a native value or a Handle (DN0119) that DN0113 does not report: ${d.unreportedSignatures.length}.`;
 
   const pl = document.querySelector("#plan tbody");
   for (const p of d.plan) {

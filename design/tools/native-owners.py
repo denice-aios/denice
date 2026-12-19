@@ -13,7 +13,7 @@ after a full build of src/Denice.Runtime for that RID. The findings are the rule
   DN0115 borrow rule (every result),
   DN0117 callback hand-off ((c) kept inside the owner, not converted, and (d) leaks to managed code are findings; (a) and
          (b) are counted apart).
-The pattern, the area, the callers and the crossings come from DN0118, the native owners report (report only) over the same compilations (each
+The pattern, the area, the callers and the crossings come from DN0119, the native owners report (report only) over the same compilations (each
 production type's kind, IDisposable, service, the T of a Denice Handle it derives from, its native fields; members whose
 signature carries a native value (a Denice Handle included); every reference from one production type to another Denice type or
 member; every call that hands a native value from one type to another).
@@ -165,7 +165,7 @@ PLAN = [
                 ['CudaStream / CudaEvent / CudaRegisteredTexture (classes)', 'cuStreamCreate / cuEventCreate / cuGraphicsGLRegisterImage', 'cuStreamDestroy / cuEventDestroy / cuGraphicsUnregisterResource'],
                 ['GstPipeline / GstElement', 'gst_pipeline_new / gst_element_factory_make (+ref_sink)', 'gst_object_unref']],
      'removes': 'CudaRecordingFrame (Handle of DeviceFrame), the Handle<nint> CUDA records CudaStream/CudaEvent/CudaGraphicsResource/CudaArray/CudaDriverContext (each becomes an owner class), nint element parameters on IGstMedia, LinuxCudaContext._context/_storageBytes, GstHardwareEncoder._element.',
-     'fit': 'Fits once CUDA registration of the GL texture happens inside the class that owns the CUDA context (the GL name is a uint, not a native value; the CUDA context and resource never leave their owner): see the owner-to-owner crossings.'},
+     'fit': 'Fits once the GL context owner makes the CUDA context and registers its own textures with it (GL texture names and CUDA device pointers are native names: they never leave their owner): see the native-name crossings.'},
     {'area': 'linux-audio', 'order': 9, 'after': ['desktop-shared', 'linux-patching'],
      'shape': 'Redirection callbacks hand raw pa_stream*/pa_context*/snd_pcm_t* to PulseEngineRedirection/AlsaEngineRedirection, which key Dictionary<nint, *State> maps; PulseAudio keeps stream handles and write buffers for callers; IPulseAudio passes every Pulse object as nint; IAlsaPcm is handle-first.',
      'owners': [['PulseMainloop / PulseContext / PulseStream (classes)', 'pa_threaded_mainloop_new / pa_context_new / pa_stream_new', 'pa_threaded_mainloop_free / pa_context_unref / pa_stream_unref'],
@@ -292,10 +292,11 @@ def read(folder, repo, rules):
 
 
 class Facts:
-    """The DN0118 facts of every RID, joined: types by full name, members, references."""
+    """The DN0119 facts of every RID, joined: types by full name, members, references."""
 
     def __init__(self, rows):
         self.types, self.members, self.refs, self.crossings = {}, [], defaultdict(set), []
+        self.names, self.candidates = set(), []
         for rid, assembly, text, file, line in rows:
             part = text.split('|')
             if part[0] == 'type':
@@ -314,11 +315,25 @@ class Facts:
                 _, caller, callee, crosses = part
                 self.crossings.append({'rid': rid, 'assembly': assembly, 'caller': caller, 'callee': callee, 'crosses': crosses,
                                        'fileLine': f'{file}:{line}'})
+            elif part[0] == 'name':
+                self.names.add(part[1])
+            elif part[0] == 'namecandidate':
+                _, caller, callee, crosses, depends = part
+                self.candidates.append({'rid': rid, 'assembly': assembly, 'caller': caller, 'callee': callee, 'crosses': crosses,
+                                        'fileLine': f'{file}:{line}', 'dependsOn': depends})
             elif part[0] == 'reference':
                 _, source, target, files = part
                 self.refs[(source, target)].update(f for f in files.split(';') if f)
             else:
                 fail(f'cannot read facts: {text}')
+        # A member of an interface carries a native name when a class implementing the interface carries one in the
+        # member of that name. A name candidate is a crossing when any other assembly's member it reads carries one.
+        for name, t in self.types.items():
+            for i in t['interfaces']:
+                for key in [k for k in self.names if k.startswith(name + '::')]:
+                    self.names.add(i + '::' + key.split('::', 1)[1])
+        self.crossings += [{k: c[k] for k in ('rid', 'assembly', 'caller', 'callee', 'crosses', 'fileLine')}
+                           for c in self.candidates if any(key in self.names for key in c['dependsOn'].split(';'))]
         self.by_short = defaultdict(list)
         for name, t in self.types.items():
             pieces = re.sub(r'<[^<>]*>', '', name).split('.')
@@ -527,7 +542,7 @@ def counts(items):
 
 def area_sizes(items, facts):
     """Per area: the types and files the findings sit in, the types that go away (State classes, Handle wrappers), and the
-    callers outside those types that reference them or the area's types with findings (from the DN0118 references)."""
+    callers outside those types that reference them or the area's types with findings (from the DN0119 references)."""
     sizes = {}
     for area_id in AREA_NAMES:
         mine = [i for i in distinct(items) if i['area'] == area_id]
@@ -613,9 +628,13 @@ RESTRUCTURE = {
     ('Win32Window', 'IImagePatcher'): 'Win32Window gets its own module handle (GetModuleHandle inside Win32Window); IImagePatcher.FindModule goes away.',
     'IAudioToolbox': 'RedirectedStream holds the render-callback stand-in owner and calls its Render; no Handle is passed to AudioToolbox.',
     'IAlsaPcm': 'LinuxAlsaOutput holds an AlsaPcm owner (snd_pcm_open in its constructor, snd_pcm_close in Dispose) and calls its methods.',
-    'IEglGraphics': 'LinuxSharedFrame holds an EglImportContext owner; dmabuf images and the GL textures made from them are nested owners of EglImportContext (EglImportContext.Image), made with its private display and context; Skia wraps the GL texture inside the same owner. GL texture names are uint, not native values.',
+    'IEglGraphics': 'LinuxSharedFrame holds an EglImportContext owner; dmabuf images and the GL textures made from them are nested owners of EglImportContext (EglImportContext.Image), made with its private display and context; Skia wraps the GL texture inside the same owner, so no GL texture name (a native name) leaves it.',
     'IGstMedia': 'GstPipeline and GstElement owners: linking, properties and state are GstElement methods that take other GstElements, whose pointers are read inside the same class; CudaDriver no longer releases Gst objects (GstElement releases itself).',
-    'ICudaDriver': 'CUDA <- GL texture: CudaContext owns its streams, events, registered textures and mapped arrays as nested owners (CudaContext.Stream, .Event, .RegisteredTexture) that call the driver with the context\'s private handle; the GL texture name crossing in is a uint. GstMedia gets its GstCudaContext from a CudaContext method (gst_cuda_context_new_wrapped inside CudaContext); no CUcontext or video-info pointer crosses.',
+    'ICudaDriver': 'CudaContext owns its streams, events, mapped arrays and device allocations (cuMemAlloc names, which are native names) as nested owners (CudaContext.Stream, .Event, .Allocation) that call the driver with the context\'s private handle. CUDA <- GL texture: the context is made by the GL context owner and registration is its nested owner (see ICudaCapture), so the GL name never crosses. GstMedia gets its GstCudaContext from a CudaContext method (gst_cuda_context_new_wrapped inside CudaContext); no CUcontext or video-info pointer crosses.',
+    'ICudaCapture': 'CUDA <- GL texture: one owner owns both sides. The GL context owner (EglImportContext) makes the GL textures and the CUDA context bound to the same GL context; registering a texture with CUDA is its nested owner (EglImportContext.CudaTexture), so neither the GL name nor the CUDA context leaves it. The encoder holds the texture owner object, never its GL name.',
+    'ISkiaGpu': 'Skia wraps the GL texture inside the ANGLE context owner that bound it (a nested owner of AngleDisplay), so the texture name never leaves it; WindowsGpuContext holds the picture owner.',
+    'GpuTexture': 'GpuTexture makes its own GL texture (glGenTextures and glTexStorage2D in its constructor, glDeleteTextures in Dispose) as a nested owner of the GL context owner; EglGraphics no longer hands it a name.',
+    'GlPicture': 'GlPicture makes its own ANGLE image and binds its own GL texture (as a nested owner of AngleDisplay, with the texture owner it imports); WindowsGpuContext no longer hands it the image and the name.',
     'DeviceFrame': 'DeviceFrame makes its own copy event as a nested owner of its CudaContext instead of being handed one.',
     'IGpuDevice': 'GpuDevice is an owner object: callers hold it and call its methods. Textures, fences and shared fences are nested owners of GpuDevice (GpuDevice.Texture, .Fence, .SharedFence) made with its private device and context; Copy and OpenSharedTexture are GpuDevice methods taking those nested owners, read inside the same class.',
     'IGpuTexture': 'Textures are nested owners of GpuDevice; their shared NT handle is a nested SharedHandle owner (CreateSharedHandle in its constructor, CloseHandle in Dispose) that the opening GpuDevice reads inside GpuDevice.',
@@ -635,7 +654,7 @@ RESTRUCTURE = {
 
 
 def crossings_of(facts, owners):
-    """Every call that hands a native value from one type to another (DN0118 crossings), one entry per call site, with the
+    """Every call that hands a native value from one type to another (DN0119 crossings), one entry per call site, with the
     OSes it is built for, its kind and its area."""
     resources = {o['class'] for o in owners}
     implementers = defaultdict(set)
@@ -666,6 +685,7 @@ def crossings_of(facts, owners):
                 entry['kind'] = 'other'
             entry['area'] = area_of(c['fileLine'].rsplit(':', 1)[0]) or fail(f"no area for crossing {c['fileLine']}")
             entry['handle'] = 'Handle' in c['crosses']
+            entry['nativeName'] = 'native name' in c['crosses']
     out = sorted(seen.values(), key=lambda e: (e['kind'], e['area'], e['callee'], e['caller'], e['fileLine']))
     for e in out:
         e['os'] = sorted(e['os'])
@@ -683,13 +703,17 @@ def crossings_of(facts, owners):
         fail('owner-to-owner crossings with no restructuring: ' + '; '.join(f'{c} -> {m}' for c, m in missing))
     owner_pairs = [{'caller': c, 'callee': m, 'crosses': sorted(g['crosses']), 'sites': sorted(set(g['sites'])),
                     'restructure': restructure(c, m)} for (c, m), g in sorted(pairs.items())]
+    names = [e | {'restructure': restructure(e['caller'], e['callee'])} for e in out if e['nativeName']]
+    dxgi = [e | {'restructure': restructure(e['caller'], e['callee'])} for e in out
+            if e['area'].startswith('win-') and re.search(r'Shared', e['callee'].split('::')[1])]
     return {'kinds': CROSSING_KINDS, 'count': len(out), 'byKind': dict(Counter(e['kind'] for e in out)), 'ownerPairs': owner_pairs,
+            'nativeNames': names, 'dxgiShared': dxgi, 'nameCandidates': len(facts.candidates), 'names': len(facts.names),
             'byArea': {a: dict(Counter(e['kind'] for e in out if e['area'] == a)) for a in AREA_NAMES if any(e['area'] == a for e in out)},
             'items': out}
 
 
 def unreported(facts, items):
-    """Methods and properties whose signature carries a native value (DN0118) that DN0113 does not report: the check that
+    """Methods and properties whose signature carries a native value (DN0119) that DN0113 does not report: the check that
     the rule now sees every Handle in a signature. P/Invokes and fields (the owner's own private fields) are left out."""
     reported = {(i['holderType'], m_name(i)) for i in items if i['rule'] == 'DN0113'}
     out = set()
@@ -711,9 +735,9 @@ def main():
     if len(sys.argv) not in (3, 5):
         fail('usage: native-owners.py <sarif-folder> <repo-root> [<compare-folder> <compare-label>]')
     folder, REPO = sys.argv[1], os.path.abspath(os.path.expanduser(sys.argv[2]))
-    raw = read(folder, REPO, RULES + ('DN0118',))
-    facts = Facts([(rid, a, msg, file, line) for rid, rows in raw.items() for a, rule, msg, file, line in rows if rule == 'DN0118'])
-    rows = [(rid, a, rule, msg, file, line) for rid, rs in raw.items() for a, rule, msg, file, line in rs if rule != 'DN0118']
+    raw = read(folder, REPO, RULES + ('DN0119',))
+    facts = Facts([(rid, a, msg, file, line) for rid, rows in raw.items() for a, rule, msg, file, line in rows if rule == 'DN0119'])
+    rows = [(rid, a, rule, msg, file, line) for rid, rs in raw.items() for a, rule, msg, file, line in rs if rule != 'DN0119']
     items, owners, ok = findings_of(rows, facts)
     items.sort(key=lambda i: (i['area'], i['pattern'], i['assembly'], i['class'], i['fileLine'], i['rule'], i['rid']))
     unplaced = [i for i in items if i['holderType'] is None]
