@@ -21,10 +21,11 @@ namespace Denice.Analyzers;
 /// from there, not merely because it ships. So every compilation, on any build machine, sees every OS's registrations,
 /// which no one compilation can see on its own (a per-OS project compiles only into its own OS's build). When the pass
 /// could not read every registration of an OS's binaries, the report names them, so a build that cannot see a
-/// registration fails loudly instead of checking less. A <c>T</c> that is a type parameter of a method of this assembly
-/// is checked where that method (or a method passing its own type parameter on to it, to any depth) is called with a
-/// concrete type argument; a type parameter of a type, or of a method only called from other assemblies, and a
-/// <c>T</c> that does not resolve, cannot be named and are not checked. Test and analyzer assemblies, a compilation given
+/// registration fails loudly instead of checking less. A <c>T</c> that is a type parameter, of a method or of a type,
+/// is checked where a concrete type is given for it: a generic method called with it, or a member of a generic type
+/// constructed with it, through any depth of type parameters passed on (<see cref="LookupForwarders"/>), in this
+/// assembly or, from the categories file's <c>forwards</c> lists the located-types pass writes, in another one. A
+/// <c>T</c> that does not resolve cannot be named and is not checked. Test and analyzer assemblies, a compilation given
 /// no categories file, and the lookup's own assembly (Denice.Composition) are never reported.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -44,7 +45,7 @@ public sealed class LookupRegisteredOnEveryOsAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "In a production assembly, every type asked of the lookup (ServiceLookup.Get, ServiceLookup.All, Resolver.Get, Resolver.All) is located by a Registrar.Shared, Registrar.Each or Registrar.Add call of a production binary on every OS the assembly ships on, or the call fails at run time on that OS. The OSes and their registrations come from the build's binary categories file; when the build could not read every registration of an OS, the report names the binaries it could not read. A type parameter of a method is checked where the method is called with a concrete type argument. Registrations count on an OS only when their binary's Register is reached from that OS's composition root. Test and analyzer assemblies, and Denice.Composition itself, are not checked.",
+        description: "In a production assembly, every type asked of the lookup (ServiceLookup.Get, ServiceLookup.All, Resolver.Get, Resolver.All) is located by a Registrar.Shared, Registrar.Each or Registrar.Add call of a production binary on every OS the assembly ships on, or the call fails at run time on that OS. The OSes and their registrations come from the build's binary categories file; when the build could not read every registration of an OS, the report names the binaries it could not read. A type parameter, of a method or a type, is checked where a concrete type is given for it, in any assembly. Registrations count on an OS only when their binary's Register is reached from that OS's composition root. Test and analyzer assemblies, and Denice.Composition itself, are not checked.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
@@ -74,77 +75,41 @@ public sealed class LookupRegisteredOnEveryOsAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            IAssemblySymbol own = startContext.Compilation.Assembly;
             var uses = new ConcurrentBag<Use>();
             MemberUseScanner.Register(startContext, (operationContext, member, _) =>
             {
-                if (member is IMethodSymbol method
-                    && (LookupMembers.LookedUpType(method) is not null
-                        || (method.IsGenericMethod && SymbolEqualityComparer.Default.Equals(method.OriginalDefinition.ContainingAssembly, own))))
+                if (LookupForwarders.MayPass(member))
                 {
-                    uses.Add(new Use(operationContext.Operation.Syntax, method));
+                    uses.Add(new Use(operationContext.Operation.Syntax, member));
                 }
             });
             startContext.RegisterCompilationEndAction(endContext => Report(endContext, uses.ToArray(), categories, assembly, rids));
         });
     }
 
-    // Every type each use asks the lookup for, checked on every OS: a lookup's own T, and, for a call of a method that
-    // passes one of its type parameters on to the lookup (a forwarder, found to a fixed point), the type argument it is
-    // called with there. A type argument that is itself a type parameter makes its own method a forwarder.
+    // Every type each use asks the lookup for, checked on every OS: a lookup's own T, and the concrete type argument a use
+    // gives a forwarded type parameter (LookupForwarders), this assembly's or, from the categories file, another's.
     private static void Report(CompilationAnalysisContext context, Use[] uses, BinaryCategories categories, string assembly, ImmutableArray<string> rids)
     {
-        Dictionary<IMethodSymbol, HashSet<int>> forwarders = Forwarders(uses);
-        foreach (Use use in uses)
+        HashSet<string> forwarded = LookupForwarders.Find(uses.Select(use => use.Member).ToList(), categories.Forwarded);
+        var asks = uses
+            .SelectMany(use => LookupForwarders.Passed(use.Member, forwarded)
+                .Where(type => type is not ITypeParameterSymbol)
+                .Select(asked => (Use: use, Asked: asked)))
+            .ToList();
+
+        // One report per place a type is given: a member used on a constructed generic type (new Holder<IFoo>().Value)
+        // also uses its constructor there, so a use that contains another giving the same type is not reported again.
+        foreach ((Use use, ITypeSymbol asked) in asks.Where(ask => !asks.Exists(inner =>
+            !ReferenceEquals(inner.Use, ask.Use)
+            && SymbolEqualityComparer.Default.Equals(inner.Asked, ask.Asked)
+            && inner.Use.Syntax.SyntaxTree == ask.Use.Syntax.SyntaxTree
+            && ask.Use.Syntax.Span.Contains(inner.Use.Syntax.Span)
+            && ask.Use.Syntax.Span != inner.Use.Syntax.Span)))
         {
-            if (LookupMembers.LookedUpType(use.Method) is { } asked)
-            {
-                Check(context, use.Syntax.GetLocation(), use.Syntax.ToString(), asked, categories, assembly, rids);
-            }
-            else if (forwarders.TryGetValue(use.Method.OriginalDefinition, out HashSet<int>? ordinals))
-            {
-                foreach (int ordinal in ordinals.OrderBy(ordinal => ordinal))
-                {
-                    Check(context, use.Syntax.GetLocation(), Named(use.Method), use.Method.TypeArguments[ordinal], categories, assembly, rids);
-                }
-            }
+            string call = LookupMembers.LookedUpType(use.Member) is null ? Named(use.Member) : use.Syntax.ToString();
+            Check(context, use.Syntax.GetLocation(), call, asked, categories, assembly, rids);
         }
-    }
-
-    private static Dictionary<IMethodSymbol, HashSet<int>> Forwarders(Use[] uses)
-    {
-        var forwarders = new Dictionary<IMethodSymbol, HashSet<int>>(SymbolEqualityComparer.Default);
-        bool changed = true;
-        while (changed)
-        {
-            changed = false;
-            List<ITypeParameterSymbol> passed = uses.SelectMany(use => Passed(use.Method, forwarders)).OfType<ITypeParameterSymbol>().ToList();
-            foreach (ITypeParameterSymbol parameter in passed.Where(parameter => parameter.DeclaringMethod is not null))
-            {
-                IMethodSymbol declaring = parameter.DeclaringMethod!.OriginalDefinition;
-                if (!forwarders.TryGetValue(declaring, out HashSet<int>? into))
-                {
-                    forwarders[declaring] = into = [];
-                }
-
-                changed |= into.Add(parameter.Ordinal);
-            }
-        }
-
-        return forwarders;
-    }
-
-    // The types a call passes to the lookup: a lookup's own T, or the type arguments a forwarder passes on.
-    private static List<ITypeSymbol> Passed(IMethodSymbol method, Dictionary<IMethodSymbol, HashSet<int>> forwarders)
-    {
-        if (LookupMembers.LookedUpType(method) is { } asked)
-        {
-            return [asked];
-        }
-
-        return forwarders.TryGetValue(method.OriginalDefinition, out HashSet<int>? ordinals)
-            ? ordinals.Select(ordinal => method.TypeArguments[ordinal]).ToList()
-            : [];
     }
 
     private static void Check(CompilationAnalysisContext context, Location location, string call, ITypeSymbol asked, BinaryCategories categories, string assembly, ImmutableArray<string> rids)
@@ -163,9 +128,16 @@ public sealed class LookupRegisteredOnEveryOsAnalyzer : DiagnosticAnalyzer
         context.ReportDiagnostic(Diagnostic.Create(Rule, location, call, asked.ToDisplayString(), string.Join(", ", missing), assembly, string.Join(", ", rids)));
     }
 
-    // A forwarder's call, named by its method and type arguments (its arguments may be whole lambdas).
-    private static string Named(IMethodSymbol method) =>
-        $"{method.ContainingType.Name}.{method.Name}<{string.Join(", ", method.TypeArguments.Select(argument => argument.ToDisplayString()))}>";
+    // A forwarder's use, named by its type and member with their type arguments (its arguments may be whole lambdas).
+    private static string Named(ISymbol member)
+    {
+        string type = member.ContainingType is { } containing ? containing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) : string.Empty;
+        string name = member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? "new" : member.Name;
+        string arguments = member is IMethodSymbol { IsGenericMethod: true } method
+            ? $"<{string.Join(", ", method.TypeArguments.Select(argument => argument.ToDisplayString()))}>"
+            : string.Empty;
+        return $"{type}.{name}{arguments}";
+    }
 
     // The OS the type is missing on, and, when the build could not read all its registrations, whose; the build log's
     // "Denice located types" lines say why.
@@ -175,17 +147,17 @@ public sealed class LookupRegisteredOnEveryOsAnalyzer : DiagnosticAnalyzer
         return unread.IsEmpty ? rid : $"{rid} (the build could not read every registration of {string.Join(", ", unread)})";
     }
 
-    // One use of a lookup, or of a generic method of this assembly that may forward to it.
+    // One use of a lookup, or of a member that may pass a type on to it (LookupForwarders.MayPass).
     private sealed class Use
     {
-        internal Use(SyntaxNode syntax, IMethodSymbol method)
+        internal Use(SyntaxNode syntax, ISymbol member)
         {
             Syntax = syntax;
-            Method = method;
+            Member = member;
         }
 
         internal SyntaxNode Syntax { get; }
 
-        internal IMethodSymbol Method { get; }
+        internal ISymbol Member { get; }
     }
 }

@@ -118,8 +118,31 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
 
                 internal static T Outer<T>() where T : class => Generic<T>();
             }
+
+            internal sealed class Holder<T>
+                where T : class
+            {
+                internal T Value => Denice.Composition.ServiceLookup.Get<T>();
+            }
+
+            internal sealed class Wrapper<TWrapped>
+                where TWrapped : class
+            {
+                internal TWrapped Value => new Holder<TWrapped>().Value;
+            }
         }
 
+        """;
+
+    // The lookup's assembly with a public generic method of another assembly that asks the lookup for its type parameter.
+    private const string RemoteForwarder = ServiceRuleSources.Lookup + """
+        namespace Remote
+        {
+            public static class Forward
+            {
+                public static T Get<T>() where T : class => Denice.Composition.ServiceLookup.Get<T>();
+            }
+        }
         """;
 
     private static readonly ImmutableArray<AdditionalText> Categories =
@@ -215,6 +238,38 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
     }
 
     [Fact]
+    public async Task ALookupOfAClassTypeParameter_IsCheckedOnceWhereTheClassIsConstructedWithAConcreteType()
+    {
+        Assert.Empty(await RunAsync("_ = new Holder<IFoo>().Value;", "Denice.Desktop"));
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = new Holder<IBar>().Value;", "Denice.Desktop"));
+
+        Assert.StartsWith("'Holder<IBar>.new' asks the lookup for 'App.IBar', which no registration locates on linux-x64;", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AClassTypeParameterPassedOnToAnotherGenericClass_IsCheckedAtTheOutermostConcreteType()
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = new Wrapper<IBar>().Value;", "Denice.Desktop"));
+
+        Assert.StartsWith("'Wrapper<IBar>.new' asks the lookup for 'App.IBar',", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnotherAssemblysGenericMethod_IsCheckedWhereItIsCalled_WhenTheCategoriesFileSaysItForwards()
+    {
+        // The method's body is in the referenced assembly, which this compilation sees only as metadata; the located-types
+        // pass, which reads every project, writes that its type parameter reaches the lookup.
+        const string Remote = "M:Remote.Forward.Get``1~``0#0";
+        string forwarding = Yaml.Replace("    runsOn: [osx-arm64]", "    runsOn: [osx-arm64]\n    forwards: [" + Remote + "]", StringComparison.Ordinal);
+        Assert.NotEqual(Yaml, forwarding);
+        ImmutableArray<AdditionalText> categories = ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, forwarding));
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync("_ = Remote.Forward.Get<IBar>();", "Denice.Desktop", categories, RemoteForwarder));
+        Assert.StartsWith("'Forward.Get<App.IBar>' asks the lookup for 'App.IBar', which no registration locates on linux-x64;", diagnostic.Message(), StringComparison.Ordinal);
+        Assert.Empty(await RunAsync("_ = Remote.Forward.Get<IBar>();", "Denice.Desktop", Categories, RemoteForwarder));
+    }
+
+    [Fact]
     public async Task AGenericLookupMethodNeverCalledWithAConcreteType_ReportsNothing()
     {
         Assert.Empty(await RunAsync("_ = Generic<IFoo>(); _ = Outer<IFoo>();", "Denice.Desktop"));
@@ -276,11 +331,11 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
 
     // The fixture types and the uses, compiled into the assembly under analysis, against the lookup compiled into its own
     // assembly, as the real lookup is recognised.
-    private static Task<ImmutableArray<Diagnostic>> RunAsync(string body, string assembly, ImmutableArray<AdditionalText>? categories = null) =>
+    private static Task<ImmutableArray<Diagnostic>> RunAsync(string body, string assembly, ImmutableArray<AdditionalText>? categories = null, string reference = ServiceRuleSources.Lookup) =>
         AnalyzerRunner.RunWithReferenceAsync<LookupRegisteredOnEveryOsAnalyzer>(
             ServiceRuleSources.Types + Types.Replace("BODY", body, StringComparison.Ordinal),
             assembly,
-            ServiceRuleSources.Lookup,
+            reference,
             ServiceRuleSources.LookupAssembly,
             categories ?? Categories);
 }

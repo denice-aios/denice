@@ -46,6 +46,8 @@
     started binary along registers, a rule finds whose registrations each OS's composition root reaches, and with located
     which types each OS registers (DN0111: what the lookup is asked for is registered on every OS the code runs on); a
     binary that ships but whose Register nothing reaches registers nothing.
+    The forwards: the type parameters the binary declares that reach the lookup (LookupForwarders names them), so a rule
+    checks a use of them with a concrete type in any binary.
     The locatedComplete: false when the pass could not read every registration of the binary (a registration or a
     project it could not resolve, as in a build that restored only some projects; a project that did not load makes
     every binary false), so its located list is not the whole answer; true otherwise.
@@ -341,8 +343,8 @@
        every OS. A name that is not one binary, or a shipped, analyzer, referenced or locating name that is not a built
        binary, fails the build rather than being guessed. The located-types file's lines are tab-separated: the assembly,
        then located, implementation, registers (rid:assembly, a Register its registrations call on that OS), starts (a
-       rid whose ServiceLookup.Start is given its Register), other or unresolved, then the text; each unresolved line is
-       logged. -->
+       rid whose ServiceLookup.Start is given its Register), forwards (a type parameter it declares that reaches the
+       lookup), other or unresolved, then the text; each unresolved line is logged. -->
   <UsingTask TaskName="DeniceWriteBinaryCategoriesFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <OutputFile ParameterType="System.String" Required="true" />
@@ -395,6 +397,7 @@
         var implementations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var registers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var starts = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var forwards = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var incomplete = new HashSet<string>(StringComparer.Ordinal);
         bool noneComplete = false;
         foreach (string line in File.ReadAllLines(LocatedFile))
@@ -417,6 +420,7 @@
                 : parts[1] == "implementation" ? implementations
                 : parts[1] == "registers" ? registers
                 : parts[1] == "starts" ? starts
+                : parts[1] == "forwards" ? forwards
                 : null;
             if (into == null)
             {
@@ -480,6 +484,7 @@
             yaml.Append("    locatedImplementations: [").Append(listOf(implementations, name)).Append("]\n");
             yaml.Append("    registers: [").Append(listOf(registers, name)).Append("]\n");
             yaml.Append("    startsOn: [").Append(listOf(starts, name)).Append("]\n");
+            yaml.Append("    forwards: [").Append(listOf(forwards, name)).Append("]\n");
             List<string> rids;
             yaml.Append("    runsOn: [")
                 .Append(runsOn.TryGetValue(name, out rids) ? string.Join(", ", rids) : string.Empty)

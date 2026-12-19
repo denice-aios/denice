@@ -20,6 +20,7 @@ namespace Denice.LocatedTypes;
 /// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. A project with no source file, or whose registrar does not
 /// resolve (one not restored), and a call in a registration file that does not bind, give an unresolved fact that it could
 /// not be read, never a shorter list. The
+/// pass also finds, over all the projects together, the type parameters that reach the lookup (<see cref="ForwarderScan"/>). The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
 /// their intermediate files apart from every real build's, and with references only (<see cref="LocatedRestore.ReferencesOnlyProperty"/>),
 /// as <see cref="ReferenceRestore"/> restores a project the build did not. A project with no registration call in its registration files
@@ -80,13 +81,19 @@ internal static partial class ProjectScan
             _ = await workspace.OpenProjectAsync(project, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        foreach (Project project in workspace.CurrentSolution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path)))
+        List<Project> loaded = workspace.CurrentSolution.Projects.Where(project => project.FilePath is { } path && projects.Contains(path)).ToList();
+        foreach (Project project in loaded)
         {
             facts.Add(new Fact("-", project.FilePath!, Load, rid, Resolved: true));
             foreach (Fact fact in await ProjectFactsAsync(project, rid, cancellationToken).ConfigureAwait(false))
             {
                 facts.Add(fact);
             }
+        }
+
+        foreach (Fact fact in await ForwarderScan.FactsAsync(loaded, cancellationToken).ConfigureAwait(false))
+        {
+            facts.Add(fact);
         }
 
         return facts;

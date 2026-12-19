@@ -43,6 +43,8 @@ internal sealed class BinaryCategories
 
     private const string StartsOnPrefix = "startsOn:";
 
+    private const string ForwardsPrefix = "forwards:";
+
     private readonly ImmutableDictionary<string, BinaryCategory> byName;
 
     private readonly ImmutableDictionary<string, ImmutableArray<string>> runsOn;
@@ -56,13 +58,15 @@ internal sealed class BinaryCategories
         ImmutableHashSet<string> located,
         ImmutableDictionary<string, ImmutableArray<string>> runsOn,
         ImmutableDictionary<string, ImmutableHashSet<string>> locatedOn,
-        ImmutableDictionary<string, ImmutableArray<string>> unreadOn)
+        ImmutableDictionary<string, ImmutableArray<string>> unreadOn,
+        ImmutableHashSet<string> forwarded)
     {
         this.byName = byName;
         this.runsOn = runsOn;
         this.locatedOn = locatedOn;
         this.unreadOn = unreadOn;
         Located = located;
+        Forwarded = forwarded;
     }
 
     /// <summary>
@@ -70,6 +74,12 @@ internal sealed class BinaryCategories
     /// <c>located</c> and <c>locatedImplementations</c> lists.
     /// </summary>
     internal ImmutableHashSet<string> Located { get; }
+
+    /// <summary>
+    /// Gets every type parameter, of any binary, that reaches the lookup (<see cref="LookupForwarders"/>): the union of
+    /// every binary's <c>forwards</c> list, named by <see cref="LookupForwarders.Id"/>.
+    /// </summary>
+    internal ImmutableHashSet<string> Forwarded { get; }
 
     /// <summary>
     /// Reads the categories file from a compilation's additional files.
@@ -91,7 +101,8 @@ internal sealed class BinaryCategories
     /// <c>located</c> and <c>locatedImplementations</c> lists of type metadata names, its <c>runsOn</c> list of runtime
     /// identifiers, whether its located list is complete (<c>locatedComplete</c>; an entry without it is complete), the
     /// <c>Register</c> methods its registrations call on each OS (<c>registers</c>, <c>rid:assembly</c> entries), and the
-    /// OSes whose <c>ServiceLookup.Start</c> is given its <c>Register</c> (<c>startsOn</c>).
+    /// OSes whose <c>ServiceLookup.Start</c> is given its <c>Register</c> (<c>startsOn</c>), and the type parameters it
+    /// declares that reach the lookup (<c>forwards</c>).
     /// </summary>
     /// <param name="yaml">The file's text.</param>
     /// <returns>The categories the text lists.</returns>
@@ -106,6 +117,7 @@ internal sealed class BinaryCategories
         HashSet<string> incomplete = new(StringComparer.Ordinal);
         List<(string Rid, string From, string To)> registers = [];
         List<(string Rid, string Binary)> starts = [];
+        ImmutableHashSet<string>.Builder forwarded = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
         string? name = null;
         foreach (string rawLine in yaml.Split('\n'))
         {
@@ -135,13 +147,15 @@ internal sealed class BinaryCategories
             }
             else if (name is not null && ListAfter(line, RegistersPrefix) is { } calls)
             {
-                string from = name;
-                registers.AddRange(calls.Select(call => call.Split(':')).Where(call => call.Length == 2).Select(call => (call[0], from, call[1])));
+                registers.AddRange(calls.Select(call => call.Split(':')).Where(call => call.Length == 2).Select(call => (call[0], name!, call[1])));
+            }
+            else if (name is not null && ListAfter(line, ForwardsPrefix) is { } parameters)
+            {
+                forwarded.UnionWith(parameters);
             }
             else if (name is not null && ListAfter(line, StartsOnPrefix) is { } roots)
             {
-                string root = name;
-                starts.AddRange(roots.Select(rid => (rid, root)));
+                starts.AddRange(roots.Select(rid => (rid, name!)));
             }
             else if (name is not null && line.StartsWith(LocatedCompletePrefix, StringComparison.Ordinal)
                 && string.Equals(line.Substring(LocatedCompletePrefix.Length).Trim(), "false", StringComparison.Ordinal))
@@ -152,7 +166,7 @@ internal sealed class BinaryCategories
 
         (ImmutableDictionary<string, ImmutableHashSet<string>> locatedByOs, ImmutableDictionary<string, ImmutableArray<string>> unreadByOs) =
             PerOs(locatedBy, ridsBy, incomplete, starts, registers);
-        return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs, unreadByOs);
+        return new BinaryCategories(categories.ToImmutable(), located.ToImmutable(), ridsBy.ToImmutable(), locatedByOs, unreadByOs, forwarded.ToImmutable());
     }
 
     /// <summary>
