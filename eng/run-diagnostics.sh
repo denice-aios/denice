@@ -124,8 +124,9 @@ elif [ $# -eq 4 ]; then
   LOADER="$HOME_DIR/layout/${LOADER##*/}"
 fi
 
-# Git Bash on Windows: the loader takes Windows paths.
-native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+# Git Bash on Windows: the loader takes Windows paths (native).
+# shellcheck source=eng/windows-paths.sh
+source "$(dirname "${BASH_SOURCE[0]}")/windows-paths.sh"
 
 # Signals Denice's whole process group (its leader is the loader), noting a group that has already gone.
 signal_group() {

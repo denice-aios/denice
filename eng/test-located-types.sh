@@ -31,25 +31,21 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "test-located-types.sh: FAIL $*" >&2; exit 1; }
 ok() { echo "test-located-types.sh: ok  $*"; }
 
-windows=false
-case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=true ;; esac
-# A path as dotnet (a native program) reads it.
-native() { if $windows; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+# windows, and native: a path as dotnet reads it (forward slashes on Windows, as the project list and properties take).
+# shellcheck source=eng/windows-paths.sh
+source "$repo/eng/windows-paths.sh"
+path() { native "$1" -m; }
 # A file's identity (inode, or file ID on Windows): a file moved into place has a new one; a file rewritten in place keeps
 # its own.
 identity() { stat -c %i "$1" 2> /dev/null || stat -f %i "$1"; }
 
-dotnet build "$(native "$repo/eng/located-types/LocatedTypes.csproj")" -c Release -o "$(native "$work/tool")" -nologo -v q > "$work/build.log" 2>&1 \
+dotnet build "$(path "$repo/eng/located-types/LocatedTypes.csproj")" -c Release -o "$(path "$work/tool")" -nologo -v q > "$work/build.log" 2>&1 \
   || { cat "$work/build.log" >&2; fail "the pass did not build"; }
 
-# The fixtures' own intermediate folders per target RID for a source-only load, as the repository's Directory.Build.props
-# gives its projects, so the pass's loads for the target OSes, which run at once, never write the same file.
-cat > "$work/Directory.Build.props" <<'XML'
+# The fixtures load as the repository's projects do in a source-only load (eng/source-only-load.props).
+cat > "$work/Directory.Build.props" <<XML
 <Project>
-  <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
-    <BaseIntermediateOutputPath>obj/located/$(DenicePlatformRid)/</BaseIntermediateOutputPath>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
-  </PropertyGroup>
+  <Import Project="$(path "$repo/eng/source-only-load.props")" />
 </Project>
 XML
 
@@ -131,13 +127,13 @@ project "$work/restores/Between" '<ItemGroup><ProjectReference Include="../Compo
 registers "$work/restores/Registers" "true" "../Between/Between.csproj"
 
 list() { # list <fixture repository>: its project list file, as the build step writes it
-  find "$1" -name '*.csproj' | sort | while read -r file; do native "$file"; done > "$1.txt"
-  native "$1.txt"
+  find "$1" -name '*.csproj' | sort | while read -r file; do path "$file"; done > "$1.txt"
+  path "$1.txt"
 }
 pass() { # pass <fixture repository> <output>; prints the exit code
   local code=0 projects
   projects="$(list "$1")"
-  (cd "$1" && dotnet "$(native "$work/tool/LocatedTypes.dll")" "$(native "$2")" "osx-arm64;linux-x64" "$projects" > "$work/pass.log" 2>&1) || code=$?
+  (cd "$1" && dotnet "$(path "$work/tool/LocatedTypes.dll")" "$(path "$2")" "osx-arm64;linux-x64" "$projects" > "$work/pass.log" 2>&1) || code=$?
   echo "$code"
 }
 no_temporary() { ! ls "$work"/out/*.tmp > /dev/null 2>&1 || fail "$1: a temporary file was left: $(ls "$work"/out/*.tmp)"; }
@@ -192,10 +188,10 @@ ok "the pass restores what it loads: project B, never restored, binds through C 
 
 step() { # step <fixture repository> <log>; prints the build's exit code
   local code=0
-  dotnet msbuild "$(native "$repo/eng/binary-categories.proj")" -t:DeniceWriteLocatedTypes -nologo \
-    "-p:DeniceRepoRoot=$(native "$1")/" "-p:_DeniceShippedOsRids=linux-x64" \
-    "-p:_DeniceLocatedTypesToolDir=$(native "$work/tool")/" "-p:_DeniceLocatedTypesProjects=$(native "$work/step/projects.txt")" \
-    "-p:_DeniceLocatedTypesFile=$(native "$work/step/located.tsv")" "-p:_DeniceLocatedTypesStamp=$(native "$work/step/located.stamp")" \
+  dotnet msbuild "$(path "$repo/eng/binary-categories.proj")" -t:DeniceWriteLocatedTypes -nologo \
+    "-p:DeniceRepoRoot=$(path "$1")/" "-p:_DeniceShippedOsRids=linux-x64" \
+    "-p:_DeniceLocatedTypesToolDir=$(path "$work/tool")/" "-p:_DeniceLocatedTypesProjects=$(path "$work/step/projects.txt")" \
+    "-p:_DeniceLocatedTypesFile=$(path "$work/step/located.tsv")" "-p:_DeniceLocatedTypesStamp=$(path "$work/step/located.stamp")" \
     > "$2" 2>&1 || code=$?
   echo "$code"
 }
