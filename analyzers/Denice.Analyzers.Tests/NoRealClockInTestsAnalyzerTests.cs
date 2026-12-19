@@ -102,6 +102,60 @@ public class NoRealClockInTestsAnalyzerTests
     }
 
     [Fact]
+    public async Task TheClockThroughTheLocatorsInterface_IsReported()
+    {
+        // ServiceLookup.Get is a forward to IServiceLookup.Resolve; asking the interface itself, through
+        // ServiceLookup.Instance or a held IServiceLookup, called or captured, is the same get.
+        const string source = """
+            using Denice.Composition;
+            namespace Denice.CrossPlatform.Tests
+            {
+                public sealed class InterfaceTests
+                {
+                    public System.TimeProvider ThroughInstance() => ServiceLookup.Instance.Resolve<System.TimeProvider>();
+
+                    public System.TimeProvider Through(IServiceLookup lookup) => lookup.Resolve<System.TimeProvider>();
+
+                    public System.Func<System.TimeProvider> Captured() => ServiceLookup.Instance.Resolve<System.TimeProvider>;
+                }
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await RunAsync(source);
+        diagnostics.AssertAllReported(NoRealClockInTestsAnalyzer.DiagnosticId);
+        diagnostics.AssertSpans(
+            source,
+            "ServiceLookup.Instance.Resolve<System.TimeProvider>()",
+            "lookup.Resolve<System.TimeProvider>()",
+            "ServiceLookup.Instance.Resolve<System.TimeProvider>");
+    }
+
+    [Fact]
+    public async Task ADecoyLookupInterface_IsNotTheLocator()
+    {
+        // An interface merely named IServiceLookup outside the lookup's namespace and assembly is not the locator.
+        const string source = """
+            namespace Decoy
+            {
+                public interface IServiceLookup
+                {
+                    T Resolve<T>() where T : class;
+                }
+            }
+
+            namespace Denice.CrossPlatform.Tests
+            {
+                public sealed class DecoyTests
+                {
+                    public System.TimeProvider Waits(Decoy.IServiceLookup lookup) => lookup.Resolve<System.TimeProvider>();
+                }
+            }
+            """;
+
+        Assert.Empty(await RunAsync(source));
+    }
+
+    [Fact]
     public async Task AnotherService_AFakeClockInHand_AndADecoyLookup_AreFine()
     {
         // Getting any other service is not the clock; a clock the test made and holds is its own fake; and a type

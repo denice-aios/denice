@@ -28,12 +28,12 @@ public sealed class LookupTests
     public void Shared_IsBuiltOnceAtStartup_AndTheSameInstanceIsReturnedEveryTime()
     {
         var counter = new Counter();
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
-        Resolver resolver = lookup.Start(r => r.Shared<IDep>(_ => counter.Made(new Dep("one"))));
+        IServiceLookup resolver = lookup.Start(r => r.Shared<IDep>(_ => counter.Made(new Dep("one"))));
 
         Assert.Equal(1, counter.Count);
-        Assert.Same(resolver.Get<IDep>(), lookup.Get<IDep>());
+        Assert.Same(resolver.Resolve<IDep>(), lookup.Resolve<IDep>());
         Assert.Equal(1, counter.Count);
     }
 
@@ -41,11 +41,11 @@ public sealed class LookupTests
     public void Each_IsBuiltNewOnEveryGet()
     {
         var counter = new Counter();
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         lookup.Start(r => r.Each<IDep>(_ => counter.Made(new Dep("each"))));
 
-        IDep first = lookup.Get<IDep>();
-        IDep second = lookup.Get<IDep>();
+        IDep first = lookup.Resolve<IDep>();
+        IDep second = lookup.Resolve<IDep>();
 
         Assert.NotSame(first, second);
         Assert.Equal(3, counter.Count); // once by the startup check, once per Get
@@ -56,7 +56,7 @@ public sealed class LookupTests
     {
         using var each = new DisposableDep();
         using var shared = new DisposableDep();
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
         lookup.Start(r =>
         {
@@ -66,13 +66,13 @@ public sealed class LookupTests
 
         Assert.Equal(1, each.Disposals);
         Assert.Equal(0, shared.Disposals);
-        Assert.Same(shared, lookup.Get<DisposableDep>());
+        Assert.Same(shared, lookup.Resolve<DisposableDep>());
     }
 
     [Fact]
     public void Factories_GetWhatTheyNeedThroughTheResolver()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         lookup.Start(r =>
         {
             r.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
@@ -80,18 +80,18 @@ public sealed class LookupTests
             r.Shared<IDep>(_ => new Dep("real"));
         });
 
-        ITop top = lookup.Get<ITop>();
+        ITop top = lookup.Resolve<ITop>();
 
         Assert.Equal("real", top.Consumer.Dep.Name);
-        Assert.Same(top, lookup.Get<ITop>());
-        Assert.NotSame(top.Consumer, lookup.Get<IConsumer>());
-        Assert.Same(lookup.Get<IDep>(), lookup.Get<IConsumer>().Dep);
+        Assert.Same(top, lookup.Resolve<ITop>());
+        Assert.NotSame(top.Consumer, lookup.Resolve<IConsumer>());
+        Assert.Same(lookup.Resolve<IDep>(), lookup.Resolve<IConsumer>().Dep);
     }
 
     [Fact]
     public void Start_NamesEveryMissingService_WithTheChainThatNeededIt()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
         {
@@ -114,7 +114,7 @@ public sealed class LookupTests
     [Fact]
     public void Start_NamesACycle_FromWhereItStarts()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
         {
@@ -135,7 +135,7 @@ public sealed class LookupTests
     [Fact]
     public void Start_NamesAFactoryThatThrew_AndKeepsWhatItThrew()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         var boom = new InvalidOperationException("boom");
 
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
@@ -157,7 +157,7 @@ public sealed class LookupTests
     [Fact]
     public void Start_NamesAFactoryThatReturnedNull()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(
             () => lookup.Start(r => r.Shared<IDep>(_ => null!)));
@@ -168,7 +168,7 @@ public sealed class LookupTests
     [Fact]
     public void Start_NamesATypeRegisteredTwice_AndTheLookupsOwnTypes()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
         {
@@ -190,7 +190,7 @@ public sealed class LookupTests
     [Fact]
     public void Production_IsLockedOnceStartReturns()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         Registrar? kept = null;
         lookup.Start(r => kept = r);
 
@@ -198,28 +198,28 @@ public sealed class LookupTests
             () => kept!.Shared<IDep>(_ => new Dep("late")));
 
         Assert.StartsWith("IDep: registered after ServiceLookup.Start returned", failure.Message, StringComparison.Ordinal);
-        Assert.Throws<ServiceRegistrationException>(() => lookup.Get<IDep>());
+        Assert.Throws<ServiceRegistrationException>(() => lookup.Resolve<IDep>());
     }
 
     [Fact]
     public void Start_RunsOnce()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         lookup.Start(r => r.Shared<IDep>(_ => new Dep("first")));
 
         InvalidOperationException failure = Assert.Throws<InvalidOperationException>(
             () => lookup.Start(r => r.Shared<IDep>(_ => new Dep("second"))));
 
         Assert.Contains("already called", failure.Message, StringComparison.Ordinal);
-        Assert.Equal("first", lookup.Get<IDep>().Name);
+        Assert.Equal("first", lookup.Resolve<IDep>().Name);
     }
 
     [Fact]
     public void Get_BeforeStart_SaysToCallStart()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => lookup.Get<IDep>());
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => lookup.Resolve<IDep>());
 
         Assert.StartsWith("ServiceLookup.Start has not completed", failure.Message, StringComparison.Ordinal);
     }
@@ -227,10 +227,10 @@ public sealed class LookupTests
     [Fact]
     public void Get_OfAServiceNobodyRegistered_NamesIt()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         lookup.Start(_ => { });
 
-        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Get<ITop>());
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Resolve<ITop>());
 
         Assert.Equal(["ITop: not registered"], failure.Problems);
     }
@@ -239,7 +239,7 @@ public sealed class LookupTests
     public void AResolverKeptPastItsFactory_CannotBeUsedLater()
     {
         Resolver? kept = null;
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
         lookup.Start(r =>
         {
             r.Shared<IDep>(_ => new Dep("real"));
@@ -258,10 +258,10 @@ public sealed class LookupTests
     [Fact]
     public void NullArguments_AreRejected()
     {
-        var lookup = new Lookup();
+        var lookup = ServiceLookup.NewForTests();
 
         Assert.Throws<ArgumentNullException>(() => lookup.Start(null!));
-        Assert.Throws<ArgumentNullException>(() => new Lookup().Start(r => r.Shared<IDep>(null!)));
-        Assert.Throws<ArgumentNullException>(() => new Lookup().Start(r => r.Each<IDep>(null!)));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.NewForTests().Start(r => r.Shared<IDep>(null!)));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.NewForTests().Start(r => r.Each<IDep>(null!)));
     }
 }

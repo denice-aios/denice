@@ -18,13 +18,13 @@ public sealed class ServiceLookupTests
     [Fact]
     public void ALookup_RefusesGetBeforeStart_StartsOnce_AndThenAnswers()
     {
-        var lookup = new Lookup();
-        Assert.Throws<InvalidOperationException>(() => lookup.Fast<IDep>());
+        var lookup = ServiceLookup.NewForTests();
+        Assert.Throws<InvalidOperationException>(() => lookup.Resolve<IDep>());
 
-        Resolver resolver = lookup.Start(r => r.Shared<IDep>(_ => new Dep("process")));
+        IServiceLookup resolver = lookup.Start(r => r.Shared<IDep>(_ => new Dep("process")));
 
-        Assert.Same(resolver.Get<IDep>(), lookup.Fast<IDep>());
-        Assert.Equal("process", lookup.Fast<IDep>().Name);
+        Assert.Same(resolver.Resolve<IDep>(), lookup.Resolve<IDep>());
+        Assert.Equal("process", lookup.Resolve<IDep>().Name);
         Assert.Throws<InvalidOperationException>(() => lookup.Start(_ => { }));
     }
 

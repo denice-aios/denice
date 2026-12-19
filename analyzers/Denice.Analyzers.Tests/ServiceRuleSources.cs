@@ -15,8 +15,9 @@ namespace Denice.Analyzers.Tests;
 internal static class ServiceRuleSources
 {
     /// <summary>
-    /// The lookup's registrar, resolver and process-wide entry, by namespace and name, as the registration method's shape
-    /// and the lookup's <c>Start</c> and <c>Get</c> are recognised.
+    /// The lookup's registrar, resolver, lookup interface and process-wide entry, by namespace and name, as the
+    /// registration method's shape and the lookup's <c>Start</c> and <c>Get</c> (static, or through
+    /// <c>ServiceLookup.Instance</c>) are recognised.
     /// </summary>
     internal const string Lookup = """
         namespace Denice.Composition
@@ -35,11 +36,18 @@ internal static class ServiceRuleSources
                 public void Add<T>(T item) where T : class { }
             }
 
+            public interface IServiceLookup
+            {
+                T Resolve<T>() where T : class;
+            }
+
             public static class ServiceLookup
             {
-                public static Resolver Start(System.Action<Registrar> register) => null!;
+                public static IServiceLookup Instance => null!;
 
-                public static T Get<T>() where T : class => null!;
+                public static IServiceLookup Start(System.Action<Registrar> register) => null!;
+
+                public static T Get<T>() where T : class => Instance.Resolve<T>();
             }
         }
 

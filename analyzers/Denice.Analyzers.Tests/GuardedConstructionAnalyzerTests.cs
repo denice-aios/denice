@@ -58,7 +58,7 @@ public class GuardedConstructionAnalyzerTests
         {
             public class Deep
             {
-                public Resolver Begin() => ServiceLookup.Start(r => { });
+                public IServiceLookup Begin() => ServiceLookup.Start(r => { });
             }
         }
         """;
@@ -72,7 +72,7 @@ public class GuardedConstructionAnalyzerTests
         {
             public class Deep
             {
-                public Func<Action<Registrar>, Resolver> Capture() => ServiceLookup.Start;
+                public Func<Action<Registrar>, IServiceLookup> Capture() => ServiceLookup.Start;
             }
         }
         """;
@@ -86,7 +86,7 @@ public class GuardedConstructionAnalyzerTests
         {
             public static class TestLookup
             {
-                public static Resolver Begin() => ServiceLookup.Start(r => { });
+                public static IServiceLookup Begin() => ServiceLookup.Start(r => { });
             }
         }
         """;

@@ -17,7 +17,7 @@ namespace Denice.Tests.Composition;
 /// </summary>
 public sealed class AllTests
 {
-    private readonly Lookup lookup = new();
+    private readonly ILocator lookup = ServiceLookup.NewForTests();
 
     [Fact]
     public void All_HandsOutProductionsItems_ThenEachTestLayersOnTop_InTheOrderAdded()
@@ -32,32 +32,32 @@ public sealed class AllTests
         Layer inner = lookup.Begin(fallsThrough: true);
         inner.Add<IDep>(new Dep("inner"));
 
-        Assert.Equal(["first", "second", "outer", "inner"], Names(lookup.AllOf<IDep>()));
+        Assert.Equal(["first", "second", "outer", "inner"], Names(lookup.ResolveAll<IDep>()));
         lookup.End(inner);
-        Assert.Equal(["first", "second", "outer"], Names(lookup.AllOf<IDep>()));
+        Assert.Equal(["first", "second", "outer"], Names(lookup.ResolveAll<IDep>()));
         lookup.End(outer);
-        Assert.Equal(["first", "second"], Names(lookup.All<IDep>()));
+        Assert.Equal(["first", "second"], Names(lookup.ResolveAll<IDep>()));
     }
 
     [Fact]
     public void All_HandsBackTheListItAlreadyMade_UntilARegistrationChanges_AndSeesATestLayersAddAndEnd()
     {
         lookup.StartForTests(r => r.Add<IDep>(new Dep("production")));
-        IReadOnlyList<IDep> production = lookup.AllOf<IDep>();
-        Assert.Same(production, lookup.AllOf<IDep>());
+        IReadOnlyList<IDep> production = lookup.ResolveAll<IDep>();
+        Assert.Same(production, lookup.ResolveAll<IDep>());
 
         Layer test = lookup.Begin(fallsThrough: true);
-        IReadOnlyList<IDep> before = lookup.AllOf<IDep>();
+        IReadOnlyList<IDep> before = lookup.ResolveAll<IDep>();
         Assert.Equal(["production"], Names(before));
-        Assert.Same(before, lookup.AllOf<IDep>());
+        Assert.Same(before, lookup.ResolveAll<IDep>());
         test.Add<IDep>(new Dep("test"));
-        IReadOnlyList<IDep> added = lookup.AllOf<IDep>();
+        IReadOnlyList<IDep> added = lookup.ResolveAll<IDep>();
         Assert.NotSame(before, added);
         Assert.Equal(["production", "test"], Names(added));
-        Assert.Same(added, lookup.AllOf<IDep>());
+        Assert.Same(added, lookup.ResolveAll<IDep>());
 
         lookup.End(test);
-        Assert.Equal(["production"], Names(lookup.AllOf<IDep>()));
+        Assert.Equal(["production"], Names(lookup.ResolveAll<IDep>()));
         Assert.Throws<InvalidOperationException>(() => test.Add<IDep>(new Dep("late")));
     }
 
@@ -67,10 +67,10 @@ public sealed class AllTests
         lookup.StartForTests(r => r.Add<IDep>(new Dep("production")));
         Layer own = lookup.Begin(fallsThrough: false);
 
-        Assert.Empty(lookup.AllOf<IConsumer>());
-        Assert.Empty(lookup.AllOf<IDep>());
+        Assert.Empty(lookup.ResolveAll<IConsumer>());
+        Assert.Empty(lookup.ResolveAll<IDep>());
         own.Add<IDep>(new Dep("own"));
-        Assert.Equal(["own"], Names(lookup.AllOf<IDep>()));
+        Assert.Equal(["own"], Names(lookup.ResolveAll<IDep>()));
         lookup.End(own);
     }
 
@@ -86,7 +86,7 @@ public sealed class AllTests
         Layer test = lookup.Begin(fallsThrough: true);
         test.Add<IDep>(dep);
 
-        Assert.Same(dep, Assert.Single(lookup.AllOf<IDep>()));
+        Assert.Same(dep, Assert.Single(lookup.ResolveAll<IDep>()));
         lookup.End(test);
     }
 
@@ -101,7 +101,7 @@ public sealed class AllTests
         InvalidOperationException ended = Assert.Throws<InvalidOperationException>(() => test.Add<IDep>(new Dep("late")));
         Assert.Contains("test layer that has ended", ended.Message, StringComparison.Ordinal);
 
-        var app = new Lookup();
+        var app = ServiceLookup.NewForTests();
         Registrar? kept = null;
         _ = app.Start(r => kept = r);
         InvalidOperationException locked = Assert.Throws<InvalidOperationException>(() => kept!.Add<IDep>(new Dep("late")));
@@ -117,18 +117,18 @@ public sealed class AllTests
             r.Add<IDep>(new Dep("production"));
             r.Shared<IConsumer>(l => built.Made(new Consumer(new Dep(string.Join("+", Names(l.All<IDep>()))))));
         });
-        IConsumer production = lookup.Fast<IConsumer>();
+        IConsumer production = lookup.Resolve<IConsumer>();
         Layer plain = lookup.Begin(fallsThrough: true);
 
-        Assert.Same(production, lookup.Fast<IConsumer>());
+        Assert.Same(production, lookup.Resolve<IConsumer>());
         lookup.End(plain);
 
         Layer adding = lookup.Begin(fallsThrough: true);
         adding.Add<IDep>(new Dep("test"));
-        Assert.Equal("production+test", lookup.Fast<IConsumer>().Dep.Name);
+        Assert.Equal("production+test", lookup.Resolve<IConsumer>().Dep.Name);
         lookup.End(adding);
 
-        Assert.Same(production, lookup.Fast<IConsumer>());
+        Assert.Same(production, lookup.Resolve<IConsumer>());
         Assert.Equal("production", production.Dep.Name);
         Assert.Equal(2, built.Count);
     }
@@ -138,19 +138,19 @@ public sealed class AllTests
     {
         lookup.StartForTests(r => r.Shared<IDep>(_ => new Dep("real")), process => process.Shared<IDep>(_ => new Dep("process")));
 
-        Assert.Equal("process", lookup.Fast<IDep>().Name);
+        Assert.Equal("process", lookup.Resolve<IDep>().Name);
         Assert.Equal("real", lookup.Production<IDep>().Name);
         Layer test = lookup.Begin(fallsThrough: true);
-        Assert.Equal("process", lookup.Fast<IDep>().Name);
+        Assert.Equal("process", lookup.Resolve<IDep>().Name);
         lookup.End(test);
         Layer real = lookup.BeginReal();
-        Assert.Equal("real", lookup.Fast<IDep>().Name);
+        Assert.Equal("real", lookup.Resolve<IDep>().Name);
         lookup.End(real);
         Layer whole = lookup.BeginForProcess(fallsThrough: true);
-        Assert.Equal("real", lookup.Fast<IDep>().Name);
+        Assert.Equal("real", lookup.Resolve<IDep>().Name);
         Assert.Throws<InvalidOperationException>(() => lookup.BeginForProcess(fallsThrough: true));
         lookup.End(whole);
-        Assert.Equal("process", lookup.Fast<IDep>().Name);
+        Assert.Equal("process", lookup.Resolve<IDep>().Name);
         Assert.Throws<ArgumentNullException>(() => lookup.StartForTests(_ => { }, null!));
     }
 
