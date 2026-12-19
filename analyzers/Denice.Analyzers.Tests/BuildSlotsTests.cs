@@ -16,7 +16,7 @@ namespace Denice.Analyzers.Tests;
 public sealed class BuildSlotsTests
 {
     private const int Me = 500;
-    private const string EntryProcess = "/usr/local/share/dotnet/sdk/10.0.400/dotnet.dll build Denice.sln";
+    private const string EntryProcess = "/usr/local/share/dotnet/sdk/10.0.400/dotnet.dll build Denice.slnx";
     private const string WorkerNode = "/usr/local/share/dotnet/dotnet /usr/local/share/dotnet/sdk/10.0.400/MSBuild.dll /noautoresponse /nologo /nodemode:1 /nodeReuse:true /low:false";
 
     [Theory]
