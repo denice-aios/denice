@@ -16,7 +16,7 @@ namespace Denice.Analyzers.Tests;
 public sealed class BuildSlotsTests
 {
     private const int Me = 500;
-    private const string EntryProcess = "/usr/local/share/dotnet/sdk/10.0.400/dotnet.dll build Denice.sln";
+    private const string EntryProcess = "/usr/local/share/dotnet/sdk/10.0.400/dotnet.dll build Denice.slnx";
     private const string WorkerNode = "/usr/local/share/dotnet/dotnet /usr/local/share/dotnet/sdk/10.0.400/MSBuild.dll /noautoresponse /nologo /nodemode:1 /nodeReuse:true /low:false";
 
     [Theory]
@@ -27,19 +27,19 @@ public sealed class BuildSlotsTests
     public void A_worker_node_takes_no_slot(string nodeMode)
     {
         var files = new FakeSlotFiles(1);
-        var result = Slots(files).Take("C:\\dotnet\\dotnet.exe \"C:\\dotnet\\sdk\\10.0.400\\MSBuild.dll\" /nologo " + nodeMode, Me, processHoldsSlot: false);
+        var result = Slots(files).Take("C:\\dotnet\\dotnet.exe \"C:\\dotnet\\sdk\\10.0.400\\MSBuild.dll\" /nologo " + nodeMode, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.WorkerNode, result.Outcome);
         Assert.Empty(files.Taken);
     }
 
     [Fact]
-    public void A_nested_project_build_in_the_process_that_holds_a_slot_takes_no_second()
+    public void Another_project_of_a_build_whose_process_has_settled_its_slot_takes_none()
     {
         var files = new FakeSlotFiles(2);
-        var result = Slots(files).Take(EntryProcess, Me, processHoldsSlot: true);
+        var result = Slots(files).Take(EntryProcess, Me, processSettled: true);
 
-        Assert.Equal(BuildSlots.Outcome.AlreadyHeld, result.Outcome);
+        Assert.Equal(BuildSlots.Outcome.AlreadySettled, result.Outcome);
         Assert.Empty(files.Taken);
     }
 
@@ -47,7 +47,7 @@ public sealed class BuildSlotsTests
     public void No_count_file_means_no_limit()
     {
         var files = new FakeSlotFiles(count: null);
-        var result = Slots(files).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = Slots(files).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Unlimited, result.Outcome);
         Assert.Null(result.Slot);
@@ -58,7 +58,7 @@ public sealed class BuildSlotsTests
     public void A_free_slot_is_taken_and_its_holder_recorded()
     {
         var files = new FakeSlotFiles(1);
-        var result = Slots(files).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = Slots(files).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, result.Outcome);
         Assert.Equal(0, result.SlotIndex);
@@ -73,7 +73,7 @@ public sealed class BuildSlotsTests
         var files = new FakeSlotFiles(3);
         files.HoldElsewhere(0, holder: 7001);
         files.HoldElsewhere(1, holder: 7002);
-        var result = Slots(files).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = Slots(files).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, result.Outcome);
         Assert.Equal(2, result.SlotIndex);
@@ -93,7 +93,7 @@ public sealed class BuildSlotsTests
             }
         });
         var said = new List<string>();
-        var result = new BuildSlots(files, new FakeProcesses(), wait, said.Add).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = new BuildSlots(files, new FakeProcesses(), wait, said.Add).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, result.Outcome);
         Assert.Equal(1, result.SlotIndex);
@@ -106,9 +106,9 @@ public sealed class BuildSlotsTests
     public void A_slot_frees_when_its_holder_lets_go()
     {
         var files = new FakeSlotFiles(1);
-        var first = Slots(files).Take(EntryProcess, Me, processHoldsSlot: false);
+        var first = Slots(files).Take(EntryProcess, Me, processSettled: false);
         first.Slot!.Dispose();
-        var second = Slots(files).Take(EntryProcess, Me + 1, processHoldsSlot: false);
+        var second = Slots(files).Take(EntryProcess, Me + 1, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, second.Outcome);
         Assert.Equal(0, second.SlotIndex);
@@ -120,7 +120,7 @@ public sealed class BuildSlotsTests
         var files = new FakeSlotFiles(1);
         files.HoldElsewhere(0, holder: 7001);
         var wait = new FakeWait(onPoll: _ => { }, cancelAfter: 3);
-        var result = new BuildSlots(files, new FakeProcesses(), wait, _ => { }).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = new BuildSlots(files, new FakeProcesses(), wait, _ => { }).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Cancelled, result.Outcome);
         Assert.Equal(3, wait.Polls);
@@ -135,7 +135,7 @@ public sealed class BuildSlotsTests
         files.HoldElsewhere(0, holder: 7001);
         var processes = new FakeProcesses((Me, 600, EntryProcess), (600, 7001, "/bin/sh -c dotnet build"), (7001, 1, EntryProcess));
         var wait = new FakeWait(onPoll: _ => { });
-        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Nested, result.Outcome);
         Assert.Equal(0, wait.Polls);
@@ -151,7 +151,7 @@ public sealed class BuildSlotsTests
         files.HoldElsewhere(0, holder: 7001);
         var processes = new FakeProcesses((Me, 600, EntryProcess), (600, 800, "/bin/sh -c dotnet build"), (800, 1, WorkerNode), (7001, 1, EntryProcess));
         var wait = new FakeWait(onPoll: _ => { });
-        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Nested, result.Outcome);
         Assert.Equal(0, wait.Polls);
@@ -163,7 +163,7 @@ public sealed class BuildSlotsTests
         var files = new FakeSlotFiles(1);
         files.WriteHolder(0, 600);
         var processes = new FakeProcesses((Me, 600, EntryProcess), (600, 1, "/bin/zsh"));
-        var result = Slots(files, processes).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = Slots(files, processes).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, result.Outcome);
         Assert.Equal(Me, files.ReadHolder(0));
@@ -182,7 +182,7 @@ public sealed class BuildSlotsTests
                 files.Release(0);
             }
         });
-        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, result.Outcome);
         Assert.Equal(2, wait.Polls);
@@ -195,7 +195,7 @@ public sealed class BuildSlotsTests
         files.HoldElsewhere(0, holder: 7001);
         var processes = new FakeProcesses((Me, 600, EntryProcess), (600, 601, "/bin/sh"), (601, 600, "/bin/sh"));
         var wait = new FakeWait(onPoll: _ => files.Release(0));
-        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processHoldsSlot: false);
+        var result = new BuildSlots(files, processes, wait, _ => { }).Take(EntryProcess, Me, processSettled: false);
 
         Assert.Equal(BuildSlots.Outcome.Taken, result.Outcome);
     }
@@ -233,6 +233,25 @@ public sealed class BuildSlotsTests
 
         Assert.Equal(2, files.ReadCount());
         Assert.Equal(4242, files.ReadHolder(0));
+    }
+
+    [Fact]
+    public void The_holder_file_is_written_while_another_build_reads_it_and_read_while_another_writes_it()
+    {
+        using var directory = new ScratchDirectory();
+        var files = new BuildSlots.Files(directory.Path);
+        Directory.CreateDirectory(directory.Path);
+        files.WriteHolder(0, 4242);
+
+        using (files.OpenHolder(0, FileMode.Open, FileAccess.Read))
+        {
+            files.WriteHolder(0, 4343);
+        }
+
+        using (files.OpenHolder(0, FileMode.Open, FileAccess.Write))
+        {
+            Assert.Equal(4343, files.ReadHolder(0));
+        }
     }
 
     [Theory]
