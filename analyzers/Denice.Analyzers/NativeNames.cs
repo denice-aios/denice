@@ -275,11 +275,9 @@ internal sealed class NativeNames
             passed.Add((parameter, sources, seed));
         }
 
-        INamedTypeSymbol? caller = containing as INamedTypeSymbol ?? containing.ContainingType;
-        if (caller is not null && !PInvoke.IsPInvoke(method) && !NativeThings.IsNativeDelegateInvoke(method) && ServiceType.IsDenice(method.ContainingType.ContainingAssembly)
-            && !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, caller.OriginalDefinition))
+        if (TypeCrossing.CallerOf(method, containing) is { } caller)
         {
-            _calls.Add(new Call(caller.OriginalDefinition, method.OriginalDefinition, passed, call.Syntax.GetLocation()));
+            _calls.Add(new Call(caller, method.OriginalDefinition, passed, call.Syntax.GetLocation()));
         }
     }
 

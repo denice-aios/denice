@@ -22,7 +22,6 @@ internal sealed class NativeOwnerFacts
     private readonly ServiceType _services;
     private readonly DisposalTypes? _disposal;
     private readonly NativeThings _natives;
-    private readonly INamedTypeSymbol? _genericHandle;
 
     /// <summary>Initializes a new instance of the <see cref="NativeOwnerFacts"/> class for one compilation.</summary>
     /// <param name="compilation">The compilation.</param>
@@ -33,7 +32,6 @@ internal sealed class NativeOwnerFacts
         _services = services;
         _disposal = DisposalTypes.Of(compilation);
         _natives = NativeThings.Of(compilation);
-        _genericHandle = compilation.GetTypeByMetadataName(KnownNamespaces.DeniceAbstractionsContracts + ".Handle`1");
     }
 
     /// <summary>The member record, for a member whose signature carries a native value:
@@ -80,7 +78,7 @@ internal sealed class NativeOwnerFacts
         return (from.OriginalDefinition.ToDisplayString() + "|" + name, node.Node.GetLocation());
     }
 
-    /// <summary>The crossing record, for a call that hands a native value from one type to another:
+    /// <summary>The crossing record, for a call that hands a native value from one type to another (<see cref="TypeCrossing.CallerOf"/>):
     /// <c>crossing|caller|callee::member|what crosses</c>, where what crosses lists each argument (<c>argument 'p' (type)</c>)
     /// and the return (<c>return (type)</c>) whose type carries a native value.</summary>
     /// <param name="operation">An invocation or object creation.</param>
@@ -94,9 +92,7 @@ internal sealed class NativeOwnerFacts
             IObjectCreationOperation creation => creation.Constructor,
             _ => null,
         };
-        INamedTypeSymbol? caller = containing as INamedTypeSymbol ?? containing.ContainingType;
-        if (method is null || caller is null || PInvoke.IsPInvoke(method) || !ServiceType.IsDenice(method.ContainingType.ContainingAssembly)
-            || SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, caller.OriginalDefinition))
+        if (method is null || TypeCrossing.CallerOf(method, containing) is not { } caller)
         {
             return null;
         }
@@ -112,7 +108,7 @@ internal sealed class NativeOwnerFacts
             return null;
         }
 
-        return (string.Join("|", "crossing", caller.OriginalDefinition.ToDisplayString(), CalleeOf(method), string.Join(" ; ", crossing)), operation.Syntax.GetLocation());
+        return (string.Join("|", "crossing", caller.ToDisplayString(), CalleeOf(method), string.Join(" ; ", crossing)), operation.Syntax.GetLocation());
     }
 
     /// <summary>The native-name records, at the compilation's end: a crossing for each call that hands a native name from one
@@ -149,7 +145,7 @@ internal sealed class NativeOwnerFacts
             return null;
         }
 
-        ITypeSymbol? boxed = BoxedTypeOf(type);
+        ITypeSymbol? boxed = NativeThings.BoxedTypeOf(type);
         string text = string.Join(
             "|",
             "type",
@@ -188,19 +184,6 @@ internal sealed class NativeOwnerFacts
         }
 
         return boxed.IsRecord ? boxed.TypeKind + "-record" : boxed.TypeKind.ToString();
-    }
-
-    private ITypeSymbol? BoxedTypeOf(INamedTypeSymbol type)
-    {
-        for (INamedTypeSymbol? current = type.BaseType; current is not null; current = current.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, _genericHandle))
-            {
-                return current.TypeArguments[0];
-            }
-        }
-
-        return null;
     }
 
     private bool HoldsNative(ITypeSymbol boxed) =>

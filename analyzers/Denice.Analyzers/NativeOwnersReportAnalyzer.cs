@@ -20,7 +20,8 @@ namespace Denice.Analyzers;
 /// member, with the files it is made in (the callers); and one per call that hands a native value from one type to another
 /// (<see cref="NativeOwnerFacts.OfCrossing"/>): an argument or a return whose type carries a native value
 /// (<see cref="NativeThings.CarriesRaw(ITypeSymbol)"/>, a Denice <c>Handle</c> included), made in one type on a method of
-/// another Denice type that is not a P/Invoke. Each result's message is a <c>|</c>-separated record whose first field names
+/// another Denice type that is not a native call (<see cref="TypeCrossing.CallerOf"/>: a P/Invoke or a native delegate's
+/// Invoke is not a crossing). Each result's message is a <c>|</c>-separated record whose first field names
 /// its kind (type, member, reference, crossing, name, name candidate). A native name (<see cref="NativeNames"/>: an integer a
 /// native library hands back as the name of a resource it made, a GL texture or a CUDA device pointer) crosses like a
 /// native value: its crossings are reported, each member of this assembly that carries one is reported as a name, and a
@@ -40,7 +41,7 @@ public sealed class NativeOwnersReportAnalyzer : DiagnosticAnalyzer
         category: "Denice.Architecture",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "Report only. For every production type: its kind, IDisposable, service, the T of the Denice Handle it derives from, its native fields, native owner, accessibility and Denice interfaces; every member whose signature carries a native value; every reference to another Denice type or member; and every call that hands a native value from one type to another.",
+        description: "Report only. For every production type: its kind, IDisposable, service, the T of the Denice Handle it derives from, its native fields, native owner, accessibility and Denice interfaces; every member whose signature carries a native value; every reference to another Denice type or member; every call that hands a native value or a native name from one type to another (a call into native code, a P/Invoke or a native delegate, is not one); and the native names: each member that carries an integer a native library hands back as the name of a resource it made (a GL texture, a GL program, a CUDA device pointer), and each call whose name comes from another assembly's member, as a name candidate naming that member.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     /// <inheritdoc />

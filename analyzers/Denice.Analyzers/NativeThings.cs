@@ -108,23 +108,26 @@ internal sealed class NativeThings
         method.MethodKind == MethodKind.DelegateInvoke
         && method.ContainingType.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute"));
 
+    /// <summary>Returns whether a method is a call into native code: a P/Invoke (<see cref="PInvoke.IsPInvoke"/>) or the
+    /// Invoke of a native delegate (<see cref="IsNativeDelegateInvoke"/>).</summary>
+    /// <param name="method">The method.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsNativeCall(IMethodSymbol method) => PInvoke.IsPInvoke(method) || IsNativeDelegateInvoke(method);
+
     /// <summary>Returns whether a type is Denice's own <c>Handle</c> (<c>Denice.Abstractions.Contracts.Handle</c>) or a
-    /// record derived from it (every <c>Handle&lt;T&gt;</c>, whatever its <c>T</c>). It is read by name, so a compilation
-    /// that only references the contracts sees it too.</summary>
+    /// record derived from it (every <c>Handle&lt;T&gt;</c>, whatever its <c>T</c>). It is read by name
+    /// (<see cref="HandlesOf"/>), so a compilation that only references the contracts sees it too.</summary>
     /// <param name="type">The type, if known.</param>
     /// <returns><see langword="true"/> when it is.</returns>
-    public static bool IsHandleValue(ITypeSymbol? type)
-    {
-        for (INamedTypeSymbol? current = type as INamedTypeSymbol; current is not null && current.IsReferenceType; current = current.BaseType)
-        {
-            if (current.Arity == 0 && WellKnownType.Is(current, KnownNamespaces.DeniceAbstractionsContracts, "Handle"))
-            {
-                return true;
-            }
-        }
+    public static bool IsHandleValue(ITypeSymbol? type) => HandlesOf(type).Any(handle => handle.Arity == 0);
 
-        return false;
-    }
+    /// <summary>Returns the <c>T</c> of the Denice <c>Handle&lt;T&gt;</c> a type derives from (read by name, as
+    /// <see cref="IsHandleValue"/> reads it), or null when it derives from none. The generic record itself derives from no
+    /// <c>Handle&lt;T&gt;</c>.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns>The boxed type, or null.</returns>
+    public static ITypeSymbol? BoxedTypeOf(INamedTypeSymbol type) =>
+        HandlesOf(type.BaseType).FirstOrDefault(handle => handle.Arity == 1)?.TypeArguments[0];
 
     /// <summary>
     /// Returns whether a call creates a native thing in native code: a P/Invoke (<c>extern</c>, <c>[DllImport]</c> or
@@ -219,6 +222,19 @@ internal sealed class NativeThings
             .Where(argument => string.Equals(argument.Key, "EntryPoint", StringComparison.Ordinal))
             .Select(argument => argument.Value.Value as string)
             .FirstOrDefault(entry => entry is not null) ?? method.Name;
+
+    // A type and its base types that are Denice's own Handle or Handle<T>, matched by namespace and name: the one way a
+    // Handle is identified.
+    private static IEnumerable<INamedTypeSymbol> HandlesOf(ITypeSymbol? type)
+    {
+        for (INamedTypeSymbol? current = type as INamedTypeSymbol; current is not null && current.IsReferenceType; current = current.BaseType)
+        {
+            if (WellKnownType.Is(current, KnownNamespaces.DeniceAbstractionsContracts, "Handle"))
+            {
+                yield return current;
+            }
+        }
+    }
 
     private static bool CarriesRaw(ITypeSymbol type, HashSet<ITypeSymbol> visited)
     {
