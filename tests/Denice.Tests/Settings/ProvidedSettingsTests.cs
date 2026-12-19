@@ -28,12 +28,12 @@ public sealed class ProvidedSettingsTests
     private static readonly SettingsProviderId Test = new("test 2"); // the test layer sits at depth 2, on the test process's own layer
 
     [Fact]
-    public void TheProviders_AreShippedThenTheFileThenTheCommandLine_WithTheTestProviderOnTop()
+    public void TheProviders_AreShippedThenTheFileThenTheDiagnosticsScriptThenTheCommandLine_WithTheTestProviderOnTop()
     {
         using var bed = SettingsTestBed.Begin();
 
         ServiceLookup.All<ISettingsProvider>().Select(provider => provider.Id.Value)
-            .Should().Equal("shipped", "settings.yaml", "command-line", "test 2");
+            .Should().Equal("shipped", "settings.yaml", "diagnostics-script", "command-line", "test 2");
         ServiceLookup.Get<ISettings>().Provider(File).Should().Be(new SettingsProviderInfo("settings.yaml", Writable: true));
         ServiceLookup.Get<ISettings>().Provider(Shipped).Should().Be(new SettingsProviderInfo("shipped", Writable: false));
         FluentActions.Invoking(() => ServiceLookup.Get<ISettings>().Provider(new SettingsProviderId("server"))).Should()

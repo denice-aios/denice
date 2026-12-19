@@ -30,10 +30,10 @@ public sealed record RunSettings
         saved: false,
         commandLine: true);
 
-    /// <summary>The diagnostics script the run loads and runs once the boot show finishes; none runs no script.</summary>
+    /// <summary>The diagnostics script the run loads and runs from the boot show's thump; none runs no script.</summary>
     public static readonly Setting<string?> DiagnosticsScript = Path(
         "run.diagnosticsScript",
-        "Run a diagnostics script once the boot show finishes. With --run.record, its end stops the recording and closes Denice.");
+        "Run a diagnostics script from the boot show's thump. With --run.record, its end stops the recording and closes Denice.");
 
     // A path given for this run; empty text is none.
     private static Setting<string?> Path(string name, string description) => new(

@@ -83,7 +83,7 @@ public sealed class BootAssetsTests
     }
 
     [Fact]
-    public void TheLayoutNumbersAreTheScreensAndPlaceTheNoneOrbWhereTheStartupPageReportsIt()
+    public void TheLayoutNumbersAreTheScreensAndPlaceTheNoneOrbAndItsAreaWhereTheStartupPageReportsThem()
     {
         LayoutNumbers numbers = LayoutNumbers.Screen;
 
@@ -93,6 +93,8 @@ public sealed class BootAssetsTests
         numbers.NoneOrbSlot(new SKSizeI(300, 2000)).Should().Be(SKRect.Create(16, 866, 268, 268), "a narrow window fits the orb to its width");
         numbers.NoneOrbSlot(new SKSizeI(32, 32)).Should().BeNull("no orb fits inside the margins");
         numbers.NoneOrbSlot(SKSizeI.Empty).Should().BeNull();
+        numbers.NoneOrbArea(new SKSizeI(1024, 768)).Should().Be(SKRect.Create(16, 16, 992, 736), "layout.js compute: None's orbArea is the window inside the margin, with no speech");
+        numbers.NoneOrbArea(new SKSizeI(32, 32)).Should().BeNull("no room is left inside the margins");
     }
 
     [Fact]

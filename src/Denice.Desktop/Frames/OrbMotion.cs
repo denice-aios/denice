@@ -14,15 +14,16 @@ namespace Denice.Desktop.Frames;
 /// on its control points) and the fog's one set of
 /// lanes (<see cref="OrbFogLanes"/>), which both modes play; and the shell layer, its own motion graph with its own idle
 /// ring and its own rig. Each layer walks its own keyframes and routes; they are put together only as a frame is drawn,
-/// so the file holds the two layers' sum, never their product. The boot show's channels (<see cref="OrbOpening"/>) are
-/// shared: each layer reads its own share of the look from them at its own place. Tim: "only the "key points" and formulas needed to quickly rerunder with high fedlity". The
+/// so the file holds the two layers' sum, never their product. The stored channels (<see cref="OrbOpening"/>) are
+/// shared: each layer reads its own share of the look from them at its own place. The core layer's graph also holds a
+/// showing's clips (<see cref="OrbShowingBeats"/>): it gathers from the idle ring into the figure, holds it and releases it. Tim: "only the "key points" and formulas needed to quickly rerunder with high fedlity". The
 /// file is little-endian: a four-byte mark, its version, then each part's counts and numbers in a fixed order, kept small
 /// (<see cref="OrbPacked"/>): the rigs' keyframes and the fog's first knots as 16-bit steps, the routes' bows and the fog's
 /// changes from knot to knot as 8-bit steps.
 /// </summary>
 internal sealed class OrbMotion
 {
-    private const int Version = 4;
+    private const int Version = 5;
     private static readonly byte[] Mark = "DORB"u8.ToArray();
     private static readonly Lazy<OrbMotion> Embedded = new(() => Read(BootAssets.Read(BootAssets.OrbMotion)));
 
@@ -102,7 +103,8 @@ internal sealed class OrbMotion
             float[][] looks = Tracks(reader);
             float[][] jitter = Tracks(reader);
             float[][] spin = Tracks(reader);
-            OrbOpening opening = OrbOpening.Create(looks, jitter, spin, Floats(reader));
+            float[] shakes = Floats(reader);
+            OrbOpening opening = OrbOpening.Create(looks, jitter, spin, shakes, Tracks(reader));
             OrbFogLanes fog = ReadFog(reader);
             if (reader.BaseStream.Position != bytes.Length)
             {
@@ -134,6 +136,7 @@ internal sealed class OrbMotion
             Write(writer, Opening.Jitter);
             Write(writer, Opening.Spin);
             Write(writer, Opening.Shakes);
+            Write(writer, Opening.Figure);
             WriteFog(writer, Fog);
         }
 

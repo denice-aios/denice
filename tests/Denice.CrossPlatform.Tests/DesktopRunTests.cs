@@ -2,6 +2,7 @@
 
 using System.Drawing;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -20,7 +21,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The one desktop run loop and its frames against a fake OS host and window, off the main thread, on every OS: start and
 /// stop order, 60 Hz frame gating, the ten-second browser close, retention after a browser that did not close, graphics
-/// failures captured in Chromium's callbacks and rethrown, the layout the window draws, the frames' route into the shared
+/// failures captured in Chromium's callbacks and rethrown, the layout the window draws (the orb as the main camera zooms it), the frames' route into the shared
 /// recording pipeline, the boot show's end on the start's timeline, the exit code, and the one statistics sentence. Each
 /// test begins its own fake host's layer (<see cref="FakeDesktopHost.Begin"/>).
 /// </summary>
@@ -468,6 +469,35 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.Presented[^1].OrbSlot.Should().Be(slot);
         host.Script.BeginFrames.Should().BePositive("each rendered tick asks the browser for its next frame");
         host.Script.BeginFrames.Should().BeLessThan(host.Window.Presented.Count, "the first frame is rendered before the browser starts, and no frame is asked for outside a tick");
+    }
+
+    [Fact]
+    public void TheOrbZoomSetting_DrawsEveryFrameAtIt_FromTheFirst_HeldInsideTheAreaThePageReports()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        var slot = SKRect.Create(128, 244, 272, 272);
+        var area = SKRect.Create(16, 16, 496, 728);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        host.Window.OnPump = _ =>
+        {
+            if (host.Window.Pumps == 2)
+            {
+                host.Script.OrbSlot = slot;
+                host.Script.OrbArea = area;
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+        host.Layer.Settings(settings => settings.Override(OrbSettings.Zoom, 2.0));
+
+        _ = Run(host, null);
+
+        SKRect none = LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(1280, 800))!.Value;
+        host.Window.Presented[0].OrbSlot.Should().Be(MainCamera.Grow(none, 2), "the first frame, the boot show's, is drawn at the zoom; before the page reports, 200% fits the None layout's area");
+        host.Window.Presented.Select(presented => presented.OrbSlot).Distinct().Should().BeSubsetOf(
+            [MainCamera.Grow(none, 2), MainCamera.Grow(slot, 248.0 / 136)], "no frame is drawn at today's size first");
+        host.Window.Presented[^1].OrbSlot.Should().Be(MainCamera.Grow(slot, 248.0 / 136), "the reported area holds the orb where it fills it");
+        host.Console.Output.Split('\n').Where(line => line.StartsWith("orb camera=", StringComparison.Ordinal)).Select(line => line[..line.IndexOf(" ms=", StringComparison.Ordinal)])
+            .Should().Equal("orb camera=main zoom=200%", "orb camera=main zoom=200% held=182% reason=fills-orb-area");
     }
 
     [Fact]

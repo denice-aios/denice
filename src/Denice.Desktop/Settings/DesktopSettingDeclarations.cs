@@ -6,7 +6,7 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Desktop.Settings;
 
 /// <summary>
-/// The settings the desktop declares: the browser's, the web engine's, recording's and the run's, registered in the
+/// The settings the desktop declares: the browser's, the web engine's, recording's, the orb's, the boot show's and the run's, registered in the
 /// desktop's Registration.Register.
 /// </summary>
 internal sealed class DesktopSettingDeclarations : ISettingDeclarations
@@ -24,6 +24,9 @@ internal sealed class DesktopSettingDeclarations : ISettingDeclarations
         BrowserSettings.GpuCopyTimeout,
         WebEngineSettings.GpuProcess,
         RecordingSettings.Size,
+        OrbSettings.Zoom,
+        BootSettings.Logo,
+        BootSettings.FlipTo,
         RunSettings.Record,
         RunSettings.Duration,
         RunSettings.DiagnosticsScript,

@@ -242,7 +242,7 @@ internal sealed class Program
         }
 
         // The start's timeline writes its lines to the run output, from main (zero) to the screen's ready; the boot show's
-        // end starts the diagnostics run.
+        // thump starts the diagnostics run.
         IStartupTimeline startup = ServiceLookup.Get<StartupTimelineMaker>()(started, ServiceLookup.Get<IConsole>().WriteLine, () => diagnostics?.Start());
         try
         {

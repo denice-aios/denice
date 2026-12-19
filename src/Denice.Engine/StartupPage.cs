@@ -48,7 +48,8 @@ internal static class StartupPage
               document.getElementById('status').textContent = text;
             }
             function orb() {
-              DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb);
+              var g = DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false });
+              DeniceHost.orb(g.orb, g.orbArea);
             }
             window.addEventListener('hashchange', show);
             window.addEventListener('resize', orb);

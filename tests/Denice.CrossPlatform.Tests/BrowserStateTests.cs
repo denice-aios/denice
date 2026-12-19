@@ -18,35 +18,41 @@ public sealed class BrowserStateTests
     private readonly BrowserState _state = new();
 
     [Fact]
-    public void TheMainPagesOrbReportSetsTheOrbSlotAndIsConsumed()
+    public void TheMainPagesOrbReportSetsTheOrbSlotAndItsAreaAndIsConsumed()
     {
         Assert.Null(_state.OrbSlot);
+        Assert.Null(_state.OrbArea);
 
-        Assert.True(_state.OnConsoleMessage("denice:orb 374 246.5 276"));
+        Assert.True(_state.OnConsoleMessage("denice:orb 374 246.5 276 16 16 992 736"));
 
         Assert.Equal(SKRect.Create(374, 246.5f, 276, 276), _state.OrbSlot);
+        Assert.Equal(SKRect.Create(16, 16, 992, 736), _state.OrbArea);
     }
 
     [Theory]
     [InlineData("hello")]
     [InlineData("denice:orb 1 2")]
-    [InlineData("denice:orb 1 2 x")]
-    [InlineData("denice:orb x 2 3")]
-    [InlineData("denice:orb 1 x 3")]
-    [InlineData("denice:orb 1 2 -3")]
-    [InlineData("denice:orb 1 2 NaN")]
-    [InlineData("denice:orb Infinity 2 3")]
-    [InlineData("denice:orb 1 -Infinity 3")]
-    [InlineData("denice:orb 1 2 3 4")]
+    [InlineData("denice:orb 1 2 3")]
+    [InlineData("denice:orb 1 2 x 0 0 9 9")]
+    [InlineData("denice:orb x 2 3 0 0 9 9")]
+    [InlineData("denice:orb 1 x 3 0 0 9 9")]
+    [InlineData("denice:orb 1 2 -3 0 0 9 9")]
+    [InlineData("denice:orb 1 2 NaN 0 0 9 9")]
+    [InlineData("denice:orb Infinity 2 3 0 0 9 9")]
+    [InlineData("denice:orb 1 -Infinity 3 0 0 9 9")]
+    [InlineData("denice:orb 1 2 3 0 0 -9 9")]
+    [InlineData("denice:orb 1 2 3 0 0 9 x")]
+    [InlineData("denice:orb 1 2 3 0 0 9 9 9")]
     [InlineData("denice:motion reduce")]
     [InlineData(null)]
     public void AnyOtherConsoleMessageIsLeftToChromiumsLogAndKeepsTheLastSlot(string? message)
     {
-        Assert.True(_state.OnConsoleMessage("denice:orb 10 20 30"));
+        Assert.True(_state.OnConsoleMessage("denice:orb 10 20 30 0 0 50 60"));
 
         Assert.False(_state.OnConsoleMessage(message!));
 
         Assert.Equal(SKRect.Create(10, 20, 30, 30), _state.OrbSlot);
+        Assert.Equal(SKRect.Create(0, 0, 50, 60), _state.OrbArea);
     }
 
     [Fact]

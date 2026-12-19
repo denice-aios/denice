@@ -8,9 +8,11 @@ using Denice.Yaml;
 namespace Denice.Scripting.Script;
 
 /// <summary>
-/// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c> and a
-/// <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
-/// <c>while</c>) with its own fields. Every key in a mapping is different; repeats are list items.
+/// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c>, an
+/// optional <c>settings</c> mapping (each setting's name and its value for this run, such as <c>orb.zoom: 200%</c>; an
+/// empty value is empty text), and a <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>,
+/// <c>switch</c>, <c>for-each</c>, <c>while</c>) with its own fields. Every key in a mapping is different; repeats are
+/// list items.
 /// </summary>
 internal static class ScriptShape
 {
@@ -30,7 +32,7 @@ internal static class ScriptShape
             throw ScriptFields.Shape(root.Line, $"A script is a mapping that starts with language: {Language}.");
         }
 
-        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], []);
+        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], ["settings"]);
         YamlEntry language = fields.Required("language");
         if (language.Value is not YamlScalar { Text: Language })
         {
@@ -45,7 +47,28 @@ internal static class ScriptShape
         }
 
         YamlEntry run = fields.Required("run");
-        return new ScriptDocument(Steps(run), run.Value.LastLine);
+        return new ScriptDocument(Steps(run), run.Value.LastLine) { Settings = Settings(fields.Optional("settings")) };
+    }
+
+    // settings: each setting's name and its value as written, one plain value or empty; checked against the settings at gate 3.
+    private static IReadOnlyList<ScriptSetting> Settings(YamlEntry? settings)
+    {
+        if (settings is null)
+        {
+            return [];
+        }
+
+        if (settings.Value is not YamlMapping { Entries.Count: > 0 } named)
+        {
+            throw ScriptFields.Shape(settings.Line, "settings holds name: value pairs, like settings: { orb.zoom: 200% }.");
+        }
+
+        return [.. named.Entries.Select(setting => setting.Value switch
+        {
+            YamlScalar value => new ScriptSetting(setting.Line, setting.Key, value.Text),
+            YamlEmpty => new ScriptSetting(setting.Line, setting.Key, string.Empty),
+            _ => throw ScriptFields.Shape(setting.Line, $"{setting.Key} is one value, not a list or a mapping."),
+        })];
     }
 
     // A field that holds a list of steps, at least one.
@@ -101,9 +124,13 @@ internal static class ScriptShape
             throw ScriptFields.Shape(with.Line, "with holds name: value pairs, like with: { card: os }.");
         }
 
-        return [.. arguments.Entries.Select(argument => argument.Value is YamlScalar literal
-            ? new CallArgument(argument.Line, argument.Key, ValueShape.Literal(literal).Value)
-            : throw ScriptFields.Shape(argument.Line, $"{argument.Key} is a literal, like {argument.Key}: os."))];
+        return [.. arguments.Entries.Select(argument => argument.Value switch
+        {
+            YamlScalar literal => new CallArgument(argument.Line, argument.Key, ValueShape.Literal(literal).Value),
+            YamlSequence { Items.Count: > 0 } list when list.Items.All(item => item is YamlScalar) =>
+                new CallArgument(argument.Line, argument.Key, ScriptValue.List(list.Items.Cast<YamlScalar>().Select(item => ValueShape.Literal(item).Value))),
+            _ => throw ScriptFields.Shape(argument.Line, $"{argument.Key} is a literal or a list of literals, like {argument.Key}: os."),
+        })];
     }
 
     private static IfStep If(YamlEntry command)

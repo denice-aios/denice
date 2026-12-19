@@ -38,10 +38,10 @@ public static class Registration
         r.Shared<IStatus>(l => l.Get<PartStatus>());
 
         // A run's output lines count from its start's zero, as its startup lines do.
-        r.Shared<StartupTimelineMaker>(_ => (zero, write, showFinished) =>
+        r.Shared<StartupTimelineMaker>(_ => (zero, write, thumped) =>
         {
             ServiceLookup.Get<RunClock>().CountFrom(zero);
-            return new StartupTimeline(zero, write, showFinished);
+            return new StartupTimeline(zero, write, () => { }, thumped);
         });
         r.Shared<ApplicationSessionMaker>(_ => (ready, note) => new ApplicationSupervisor(ready, note));
         r.Shared<IApplicationHost>(_ => new ApplicationServer.Host());

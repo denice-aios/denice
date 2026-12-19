@@ -1,0 +1,130 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Globalization;
+using System.Text.Json;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using SkiaSharp;
+
+namespace Denice.Desktop.Frames;
+
+/// <summary>
+/// Makes the figure the orb's core becomes (<see cref="OrbFigure"/>) for what a showing asks (<see cref="OrbContent"/>): a
+/// logo's coin file read as the coin's shapes (the embedded aaie-coin.json's shape) with the core's points spread over its
+/// parts' faces, or the embedded AAIE mark and coin; a logo that flips, its second logo on the coin's back; a text's
+/// letters, the points spread over their fronts, backs and sides (<see cref="OrbLettering"/>, <see cref="OrbOutlines"/>);
+/// or an image's prebuilt point file, in the AAIE mark's point format (aaie-mark.json, made ahead of time by
+/// eng/orb/image-to-points.py), flat with no coin. A file's path is taken from the current directory. Denice never decodes
+/// a picture as it runs. Made on the asker's thread, before the showing joins the stack.
+/// </summary>
+internal static class OrbFigures
+{
+    // The seed the points are spread with, so the same shapes always give the same figure.
+    private const uint SpreadSeed = 37;
+
+    /// <summary>Makes the figure for a showing's content.</summary>
+    /// <param name="content">What the showing shows.</param>
+    /// <returns>The figure.</returns>
+    /// <exception cref="ArgumentException">The content cannot be shown: a text that cannot be written, or an unknown content.</exception>
+    /// <exception cref="InvalidDataException">A file is not what it should be.</exception>
+    /// <exception cref="IOException">A file cannot be read.</exception>
+    internal static OrbFigure Of(OrbContent content) => content switch
+    {
+        OrbLogo logo => Logo(logo),
+        OrbLogoFlip flip => Logo(flip.Front).FlippingTo(Logo(flip.Back)),
+        OrbText text => Text(text),
+        OrbImage image => Image(image),
+        _ => throw new ArgumentException("The orb has no figure for this content.", nameof(content)),
+    };
+
+    /// <summary>Gets the word a showing's content is named by in the run's output: logo, flip, text or image.</summary>
+    /// <param name="content">The content.</param>
+    /// <returns>The word.</returns>
+    internal static string Kind(OrbContent content) => content switch
+    {
+        OrbLogo => "logo",
+        OrbLogoFlip => "flip",
+        OrbText => "text",
+        OrbImage => "image",
+        _ => "unknown",
+    };
+
+    private static OrbFigure Logo(OrbLogo logo)
+    {
+        ArgumentNullException.ThrowIfNull(logo);
+        if (logo.File is not { } file)
+        {
+            return OrbFigure.Aaie;
+        }
+
+        OrbCoin coin = Read(file, OrbCoin.Read);
+        if (coin.Parts.Count < 2)
+        {
+            throw new InvalidDataException($"The logo {file} has no parts on its coin's body.");
+        }
+
+        FigurePoint[] points = OrbOutlines.Sample([.. coin.Parts.Skip(1)], OrbParticles.CoreCount, sides: false, SpreadSeed);
+        return OrbFigure.Create(points, coin, sways: false, OrbMotion.Stored.Core);
+    }
+
+    private static OrbFigure Text(OrbText text)
+    {
+        IReadOnlyList<ShapeObject> letters = OrbLettering.Shapes(text.Text, text.Font, text.Weight, OrbScene.CoreLight);
+        FigurePoint[] points = Lit(OrbOutlines.Sample(letters, OrbParticles.CoreCount, sides: true, SpreadSeed), text.Colour);
+        return OrbFigure.Create(points, coin: null, sways: true, OrbMotion.Stored.Core);
+    }
+
+    /// <summary>
+    /// A text's points in its colour: one solid colour, or a gradient from left to right across the letters, each point by
+    /// where it lies between the text's leftmost and rightmost points, on its faces and sides alike; none keeps the core's light.
+    /// </summary>
+    private static FigurePoint[] Lit(FigurePoint[] points, OrbColour? colour)
+    {
+        if (colour is null)
+        {
+            return points;
+        }
+
+        (OrbSolidColour left, OrbSolidColour right) = colour switch
+        {
+            OrbGradient gradient => (gradient.Left, gradient.Right),
+            OrbSolidColour solid => (solid, solid),
+            _ => throw new ArgumentException("The orb has no such colour.", nameof(colour)),
+        };
+        float leftmost = points.Min(point => point.At.X);
+        float width = Math.Max(points.Max(point => point.At.X) - leftmost, 1e-6f);
+        return [.. points.Select(point => point with { Light = Between(left, right, (point.At.X - leftmost) / width) })];
+    }
+
+    private static SKColor Between(OrbSolidColour left, OrbSolidColour right, float share) => new(
+        (byte)Math.Round(left.Red + ((right.Red - left.Red) * share)),
+        (byte)Math.Round(left.Green + ((right.Green - left.Green) * share)),
+        (byte)Math.Round(left.Blue + ((right.Blue - left.Blue) * share)));
+
+    private static OrbFigure Image(OrbImage image)
+    {
+        OrbMark points = Read(image.File, OrbMark.Read);
+        if (points.Count != OrbParticles.CoreCount)
+        {
+            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"The image {image.File} has {points.Count} points, not the orb's {OrbParticles.CoreCount}."));
+        }
+
+        return OrbFigure.Create(OrbFigure.Traced(points, 0), coin: null, sways: false, OrbMotion.Stored.Core);
+    }
+
+    /// <summary>Reads a JSON file, from the current directory, as what it holds.</summary>
+    private static T Read<T>(string file, Func<JsonElement, T> read)
+    {
+        string full = Path.GetFullPath(file, ServiceLookup.Get<IEnvironment>().GetCurrentDirectory());
+        byte[] bytes = ServiceLookup.Get<IFileReader>().ReadAllBytes(full);
+        try
+        {
+            using JsonDocument data = JsonDocument.Parse(bytes);
+            return read(data.RootElement);
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            throw new InvalidDataException($"The file {full} is not what the orb shows: {error.Message}", error);
+        }
+    }
+}

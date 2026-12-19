@@ -124,9 +124,14 @@ internal sealed class ShapeBase
     /// <param name="svg">Its SVG path data.</param>
     /// <param name="units">The transform from the data's units to the base's, y up.</param>
     /// <returns>The base.</returns>
-    internal static ShapeBase Symbol(string svg, SKMatrix units)
+    internal static ShapeBase Symbol(string svg, SKMatrix units) => Symbol(Parse(svg, units));
+
+    /// <summary>Gets a symbol's art from its curves: closed curves, holes by the even-odd rule.</summary>
+    /// <param name="path">Its curves, in the base's units, y up, with no curve crossing another; the base keeps them.</param>
+    /// <returns>The base.</returns>
+    internal static ShapeBase Symbol(SKPath path)
     {
-        SKPath path = Parse(svg, units);
+        ArgumentNullException.ThrowIfNull(path);
         path.FillType = SKPathFillType.EvenOdd;
         return Of(ShapeKind.Symbol, path, ShapeSurface.Plane);
     }
