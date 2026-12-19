@@ -1,0 +1,135 @@
+{
+  "id": "pr300-3",
+  "agent": "located-types worker (PR #300 into working, branch located-types-load-failures, head 4671f9c0)",
+  "work": "Third pass on the located-types fix. Every project must now load for every OS it is for. The only expected failure is the RID check in eng/desktop-native.targets, whose error now ends with '(DeniceNotThisOs)'. A project that depends on such a per-OS project is also not for that OS. Any other load or binding failure, on any OS, exits 3, even when another OS loads the project. The restore moved from the build step into the pass (ProjectScan.RestoreAsync). It runs one project at a time (--disable-parallel) and uses the same properties as the load (ProjectScan.SourceOnlyProperties). A source-only load's BaseIntermediateOutputPath is now each project's obj/located/<rid>/, so the three OS loads, which run at the same time, no longer write the same intermediate file. release-checks prints the list's hash. eng/test-located-types.sh has 11 checks. CI run 50536713375 green (Dec 19, 12:36 to 1:10 PM).",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Fixed: a project that fails on one OS now fails the build, even when another OS loads it. An unresolved load is no longer covered by another OS's load. Every load or binding failure that does not carry the '(DeniceNotThisOs)' mark is written as an unresolved load and gives exit 3. The 'loaded for no target OS' line still catches a project that is exempt on every OS, or silently missing on every OS.",
+          "where": "eng/located-types/Program.cs: the line filter 'fact.Resolved ? !IsLoad(fact) : IsLoad(fact) || !answered.Contains(fact.Key)' and unresolvedLoads; eng/located-types/ProjectScan.cs FactsAsync: the workspace-failure handler and NotForThisOs",
+          "evidence": "Code read at 4671f9c0.",
+          "fix": "None."
+        },
+        {
+          "what": "Since the BaseIntermediateOutputPath change, a source-only load compiles other builds' generated .cs files. The SDK keeps only BaseIntermediateOutputPath and IntermediateOutputPath out of the default Compile glob. Before, that was obj/, so all of obj/ was left out. Now only obj/located/<this rid>/ is left out. The osx-arm64 load therefore also compiles the AssemblyInfo, GlobalUsings and AssemblyAttributes files under obj/located/linux-x64/ and obj/located/win-x64/. The loads for those OSes write these files at the same moment. It also compiles the leftover obj/DeniceLocated/ files and any normal build's obj/Debug or obj/Release files. Today the list does not change. The extra files only cause duplicate-attribute errors (CS0579), which the binding check does not count, and all six legs print the same hash. But the three OS loads still touch each other's files, as readers now rather than writers, so the race fix is only half done. And if one of those files cannot be read while it is being written or deleted, the workspace reports a failure, which now fails the build. The test fixtures' Directory.Build.props copies the same line, so the tests have the same gap.",
+          "where": "Directory.Build.props:15-17; SDK 10.0.400 Microsoft.NET.Sdk.DefaultItems.targets:37 and Microsoft.NET.DefaultOutputPaths.targets:126-127 (excludes come only from these paths); eng/test-located-types.sh fixture Directory.Build.props",
+          "evidence": "On this Mac, the worktree ~/code/macos/denice/denice-wt-located-repro at 4671f9c0 has, in src/Denice.Engine/obj/, Denice.Engine.AssemblyInfo.cs, GlobalUsings.g.cs and AssemblyAttributes.cs under each of located/osx-arm64, located/linux-x64, located/win-x64 and DeniceLocated/. The SDK files never add obj/** unless UseArtifactsOutput is set, and the repository does not set it.",
+          "fix": "In the same conditional PropertyGroup, add '<DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>'. Do the same in the test fixtures' props. Then a source-only load compiles only source files."
+        },
+        {
+          "what": "Fixed: two loads no longer write the same file. Restore output and intermediates go to obj/located/<rid>/, one folder per target OS. Normal builds do not change. Every redirect and every skipped check depends on DeniceSourceOnlyLoad == 'true'. Only the pass sets it, through SourceOnlyProperties. A normal build's obj/ glob exclude already covers obj/located/.",
+          "where": "Directory.Build.props:15-17; eng/desktop-native.targets:32, 108, 110; eng/located-types/ProjectScan.cs:136-140",
+          "evidence": "git grep DeniceSourceOnlyLoad at 4671f9c0: no other setter. Every build leg ran the pass once and printed one hash line, with no 'LocatedTypes:' errors.",
+          "fix": "None."
+        },
+        {
+          "what": "--disable-parallel applies only to the pass's own restore. Normal builds and their restore do not change. It costs little. The time from the build's last 'Restored' line to the hash line, which is about the pass's run, was measured in three runs: run 50518617579 (no restore), run 50526813423 (parallel restore) and this run (serial restore). target-tests linux-x64: 43 s, 56 s, 56 s. linux: 59 s, 77 s, 75 s. windows: 60 s, 81 s, 105 s. macos osx-arm64: 96 s, 86 s, 102 s. target-tests win-arm64: no first figure, 103 s, 99 s. The serial restore therefore adds 0 to 24 s over the parallel one. The pass costs about 1 to 1.75 minutes once per job. That is in line with the 111 s from nothing on the Mac.",
+          "where": "eng/located-types/ProjectScan.cs RestoreAsync; CI runs 50518617579, 50526813423, 50536713375",
+          "evidence": "Job log timestamps. Each build leg has exactly one 'Located types:' line.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did all and only what was asked",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "It does the three pr300-2 fixes and the race fix, and nothing else. The changes since ad22f298 are: the per-OS exemption and the failure on any OS (Program.cs, ProjectScan.cs, the RID-check mark in desktop-native.targets); the restore moved into the pass with shared properties; the per-RID BaseIntermediateOutputPath; release-checks' hash step; and the new test cases. No unrelated change.",
+          "where": "7 files: ci.yml, Directory.Build.props, binary-categories.targets, desktop-native.targets, Program.cs, ProjectScan.cs, test-located-types.sh",
+          "evidence": "git diff ad22f298 4671f9c0 read in full.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks (suppressions, DRY, leaks)",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Fixed: the properties of a source-only load are decided in one place. ProjectScan.SourceOnlyProperties(rid) gives DenicePlatformRid and DeniceSourceOnlyLoad. RestoreAsync turns them into the restore's -p: arguments. FactsAsync adds only Configuration for the load. The restore Exec in binary-categories.targets, with its own -p: copy, is gone.",
+          "where": "eng/located-types/ProjectScan.cs:136-140, RestoreAsync, FactsAsync; eng/binary-categories.targets (restore Exec removed)",
+          "evidence": "Diff read.",
+          "fix": "None."
+        },
+        {
+          "what": "No suppressions. No NoWarn, pragma, SuppressMessage or continue-on-error was added, and no test was weakened. The fixture's copy of the BaseIntermediateOutputPath line and the shared Windows-path helper are reported as held, waiting on a new-file answer (pr300-2's decision).",
+          "where": "Whole diff; PR #300 body 'Held'",
+          "evidence": "grep of the diff.",
+          "fix": "None beyond the held decision."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "True: the failure on any OS is tested. Case 'oneOs' (a load fails on linux-x64 only) and case 'bindsOneOs' (the registration file binds on osx-arm64 only) both expect exit 3 with the linux-x64 reason, though osx-arm64 loads them. Both would exit 0 on ad22f298, whose filter let another OS's load cover them.",
+          "where": "eng/test-located-types.sh, cases oneOs and bindsOneOs",
+          "evidence": "Code read; 11 'ok' lines on each devsetup-checks leg (Linux, Windows, macOS) of run 50536713375.",
+          "fix": "None."
+        },
+        {
+          "what": "The exemption is tested in only one direction. Case 'perOs' passes even if the code that skips a per-OS project and its dependents for another OS (NotForThisOs) is deleted. Neither MacOnly nor OnMacOnly has a Registration.cs. Read for linux-x64, they still give a resolved load with nothing in it, so the case gives exit 0 either way. The case fails only if the '(DeniceNotThisOs)' failure is counted. So the rule 'a project that depends on a per-OS project is not for that OS' has no test. Today a break there would make the build fail, not go silently green, and the real per-OS projects pass on all CI legs.",
+          "where": "eng/test-located-types.sh, perOs fixture (MacOnly, OnMacOnly); eng/located-types/ProjectScan.cs NotForThisOs",
+          "evidence": "Code read: ProjectFactsAsync returns (no facts, not unbound) when a project has no registration file with a candidate call, and FactsAsync then adds a resolved load.",
+          "fix": "Give OnMacOnly a Registration.cs whose Registrar reference exists only for osx-arm64, as the bindsOneOs fixture does, and keep its ProjectReference to MacOnly for every OS. Then the case gives exit 0 only if the dependent is skipped on linux-x64. Without the skip it gives exit 3 with CS0246."
+        },
+        {
+          "what": "True: the restore test fails without the restore. Fixture B (Registers) reaches A (Composition) only through C (Between). The case first checks that no obj folder exists, then expects exit 0 and B's registration line. Without the restore, B has no project.assets.json, so A is not among B's references. B's Registration.cs then does not bind and the pass exits 3. The PR reports running it that way ('8 fails with exit 3'). This review did not repeat that run.",
+          "where": "eng/test-located-types.sh, restores fixture and case",
+          "evidence": "Code read; passes on all three devsetup-checks legs.",
+          "fix": "None."
+        },
+        {
+          "what": "True: 'CI run 50536713375 (head 4671f9c0): green on every leg; linux, windows, macos (osx-arm64), target-tests linux-x64, target-tests win-arm64 and release-checks all print 19511491…FC4BF'.",
+          "where": "PR #300 body, 'Same list everywhere'",
+          "evidence": "Job logs: linux 12:39:36 PM, macos 12:40:03 PM, release-checks 12:40:03 PM, target-tests win-arm64 12:40:42 PM, target-tests linux-x64 12:41:09 PM, windows 12:41:59 PM. Each prints 'SHA-256 19511491526FE8AD657F5384D24A32BFFA53D977C0321E1C5B26679C849FC4BF'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "clean",
+      "findings": [
+        {
+          "what": "Run 50536713375 for 4671f9c0 passed every scheduled leg, including macOS and release-checks. The legs are: plan, version, requirements, backmerge-checks, release-checks, devsetup-checks on Linux, Windows and macOS, linux-media x64 and arm64, macos osx-arm64, target-tests win-arm64 and linux-x64, windows, linux, linux-start and linux-stop, gpu-linux (prepare, linux-fixtures, linux), five coverage legs, gpu-proof-save and gate. Skipped: rust-gate, restore, gpu-windows, windows-start and windows-stop (not on the working stage), and the release and probe jobs. The other two runs for the same head, 50536713697 and 50540199086, also passed.",
+          "where": "CI run 50536713375 (pull_request), Dec 19, 12:36 to 1:10 PM",
+          "evidence": "gh run view 50536713375 --json jobs; gh run list --commit 4671f9c0…",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Nothing is left over from this pass apart from the two held new-file items (the Windows-path helper and the fixture's copy of the props line). Both wait for the owner's answer from pr300-2.",
+          "where": "PR #300 body, 'Held'",
+          "evidence": "PR body; diff.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "Decisions for Tim",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}
