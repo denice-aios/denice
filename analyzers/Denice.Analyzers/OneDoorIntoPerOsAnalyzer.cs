@@ -54,8 +54,11 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
     // Cached so no delegate is allocated per analyzed operation, node, or symbol. The BOUNDARIES gate's filter,
     // unchanged: the per-OS assembly set, owned once by CrossPlatformBoundary; a reach into the core CrossPlatform
     // assembly is DN0023's.
+    // A shared .Native assembly (Posix.Native, Desktop.Native) is not per-OS, but it has no PlatformServices either, so
+    // every reach into it from Boundaries or Engine is reported, as into a per-OS .Native one: it is in this filter, and
+    // never in the door's assembly half (IsDoorAssemblyType).
     private static readonly Func<INamedTypeSymbol, bool> IsPerOsType =
-        type => CrossPlatformBoundary.IsPerOsImplementationAssembly(type.ContainingAssembly?.Name);
+        type => IsDoorAssemblyType(type) || CrossPlatformBoundary.IsSharedNativeAssembly(type.ContainingAssembly?.Name);
 
     // The ENGINE-facing filter: a genuine per-OS assembly, OR a foreign-assembly squatter of the shared
     // Denice.CrossPlatform namespace, as the one owner of that partition decides. The squatter half is what makes
@@ -70,14 +73,14 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
     // PlatformFactory owns, AND the per-OS assembly set that CrossPlatformBoundary owns. PlatformFactory matches on
     // namespace plus name alone — deliberately, because PlatformServices is declared in each of the three per-OS
     // assemblies under the shared namespace — so the assembly half of the door's identity is supplied here, by the
-    // same predicate the Boundaries gate filters on. On the Boundaries gate the conjunct is already guaranteed by that
-    // gate's filter, so the door behaves there exactly as it always has; on the Engine gate, where the filter now
-    // admits foreign squatters, it is what rejects them. One owner for the member half and the type half.
+    // per-OS assembly set alone (IsDoorAssemblyType). The gates' filters admit more — a shared .Native assembly, and on
+    // the Engine gate foreign squatters — and the door rejects both: a PlatformServices there is no door. One owner for
+    // the member half and the type half.
     private static readonly Func<INamedTypeSymbol, bool> IsDoorType =
-        type => IsPerOsType(type) && PlatformFactory.IsFactoryType(type);
+        type => IsDoorAssemblyType(type) && PlatformFactory.IsFactoryType(type);
 
     private static readonly Func<ISymbol, INamedTypeSymbol, bool> IsDoorMember =
-        (member, type) => IsPerOsType(type) && PlatformFactory.Is(member, type);
+        (member, type) => IsDoorAssemblyType(type) && PlatformFactory.Is(member, type);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
@@ -96,4 +99,8 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
         OneDoorRule.RegisterBoundariesAndEngineGates(
             context, Rule, IsPerOsType, IsPerOsTypeFromEngine, IsDoorMember, IsDoorType);
     }
+
+    // The door's assembly half: a genuine per-OS implementation assembly, the only kind that declares PlatformServices.
+    private static bool IsDoorAssemblyType(INamedTypeSymbol type) =>
+        CrossPlatformBoundary.IsPerOsImplementationAssembly(type.ContainingAssembly?.Name);
 }

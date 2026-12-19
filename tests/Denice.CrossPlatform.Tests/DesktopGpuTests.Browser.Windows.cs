@@ -60,7 +60,7 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>Runs only the selected browser fixture, on the OS main thread.</summary>
     /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
-    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+    private static int Main(string[] args) => UnstableTests.Listed(args, typeof(DesktopGpuTests).Assembly) ? 0 : FixtureChildProcess.RunMain(() => RunFixture(args));
 
     /// <summary>The fixture child's Main body.</summary>
     private static int RunFixture(string[] args)

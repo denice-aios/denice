@@ -9,7 +9,8 @@
 # For ONE target (--target) the gate merges only that target's ordinary cobertura reports with ReportGenerator and
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
-#                                      + Denice.Desktop (the shared desktop core) + Denice.Yaml (the strict YAML reader)
+#                                      + Denice.Desktop (the shared desktop core) + Denice.Desktop.Native (its CEF library
+#                                      owner) + Denice.Yaml (the strict YAML reader)
 #                                      + Denice.Scripting (the diagnostics script language) + Denice.Settings (the settings
 #                                      door, catalog and providers),
 #                                      at 75% line coverage.
@@ -171,7 +172,7 @@ TREE="$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 
 # The aggregate counted set — the single source of truth, shared by the counted-set self-check below and the gate math
 # at the end. Denice Runtime builds as `Denice.Runtime.dll` (assembly `Denice.Runtime`).
-AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop Denice.Yaml Denice.Scripting Denice.Settings)
+AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop Denice.Desktop.Native Denice.Yaml Denice.Scripting Denice.Settings)
 
 # Resolve the Python used for the self-check, report selection, and the gate math below.
 PYTHON="python3"
@@ -202,7 +203,9 @@ if not match:
 
 # Each instrumented assembly appears as `[Name]*`.
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
-hardware = {name for name in included if name.endswith((".Hardware", ".Native"))} - posix_shared
+# The shared desktop core's native owner (Denice.Desktop.Native) is the same on every OS, so it is aggregate, not
+# device-backed.
+hardware = {name for name in included if name.endswith((".Hardware", ".Native"))} - posix_shared - aggregate
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
 everything_else = included - per_os - hardware - posix_shared - {lookup}
 

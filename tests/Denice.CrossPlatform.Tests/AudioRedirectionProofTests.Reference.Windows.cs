@@ -5,6 +5,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Native;
 using Denice.TestHelpers;
 using Xilium.CefGlue;
 using Xunit;
@@ -111,39 +112,30 @@ public sealed partial class AudioRedirectionProofTests
 
         public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) => inner.ForwardFrame(sink, type, info);
 
-        public CefAudioHandler? CreateAudioHandler(IPlatformBrowserAudioSink sink) => new ReferenceAudio(sink);
+        public CefAudioHandler? CreateAudioHandler(IPlatformBrowserAudioSink sink) => ServiceLookup.Get<ICefRuntimeLoader>().CreateAudioHandler(new ReferenceAudio(sink));
     }
 
-    /// <summary>CEF's audio handler, copying each borrowed packet planar into the browser's audio sink.</summary>
+    /// <summary>
+    /// The browser's audio as CEF's own capture gives it: the CEF library's owner copies each borrowed packet planar, and this
+    /// hands it to the browser's audio sink.
+    /// </summary>
     /// <param name="sink">The browser's audio sink.</param>
-    private sealed class ReferenceAudio(IPlatformBrowserAudioSink sink) : CefAudioHandler
+    private sealed class ReferenceAudio(IPlatformBrowserAudioSink sink) : ICefAudioTarget
     {
-        private int _channels;
-
-        protected override bool GetAudioParameters(CefBrowser browser, CefAudioParameters parameters)
+        public bool TryChooseFormat(out CefChannelLayout channelLayout, out int sampleRate)
         {
             // CEF's default is 44.1 kHz; the mixer and the proof's ramps are 48 kHz.
-            parameters.ChannelLayout = CefChannelLayout.Stereo;
-            parameters.SampleRate = MixerCore.SampleRate;
+            channelLayout = CefChannelLayout.Stereo;
+            sampleRate = MixerCore.SampleRate;
             return true;
         }
 
-        protected override void OnAudioStreamStarted(CefBrowser browser, in CefAudioParameters parameters, int channels)
-        {
-            _channels = channels;
-            sink.OnAudioStarted(channels, parameters.SampleRate);
-        }
+        public void OnStarted(int channels, int sampleRate) => sink.OnAudioStarted(channels, sampleRate);
 
-        protected override void OnAudioStreamPacket(CefBrowser browser, nint data, int frames, long pts)
-        {
-            // CEF's data is one borrowed float pointer per channel, valid only during this call: copy it planar here.
-            float[] planar = new float[_channels * frames];
-            ServiceLookup.Get<ICefRuntimeLoader>().CopyAudioPlanes(data, _channels, frames, planar);
-            sink.OnAudioPacket(planar, frames, pts);
-        }
+        public void OnPacket(ReadOnlySpan<float> planar, int frames, long pts) => sink.OnAudioPacket(planar, frames, pts);
 
-        protected override void OnAudioStreamStopped(CefBrowser browser) => sink.OnAudioStopped();
+        public void OnStopped() => sink.OnAudioStopped();
 
-        protected override void OnAudioStreamError(CefBrowser browser, string message) => sink.OnAudioError(message);
+        public void OnError(string message) => sink.OnAudioError(message);
     }
 }

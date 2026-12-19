@@ -7,8 +7,9 @@
        page follower (Browser), authored once and referenced by
        each per-OS library instead of compile-linked into it. Each per-OS PlatformServices.Register registers its services
        (Registration.Register) beside the OS's desktop host. It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
-       libraries: it holds no native code (DN0008, DN0101), no unsafe code (DN0105), no OS branching (DN0009) and no Skia
-       GPU types (DN0104), only the SkiaSharp CPU types. -->
+       libraries: it holds no native code (DN0008, DN0101, DN0116), no unsafe code (DN0105), no OS branching (DN0009) and no
+       Skia GPU types (DN0104), only the SkiaSharp CPU types. Its native half, the CEF library's owner, is
+       Denice.Desktop.Native, which its Registration.Register registers. -->
   <PropertyGroup>
     <RootNamespace>Denice.Desktop</RootNamespace>
     <AssemblyName>Denice.Desktop</AssemblyName>
@@ -24,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <ProjectReference Include="../Denice.Desktop.Native/Denice.Desktop.Native.csproj" />
   </ItemGroup>
 
   <!-- The boot show's data, one file each (BootAssets): the AAIE mark's points and the Inviting sound, rendered from the
