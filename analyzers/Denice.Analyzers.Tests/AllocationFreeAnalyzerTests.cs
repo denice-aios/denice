@@ -202,19 +202,28 @@ public class AllocationFreeAnalyzerTests
     [InlineData("_ = Lazy.Value;", "creates an array of int[] in the static initialization of 'Lazy'")]
     [InlineData("_ = Built.Read();", "creates a object in the static initialization of 'Built'")]
     [InlineData("_ = new Filled(1);", "creates an array of int[] in the field initializers of 'Filled'")]
-    public async Task CompilerMadeMembersAndInitializers_AreReported(string statement, string expected)
+    [InlineData("_ = PerThread.Value;", "reads the [ThreadStatic] field 'Value', whose storage the runtime allocates on each thread's first use")]
+    [InlineData("_ = local.Value;", "ThreadLocal<T>.Value.get', which is in another assembly")]
+    [InlineData("_ = System.TimeSpan.Zero;", "reads a static field of 'TimeSpan', in another assembly, whose static initialization DN0118 cannot see")]
+    [InlineData("_ = string.Equals(\"a\", \"b\", System.StringComparison.CurrentCulture);", "StringComparison comparisonType)', which is in another assembly")]
+    [InlineData("_ = System.MemoryExtensions.IndexOf(\"ab\".AsSpan(), \"b\".AsSpan(), System.StringComparison.CurrentCulture);", "StringComparison comparisonType)', which is in another assembly")]
+    [InlineData("System.ReadOnlySpan<Point> points = default; _ = points.IndexOf(point);", "IndexOf<T>(ReadOnlySpan<T> span, T value)', which is in another assembly")]
+    public async Task WhatAMarkedPathCannotShowAllocatesNothing_IsReportedWhereItIs(string statement, string expected)
     {
         string message = Assert.Single(await RunAsync(Typed(statement))).GetMessage(System.Globalization.CultureInfo.InvariantCulture);
 
-        Assert.Contains(expected, message, System.StringComparison.Ordinal);
+        Assert.True(message.Contains(expected, System.StringComparison.Ordinal), message);
     }
 
     [Theory]
     [InlineData("int x = point.X + point.Y;")]
     [InlineData("var held = new Held(1); _ = held.Value;")]
-    public async Task RecordPropertiesAndInitializersThatAllocateNothing_AreNotReported(string statement)
+    [InlineData("_ = \"ab\".AsSpan().IndexOf('b');")]
+    [InlineData("_ = string.Equals(\"a\", \"b\");")]
+    [InlineData("System.ReadOnlySpan<int> values = default; _ = values.SequenceEqual(values);")]
+    public async Task WhatIsShownToAllocateNothing_IsNotReported(string statement)
     {
-        Assert.Empty(await RunAsync(Typed(statement)));
+        Assert.Empty((await RunAsync(Typed(statement))).Select(found => found.GetMessage(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     [Fact]
@@ -289,6 +298,8 @@ public class AllocationFreeAnalyzerTests
     private static string Typed(string statement) => $$"""
         namespace App
         {
+            using System;
+
             public readonly record struct Point(int X, int Y);
 
             public static class Lazy
@@ -317,9 +328,16 @@ public class AllocationFreeAnalyzerTests
                 public int Value { get; } = value;
             }
 
+            public static class PerThread
+            {
+                [System.ThreadStatic]
+                public static int Value;
+            }
+
             public sealed class C
             {
                 private readonly Point point = new(1, 2);
+                private readonly System.Threading.ThreadLocal<int> local = new();
 
                 [Denice.Composition.AllocationFree]
                 public void Frame()

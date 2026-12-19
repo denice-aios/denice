@@ -94,9 +94,9 @@ public sealed class AudioBlockQueueTests
     public void AudioBlockQueue_KeepsMarksInOrderWithTheBlocks_AndPlainReadsPassThem()
     {
         var queue = new AudioBlockQueue(32, 8);
-        Assert.True(queue.TryMark(2, 48_000));
+        Assert.True(queue.TryMark(2, 48_000, false));
         Assert.True(queue.TryWrite([1f], [-1f], 10));
-        Assert.True(queue.TryMark(1, 20));
+        Assert.True(queue.TryMark(1, 20, false));
         Assert.True(queue.TryWrite([2f], [-2f], 30));
         var planar = new float[8];
 
@@ -109,7 +109,7 @@ public sealed class AudioBlockQueueTests
         Assert.True(queue.TryRead(planar, out _, out _, out _, out stamp));
         Assert.Equal(30, stamp);
 
-        Assert.True(queue.TryMark(3, 0));
+        Assert.True(queue.TryMark(3, 0, false));
         Assert.True(queue.TryWrite([4f], [-4f], 40));
         Assert.True(queue.TryRead(planar, out int channels, out frames, out stamp));
         Assert.Equal((2, 1, 40L), (channels, frames, stamp));

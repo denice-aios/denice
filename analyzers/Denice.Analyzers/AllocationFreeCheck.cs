@@ -107,9 +107,16 @@ internal sealed class AllocationFreeCheck
                 {
                     Problem(root, fact.Location, allocation + unit.Where(walk.Start));
                 }
-                else if (fact.Touched is { } type)
+                else if (fact.Touched is { } type && !IsOurs(type))
                 {
-                    Uses(walk, type);
+                    if (!AllocationFreeLibrary.AllowsStatics(type))
+                    {
+                        Problem(root, fact.Location, "reads a static field of " + Name(type) + ", in another assembly, whose static initialization DN0118 cannot see and which is not on the list" + unit.Where(walk.Start));
+                    }
+                }
+                else if (fact.Touched is { } ours)
+                {
+                    Uses(walk, ours);
                 }
                 else if (Follow(fact, root, unit.Where(walk.Start)) is { } next)
                 {
@@ -175,7 +182,7 @@ internal sealed class AllocationFreeCheck
         }
 
         bool ours = IsOurs(target);
-        if (!ours && AllocationFreeLibrary.Allows(target))
+        if (!ours && AllocationFreeLibrary.Allows(fact.Target!))
         {
             return null;
         }

@@ -21,6 +21,10 @@ internal sealed class Layer : Registrar
     private readonly Dictionary<Type, Built> kept = [];
     private readonly List<IDisposable> owned = [];
     private long changes;
+
+    // The shared answers handed out for requests starting here, each type's at its AnswerSlot; replaced whole when one is
+    // added, so a reader takes one array and reads it with no lock.
+    private object?[] answers = [];
     private bool locked;
     private bool disposed;
 
@@ -246,6 +250,37 @@ internal sealed class Layer : Registrar
     /// <param name="type">The service type.</param>
     /// <returns>The kept service, or null when this layer keeps none of that type.</returns>
     internal Built? Kept(Type type) => kept.GetValueOrDefault(type);
+
+    /// <summary>Gets the shared answer of a type handed out for a request starting here, or null when none was.</summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <returns>The answer, or null.</returns>
+    [AllocationFree]
+    internal Answered<T>? Answer<T>()
+        where T : class
+    {
+        object?[] held = Volatile.Read(ref answers);
+        int slot = AnswerSlot<T>.Of.Index;
+        return slot < held.Length ? held[slot] as Answered<T> : null;
+    }
+
+    /// <summary>Keeps the shared answer of a type handed out for a request starting here, in place of any before.</summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="answered">The answer.</param>
+    internal void Remember<T>(Answered<T> answered)
+        where T : class
+    {
+        int slot = AnswerSlot<T>.Of.Index;
+        object?[] held;
+        object?[] next;
+        do
+        {
+            held = Volatile.Read(ref answers);
+            next = new object?[Math.Max(held.Length, slot + 1)];
+            held.CopyTo(next, 0);
+            next[slot] = answered;
+        }
+        while (!ReferenceEquals(Interlocked.CompareExchange(ref answers, next, held), held));
+    }
 
     /// <summary>
     /// Keeps a <see cref="Registrar.Shared{T}"/> in this layer. Call it holding <see cref="Gate"/>.

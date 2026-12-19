@@ -19,17 +19,31 @@ internal sealed class AudioBlockQueue
     private readonly int[] _blockFrames;
     private readonly long[] _blockStart;
     private readonly long[] _blockStamp;
+    private readonly int _reservedForMarks;
     private long _samplesWritten;
     private long _samplesRead;
     private long _blocksWritten;
     private long _blocksRead;
     private long _dropped;
+    private long _droppedMarks;
 
     /// <summary>Initializes a new instance of the <see cref="AudioBlockQueue"/> class.</summary>
     /// <param name="capacitySamples">Samples held, every channel's, before the writer drops.</param>
     /// <param name="capacityBlocks">Blocks held before the writer drops.</param>
     internal AudioBlockQueue(int capacitySamples, int capacityBlocks)
+        : this(capacitySamples, capacityBlocks, 0)
     {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="AudioBlockQueue"/> class, with room kept for marks.</summary>
+    /// <param name="capacitySamples">Samples held, every channel's, before the writer drops.</param>
+    /// <param name="capacityBlocks">Blocks and marks held before the writer drops.</param>
+    /// <param name="reservedForMarks">Of those, how many only a mark that may use the reserve can take.</param>
+    internal AudioBlockQueue(int capacitySamples, int capacityBlocks, int reservedForMarks)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(reservedForMarks);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(reservedForMarks, capacityBlocks);
+        _reservedForMarks = reservedForMarks;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacitySamples);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacityBlocks);
         _samples = new float[capacitySamples];
@@ -44,13 +58,17 @@ internal sealed class AudioBlockQueue
     [AllocationFree]
     internal long Dropped => Interlocked.Read(ref _dropped);
 
+    /// <summary>Gets the number of marks the writer dropped because the reader fell behind.</summary>
+    [AllocationFree]
+    internal long DroppedMarks => Interlocked.Read(ref _droppedMarks);
+
     /// <summary>Copies one stereo block in, the left channel then the right; called only by the writer.</summary>
     /// <param name="left">The left channel.</param>
     /// <param name="right">The right channel, as long as the left.</param>
     /// <param name="stamp">The block's time, in the writer's own units.</param>
     /// <returns>Whether the block was queued.</returns>
     [AllocationFree]
-    internal bool TryWrite(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long stamp) => TryWrite(left, right, 0, 2, left.Length, stamp);
+    internal bool TryWrite(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long stamp) => TryWrite(left, right, 0, 2, left.Length, stamp, false);
 
     /// <summary>Copies one planar block in; called only by the writer.</summary>
     /// <param name="planar">Each channel's frames, one channel after another.</param>
@@ -59,15 +77,16 @@ internal sealed class AudioBlockQueue
     /// <returns>Whether the block was queued.</returns>
     [AllocationFree]
     internal bool TryWrite(ReadOnlySpan<float> planar, int frames, long stamp) =>
-        frames > 0 && planar.Length % frames == 0 ? TryWrite(planar, [], 0, planar.Length / frames, frames, stamp) : throw new ArgumentException("A planar block holds whole channels of its frames.", nameof(planar));
+        frames > 0 && planar.Length % frames == 0 ? TryWrite(planar, [], 0, planar.Length / frames, frames, stamp, false) : throw new ArgumentException("A planar block holds whole channels of its frames.", nameof(planar));
 
     /// <summary>Queues a mark, in order with the blocks; called only by the writer.</summary>
     /// <param name="mark">The mark's number, above 0; audio blocks read as mark 0.</param>
     /// <param name="stamp">The mark's value.</param>
+    /// <param name="mayUseReserve">Whether the mark may take the room kept for marks, which blocks never take.</param>
     /// <returns>Whether the mark was queued.</returns>
     [AllocationFree]
-    internal bool TryMark(int mark, long stamp) =>
-        mark > 0 ? TryWrite([], [], mark, 0, 0, stamp) : throw new ArgumentOutOfRangeException(nameof(mark), mark, "A mark's number is above 0.");
+    internal bool TryMark(int mark, long stamp, bool mayUseReserve) =>
+        mark > 0 ? TryWrite([], [], mark, 0, 0, stamp, mayUseReserve) : throw new ArgumentOutOfRangeException(nameof(mark), mark, "A mark's number is above 0.");
 
     /// <summary>Copies the oldest audio block out, passing any mark; called only by the reader.</summary>
     /// <param name="planar">Receives the block's channels, one after another.</param>
@@ -157,14 +176,23 @@ internal sealed class AudioBlockQueue
     // Copies a block in as two parts one after another (a stereo block's channels, a planar block and nothing, or a mark's
     // nothing).
     [AllocationFree]
-    private bool TryWrite(ReadOnlySpan<float> first, ReadOnlySpan<float> second, int mark, int channels, int frames, long stamp)
+    private bool TryWrite(ReadOnlySpan<float> first, ReadOnlySpan<float> second, int mark, int channels, int frames, long stamp, bool mayUseReserve)
     {
         int samples = first.Length + second.Length;
         long blocks = Volatile.Read(ref _blocksWritten);
         long start = Volatile.Read(ref _samplesWritten);
-        if (blocks - Volatile.Read(ref _blocksRead) >= _blockFrames.Length || start + samples - Volatile.Read(ref _samplesRead) > _samples.Length)
+        int room = mayUseReserve ? _blockFrames.Length : _blockFrames.Length - _reservedForMarks;
+        if (blocks - Volatile.Read(ref _blocksRead) >= room || start + samples - Volatile.Read(ref _samplesRead) > _samples.Length)
         {
-            Interlocked.Increment(ref _dropped);
+            if (mark == 0)
+            {
+                Interlocked.Increment(ref _dropped);
+            }
+            else
+            {
+                Interlocked.Increment(ref _droppedMarks);
+            }
+
             return false;
         }
 

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -131,6 +132,35 @@ public sealed class FrameThreadTests : IDisposable
         thread.Invoke(() => { });
         posted.Should().BeSameAs(framesThread, "posted work runs in order on the frames thread");
         FluentActions.Invoking(thread.ThrowIfFailed).Should().Throw<InvalidOperationException>().WithMessage("posted");
+    }
+
+    [Fact]
+    public void WorkSetForEveryPassRunsBeforePostedWork_OnEachPass_AndItsFailureReachesTheMainThread()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        var ran = new ConcurrentQueue<string>();
+        int passes = 0;
+        thread.Every(() =>
+        {
+            Interlocked.Increment(ref passes);
+            ran.Enqueue("every");
+        });
+
+        thread.Invoke(() => ran.Enqueue("invoked"));
+        string[] order = [.. ran];
+        int invoked = Array.IndexOf(order, "invoked");
+        invoked.Should().BePositive("the pass that ran the work ran the work set for every pass first");
+        order[invoked - 1].Should().Be("every");
+        int seen = Volatile.Read(ref passes);
+        SpinWait.SpinUntil(() => Volatile.Read(ref passes) > seen + 2, Patience).Should().BeTrue("it runs on every pass, with no work posted");
+
+        thread.Every(() => throw new InvalidOperationException("every"));
+        thread.Invoke(() => { });
+        FluentActions.Invoking(thread.ThrowIfFailed).Should().Throw<InvalidOperationException>().WithMessage("every");
+        thread.Close();
     }
 
     [Fact]

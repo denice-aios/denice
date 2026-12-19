@@ -188,9 +188,9 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Gets a service, fast: a shared service already answered from the current layer, by this thread or the last one to
-    /// ask, with no registration of that layer's chain changed since, is handed back with no lock: the current layer, its
-    /// change count and <see cref="Remembered{T}"/> are [AllocationFree] (DN0118 checks them).
+    /// Gets a service, fast: a shared service already answered from the current layer, by any thread, with no registration
+    /// of that layer's chain changed since, is handed back with no lock: the current layer, its change count and
+    /// <see cref="Remembered{T}"/> are [AllocationFree] (DN0118 checks them).
     /// Everything else takes the full path.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
@@ -220,8 +220,8 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Gets a shared service already answered from the current layer, by this thread or the last one to ask, with no
-    /// registration of that layer's chain changed since: never built here, so it allocates nothing.
+    /// Gets a shared service already answered from the current layer, by any thread, with no registration of that layer's
+    /// chain changed since: never built here, so it allocates nothing.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
     /// <returns>The service.</returns>
@@ -271,37 +271,19 @@ internal sealed class Lookup : Resolver
     protected override IReadOnlyList<object> ResolveAll(Type type) => Current.All(type);
 
     /// <summary>
-    /// The <typeparamref name="T"/> already answered for <paramref name="layer"/> under <paramref name="changes"/>, by this
-    /// thread or the last one to ask, or null when there is none to trust.
+    /// The <typeparamref name="T"/> already answered for <paramref name="layer"/> under <paramref name="changes"/>, kept on
+    /// that layer, or null when there is none to trust.
     /// </summary>
     [AllocationFree]
     private static T? Remembered<T>(Layer layer, long changes)
-        where T : class
-    {
-        if (Answered<T>.Mine is { } mine && mine.Holds(layer, changes))
-        {
-            return mine.Service;
-        }
-
-        if (Answered<T>.Last is { } last && last.Holds(layer, changes))
-        {
-            Answered<T>.Mine = last;
-            return last.Service;
-        }
-
-        return null;
-    }
+        where T : class =>
+        layer.Answer<T>() is { } answered && answered.Holds(layer, changes) ? answered.Service : null;
 
     /// <summary>
-    /// Remembers an answer for <paramref name="layer"/> under <paramref name="changes"/>, as this thread's and the last one.
+    /// Remembers an answer for <paramref name="layer"/> under <paramref name="changes"/>, on that layer.
     /// </summary>
     private static void Remember<T>(Layer layer, long changes, T answer)
-        where T : class
-    {
-        var answered = new Answered<T>(layer, changes, answer);
-        Answered<T>.Mine = answered;
-        Answered<T>.Last = answered;
-    }
+        where T : class => layer.Remember(new Answered<T>(layer, changes, answer));
 
     /// <summary>
     /// Builds production: runs the registrations, locks the layer and runs the startup check.

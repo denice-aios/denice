@@ -235,7 +235,7 @@ public sealed class TestLayerTests
         StartProduction();
         Layer mine = lookup.Begin(fallsThrough: true);
         IDep first = lookup.Fast<IDep>();
-        Answered<IDep>? kept = Answered<IDep>.Mine;
+        Answered<IDep>? kept = mine.Answer<IDep>();
         var elsewhere = new Lookup();
         int answeredElsewhere = 0;
         for (int index = 0; index < 100; index++)
@@ -252,7 +252,7 @@ public sealed class TestLayerTests
             other.Join();
 
             Assert.Same(first, lookup.Fast<IDep>());
-            Assert.Same(kept, Answered<IDep>.Mine);
+            Assert.Same(kept, mine.Answer<IDep>());
         }
 
         Assert.NotNull(kept);
@@ -263,22 +263,23 @@ public sealed class TestLayerTests
     [Fact]
     public void FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded()
     {
-        // Core Audio's real-time thread first asks for what the starting thread already answered: it must take that answer
-        // and not the full path (and the lookup's lock), which would remember a new answer of its own. A type no other test
-        // asks for, so nothing in parallel replaces it.
+        // Core Audio's real-time thread first asks for what the starting thread already answered: it must take that answer,
+        // kept on the layer, and not the full path (and the lookup's lock), which would remember a new answer of its own.
         lookup.StartForTests(r => r.Shared<IAnsweredElsewhere>(_ => new AnsweredElsewhere()));
-        Assert.Null(Answered<IAnsweredElsewhere>.Mine);
+        Layer layer = lookup.Begin(fallsThrough: true);
+        Assert.Null(layer.Answer<IAnsweredElsewhere>());
         IAnsweredElsewhere? answered = null;
         var starter = new Thread(() => answered = lookup.Fast<IAnsweredElsewhere>());
         starter.Start();
         starter.Join();
-        Answered<IAnsweredElsewhere>? handed = Answered<IAnsweredElsewhere>.Last;
+        Answered<IAnsweredElsewhere>? handed = layer.Answer<IAnsweredElsewhere>();
 
         IAnsweredElsewhere here = lookup.Fast<IAnsweredElsewhere>();
 
         Assert.NotNull(handed);
         Assert.Same(answered, here);
-        Assert.Same(handed, Answered<IAnsweredElsewhere>.Mine);
+        Assert.Same(handed, layer.Answer<IAnsweredElsewhere>());
+        lookup.End(layer);
     }
 
     [Fact]
