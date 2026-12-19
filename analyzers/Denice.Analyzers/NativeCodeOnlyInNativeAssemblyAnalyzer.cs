@@ -26,8 +26,8 @@ namespace Denice.Analyzers;
 /// checked. Generated code is analyzed only so a <c>[LibraryImport]</c> declaration, whose partial method the generator
 /// marks as generated, is seen; every other generated piece is skipped.
 /// <para>
-/// The rule is report-only (Info) while the native code it finds moves into the <c>*.Native</c> assemblies; once it finds
-/// none it becomes a build-failing warning.
+/// It is a warning, so it fails the build (warnings are errors); the native code it found moved into the <c>*.Native</c>
+/// assemblies, and every row of the native owner table names an owner in one.
 /// </para>
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -47,7 +47,7 @@ public sealed class NativeCodeOnlyInNativeAssemblyAnalyzer : DiagnosticAnalyzer
         title: "Native code must live only in a *.Native assembly",
         messageFormat: "'{0}' is native code ({1}) in {2}, which is not a *.Native assembly; move it into a *.Native assembly behind an interface",
         category: Category,
-        defaultSeverity: DiagnosticSeverity.Info,
+        defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "No production assembly other than a *.Native assembly may hold native code: a P/Invoke declaration or call, a Marshal or NativeLibrary member, a function-pointer call, the address of an [UnmanagedCallersOnly] method, a ComWrappers creation, unsafe code, or a native type (nint, nuint, a pointer, a function pointer, a native struct, a native callback delegate or a COM interface) in any field, property, event, parameter or return type. The native code moves into the OS's *.Native assembly behind an interface its callers already use.");
 

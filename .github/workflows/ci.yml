@@ -559,19 +559,29 @@ jobs:
       # proven or not, so a release always has this build's recording and result. It needs only the layouts, so it runs
       # after a failed test step too: the recording never depends on the tests, and the job still fails on them.
       # First the rules its log is held to (eng/check-diagnostics-log.sh) are tested on logs written for the purpose.
+      # Whether this leg records this build's diagnostics run, decided once for the steps that test and make it: the
+      # osx-arm64 leg, with its layouts built (or, in a probe, with the diagnostics asked for and the layouts or the probe's
+      # build ready).
+      - name: Decide whether this leg records the diagnostics run
+        id: diagnostics-plan
+        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
+          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
+          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
+          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        run: echo "run=true" >> "$GITHUB_OUTPUT"
       - name: The diagnostics log rules fail a wrong run and pass a right one
         id: diagnostics-log-rules
-        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
-          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
-          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
-          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
         run: bash eng/test-check-diagnostics-log.sh
+      # Then the step's own teardown evidence, on a fake loader: a hung teardown's stacks are kept at each mark, every file
+      # the result names is complete, and the log says how long teardown took.
+      - name: The diagnostics run keeps a hung teardown's stacks
+        id: diagnostics-teardown-evidence
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
+        run: bash eng/test-run-diagnostics.sh
       - name: Diagnostics run through the real loader (this build's script, recorded)
         id: diagnostics
-        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
-          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
-          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
-          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
         env:
           DIAGNOSTICS_SCRIPTS: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.script_paths }}
         run: bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 diagnostics-out

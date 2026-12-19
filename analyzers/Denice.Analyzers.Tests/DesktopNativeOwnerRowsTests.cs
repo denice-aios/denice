@@ -9,43 +9,45 @@ using static Denice.Analyzers.Tests.ProductionOwnerRows;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The shared desktop core's row of the production native owner table (step 9): in <c>Denice.Desktop</c>
-/// ICefRuntimeLoader owns libcef, loads it by the path the CEF locator finds, and binds the CEF binding's imports to it.
-/// Denice.Desktop is enforced, so no other class there may load a library or set an import resolver. Run with the
-/// production analyzers.
+/// The shared desktop core's row of the production native owner table: in <c>Denice.Desktop.Native</c> ICefRuntimeLoader
+/// owns libcef, loads it by the path the CEF locator finds, and binds the CEF binding's imports to it. Every assembly is
+/// enforced, so no other class there may load a library or set an import resolver, and the loader itself may not in
+/// <c>Denice.Desktop</c>. Run with the production analyzers.
 /// </summary>
 public class DesktopNativeOwnerRowsTests
 {
-    private const string Browser = CrossPlatformBoundary.DesktopName + ".Browser";
-
     private const string OwnerInterfaces = """
-        namespace Denice.Desktop.Browser { public interface ICefRuntimeLoader { } }
+        namespace Denice.Desktop.Native { public interface ICefRuntimeLoader { } }
         """;
 
     [Fact]
-    public void Libcef_IsOwnedByTheCefRuntimeLoaderInTheDesktopCore()
+    public void Libcef_IsOwnedByTheCefRuntimeLoaderInTheDesktopNativeAssembly()
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.LibCef, string.Empty));
 
-        Assert.Equal(Browser, row.Namespace);
+        Assert.Equal(CrossPlatformBoundary.DesktopNativeName, row.Namespace);
         Assert.Equal("ICefRuntimeLoader", row.Name);
         Assert.True(row.LoadsPackagedLibrary);
-        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.DesktopName)));
+        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.DesktopNativeName)));
+        Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.DesktopName)));
         Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.LinuxName)));
     }
 
     [Fact]
     public async Task OnlyTheLoader_MayLoadTheDeployedCefLibraryAndBindItsImports()
     {
-        Assert.Empty(await RunDn0101Async(Loader(" : ICefRuntimeLoader"), CrossPlatformBoundary.DesktopName));
+        Assert.Empty(await RunDn0101Async(Loader(" : ICefRuntimeLoader"), CrossPlatformBoundary.DesktopNativeName));
 
         // Two uses outside the owner: the computed-path load and the import resolver.
-        Assert.Equal(2, (await RunDn0101Async(Loader(string.Empty), CrossPlatformBoundary.DesktopName)).Length);
+        Assert.Equal(2, (await RunDn0101Async(Loader(string.Empty), CrossPlatformBoundary.DesktopNativeName)).Length);
+
+        // The loader itself, compiled into the desktop core, is not the owner.
+        Assert.Equal(2, (await RunDn0101Async(Loader(" : ICefRuntimeLoader"), CrossPlatformBoundary.DesktopName)).Length);
     }
 
     private static string Loader(string implements) => OwnerInterfaces + $$"""
 
-        namespace Denice.Desktop.Browser
+        namespace Denice.Desktop.Native
         {
             using System.Runtime.InteropServices;
 

@@ -102,13 +102,15 @@ public sealed class NoOsBranchingOutsideCrossPlatformAnalyzer : DiagnosticAnalyz
             return;
         }
 
-        // The core Denice.CrossPlatform contract library is shared, not per-OS, so neither rule constrains it.
-        if (CrossPlatformBoundary.IsCrossPlatformLibrary(context.Compilation))
+        // The core Denice.CrossPlatform contract library is shared, not per-OS, so neither rule constrains it. A shared
+        // .Native assembly (Posix.Native, Desktop.Native) is a platform assembly only for its native calls: it falls through.
+        if (CrossPlatformBoundary.IsCrossPlatformLibrary(context.Compilation)
+            && !CrossPlatformBoundary.IsSharedNativeAssembly(context.Compilation.AssemblyName))
         {
             return;
         }
 
-        // Every OS-agnostic assembly: DN0009 bans OS branching outright.
+        // Every OS-agnostic assembly, a shared .Native one included: DN0009 bans OS branching outright.
         context.RegisterSyntaxNodeAction(AnalyzeInvocation, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxTreeAction(AnalyzePlatformDirectives);
     }

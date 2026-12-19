@@ -175,6 +175,20 @@ public class NoOsBranchingOutsideCrossPlatformAnalyzerTests
         Assert.Empty(await AnalyzerRunner.RunAsync<NoOsBranchingOutsideCrossPlatformAnalyzer>(WindowsGateSource, assemblyName));
     }
 
+    [Theory]
+    [InlineData("Denice.Desktop.Native")]
+    [InlineData("Denice.CrossPlatform.Posix.Native")]
+    public async Task OsBranching_InASharedNativeLibrary_IsReportedAsAg0009(string assemblyName)
+    {
+        // A shared .Native assembly compiles for more than one OS: it may declare its owner's native calls (DN0008), but
+        // it keeps the cross-platform rules, so any OS branch, the cross-POSIX gate included, is DN0009's.
+        foreach (string source in new[] { OperatingSystemBranchSource, SingleOsMacBranchSource, WindowsGateSource, PlatformIfDirectiveSource })
+        {
+            Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<NoOsBranchingOutsideCrossPlatformAnalyzer>(source, assemblyName));
+            Assert.Equal("DN0009", diagnostic.Id);
+        }
+    }
+
     [Fact]
     public async Task SingleOsBranch_InCoreCrossPlatformLibrary_IsNotReported()
     {
