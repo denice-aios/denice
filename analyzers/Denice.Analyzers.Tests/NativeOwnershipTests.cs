@@ -16,6 +16,9 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 public class NativeOwnershipTests
 {
+    // A member that loads a library into an instance field each time it is called.
+    private const string LoadsIntoInstanceField = "        private nint _library;\n        public void Load(string path) { _library = NativeLibrary.Load(path); }";
+
     private const string NotReleased = "' (close, free or release it) before all references to it are out of scope";
 
     private static readonly string[] OpenOnly = { "Open" };
@@ -197,6 +200,65 @@ public class NativeOwnershipTests
 
         Assert.Equal(native, NativeThings.Of(compilation).IsValueBox(window));
     }
+
+    [Fact]
+    public async Task ALibraryHandleANativeOwnersStaticFieldKeeps_IsKeptForTheProcess_WithNoDispose() =>
+        Assert.Empty(await Dn0110OverFixtureAsync(NativeOwnerFixture.Subject(
+            NativeOwnerFixture.AlsaOwner,
+            "        private static nint library;\n        public void Load(string path) { library = NativeLibrary.Load(path); }")));
+
+    [Fact]
+    public async Task ALibraryHandleTheOneOwnerServicesInstanceFieldKeeps_IsKeptForTheProcess() =>
+        Assert.Empty(await Dn0110InRegistrationAsync(LoadsIntoInstanceField, shared: true));
+
+    [Fact]
+    public async Task ALibraryHandleAPerUseOwnersInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await Dn0110InRegistrationAsync(LoadsIntoInstanceField, shared: false));
+
+    [Fact]
+    public async Task ALibraryHandleAnUnregisteredOwnersInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await Dn0110OverFixtureAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, LoadsIntoInstanceField)));
+
+    [Fact]
+    public async Task ALibraryHandleAnotherClasssFieldKeeps_IsReported() =>
+        Assert.Single(await Dn0110OverFixtureAsync(NativeOwnerFixture.Subject(string.Empty, LoadsIntoInstanceField)));
+
+    [Fact]
+    public async Task ANativeOwnersFieldHoldingAnythingButALibraryHandle_IsReported() =>
+        Assert.Single(await Dn0110InRegistrationAsync(
+            "        private nint _memory;\n        public void Take() { _memory = Marshal.AllocHGlobal(16); }",
+            shared: true));
+
+    [Fact]
+    public async Task AnOwnerServicesInstanceFieldCopiedFromAnotherFieldOfTheClass_DoesNotHideTheAllocation()
+    {
+        // DN0110 reports the allocation on the field that owns it; the copy owns nothing, and it keeps nothing for the
+        // process either, so the allocation is still reported.
+        const string members = "        private nint _scratch;\n        private nint _kept;\n"
+            + "        public void Take() { _scratch = Marshal.AllocHGlobal(16); _kept = _scratch; }";
+
+        Diagnostic[] reported = await Dn0110InRegistrationAsync(members, shared: true);
+
+        Assert.Contains(reported, diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("'_scratch'", System.StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("(nint)(-1)")]
+    [InlineData("-1")]
+    public async Task AnOwnerServicesLibraryFieldAlsoResetToAConstantSentinel_IsKeptForTheProcess(string sentinel) =>
+        Assert.Empty(await Dn0110InRegistrationAsync(LoadsIntoInstanceField + "\n        public void Forget() { _library = " + sentinel + "; }", shared: true));
+
+    private static async Task<Diagnostic[]> Dn0110InRegistrationAsync(string members, bool shared) =>
+        (await NativeOwnerFixture.RunInRegistrationFileAsync(
+            new DisposeOwnedFieldsAnalyzer(NativeOwnerFixture.Table),
+            NativeOwnerFixture.RegisteredSubject(NativeOwnerFixture.AlsaOwner, members, shared)).ConfigureAwait(false))
+            .Where(diagnostic => string.Equals(diagnostic.Id, DisposeOwnedFieldsAnalyzer.DiagnosticId, System.StringComparison.Ordinal))
+            .ToArray();
+
+    private static async Task<Diagnostic[]> Dn0110OverFixtureAsync(string source) =>
+        (await NativeOwnerFixture.RunAsync(new DisposeOwnedFieldsAnalyzer(NativeOwnerFixture.Table), source, NativeOwnerFixture.NativeAssembly).ConfigureAwait(false))
+            .Where(diagnostic => string.Equals(diagnostic.Id, DisposeOwnedFieldsAnalyzer.DiagnosticId, System.StringComparison.Ordinal))
+            .ToArray();
 
     private static async Task<Diagnostic[]> Dn0109OverFixtureAsync(string source) =>
         (await NativeOwnerFixture.RunAsync(new DisposeOwnedObjectsAnalyzer(NativeOwnerFixture.Table), source, NativeOwnerFixture.NativeAssembly).ConfigureAwait(false))

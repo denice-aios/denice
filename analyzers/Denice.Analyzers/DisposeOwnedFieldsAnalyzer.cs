@@ -96,6 +96,23 @@ public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
         NativeFieldNotReleasedRule,
         NativeTypeNotDisposableRule);
 
+    private readonly NativeOwnerTable _owners;
+
+    /// <summary>Initializes a new instance of the <see cref="DisposeOwnedFieldsAnalyzer"/> class over the production
+    /// native owner table.</summary>
+    public DisposeOwnedFieldsAnalyzer()
+        : this(NativeOwners.Table)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="DisposeOwnedFieldsAnalyzer"/> class over
+    /// <paramref name="owners"/>, which says which fields may keep a library for the process.</summary>
+    /// <param name="owners">The native owner table.</param>
+    internal DisposeOwnedFieldsAnalyzer(NativeOwnerTable owners)
+    {
+        _owners = owners;
+    }
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
 
@@ -110,14 +127,6 @@ public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze);
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(OnCompilationStart);
-    }
-
-    private static void OnCompilationStart(CompilationStartAnalysisContext context)
-    {
-        if (OwnershipFacts.Start(context, Report) is { } facts)
-        {
-            context.RegisterCompilationEndAction(end => ReportNative(end, facts));
-        }
     }
 
     /// <summary>
@@ -137,7 +146,7 @@ public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
             bool disposable = facts.IsDisposable(holder.Key);
             foreach (KeyValuePair<StoredSlot, string> owned in holder.Value.Where(owned => facts.IsReleasedNative(owned.Key.Type)))
             {
-                if (disposable && owned.Key.Symbol is IFieldSymbol field && facts.IsReleasedInDispose(field))
+                if (owned.Key.Symbol is IFieldSymbol field && ((disposable && facts.IsReleasedInDispose(field)) || facts.IsKeptForProcess(field)))
                 {
                     continue;
                 }
@@ -196,6 +205,14 @@ public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
         foreach (KeyValuePair<IFieldSymbol, FieldSource> owned in ownership.Owned().Where(owned => owned.Value.OwnedParameter is not null))
         {
             context.ReportDiagnostic(Diagnostic.Create(OwnedFieldTypeNotDisposableRule, owned.Key.Locations.FirstOrDefault(), context.Symbol.Name, owned.Key.Name, owned.Value.OwnedParameter!.Name));
+        }
+    }
+
+    private void OnCompilationStart(CompilationStartAnalysisContext context)
+    {
+        if (OwnershipFacts.Start(context, Report, _owners) is { } facts)
+        {
+            context.RegisterCompilationEndAction(end => ReportNative(end, facts));
         }
     }
 }

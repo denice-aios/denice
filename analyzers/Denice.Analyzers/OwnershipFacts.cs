@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -40,6 +41,7 @@ internal sealed partial class OwnershipFacts
     private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _holders = new(SymbolEqualityComparer.Default);
     private readonly System.Lazy<Dictionary<StoredSlot, List<string>>> _releases;
     private readonly System.Lazy<Dictionary<StoredSlot, FieldWrite[]>> _resolved;
+    private HashSet<ITypeSymbol>? _shared;
 
     private OwnershipFacts(Compilation compilation, DisposalTypes types)
     {
@@ -50,13 +52,23 @@ internal sealed partial class OwnershipFacts
         _resolved = new System.Lazy<Dictionary<StoredSlot, FieldWrite[]>>(Resolve);
     }
 
+    // The classes this compilation's registration files register with Registrar.Shared: each is made once per layer.
+    private HashSet<ITypeSymbol> SharedServices => _shared ??= new HashSet<ITypeSymbol>(
+        _compilation.SyntaxTrees
+            .Where(tree => LocatedRegistrations.IsRegistrationFile(tree.FilePath))
+            .SelectMany(tree => LocatedRegistrations.In(tree, _compilation.GetSemanticModel(tree), CancellationToken.None))
+            .Where(registration => registration.IsShared && registration.Implementation is not null)
+            .Select(registration => registration.Implementation!.OriginalDefinition),
+        SymbolEqualityComparer.Default);
+
     /// <summary>Starts gathering the facts of a compilation and registers what they read.</summary>
     /// <param name="context">The compilation start context.</param>
     /// <param name="onTypeEnd">What to do at each type's end with DN0110's finished view of it, if anything.</param>
+    /// <param name="owners">The native owner table, or null for the production one.</param>
     /// <returns>The facts, or null when the compilation has no <see cref="IDisposable"/> (DN0110 then does not run).</returns>
-    public static OwnershipFacts? Start(CompilationStartAnalysisContext context, System.Action<SymbolAnalysisContext, TypeFieldOwnership>? onTypeEnd = null)
+    public static OwnershipFacts? Start(CompilationStartAnalysisContext context, System.Action<SymbolAnalysisContext, TypeFieldOwnership>? onTypeEnd = null, NativeOwnerTable? owners = null)
     {
-        if (DisposalTypes.Of(context.Compilation) is not { } types)
+        if (DisposalTypes.Of(context.Compilation, owners ?? NativeOwners.Table) is not { } types)
         {
             return null;
         }
@@ -87,6 +99,22 @@ internal sealed partial class OwnershipFacts
     /// <param name="type">The type.</param>
     /// <returns><see langword="true"/> when it is.</returns>
     public bool IsReleasedNative(ITypeSymbol type) => _types.IsReleasedNative(type);
+
+    /// <summary>
+    /// Returns whether a field keeps a library for the whole process, so it needs no release: a field of a native owner
+    /// class (<see cref="DisposalTypes.KeepsForProcess"/>) where every value written is a library handle
+    /// (<see cref="NativeThings.IsLibraryLoad(IMethodSymbol)"/>), an export looked up in a library
+    /// (<see cref="NativeThings.IsLibraryExport"/>) or a constant, in a static field, or in an instance field only of the
+    /// process's one owner service (a class its own assembly registers with <c>Registrar.Shared</c>). A value the facts cannot trace to its maker (a copy of
+    /// another field of the class) is none of these. DN0110 and DN0113 read it here alone. Call at the compilation's end.
+    /// </summary>
+    /// <param name="field">The field.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool IsKeptForProcess(IFieldSymbol field) =>
+        _types.KeepsForProcess(field)
+        && (field.IsStatic || SharedServices.Contains(field.ContainingType.OriginalDefinition))
+        && StoredSlot.Of(field) is { } slot && WritesOf(slot) is { Count: > 0 } writes
+        && writes.All(write => IsConstant(write) || (write.Origins.Count > 0 && write.Origins.All(IsLibraryValue)));
 
     /// <summary>Returns every value written to a slot, each read for where it came from. Call at the compilation's end.</summary>
     /// <param name="slot">The slot.</param>
@@ -210,6 +238,21 @@ internal sealed partial class OwnershipFacts
 
         return makers;
     }
+
+    /// <summary>Returns whether a value came from a library: a library handle (<c>NativeLibrary.Load</c> or <c>TryLoad</c>
+    /// made it) or an export looked up in a library (<c>GetExport</c>, <c>TryGetExport</c>).</summary>
+    /// <param name="origin">Where the value came from.</param>
+    /// <returns><see langword="true"/> when it did.</returns>
+    internal static bool IsLibraryValue(ValueOrigin origin) =>
+        (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
+        || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source));
+
+    // A write of a constant only: a constant raw expression ((nint)(-1), new IntPtr(-1)), or a value that can only be zero
+    // or such a constant.
+    private static bool IsConstant(FieldWrite write) =>
+        write.IsConstant
+        || (write.Body is not null && write.Value.Kind == PointsToKind.Known && !write.Value.Locations.IsEmpty
+            && write.Value.Locations.All(location => location.IsNull || (location.Creation is { } made && NativeThings.IsConstantRaw(made))));
 
     // The values a call is given: its arguments and the object it is made on.
     private static IEnumerable<IOperation> GivenTo(IInvocationOperation call) =>
@@ -469,7 +512,7 @@ internal sealed partial class OwnershipFacts
                     if (parameter.RefKind == RefKind.Ref && argument.Parent is IInvocationOperation call
                         && call.Arguments.FirstOrDefault(other => string.Equals(other.Parameter?.Name, "value", System.StringComparison.Ordinal)) is { } value)
                     {
-                        Store(body, slot, body.ValueOf(value.Value), null);
+                        Store(body, slot, value.Value, null);
                     }
                     else
                     {
@@ -499,14 +542,15 @@ internal sealed partial class OwnershipFacts
         }
     }
 
-    private void Store(OwnershipBody body, StoredSlot? slot, IOperation value, ITypeSymbol? valueType) => Store(body, slot, body.ValueOf(value), valueType);
+    private void Store(OwnershipBody body, StoredSlot? slot, IOperation value, ITypeSymbol? valueType) =>
+        Store(body, slot, body.ValueOf(value), valueType, NativeThings.IsConstantRaw(value));
 
-    private void Store(OwnershipBody body, StoredSlot? slot, PointsTo value, ITypeSymbol? valueType)
+    private void Store(OwnershipBody body, StoredSlot? slot, PointsTo value, ITypeSymbol? valueType, bool isConstant = false)
     {
         if (slot is not null)
         {
             string? writer = IsInside(body.Member, slot.Holder) ? null : body.Member.ContainingType?.Name ?? body.Member.Name;
-            Add(slot, new FieldWrite(body, value, valueType, writer));
+            Add(slot, new FieldWrite(body, value, valueType, writer, isConstant));
         }
     }
 

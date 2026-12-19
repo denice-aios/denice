@@ -105,8 +105,9 @@ internal sealed class NativeThings
     };
 
     /// <summary>
-    /// Returns whether a method is .NET's library loader (<c>NativeLibrary.Load</c> or <c>TryLoad</c>): the only native
-    /// value that is kept for the whole process in a static field of its native owner (<see cref="NativeOwnerTable.KeepsForProcess"/>).
+    /// Returns whether a method is .NET's library loader (<c>NativeLibrary.Load</c> or <c>TryLoad</c>): with an export
+    /// looked up in a library (<see cref="IsLibraryExport"/>), the only native value a field of a native owner class keeps
+    /// for the whole process (<see cref="OwnershipFacts.IsKeptForProcess"/>).
     /// </summary>
     /// <param name="method">The method, if known.</param>
     /// <returns><see langword="true"/> when it is.</returns>
@@ -120,6 +121,21 @@ internal sealed class NativeThings
     public static bool IsLibraryLoad(IOperation? creation) =>
         (creation?.Parent is IArgumentOperation { Parent: IInvocationOperation filled } ? filled : creation) is IInvocationOperation { TargetMethod: var method }
         && IsLibraryLoad(method);
+
+    /// <summary>
+    /// Returns whether an operation makes a raw native value from a constant number (<c>new IntPtr(-1)</c>,
+    /// <c>(nint)(-1)</c>): a sentinel, no native thing to release.
+    /// </summary>
+    /// <param name="made">The operation that made the value.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool IsConstantRaw(IOperation made) => made switch
+    {
+        _ when made.ConstantValue.HasValue => true,
+        IObjectCreationOperation { Type.SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr } creation =>
+            creation.Arguments.All(argument => argument.Value.ConstantValue.HasValue),
+        IConversionOperation conversion => IsRaw(conversion.Type) && conversion.Operand.ConstantValue.HasValue,
+        _ => false,
+    };
 
     /// <summary>
     /// Returns whether a method looks up an export of a loaded library (<c>NativeLibrary.GetExport</c> or

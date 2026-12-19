@@ -18,8 +18,10 @@ internal sealed class FieldWrite
     /// <param name="value">The objects the value may be.</param>
     /// <param name="valueType">The value's type, if it is an element put into a collection.</param>
     /// <param name="writer">The class that wrote it, when that is not the slot's holder.</param>
-    public FieldWrite(OwnershipBody body, PointsTo value, ITypeSymbol? valueType, string? writer)
+    /// <param name="isConstant">Whether the written expression is a constant raw value (<see cref="NativeThings.IsConstantRaw"/>).</param>
+    public FieldWrite(OwnershipBody body, PointsTo value, ITypeSymbol? valueType, string? writer, bool isConstant = false)
     {
+        IsConstant = isConstant;
         Body = body;
         Value = value;
         ValueType = valueType;
@@ -35,6 +37,10 @@ internal sealed class FieldWrite
         ValueType = valueType;
         Value = PointsTo.Unknown;
     }
+
+    /// <summary>Gets a value indicating whether the written expression is a constant raw value: a sentinel such as
+    /// <c>(nint)(-1)</c> or <c>new IntPtr(-1)</c>, the compiler's folded constants included.</summary>
+    public bool IsConstant { get; }
 
     /// <summary>Gets the writing body, or null when the origin is known.</summary>
     public OwnershipBody? Body { get; }

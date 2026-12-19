@@ -350,6 +350,25 @@ jobs:
           $usr = Join-Path $root 'usr\bin'
           if (-not (Test-Path -LiteralPath (Join-Path $usr 'file.exe') -PathType Leaf)) { throw "Git for Windows has no $usr\file.exe." }
           $bin, $usr | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # A failed fixture run is decided by eng/rerun-unstable-tests.py, which needs Python; this runner has none of its own.
+      # The pinned embeddable Python (eng/dev-tools.json, our ci-mirror copy first) goes into this job's temp folder only,
+      # never onto the VM, and the fixtures step runs the script with it (DENICE_PYTHON).
+      - name: Fetch the pinned Python for the unstable-test reruns
+        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
+        shell: bash
+        run: bash eng/download-pinned.sh --tool python-embed-amd64.zip "$RUNNER_TEMP/python-embed-amd64.zip"
+      - name: Require the pinned Python for the unstable-test reruns
+        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'python'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'python-embed-amd64.zip') -DestinationPath $folder
+          $python = Join-Path $folder 'python.exe'
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "The pinned Python has no $($python): eng/rerun-unstable-tests.py needs it." }
+          $version = & $python --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "The pinned Python at $python does not run ($version): eng/rerun-unstable-tests.py needs it." }
+          "Python for the unstable-test reruns: $python, $version"
+          "DENICE_PYTHON=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Record application and test source identities
         shell: bash
         env:
@@ -924,14 +943,12 @@ jobs:
           elif cp "${maps[@]}" evidence/perf-maps/; then :; else
             echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
           fi
-      # Lists the failed fixtures in the step summary, each with its Stability=Unstable cause (for example cef#4384) only when
-      # that test's own output carries the cause's signature, so a red run from a known cause is recognisable at a glance and
-      # any other failure is read on its own. The flag changes no gate.
-      # It also reports the start's timeline the screen fixture logged (main, first frame, ready) in the summary and evidence.
-      - name: Summarize failed Linux fixtures and their Unstable causes
+      # The failed fixtures, each with the Unstable cause its output matched and its rerun, are in the summary already
+      # (eng/rerun-unstable-tests.py, run by the fixtures step). This reports the start's timeline the screen fixture logged
+      # (main, first frame, ready) in the summary and evidence.
+      - name: Summarize the Linux start's timeline
         if: always() && inputs.linux_check == 'hardware-fixtures'
         run: |
-          bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
           bash eng/startup-times.sh linux-x64 evidence/hardware.trx | tee evidence/startup-times-linux-x64.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer

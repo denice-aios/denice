@@ -97,24 +97,28 @@ internal sealed unsafe partial class AlsaPcm
             return real;
         }
 
+        // The engine holds a token it never dereferences as its snd_pcm_t*: the redirection keeps it until the engine
+        // closes it, and CloseHandle frees it then. When the redirection fails to take it, it is freed here (freeing
+        // zero, when the allocation itself failed, does nothing).
+        nint token = 0;
         try
         {
-            *pcm = OpenPlayback(engine, device, mode);
-            return 0;
+            token = (nint)NativeMemory.AllocZeroed(HandleBytes);
+            engine.PlaybackOpened(token, device, mode);
         }
         catch (OutOfMemoryException failure) when (engine.Target.Failed(failure))
         {
+            NativeMemory.Free((void*)token);
             return OutOfMemory;
         }
-    }
+        catch
+        {
+            NativeMemory.Free((void*)token);
+            throw;
+        }
 
-    // The engine holds a token it never dereferences as its snd_pcm_t*: the redirection keeps it until the engine closes
-    // it, and CloseHandle frees it then.
-    private static nint OpenPlayback(AlsaEngineRedirection engine, string device, int mode)
-    {
-        nint token = (nint)NativeMemory.AllocZeroed(HandleBytes);
-        engine.PlaybackOpened(token, device, mode);
-        return token;
+        *pcm = token;
+        return 0;
     }
 
     [UnmanagedCallersOnly]
