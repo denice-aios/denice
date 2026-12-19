@@ -21458,7 +21458,7 @@
    "after": [
     "mac-patching"
    ],
-   "shape": "IObjectiveCRuntime (114 members) and ICoreFoundation pass every Objective-C and CF object as nint; AppKitApplication keeps NSApplication; Activity keeps a token it was handed; callers retain/release by hand.",
+   "shape": "IObjectiveCRuntime (114 members) and ICoreFoundation pass every Objective-C and CF object as nint; AppKitApplication keeps NSApplication; Activity keeps a token it was handed; callers retain/release by hand. #279 adds IObjectiveCRuntime.FreeGlobalBlock(nint) (a global block made by GlobalBlock is now freed by the hook that made it, so it is no longer process-lifetime) and AppKitApplication.AppKitExport(string) (hands AccessibilityDisplay an AppKit export as nint, so the one AppKit handle stays in AppKitApplication).",
    "owners": [
     [
      "RetainedObject (exists, SafeHandle)",
@@ -21467,8 +21467,13 @@
     ],
     [
      "AppKitApplication",
-     "NSApplication sharedApplication + its run state",
+     "NSApplication sharedApplication + its run state; the one AppKit library handle and the exports looked up in it",
      "nothing for the shared app; made IDisposable for what it adds"
+    ],
+    [
+     "ObjectiveCBlock (class)",
+     "GlobalBlock: the block, its descriptor and its signature in one allocation",
+     "frees it in Dispose; the block owner (SpeechSynthesizerHook, AccessibilityDisplay) disposes it"
     ],
     [
      "Activity",
@@ -21476,7 +21481,7 @@
      "endActivity"
     ]
    ],
-   "removes": "nint object parameters and returns on IObjectiveCRuntime/ICoreFoundation for everything that is not a class, selector or block (those are process-lifetime); hand retain/release calls in callers.",
+   "removes": "nint object parameters and returns on IObjectiveCRuntime/ICoreFoundation for everything that is not a class or selector (those are process-lifetime); global blocks become ObjectiveCBlock owners, so GlobalBlock/FreeGlobalBlock stop passing nint; AppKitApplication.AppKitExport goes away (AppKitApplication reads the export itself and hands the caller a RetainedObject for the notification name); hand retain/release calls in callers.",
    "fit": "Does not fit as one owner per object: objc_msgSend is a generic call surface. Target: the runtime takes and returns RetainedObject, and raw ids stay inside ObjectiveCRuntime. This is the largest single step."
   },
   {
