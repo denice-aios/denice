@@ -1,0 +1,40 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="analyzers/Denice.Analyzers.Tests/Denice.Analyzers.Tests.csproj" />
+    <Project Path="analyzers/Denice.Analyzers/Denice.Analyzers.csproj" />
+    <Project Path="src/Denice.Abstractions/Denice.Abstractions.csproj" />
+    <Project Path="src/Denice.Boundaries/Denice.Boundaries.csproj" />
+    <Project Path="src/Denice.Composition/Denice.Composition.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Linux.Native/Denice.CrossPlatform.Linux.Native.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Linux.Proof/Denice.CrossPlatform.Linux.Proof.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Linux/Denice.CrossPlatform.Linux.csproj" />
+    <Project Path="src/Denice.CrossPlatform.MacOS.Native/Denice.CrossPlatform.MacOS.Native.csproj" />
+    <Project Path="src/Denice.CrossPlatform.MacOS.Proof/Denice.CrossPlatform.MacOS.Proof.csproj" />
+    <Project Path="src/Denice.CrossPlatform.MacOS/Denice.CrossPlatform.MacOS.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Posix.Native/Denice.CrossPlatform.Posix.Native.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Windows.Native/Denice.CrossPlatform.Windows.Native.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Windows.Proof/Denice.CrossPlatform.Windows.Proof.csproj" />
+    <Project Path="src/Denice.CrossPlatform.Windows/Denice.CrossPlatform.Windows.csproj" />
+    <Project Path="src/Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <Project Path="src/Denice.Desktop/Denice.Desktop.csproj" />
+    <Project Path="src/Denice.Desktop.Native/Denice.Desktop.Native.csproj" />
+    <Project Path="src/Denice.Engine/Denice.Engine.csproj" />
+    <Project Path="src/Denice.Runtime/Denice.Runtime.csproj" />
+    <Project Path="src/Denice.Scripting/Denice.Scripting.csproj" />
+    <Project Path="src/Denice.Settings/Denice.Settings.csproj" />
+    <Project Path="src/Denice.Updates/Denice.Updates.csproj" />
+    <Project Path="src/Denice.Yaml/Denice.Yaml.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj" />
+    <Project Path="tests/Denice.Runtime.Tests/Denice.Runtime.Tests.csproj" />
+    <Project Path="tests/Denice.TestHelpers/Denice.TestHelpers.csproj" />
+    <Project Path="tests/Denice.Tests/Denice.Tests.csproj" />
+  </Folder>
+</Solution>
