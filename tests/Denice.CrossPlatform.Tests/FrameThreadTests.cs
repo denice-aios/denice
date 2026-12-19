@@ -149,6 +149,8 @@ public sealed class FrameThreadTests : IDisposable
             ran.Enqueue("every");
         });
 
+        // A pass already under way when the work was set may not have run it; every pass after the first that did runs it.
+        SpinWait.SpinUntil(() => Volatile.Read(ref passes) > 0, Patience).Should().BeTrue("the frames thread runs the work set for every pass");
         thread.Invoke(() => ran.Enqueue("invoked"));
         string[] order = [.. ran];
         int invoked = Array.IndexOf(order, "invoked");
