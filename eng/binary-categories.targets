@@ -155,8 +155,12 @@
   <!-- The located-types pass: builds eng/located-types (in a process of its own, so it restores and builds apart from this
        build) and runs it over every .NET project for every OS. It runs when a project or build file, a registration file
        (Registration.cs, PlatformServices.cs) or its own source is newer than its last run, and rewrites its file only when
-       what it found changed, so the categories file below is rewritten only then. Its result depends only on those files,
-       so every machine, local or CI, writes the same list. -->
+       what it found changed, so the categories file below is rewritten only then. It loads the projects from their source
+       alone (eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad), never needing an OS's native payload, so every
+       project loads for its own OS on every machine. Its result depends only on those files, so every machine, local or CI,
+       writes the same list; the build log gives its SHA-256 hash, to compare machines. A project that loads for no target
+       OS fails the build (the pass exits 3 and names each one on its error output); the stamp of the last run is deleted
+       before the pass runs, so a failed pass is never taken as current. -->
   <Target Name="DeniceWriteLocatedTypes"
           DependsOnTargets="_DeniceFindBinaryCategoryInputs"
           Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceLocatedTypesInput)"
@@ -164,19 +168,14 @@
     <Exec Command="&quot;$(_DeniceDotnet)&quot; build &quot;$(_DeniceLocatedTypesProject)&quot; -c Release -o &quot;$(_DeniceLocatedTypesToolDir)&quot; -nologo -v q"
           StandardOutputImportance="low" />
     <WriteLinesToFile File="$(_DeniceLocatedTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <!-- Exit code 3: a project loaded for no target OS (a fresh checkout whose per-OS native payload is not restored yet).
-         The file is written with the unresolved loads, but the pass is not stamped as current, so the next build runs it
-         again instead of keeping a partial list until a project or registration file changes. -->
+    <Delete Files="$(_DeniceLocatedTypesStamp)" />
     <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; &quot;$(_DeniceLocatedTypesFile)&quot; &quot;$(_DeniceShippedOsRids)&quot; &quot;$(_DeniceLocatedTypesProjects)&quot;"
-          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" IgnoreExitCode="true">
-      <Output TaskParameter="ExitCode" PropertyName="_DeniceLocatedTypesExit" />
-    </Exec>
-    <Error Condition="'$(_DeniceLocatedTypesExit)' != '0' and '$(_DeniceLocatedTypesExit)' != '3'"
-           Text="The located-types pass failed (exit code $(_DeniceLocatedTypesExit))." />
-    <Message Condition="'$(_DeniceLocatedTypesExit)' == '3'" Importance="high"
-             Text="The located-types pass could not load every project yet; it runs again on the next build." />
-    <Touch Condition="'$(_DeniceLocatedTypesExit)' == '0'" Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
-    <Delete Condition="'$(_DeniceLocatedTypesExit)' == '3'" Files="$(_DeniceLocatedTypesStamp)" />
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" LogStandardErrorAsError="true" />
+    <GetFileHash Files="$(_DeniceLocatedTypesFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_DeniceLocatedTypesHash" />
+    </GetFileHash>
+    <Message Importance="high" Text="Located types: $(_DeniceLocatedTypesFile) SHA-256 $(_DeniceLocatedTypesHash)" />
+    <Touch Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
   </Target>
 
   <!-- The packaging roots from eng/shipped-roots.conf (KEY=value lines; '#' starts a comment): the .NET project the

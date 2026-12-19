@@ -19,16 +19,24 @@ namespace Denice.LocatedTypes;
 /// <c>Registration.cs</c> and <c>PlatformServices.cs</c>; a registration anywhere else is not read) with
 /// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
-/// their intermediate files apart from every real build's. A project with no registration call in its registration files
-/// is never compiled. A project whose load fails for the OS (the workspace reports a failure, as when a per-OS project's
-/// pinned native payload is not restored yet) is not loaded for it, even though the workspace keeps what it could read.
+/// their intermediate files apart from every real build's, and as a source-only load (<see cref="SourceOnlyLoad"/>), so a
+/// per-OS project loads for its OS on every machine, whichever OS's native payloads the machine has restored. A project
+/// with no registration call in its registration files is never compiled. A project whose load fails for the OS (the
+/// workspace reports a failure) is not loaded for it, even though the workspace keeps what it could read.
 /// </summary>
 internal static partial class ProjectScan
 {
     /// <summary>The configuration the pass evaluates the projects in.</summary>
     internal const string Configuration = "DeniceLocated";
 
-    private const string Load = "load";
+    /// <summary>
+    /// The property the pass sets to <c>true</c> on every project it loads: the load only reads source, so
+    /// eng/desktop-native.targets does not require the OS's pinned native payloads (a CI runner restores only its own OS's).
+    /// </summary>
+    internal const string SourceOnlyLoad = "DeniceSourceOnlyLoad";
+
+    /// <summary>The kind of a fact that says whether a project loaded (<see cref="Fact.Kind"/>).</summary>
+    internal const string Load = "load";
 
     /// <summary>
     /// Reads what every project in <paramref name="projects"/> locates when built for <paramref name="rid"/>.
@@ -43,6 +51,7 @@ internal static partial class ProjectScan
         {
             ["Configuration"] = Configuration,
             ["DenicePlatformRid"] = rid,
+            [SourceOnlyLoad] = "true",
         };
 
         var facts = new ConcurrentBag<Fact>();

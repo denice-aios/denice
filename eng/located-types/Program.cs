@@ -18,14 +18,12 @@ namespace Denice.LocatedTypes;
 /// its text changes, so a build that changed no registration leaves it, and the binary categories file made from it,
 /// untouched; it is written to a temporary file beside it and moved into place, so a pass stopped part way never leaves a
 /// partial file. It runs from the repository root, and names each registration's file relative to it. Exit code 0 when
-/// done; 2 for a usage error; 3 when a project loaded for no target OS (an unresolved load: on a fresh checkout, a per-OS
-/// project whose pinned native payload is not restored yet fails to evaluate). The file is still written then, with the
-/// unresolved loads in it, but the build does not stamp the pass as current, so the next build runs it again.
+/// done; 2 for a usage error; 3 when a project loaded for no target OS (an unresolved load: every project loads for its own
+/// OS on every machine, so this is a broken project). The file is still written then, with the unresolved loads in it, and
+/// each one is written to the error output, so the build fails naming them.
 /// </summary>
 internal static class Program
 {
-    private const string Load = "load";
-
     private static async Task<int> Main(string[] args)
     {
         if (args.Length != 3)
@@ -44,14 +42,14 @@ internal static class Program
         List<Fact> facts = perOs.SelectMany(found => found).ToList();
 
         // A project that loaded for no target OS, whether or not the workspace said why, is an unresolved load.
-        var loaded = new HashSet<string>(facts.Where(fact => fact.Resolved && string.Equals(fact.Kind, Load, StringComparison.Ordinal)).Select(fact => fact.Site), StringComparer.Ordinal);
-        var explained = new HashSet<string>(facts.Where(fact => !fact.Resolved && string.Equals(fact.Kind, Load, StringComparison.Ordinal)).Select(fact => fact.Site), StringComparer.Ordinal);
+        var loaded = new HashSet<string>(facts.Where(fact => fact.Resolved && IsLoad(fact)).Select(fact => fact.Site), StringComparer.Ordinal);
+        var explained = new HashSet<string>(facts.Where(fact => !fact.Resolved && IsLoad(fact)).Select(fact => fact.Site), StringComparer.Ordinal);
         string[] unloaded = projects.Where(project => !loaded.Contains(project)).Order(StringComparer.Ordinal).ToArray();
-        facts.AddRange(unloaded.Where(project => !explained.Contains(project)).Select(project => new Fact("-", project, Load, "loaded for no target OS", Resolved: false)));
+        facts.AddRange(unloaded.Where(project => !explained.Contains(project)).Select(project => new Fact("-", project, ProjectScan.Load, "loaded for no target OS", Resolved: false)));
         var answered = new HashSet<(string, string, string)>(facts.Where(fact => fact.Resolved).Select(fact => fact.Key));
 
         IEnumerable<string> lines = facts
-            .Where(fact => fact.Resolved ? !string.Equals(fact.Kind, Load, StringComparison.Ordinal) : !answered.Contains(fact.Key))
+            .Where(fact => fact.Resolved ? !IsLoad(fact) : !answered.Contains(fact.Key))
             .Select(fact => fact.Line)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);
@@ -64,12 +62,19 @@ internal static class Program
 
         if (unloaded.Length > 0)
         {
-            await Console.Error.WriteLineAsync($"LocatedTypes: {unloaded.Length} project(s) loaded for no target OS ({string.Join(", ", unloaded.Select(Path.GetFileName))}); their registrations are missing from {output}, and the pass runs again on the next build.").ConfigureAwait(false);
+            await Console.Error.WriteLineAsync($"LocatedTypes: {unloaded.Length} project(s) loaded for no target OS ({string.Join(", ", unloaded.Select(Path.GetFileName))}); their registrations are missing from {output}.").ConfigureAwait(false);
+            foreach (string line in facts.Where(fact => !fact.Resolved && IsLoad(fact) && !loaded.Contains(fact.Site)).Select(fact => fact.Line).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                await Console.Error.WriteLineAsync($"LocatedTypes: {line}").ConfigureAwait(false);
+            }
+
             return 3;
         }
 
         return 0;
     }
+
+    private static bool IsLoad(Fact fact) => string.Equals(fact.Kind, ProjectScan.Load, StringComparison.Ordinal);
 
     // Writes the whole text to a temporary file beside the output, then moves it over the output, so a reader never sees a
     // partial file.
