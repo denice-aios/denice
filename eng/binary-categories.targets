@@ -164,9 +164,19 @@
     <Exec Command="&quot;$(_DeniceDotnet)&quot; build &quot;$(_DeniceLocatedTypesProject)&quot; -c Release -o &quot;$(_DeniceLocatedTypesToolDir)&quot; -nologo -v q"
           StandardOutputImportance="low" />
     <WriteLinesToFile File="$(_DeniceLocatedTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- Exit code 3: a project loaded for no target OS (a fresh checkout whose per-OS native payload is not restored yet).
+         The file is written with the unresolved loads, but the pass is not stamped as current, so the next build runs it
+         again instead of keeping a partial list until a project or registration file changes. -->
     <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; &quot;$(_DeniceLocatedTypesFile)&quot; &quot;$(_DeniceShippedOsRids)&quot; &quot;$(_DeniceLocatedTypesProjects)&quot;"
-          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" />
-    <Touch Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_DeniceLocatedTypesExit" />
+    </Exec>
+    <Error Condition="'$(_DeniceLocatedTypesExit)' != '0' and '$(_DeniceLocatedTypesExit)' != '3'"
+           Text="The located-types pass failed (exit code $(_DeniceLocatedTypesExit))." />
+    <Message Condition="'$(_DeniceLocatedTypesExit)' == '3'" Importance="high"
+             Text="The located-types pass could not load every project yet; it runs again on the next build." />
+    <Touch Condition="'$(_DeniceLocatedTypesExit)' == '0'" Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
+    <Delete Condition="'$(_DeniceLocatedTypesExit)' == '3'" Files="$(_DeniceLocatedTypesStamp)" />
   </Target>
 
   <!-- The packaging roots from eng/shipped-roots.conf (KEY=value lines; '#' starts a comment): the .NET project the

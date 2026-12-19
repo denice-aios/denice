@@ -20,7 +20,8 @@ namespace Denice.LocatedTypes;
 /// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
 /// their intermediate files apart from every real build's. A project with no registration call in its registration files
-/// is never compiled.
+/// is never compiled. A project whose load fails for the OS (the workspace reports a failure, as when a per-OS project's
+/// pinned native payload is not restored yet) is not loaded for it, even though the workspace keeps what it could read.
 /// </summary>
 internal static partial class ProjectScan
 {
@@ -45,6 +46,7 @@ internal static partial class ProjectScan
         };
 
         var facts = new ConcurrentBag<Fact>();
+        var failed = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         using MSBuildWorkspace workspace = MSBuildWorkspace.Create(properties);
         using IDisposable failures = workspace.RegisterWorkspaceFailedHandler(failure =>
         {
@@ -52,6 +54,7 @@ internal static partial class ProjectScan
             {
                 string message = failure.Diagnostic.Message;
                 string site = ProjectFileIn().Match(message) is { Success: true } match ? match.Groups["path"].Value : message;
+                failed.TryAdd(site, 0);
                 facts.Add(new Fact("-", site, Load, $"{rid}: {message}", Resolved: false));
             }
         });
@@ -65,7 +68,13 @@ internal static partial class ProjectScan
 
         foreach (Project project in workspace.CurrentSolution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path)))
         {
-            facts.Add(new Fact("-", project.FilePath!, Load, rid, Resolved: true));
+            // A project whose load failed on this OS is in the workspace all the same, with what it could read; it is not
+            // loaded for this OS, so the failure stays unanswered unless another OS loads it.
+            if (!failed.ContainsKey(project.FilePath!))
+            {
+                facts.Add(new Fact("-", project.FilePath!, Load, rid, Resolved: true));
+            }
+
             foreach (Fact fact in await ProjectFactsAsync(project, cancellationToken).ConfigureAwait(false))
             {
                 facts.Add(fact);

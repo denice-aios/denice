@@ -16,11 +16,16 @@ namespace Denice.LocatedTypes;
 /// (<see cref="Fact.Line"/>), sorted so the file is the same on every OS. A question unresolved on one OS but answered on
 /// another (a per-OS project, which loads only for its own OS) is written only as answered. The file is rewritten only when
 /// its text changes, so a build that changed no registration leaves it, and the binary categories file made from it,
-/// untouched. It runs from the repository root, and names each registration's file relative to it. Exit code 0 when done;
-/// 2 for a usage error.
+/// untouched; it is written to a temporary file beside it and moved into place, so a pass stopped part way never leaves a
+/// partial file. It runs from the repository root, and names each registration's file relative to it. Exit code 0 when
+/// done; 2 for a usage error; 3 when a project loaded for no target OS (an unresolved load: on a fresh checkout, a per-OS
+/// project whose pinned native payload is not restored yet fails to evaluate). The file is still written then, with the
+/// unresolved loads in it, but the build does not stamp the pass as current, so the next build runs it again.
 /// </summary>
 internal static class Program
 {
+    private const string Load = "load";
+
     private static async Task<int> Main(string[] args)
     {
         if (args.Length != 3)
@@ -37,10 +42,16 @@ internal static class Program
 
         IReadOnlyCollection<Fact>[] perOs = await Task.WhenAll(rids.Select(rid => ProjectScan.FactsAsync(projects, rid, CancellationToken.None))).ConfigureAwait(false);
         List<Fact> facts = perOs.SelectMany(found => found).ToList();
+
+        // A project that loaded for no target OS, whether or not the workspace said why, is an unresolved load.
+        var loaded = new HashSet<string>(facts.Where(fact => fact.Resolved && string.Equals(fact.Kind, Load, StringComparison.Ordinal)).Select(fact => fact.Site), StringComparer.Ordinal);
+        var explained = new HashSet<string>(facts.Where(fact => !fact.Resolved && string.Equals(fact.Kind, Load, StringComparison.Ordinal)).Select(fact => fact.Site), StringComparer.Ordinal);
+        string[] unloaded = projects.Where(project => !loaded.Contains(project)).Order(StringComparer.Ordinal).ToArray();
+        facts.AddRange(unloaded.Where(project => !explained.Contains(project)).Select(project => new Fact("-", project, Load, "loaded for no target OS", Resolved: false)));
         var answered = new HashSet<(string, string, string)>(facts.Where(fact => fact.Resolved).Select(fact => fact.Key));
 
         IEnumerable<string> lines = facts
-            .Where(fact => fact.Resolved ? !string.Equals(fact.Kind, "load", StringComparison.Ordinal) : !answered.Contains(fact.Key))
+            .Where(fact => fact.Resolved ? !string.Equals(fact.Kind, Load, StringComparison.Ordinal) : !answered.Contains(fact.Key))
             .Select(fact => fact.Line)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);
@@ -48,10 +59,26 @@ internal static class Program
 
         if (!File.Exists(output) || !string.Equals(await File.ReadAllTextAsync(output).ConfigureAwait(false), text, StringComparison.Ordinal))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-            await File.WriteAllTextAsync(output, text, new UTF8Encoding(false)).ConfigureAwait(false);
+            await WriteWholeAsync(output, text).ConfigureAwait(false);
+        }
+
+        if (unloaded.Length > 0)
+        {
+            await Console.Error.WriteLineAsync($"LocatedTypes: {unloaded.Length} project(s) loaded for no target OS ({string.Join(", ", unloaded.Select(Path.GetFileName))}); their registrations are missing from {output}, and the pass runs again on the next build.").ConfigureAwait(false);
+            return 3;
         }
 
         return 0;
+    }
+
+    // Writes the whole text to a temporary file beside the output, then moves it over the output, so a reader never sees a
+    // partial file.
+    private static async Task WriteWholeAsync(string output, string text)
+    {
+        string full = Path.GetFullPath(output);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        string temporary = full + "." + Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".tmp";
+        await File.WriteAllTextAsync(temporary, text, new UTF8Encoding(false)).ConfigureAwait(false);
+        File.Move(temporary, full, overwrite: true);
     }
 }

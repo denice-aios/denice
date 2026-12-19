@@ -2236,7 +2236,8 @@ jobs:
   # Tests the developer setup (eng/devsetup.sh on macOS and Linux, eng/devsetup.ps1 on Windows) without the network:
   # each tool found in its installer's default place even off PATH, the pins read from the files CI reads, install adding
   # only what is missing with no profile edits, administrator tools checked only, and run building the real app. Also
-  # the build slots end to end with real builds (eng/test-build-slots.sh).
+  # the build slots end to end with real builds (eng/test-build-slots.sh), and the located-types pass on a fixture
+  # (eng/test-located-types.sh).
   devsetup-checks:
     needs: plan
     if: contains(needs.plan.outputs.run, '"devsetup-checks"')
@@ -2292,6 +2293,12 @@ jobs:
           fi
           grep -F "FAIL second finished without waiting for the slot" broken-limit.log \
             || { cat broken-limit.log; echo "::error::eng/test-build-slots.sh 2 failed for another reason"; exit 1; }
+      # The located-types pass on a fixture (eng/test-located-types.sh): a project that loads for no target OS makes the
+      # pass exit 3 so the build does not stamp a partial list as current, and the file is always written whole.
+      - name: Located-types pass reports a project that loads for no OS (eng/test-located-types.sh)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: eng/test-located-types.sh
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:
