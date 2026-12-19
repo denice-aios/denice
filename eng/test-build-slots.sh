@@ -25,10 +25,9 @@ trap cleanup EXIT
 fail() { echo "test-build-slots.sh: FAIL $*" >&2; for log in "$work"/*.log; do echo "--- $log" >&2; cat "$log" >&2; done; exit 1; }
 ok() { echo "test-build-slots.sh: ok  $*"; }
 
-windows=false
-case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=true ;; esac
-# A path as the build (a native program) reads it.
-native() { if $windows; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+# windows, and native: a path as the build (a native program) reads it.
+# shellcheck source=eng/windows-paths.sh
+source "$repo/eng/windows-paths.sh"
 
 # The scratch slot folder, where build-slots.targets looks for it on this OS, with the count.
 if $windows; then
