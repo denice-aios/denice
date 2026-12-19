@@ -1,0 +1,99 @@
+{
+  "id": "pr292-1",
+  "agent": "slnx worker (PR #292 into working, branch slnx, head 7f1bd986)",
+  "work": "Denice.sln replaced by Denice.slnx (written by dotnet sln migrate, SDK 10.0.400). The CI test-reuse script now reads the projects from Denice.slnx's XML and writes its solution filter against it. The analyzer tests find the repository root by Denice.slnx. Two cefglue comments and the .editorconfig section were updated.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The new solution builds and tests on every leg. It lists the same 28 projects as the old Denice.sln. CI's test legs ran dotnet test through ci-test-reuse with the new file and passed on Windows, Linux and macOS, and the GPU fixtures passed.",
+          "where": "Denice.slnx; run 50445824390 attempt 2",
+          "evidence": "A sorted list of the project paths in the old Denice.sln (from working) is identical to the paths in Denice.slnx: 28 each. The windows job (155664963786) passed Denice.Tests 911, Denice.CrossPlatform.Tests 892, Denice.Runtime.Tests 48 and Denice.Analyzers.Tests 1455.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Every reference to Denice.sln in the repository is gone or updated. The working branch named it in .github/actions/ci-test-reuse (reuse.py and action.yml), analyzers/Denice.Analyzers.Tests/RepositoryFiles.cs, eng/cefglue/cefglue.targets and eng/cefglue/README.md, and the PR updates all of them. On the PR branch, a search of every tracked file (.github, eng, docs, tests, analyzers, rust, scripts) for '.sln' not followed by x or f finds nothing. No MSBuild file tests SolutionFileName or SolutionName against the old name.",
+          "where": "Whole repository at origin/slnx",
+          "evidence": "git grep -E '\\.sln([^xf]|$)' on origin/slnx returns no lines. The same search on origin/working returns only the 8 lines the PR changes.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No rule breaks found. There are no suppressions, WarningsNotAsErrors is not touched, and no test is weakened. reuse.py names the solution in one constant (SOLUTION) instead of the three literals it had before.",
+          "where": "PR #292 diff",
+          "evidence": "The diff has 8 files, none of them adding suppressions or test changes beyond the root-file name.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The two Windows failures on the first CI attempt are not plausibly caused by this PR, but nothing shows they are a known stall. In ApplicationEndpointTests, the test's own WebSocket connect to Denice's local server timed out after 2 min 13 s in one test and 1 min 45 s in the other. Changing the solution file does not touch the server, the test or the network. On the rerun of the same commit, all 911 Denice.Tests passed in 13 s. But no issue, doc or note in the repository records a Windows loopback stall in these tests. The Windows test legs of eight other recent failed runs (orb-display-stack, remove-allocation-counter-tests, static-lookups-to-services, teardown-evidence, screen-faults-regex, unstable-rerun-proof, one-ownership-tracker) show no ApplicationEndpointTests failure. So the claim 'known' is unproven, and this is an untracked intermittent failure.",
+          "where": "tests/Denice.Tests/ApplicationEndpointTests.cs lines 57-58, 101-107, 189, 244; run 50445824390 attempt 1, job 155652760426",
+          "evidence": "'Failed …AMessageOfOneMebibyteIsReceivedAndALargerOneClosesTheConnection [2 m 13 s] … TaskCanceledException … ClientWebSocket.ConnectAsyncCore … ApplicationEndpointTests.ConnectAsync line 189' and 'Failed …AnyOtherOriginOrTokenIsRefusedWithoutAnUpgrade(origin: null, …) [1 m 45 s] Expected a WebSocketException … but found OperationCanceledException'. gh issue search for ApplicationEndpointTests or loopback finds nothing.",
+          "fix": "Open an issue with these two failures and the job link. Find out why a loopback WebSocket connect on the Windows runner hangs for minutes, and fix it. That is a defect, not a reason to rerun."
+        },
+        {
+          "what": "The coverage (win-x64), gate and gpu-proof-save failures on attempt 1 came from the Windows test failure: coverage found no win-x64 coverage artifact because the windows job had failed.",
+          "where": "Run 50445824390 attempt 1, job 155661348638",
+          "evidence": "'FAIL per-target win-x64: its test run produced no coverage (the job that tests it failed or was skipped).'",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Every leg that applies ran and passed on head 7f1bd986 (run 50445824390, attempt 2). The PR's CI line added osx-arm64, gpu-windows and gpu-linux, and those ran: macos, coverage (osx-arm64), devsetup-checks (macOS), and the Windows and Linux GPU prepare, fixture and VM start/stop jobs. The skipped jobs are rust-gate (no Rust change), the release and probe jobs, restore, and each GPU workflow's other-OS branch.",
+          "where": "Run 50445824390",
+          "evidence": "gh pr checks 292: every non-skipped check passed. gh run list shows one run for the head SHA, at attempt 2.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Two uncommitted local docs on this Mac still name Denice.sln. Git ignores them, so they are not in the PR.",
+          "where": "docs/strip-to-executable/scope-brief.md line 29; docs/strip-to-executable/manifest.tsv line 7 (main checkout)",
+          "evidence": "scope-brief.md: '… `Directory.*.props/targets`, `Denice.sln`, `LICENSE` …'. manifest.tsv: 'Denice.sln\tkeep\trepository and build configuration'.",
+          "fix": "Change both to Denice.slnx."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "ok",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}

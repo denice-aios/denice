@@ -1,0 +1,144 @@
+{
+  "id": "pr291-1",
+  "agent": "build-slots worker (PR #291 into working, branch build-slots, head 039f5fcc)",
+  "work": "A limit on how many .NET builds one machine runs at once. eng/build-slots/BuildSlots.cs and build-slots.targets, imported first by Directory.Build.targets and Directory.Solution.targets: the process that started a build takes one of N slot files under an OS file lock, held until that process exits. MSBuild worker nodes, more projects of the same build, builds started by a build, and design-time builds take none. N comes from a per-user count file that eng/devsetup.sh / devsetup.ps1 install write as max(1, physical cores / 8); with no file (CI) there is no limit. 25 new tests in Denice.Analyzers.Tests and new devsetup test steps. Reviewed as the slot limit only: Tim's scope change says there is no per-build CPU cap in the design.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "No automated test runs the real slot in a real build. CI has no count file, so every CI build takes the 'no limit' path and returns before any lock is taken. The MSBuild task class (DeniceTakeBuildSlot) is left out of the tested compilation. A real build waiting for a slot, taking it when the first build exits, and a nested build not hanging have been shown only once, by hand, on this Mac. The 25 tests check the logic with fake files, processes and waits, and the real lock and process table on their own.",
+          "where": "eng/build-slots/BuildSlots.cs (the #if !DENICE_BUILD_SLOT_LOGIC_ONLY task class); analyzers/Denice.Analyzers.Tests/BuildSlotsTests.cs; eng/devsetup.sh write_build_slots (skipped when GITHUB_ACTIONS=true)",
+          "evidence": "The CI logs of run 50445063493 have no 'Build slot' or 'Waiting for a build slot' line on any leg. The test project defines DENICE_BUILD_SLOT_LOGIC_ONLY. The PR's 'Proved locally' section is the only end-to-end evidence.",
+          "fix": "Add an automated end-to-end test that runs on all three OSes in CI. Point XDG_STATE_HOME (LOCALAPPDATA on Windows) at a temporary folder with count = 1. Start two dotnet builds of a small project that imports build-slots.targets, and check that the second prints 'Waiting for a build slot' and finishes after the first exits. Also check that a project whose build runs its own dotnet build finishes, and that killing the holder frees the slot."
+        },
+        {
+          "what": "The count file on this Mac holds 2, but devsetup writes 1 here. This Mac has 8 physical cores and 16 logical CPUs. The PR's rule, max(1, physical cores / 8), gives 1, which is the number the agent's proof used. The file was rewritten at 12:29 AM, about two hours after the agent's 10:43 PM proof. So this Mac now allows two builds at once, and the next eng/devsetup.sh install will set it back to 1.",
+          "where": "~/.local/state/denice/build-slots/count",
+          "evidence": "The file contains '2', modified Dec 19 12:29 AM. sysctl reports hw.physicalcpu = 8 and hw.logicalcpu = 16. slot-0.pid was also written at 12:29 AM (pid 88195, no longer running).",
+          "fix": "Covered by the decision below: which number of CPUs N is counted from."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The slot limit was built as the brief describes. Slots are taken in Directory.Build.targets and Directory.Solution.targets, only by the process that started the build. There are N lock files held until that process exits, N comes from a local file devsetup writes, and with no file there is no limit. The diff has no CPU-cap code and no Directory.Build.rsp handling.",
+          "where": "Directory.Build.targets, Directory.Solution.targets, eng/build-slots/*, eng/devsetup.sh, eng/devsetup.ps1",
+          "evidence": "The PR diff has 10 files. A search of the diff for rsp, maxcpucount and 'cpu cap' finds nothing outside the PR description.",
+          "fix": "None."
+        },
+        {
+          "what": "Four tool folders stop the repository's Directory.Build.targets from loading, so their builds take no slot. These are eng/dev-keys, eng/fingerprint, eng/release-check and eng/release-probe. Three of them build only in CI, which has no limit anyway. eng/dev-keys builds on a developer machine, through eng/generate-dev-keys.sh/.ps1 (dotnet run), usually once per machine. The practical effect is small, but the rule that every build of the repository takes a slot has these exceptions.",
+          "where": "eng/dev-keys/Directory.Build.targets, eng/fingerprint/Directory.Build.targets, eng/release-check/Directory.Build.targets, eng/release-probe/Directory.Build.targets",
+          "evidence": "Each of these files is an empty <Project> commented 'Stops the repository's Directory.Build.targets (version stamping) from applying'. Callers: .github/actions/build-fingerprint (CI), eng/check-release-runtime.sh (CI release jobs), eng/release-check (CI), eng/generate-dev-keys.sh (local).",
+          "fix": "Import eng/build-slots/build-slots.targets in each of the four files, one line each, as release-probe already imports binary-categories.targets."
+        },
+        {
+          "what": "Builds run by the MSBuild build server take no slot. The server runs builds in a /nodemode process, which the worker-node rule skips. The server is turned on only by DOTNET_CLI_USE_MSBUILD_SERVER, which nothing in the repository or CI sets. The PR names this gap.",
+          "where": "eng/build-slots/BuildSlots.cs IsWorkerNode",
+          "evidence": "No match in the repository for MSBUILD_SERVER.",
+          "fix": "None needed while nothing turns the server on."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No rule breaks found. There are no suppressions (no pragma, SuppressMessage or NoWarn in the diff), and WarningsNotAsErrors is not touched. No test is weakened. The task and the tests compile one source file (linked, not copied). The count is a developer-machine file that devsetup writes, not a product setting and not .env.",
+          "where": "PR #291 diff",
+          "evidence": "A search of the diff finds no pragma, SuppressMessage, NoWarn or Skip. Denice.Analyzers.Tests.csproj links ../../eng/build-slots/BuildSlots.cs.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "I found no way for a build to take zero slots by mistake in normal use. A build skips the slot only if it is a /nodemode process, its own process already holds a slot, no count file exists, or one of its ancestor processes holds a slot or is an MSBuild worker node. That last check counts only while some slot is held. The only other case is a window of microseconds: a new holder has locked a slot but has not yet written its process id, and the old id has been reused by an ancestor of another build.",
+          "where": "eng/build-slots/BuildSlots.cs Take, IsInsideHolder",
+          "evidence": "Code reading. The lock is a FileStream with FileShare.None. .NET opens files close-on-exec on macOS and Linux and as non-inheritable handles on Windows, so child processes do not inherit it.",
+          "fix": "None."
+        },
+        {
+          "what": "A nested build can still wait for its parent's slot if the chain of parent processes is broken. That happens when a build starts its child detached, or on Windows when a middle process has exited, which leaves ParentProcessId pointing at a dead or reused id. Such a build waits while its parent holds the slot. If the parent waits on it, the build hangs as it did before the fix, but now prints 'Waiting for a build slot' every 10 s and Ctrl+C ends it. The repository's one known nested build (the located-types pass) starts its child directly. The agent proved that case on this Mac.",
+          "where": "eng/build-slots/BuildSlots.cs IsInsideHolder (ancestor walk)",
+          "evidence": "Code reading. The walk follows the parent ids from ps (macOS and Linux) and Win32_Process.ParentProcessId (Windows).",
+          "fix": "None needed now. The end-to-end test in check 1 should include a nested build, so a later change that breaks the chain fails in CI."
+        },
+        {
+          "what": "On Windows, a build can fail with a crash of the slot task when it takes a slot. WriteHolder rewrites slot-<i>.pid with File.WriteAllText. If another build's IsInsideHolder is reading the same file at that moment (File.ReadAllText shares only reading), Windows refuses the write with an IOException. Execute catches only InvalidDataException, so MSBuild reports the task as crashed and the build fails. The window is short, but every build on the machine can hit it while slots change hands.",
+          "where": "eng/build-slots/BuildSlots.cs Files.WriteHolder; DeniceTakeBuildSlot.Execute (catch InvalidDataException only)",
+          "evidence": "WriteAllText opens with FileShare.Read and asks for write access. A reader's open handle with FileShare.Read blocks a writer on Windows. There is no try/catch around WriteHolder.",
+          "fix": "Open the pid file with FileShare.ReadWrite in both ReadHolder and WriteHolder, or retry the write on IOException. Add a Windows test that writes while a reader holds the file open."
+        },
+        {
+          "what": "A build started by a build lists every process on the machine once for each of its projects. The 'started by a build' result is not remembered the way a held slot is. On Windows each listing starts PowerShell for a CIM query, which takes about a second, and on macOS and Linux it runs ps.",
+          "where": "eng/build-slots/BuildSlots.cs Take (IsInsideHolder runs every time); DeniceTakeBuildSlot.Execute (only a Taken outcome is stored in AppDomain data)",
+          "evidence": "Code reading: domain.SetData(HeldSlotKey, …) runs only when the outcome is Taken.",
+          "fix": "Store the Nested outcome in AppDomain data too, so the other projects of that process skip the walk."
+        },
+        {
+          "what": "Checked: the 25 tests ran in CI on win-x64, win-arm64 and linux-x64. Denice.Analyzers.Tests passed 1480 there, against 1455 on a branch without this PR. The claim that Windows slot code was tested only by CI unit tests is accurate.",
+          "where": "Run 50445063493: windows, target-tests (win-arm64), linux, target-tests (linux-x64)",
+          "evidence": "'Passed! - Failed: 0, Passed: 1480 … Denice.Analyzers.Tests.dll' on each leg. PR #292's run shows 1455.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "CI run 50445063493 on head 039f5fcc passed, but the macOS legs did not run. The PR has no 'CI:' line, so macos, coverage (osx-arm64) and devsetup-checks (macOS) were skipped. The PR adds macOS-only code: devsetup.sh's sysctl hw.physicalcpu branch, and the slot lock and process listing on macOS. That code runs on this Mac, the machine the limit was built for. The only check of it is the agent's manual run.",
+          "where": "Run 50445063493",
+          "evidence": "gh pr checks 291 lists 'macos' as skipping, and has no devsetup-checks (macOS) or coverage (osx-arm64) entry.",
+          "fix": "Add 'CI: +osx-arm64' to the PR description and run CI again on the head SHA."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The PR description still has a section 'Not done: the CPU cap through Directory.Build.rsp'. Tim has said there is no per-build CPU cap in the design, so that section describes work that was never asked for and should go.",
+          "where": "PR #291 description",
+          "evidence": "The section begins: 'A gitignored Directory.Build.rsp with -maxcpucount:K does not cap dotnet build…'",
+          "fix": "Delete the section from the PR description. No code or devsetup change is needed: the diff writes no rsp file."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Should the number of builds allowed at once be counted from the Mac's physical cores or from all its CPUs?",
+      "background": "PR #291 limits how many .NET builds run at once on a machine: a build that finds every slot in use waits until one frees. The number of slots N is in a small file in your home folder (~/.local/state/denice/build-slots/count), which eng/devsetup.sh install writes. The approved brief said N = max(1, physical cores / 8), and the PR does that. This Mac has 8 physical cores and 16 CPUs as macOS counts them (each core runs two threads). Physical cores / 8 gives 1 build at a time on this Mac. All CPUs / 8 gives 2. Your latest message describes N as 'CPUs / a fixed divisor'. The count file on this Mac now holds 2: something rewrote it at 12:29 AM, after the agent's proof had used 1. The next devsetup install will set it back to 1. With 1, agents' builds on this Mac run strictly one after another. With 2, two builds can run together, which is what was running when the Mac shut down from heat. That count is from tonight's shutdown, not a measurement.",
+      "options": [
+        "A: Physical cores / 8. Keep the PR as it is. This Mac allows 1 build at a time, and the next devsetup install sets the file back to 1.",
+        "B: All CPUs / 8. devsetup.sh uses hw.logicalcpu (nproc on Linux) and devsetup.ps1 uses NumberOfLogicalProcessors, and the two devsetup tests change with them. This Mac allows 2 builds at a time, which matches the file as it is now."
+      ]
+    }
+  ]
+}
