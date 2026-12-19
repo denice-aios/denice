@@ -14,7 +14,8 @@
 # get's a different istruciton."). Run as `denice gui --run.record <mp4> --run.diagnosticsScript <script>`, so the script's end
 # stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
-# Passed; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, and
+# Passed, and Denice ended its services at
+# shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, and
 # the orb degraded between them and normal again before the end, and the CPU card shown after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt is written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
@@ -279,6 +280,8 @@ fi
   awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
   # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
   awk '/^(Renderer: |Recording drop )/' "$LOG"
+  # Production's end: how many services Denice disposed at shutdown, how many failed and how long it took.
+  awk '/^shutdown disposed=/' "$LOG"
   [ ${#home_files[@]} -eq 0 ] || printf 'home file: %s\n' "${home_files[@]}"
   [ ${#crash_reports[@]} -eq 0 ] || printf 'crash report: %s\n' "${crash_reports[@]}"
   for stall in "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt; do

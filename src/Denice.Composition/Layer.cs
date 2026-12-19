@@ -299,7 +299,7 @@ internal sealed class Layer : Registrar
 
         try
         {
-            ServiceDisposal disposal = Dispose(toDispose);
+            ServiceDisposal disposal = DisposeEach(toDispose);
             ended?.Invoke(disposal);
             return disposal;
         }
@@ -338,7 +338,7 @@ internal sealed class Layer : Registrar
     /// Disposes the services the layer built and kept, newest first, each once; a Dispose that throws is listed, and the
     /// rest go on.
     /// </summary>
-    private static ServiceDisposal Dispose(IDisposable[] toDispose)
+    private static ServiceDisposal DisposeEach(IDisposable[] toDispose)
     {
         var done = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
         var failures = new List<DisposeFailure>();

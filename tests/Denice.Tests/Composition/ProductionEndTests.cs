@@ -79,7 +79,7 @@ public sealed class ProductionEndTests
             r =>
             {
                 Register(r, report);
-                r.Shared<IThrowing>(_ => new Throwing());
+                r.Shared<IThrowing>(_ => new Throwing(FailToRelease));
             },
             () => Ran(0),
             report);
@@ -100,8 +100,8 @@ public sealed class ProductionEndTests
             r =>
             {
                 r.Shared<IStill>(_ => new Still());
-                r.Shared<Older>(_ => new Older(lookup, events, report));
-                r.Shared<IOlder>(l => l.Get<Older>());
+                r.Shared<Recorded>(_ => new Recorded(lookup, events, report, "older"));
+                r.Shared<IOlder>(l => l.Get<Recorded>());
             },
             () => Ran(0),
             report);
@@ -125,9 +125,9 @@ public sealed class ProductionEndTests
         var report = new RecordedReport(lookup, events);
         lookup.StartForTests(r => r.Shared<IStill>(_ => new Still()));
         Layer test = lookup.Begin(fallsThrough: true);
-        test.Shared<IOlder>(_ => new Older(lookup, events, report));
-        test.Shared<IThrowing>(_ => new Throwing());
-        test.Shared<INewer>(_ => new Newer(lookup, events, report));
+        test.Shared<IOlder>(_ => new Recorded(lookup, events, report, "older"));
+        test.Shared<IThrowing>(_ => new Throwing(FailToRelease));
+        test.Shared<INewer>(_ => new Recorded(lookup, events, report, "newer"));
         _ = lookup.Fast<IOlder>();
         _ = lookup.Fast<IThrowing>();
         _ = lookup.Fast<INewer>();
@@ -140,6 +140,8 @@ public sealed class ProductionEndTests
         Assert.Throws<InvalidOperationException>(() => test.Shared<IStill>(_ => new Still()));
     }
 
+    private static void FailToRelease() => throw new InvalidOperationException("the throwing service could not be disposed");
+
     private int Ran(int exitCode)
     {
         events.Add("ran");
@@ -149,8 +151,8 @@ public sealed class ProductionEndTests
     private void Register(Registrar r, RecordedReport report)
     {
         r.Shared<IStill>(_ => new Still());
-        r.Shared<IOlder>(_ => new Older(lookup, events, report));
-        r.Shared<INewer>(_ => new Newer(lookup, events, report));
+        r.Shared<IOlder>(_ => new Recorded(lookup, events, report, "older"));
+        r.Shared<INewer>(_ => new Recorded(lookup, events, report, "newer"));
     }
 
     /// <summary>The service every Dispose and the report ask for, to show production still answers.</summary>
@@ -160,7 +162,7 @@ public sealed class ProductionEndTests
     }
 
     /// <summary>Records its disposal, the thread it ran on and what production still answers then.</summary>
-    private abstract class Recorded(Lookup lookup, List<string> events, RecordedReport report, string name) : IDisposable
+    private sealed class Recorded(Lookup lookup, List<string> events, RecordedReport report, string name) : IOlder, INewer, IDisposable
     {
         public void Dispose()
         {
@@ -169,13 +171,10 @@ public sealed class ProductionEndTests
         }
     }
 
-    private sealed class Older(Lookup lookup, List<string> events, RecordedReport report) : Recorded(lookup, events, report, "older"), IOlder;
-
-    private sealed class Newer(Lookup lookup, List<string> events, RecordedReport report) : Recorded(lookup, events, report, "newer"), INewer;
-
-    private sealed class Throwing : IThrowing, IDisposable
+    /// <summary>A service whose Dispose fails: it runs the release it was given, which throws.</summary>
+    private sealed class Throwing(Action release) : IThrowing, IDisposable
     {
-        public void Dispose() => throw new InvalidOperationException("the throwing service could not be disposed");
+        public void Dispose() => release();
     }
 
     /// <summary>The report: records when it hears, what it hears and what production still answers then.</summary>

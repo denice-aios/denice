@@ -117,6 +117,9 @@ diagnostics step line=9 turn=1 state=Passed start-ms=29989 end-ms=40536 command=
 diagnostics step line=10 turn=1 state=Passed start-ms=40537 end-ms=41223 command="end"
 diagnostics run state=Passed stage="Run ended; the recording stopped"
 EOF
+# The recorded run predates the shutdown line, which comes after the frame statistics; the line Denice now writes there
+# is added, so the excerpt meets the rules every run has.
+echo "shutdown disposed=23 failed=0 duration-ms=4" >> "$work/two-crashes.log"
 
 # One crash, as diagnostics/graphics-crash.yaml runs it: the message, the OS, 1 s, the crash, the while loop's pauses
 # (lines 7 and 10) while the graphics are down, 1 s, the CPU, 1 s, the end. Times on the run's clock.
@@ -144,6 +147,7 @@ diagnostics step line=12 turn=1 state=Passed start-ms=22402 end-ms=23000 command
 diagnostics step line=13 turn=1 state=Passed start-ms=23000 end-ms=24001 command="pause seconds: 1"
 diagnostics step line=14 turn=1 state=Passed start-ms=24001 end-ms=24700 command="end"
 diagnostics run state=Passed stage="Run ended; the recording stopped"
+shutdown disposed=23 failed=0 duration-ms=4
 EOF
 
 # broken <name> <sed program>: the one-crash run with one rule broken.
@@ -191,6 +195,16 @@ expect fail "a CPU card that never shows fails" "the step diagnostics.show card:
 expect fail "a CPU card shown before the up fails" \
   "the step diagnostics.show card: cpu started at 20000 ms, not after webengine.graphics's up (21360 ms)" \
   "$(broken early-cpu 's/start-ms=22402 end-ms=23000/start-ms=20000 end-ms=20600/')" "${part[@]}"
+
+expect fail "a run that never ended its services fails" "the run ended its services 0 time(s) at shutdown, not exactly once" \
+  "$(broken no-shutdown '/^shutdown disposed=/d')"
+expect fail "a run that ended its services twice fails" "the run ended its services 2 time(s) at shutdown, not exactly once" \
+  "$(broken two-shutdowns '/^shutdown disposed=/p')"
+expect fail "a Dispose that failed at shutdown fails" "1 service(s) failed to dispose at shutdown" \
+  "$(broken dispose-failed 's/^shutdown disposed=23 failed=0/shutdown disposed=23 failed=1/')"
+expect fail "a disposal over 1000 ms fails" "disposing the services at shutdown took 1001 ms, over 1000 ms" \
+  "$(broken slow-shutdown 's/duration-ms=4$/duration-ms=1001/')"
+expect pass "a disposal of exactly 1000 ms passes" "" "$(broken edge-shutdown 's/duration-ms=4$/duration-ms=1000/')"
 
 # The part is data.
 sed -e 's/webengine\.graphics/audio.output/g' "$work/one-crash.log" > "$work/other-part.log"

@@ -32,7 +32,7 @@ public sealed class ShutdownReportTests
         int exit = report.Disposed(0, new ServiceDisposal(23, []));
 
         exit.Should().Be(0);
-        console.Output.Should().Be($"shutdown disposed=23 failed=0 duration-ms=42{Environment.NewLine}");
+        console.Output.Should().Be($"shutdown disposed=23 failed=0 duration-ms=42\n");
         console.Error.Should().BeEmpty();
     }
 
@@ -62,8 +62,8 @@ public sealed class ShutdownReportTests
         int exit = report.Disposed(exitCode, new ServiceDisposal(3, [new DisposeFailure(typeof(ShutdownReportTests), new InvalidOperationException("the X11 watch was already closed"))]));
 
         exit.Should().Be(expected);
-        console.Error.Should().Be($"DENICE could not dispose ShutdownReportTests at shutdown: the X11 watch was already closed{Environment.NewLine}");
-        console.Output.Should().Be($"shutdown disposed=3 failed=1 duration-ms=0{Environment.NewLine}");
+        console.Error.Should().Be($"DENICE could not dispose ShutdownReportTests at shutdown: the X11 watch was already closed\n");
+        console.Output.Should().Be($"shutdown disposed=3 failed=1 duration-ms=0\n");
     }
 
     private TestLayer Begin(string? script)
