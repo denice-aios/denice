@@ -1,0 +1,123 @@
+{
+  "id": "pr291-2",
+  "agent": "build-slots worker (PR #291 into working, branch build-slots, head 7148d9ca), second review",
+  "work": "The fixes for the six problems the first review (pr291-1) found in the build-slot limit, and the change of the rule to N = max(1, physical cores / 4). New: eng/test-build-slots.sh, run by devsetup-checks on macOS, Linux and Windows, with real dotnet msbuild builds in a scratch slot folder with count 1. The holder file slot-<i>.pid is opened shared for reading and writing, with a test. eng/dev-keys, eng/fingerprint, eng/release-check and eng/release-probe import the slot targets. A nested result is stored in AppDomain data like a held slot. CI now includes the macOS legs, and the CPU-cap section is gone from the PR description.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The 'with count 2 the script fails' self-check is not automated. The PR description lists it as the fourth thing eng/test-build-slots.sh checks. The script contains no such step, and no CI step runs the script with count 2. The script always writes count 1 and runs three checks. So the claim that the test would catch a broken limit has been checked only by hand, if at all, and the description overstates what the script does.",
+          "where": "eng/test-build-slots.sh (echo 1 > \"$slots/count\", no other count); .github/workflows/ci.yml devsetup-checks step 'Build slots end to end'; PR #291 description, Tests section",
+          "evidence": "In run 50457420980 each devsetup-checks leg prints exactly three 'test-build-slots.sh: ok' lines and 'PASS'. There is no line for a count-2 run on any leg. The PR description says: 'Checked the other way: with count 2 the script fails, as it should.'",
+          "fix": "Add the self-check to CI: let the script take the count (for example an optional argument, default 1), and add a CI step that runs it with count 2 and passes only if it fails at 'second finished while first held the only slot' or 'never printed Waiting'. Until then, remove that bullet from the description."
+        },
+        {
+          "what": "The other three end-to-end checks ran and passed on all three OSes with real builds: a build started by a build runs inside its slot and does not hang; with one slot a second build waits and takes the slot once the first exits; killing the holder (kill -9, taskkill /F on Windows) frees the slot for the waiting build. The logs show the 'ok' lines only. The build output ('Waiting for a build slot (1 in use)', 'Build slot 0 taken', 'Build started by a build') is printed only on failure, but each 'ok' line prints only after the script has found that text in the build's log with grep, so a pass proves it.",
+          "where": "eng/test-build-slots.sh; run 50457420980 jobs devsetup-checks (macOS) 155689371631, (Linux) 155689371645, (Windows) 155689371659",
+          "evidence": "macOS 07:02:41 to 07:02:46 AM UTC, Linux 07:02:41 to 07:02:47, Windows 07:03:46 to 07:03:56: three 'ok' lines and 'test-build-slots.sh: PASS' on each. The macOS and Linux logs show the holder 'Killed: 9' / 'Killed'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The rule is N = max(1, physical cores / 4) everywhere: devsetup.sh (sysctl hw.physicalcpu on macOS, distinct Core,Socket pairs from lscpu on Linux), devsetup.ps1 (Win32_Processor NumberOfCores), the targets comment, the devsetup output, both devsetup tests (24 cores give 6, 3 cores give 1, Windows checks the machine's own count) and the PR description. No '/ 8' is left.",
+          "where": "eng/devsetup.sh physical_cores, write_build_slots; eng/devsetup.ps1; eng/build-slots/build-slots.targets; eng/test-devsetup.sh; eng/test-devsetup.ps1",
+          "evidence": "Every rule line in the diff reads 'max(1, physical cores / 4)'. The devsetup-checks logs show 'install writes max(1, physical cores / 4) build slots…' as ok on all three OSes.",
+          "fix": "None."
+        },
+        {
+          "what": "The four tool folders now import the slot targets (first review problem 4, fixed). eng/dev-keys, eng/fingerprint, eng/release-check and eng/release-probe each add one Import of ../build-slots/build-slots.targets and still keep out the root Directory.Build.targets.",
+          "where": "eng/dev-keys/Directory.Build.targets, eng/fingerprint/Directory.Build.targets, eng/release-check/Directory.Build.targets, eng/release-probe/Directory.Build.targets",
+          "evidence": "PR diff: +2 lines in each, a comment and the Import.",
+          "fix": "None."
+        },
+        {
+          "what": "No CPU-cap text is left (first review problem 6, fixed). The PR description has no 'Not done: the CPU cap' section, and nothing at the head mentions a CPU cap, maxcpucount or Directory.Build.rsp. The devsetup output names only the slot count and the IDE note.",
+          "where": "PR #291 description; repository at 7148d9ca; eng/devsetup.sh and eng/devsetup.ps1 output",
+          "evidence": "git grep for 'cpu cap', maxcpucount and Directory.Build.rsp at 7148d9ca finds only unrelated Linux cpu_capacity code. The PR description has no 'cpu', 'rsp' or 'maxcpu' text.",
+          "fix": "None."
+        },
+        {
+          "what": "Nothing outside the brief changed. The PR's 16 files against working are the slot code and tests, the two root targets, the four tool targets, devsetup and its tests, and the one CI step. The merge of working (fa62db1e) brings no other change into the PR diff.",
+          "where": "PR #291 diff, base working (0e217c1c)",
+          "evidence": "git diff --stat from the merge base: 16 files, 1162 insertions, 9 deletions. The deletions are renumbered comments and environment lists the devsetup tests extended.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No rule breaks found. There are no suppressions (no pragma, SuppressMessage or NoWarn) and WarningsNotAsErrors is not touched. No test is weakened: the 9 deleted lines in the devsetup tests are renumbered comments and environment lists that now also clear GITHUB_ACTIONS and XDG_STATE_HOME. No check was removed.",
+          "where": "PR #291 diff",
+          "evidence": "A search of the added lines finds no pragma, SuppressMessage, NoWarn, Skip or WarningsNotAsErrors.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The Windows holder-file crash is fixed (first review problem 3). ReadHolder and WriteHolder both open slot-<i>.pid through OpenHolder with FileShare.ReadWrite | FileShare.Delete, so a reader no longer blocks a writer. A torn read parses as no holder, which is harmless. The new test The_holder_file_is_written_while_another_build_reads_it_and_read_while_another_writes_it keeps one open while the other opens. It passed on win-x64.",
+          "where": "eng/build-slots/BuildSlots.cs Files.OpenHolder, ReadHolder, WriteHolder; analyzers/Denice.Analyzers.Tests/BuildSlotsTests.cs",
+          "evidence": "Run 50457420980 windows job: 'Passed! - Failed: 0, Passed: 1481 … Denice.Analyzers.Tests.dll', one more than the 1480 of the first review's run.",
+          "fix": "None."
+        },
+        {
+          "what": "A nested result is now remembered once per process (first review problem 5, fixed in code). Execute stores 'Nested' under the same AppDomain key as a held slot, and Take returns AlreadySettled before it lists any processes. No test shows it, though. The unit tests leave out the task class, where the storing happens, and the end-to-end nested build (inner.proj) is a single project, so a second project that skips the process listing is never run.",
+          "where": "eng/build-slots/BuildSlots.cs DeniceTakeBuildSlot.Execute (domain.SetData(SettledKey, nameof(BuildSlots.Outcome.Nested))); BuildSlots.Take; eng/test-build-slots.sh inner.proj",
+          "evidence": "Code reading. Another_project_of_a_build_whose_process_has_settled_its_slot_takes_none tests Take with processSettled: true only.",
+          "fix": "Make the nested end-to-end build build two projects (for example inner.proj building a second project through the MSBuild task in the same process) and check that its log shows 'Build started by a build' once."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "CI run 50457420980 on head 7148d9ca passed, and the macOS legs ran (first review problem 2, fixed). The PR description has 'CI: +osx-arm64'. macos (osx-arm64), coverage (osx-arm64) and devsetup-checks (macOS) all passed. The skipped jobs are release, GPU-Windows and release-proof jobs that do not run on a pull request.",
+          "where": "Run 50457420980",
+          "evidence": "gh pr checks 291: 'macos (osx-arm64, …) pass 11m35s', 'coverage (osx-arm64) pass', 'devsetup-checks (macOS, macos-latest) pass 35s', gate pass.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No leftovers found. No stubs, no switched-off code, no TODOs. The PR's 'Proved locally' section says those runs used count 1 from the earlier divisor of 8, and that this Mac now gets 2. That is accurate history, not a leftover.",
+          "where": "PR #291 diff and description",
+          "evidence": "Code reading of the full diff.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}
