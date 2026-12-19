@@ -2213,7 +2213,8 @@ jobs:
 
   # Tests the developer setup (eng/devsetup.sh on macOS and Linux, eng/devsetup.ps1 on Windows) without the network:
   # each tool found in its installer's default place even off PATH, the pins read from the files CI reads, install adding
-  # only what is missing with no profile edits, administrator tools checked only, and run building the real app.
+  # only what is missing with no profile edits, administrator tools checked only, and run building the real app. Also
+  # the build slots end to end with real builds (eng/test-build-slots.sh).
   devsetup-checks:
     needs: plan
     if: contains(needs.plan.outputs.run, '"devsetup-checks"')
@@ -2250,6 +2251,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/ci-rerun.ps1 --help
+      # The build slots end to end with real builds (eng/test-build-slots.sh): a second build waits for the one slot, a
+      # build started by a build runs inside its slot, and a killed holder frees it. Git Bash on Windows.
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Build slots end to end (eng/test-build-slots.sh)
+        shell: bash
+        run: eng/test-build-slots.sh
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:
