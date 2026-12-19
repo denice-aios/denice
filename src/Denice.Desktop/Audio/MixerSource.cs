@@ -28,13 +28,11 @@ public abstract class MixerSource : IMixerSource, IDisposable
     /// </summary>
     public virtual void Leave()
     {
-        if (Volatile.Read(ref _claim) is null)
+        // The claim is swapped out first, so a join racing this leave is never left in the mixer with no claim.
+        if (Interlocked.Exchange(ref _claim, null) is not null)
         {
-            return;
+            ServiceLookup.Get<IMixer>().Unregister(this);
         }
-
-        ServiceLookup.Get<IMixer>().Unregister(this);
-        Volatile.Write(ref _claim, null);
     }
 
     /// <inheritdoc />

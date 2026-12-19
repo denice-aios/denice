@@ -92,20 +92,28 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     /// <inheritdoc />
     public uint Close(Handle stream)
     {
-        WaveOutSource? removed;
-        lock (_gate)
+        try
         {
-            _ = _sources.Remove(stream, out removed);
-        }
-
-        using (removed)
-        {
-            if (removed is not null)
+            WaveOutSource? removed;
+            lock (_gate)
             {
-                // Out of the mix first, so the count noted is final.
-                removed.Leave();
-                AudioTrace.Note($"waveOutClose: frames mixed {removed.Ring.Mixed}");
+                _ = _sources.Remove(stream, out removed);
             }
+
+            // Disposed inside the guard, so a failure leaving the mixer is recorded, never thrown into Chromium's close.
+            using (removed)
+            {
+                if (removed is not null)
+                {
+                    // Out of the mix first, so the count noted is final.
+                    removed.Leave();
+                    AudioTrace.Note($"waveOutClose: frames mixed {removed.Ring.Mixed}");
+                }
+            }
+        }
+        catch (Exception error) when (RedirectionFailures.Record(error))
+        {
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
 
         return Ok;

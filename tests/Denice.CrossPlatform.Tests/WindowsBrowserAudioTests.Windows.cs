@@ -637,6 +637,21 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void AWaveOutClose_RecordsAFailureLeavingTheMixer_AndNeverThrowsIntoChromium()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        t.Use<IMixer>(new LeaveFailingMixer(core));
+        var streams = new WaveOutStreams(new WaveOutRedirection());
+        Assert.Equal(0u, OpenWaveOut(streams, 48000, 0, 0, out nint handle));
+        Assert.Equal(1, core.RegisteredSources);
+
+        Assert.Equal(0u, WaveOutHooks.CloseCall(streams, handle));
+
+        Assert.Contains(LeaveFailingMixer.Failure, core.Failure, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AWaveOutFormatTheMixerCannotTakeIsRefusedAndReported()
     {
         using TestLayer t = Begin();

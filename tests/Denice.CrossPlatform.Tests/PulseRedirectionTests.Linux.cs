@@ -3,7 +3,6 @@
 using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 using Denice.Composition;
-using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
@@ -361,41 +360,6 @@ public sealed class PulseRedirectionTests
     }
 
     /// <summary>The ALSA owner the install hands the image to.</summary>
-    /// <summary>The registered mixer, except that every source's leave fails.</summary>
-    private sealed class LeaveFailingMixer(IMixer real) : IMixer
-    {
-        internal const string Failure = "the mixer could not take the stream out";
-
-        public CallbackFailures Failures => real.Failures;
-
-        public long Cycles => real.Cycles;
-
-        public Action? MainThreadTick
-        {
-            get => real.MainThreadTick;
-            set => real.MainThreadTick = value;
-        }
-
-        public long SpeechFramesQueued => real.SpeechFramesQueued;
-
-        public long SpeechFramesDone => real.SpeechFramesDone;
-
-        public IMixerClaim Register(IMixerSource source) => real.Register(source);
-
-        public void Unregister(IMixerSource source) => throw new RedirectionException(Failure);
-
-        public void QueueSpeech(float[] samples) => real.QueueSpeech(samples);
-
-        public void HoldSpeech(bool held) => real.HoldSpeech(held);
-
-        public void ClearSpeech() => real.ClearSpeech();
-
-        public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds) => real.RenderCycle(left, right, hostNanoseconds);
-
-        public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds) =>
-            real.RenderCycle(left, right, hostNanoseconds, captureNanoseconds, silentThroughNanoseconds);
-    }
-
     private sealed class FakeAlsaOwner : IAlsaRedirectionHost
     {
         internal ElfJumpSlots? Image { get; private set; }
