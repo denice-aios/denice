@@ -14,6 +14,9 @@
        never write the same intermediate file. -->
   <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
     <BaseIntermediateOutputPath>obj/located/$(DenicePlatformRid)/</BaseIntermediateOutputPath>
+    <!-- Its intermediates are under obj/located/<rid>/, which the SDK leaves out of the compile items; the build's own
+         under obj/ (generated sources included) must not be compiled into it either. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup Label="Target framework and language">

@@ -48,6 +48,7 @@ cat > "$work/Directory.Build.props" <<'XML'
 <Project>
   <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
     <BaseIntermediateOutputPath>obj/located/$(DenicePlatformRid)/</BaseIntermediateOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>
 XML
@@ -85,7 +86,6 @@ CS
 # that depends on it: neither is for linux-x64, and both load for osx-arm64.
 macos_only='<Target Name="RidCheck" BeforeTargets="PrepareForBuild"><Error Condition="'"'"'$(DenicePlatformRid)'"'"' != '"'"'osx-arm64'"'"'" Text="Desktop RID $(DenicePlatformRid) does not match the osx platform assembly or its supported x64/arm64 architectures. (DeniceNotThisOs)" /></Target>'
 project "$work/perOs/MacOnly" "$macos_only"
-project "$work/perOs/OnMacOnly" '<ItemGroup><ProjectReference Include="../MacOnly/MacOnly.csproj" /></ItemGroup>'
 # A project for every OS that fails to load on linux-x64 only, for another reason than the RID check.
 project "$work/oneOs/FailsOnLinux" '<Target Name="LinuxOnly" BeforeTargets="PrepareForBuild"><Error Condition="'"'"'$(DenicePlatformRid)'"'"' == '"'"'linux-x64'"'"'" Text="This project fails on linux-x64." /></Target>'
 # composition <folder> [<more>]: a project with a Registrar of its own, as Denice.Composition's, and a package reference,
@@ -101,10 +101,10 @@ public sealed class Registrar
 }
 CS
 }
-# registers <folder> <reference condition> [<referenced project>]: a project whose Registration.cs registers through
-# ../Composition's Registrar, referencing ../Composition (or the given project, which reaches it).
+# registers <folder> <reference condition> [<referenced project> [<more>]]: a project whose Registration.cs registers
+# through ../Composition's Registrar, referencing ../Composition (or the given project, which reaches it).
 registers() {
-  project "$1" '<ItemGroup Condition="'"$2"'"><ProjectReference Include="'"${3:-../Composition/Composition.csproj}"'" /></ItemGroup><ItemGroup><PackageReference Include="System.CommandLine" Version="2.0.0" /></ItemGroup>'
+  project "$1" '<ItemGroup Condition="'"$2"'"><ProjectReference Include="'"${3:-../Composition/Composition.csproj}"'" /></ItemGroup><ItemGroup><PackageReference Include="System.CommandLine" Version="2.0.0" /></ItemGroup>'"${4:-}"
   cat > "$1/Registration.cs" <<'CS'
 using Denice.Composition;
 
@@ -118,6 +118,10 @@ internal static class Registration
 }
 CS
 }
+# The project depending on the per-OS MacOnly (for every OS) registers through a Registrar it references for osx-arm64
+# only: on linux-x64 its Registration.cs does not bind, so it passes only if dependents of a per-OS project are skipped.
+composition "$work/perOs/Composition"
+registers "$work/perOs/OnMacOnly" "'\$(DenicePlatformRid)' == 'osx-arm64'" "../Composition/Composition.csproj" '<ItemGroup><ProjectReference Include="../MacOnly/MacOnly.csproj" /></ItemGroup>'
 # A project whose Registration.cs binds on osx-arm64 only: its reference to the Registrar is there for that OS only.
 composition "$work/bindsOneOs/Composition"
 registers "$work/bindsOneOs/BindsOnMac" "'\$(DenicePlatformRid)' == 'osx-arm64'"
