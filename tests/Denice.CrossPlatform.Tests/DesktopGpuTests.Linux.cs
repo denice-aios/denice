@@ -41,7 +41,10 @@ public sealed partial class DesktopGpuTests
     /// <summary>The issue that tracks <see cref="CefXFreeAllocatorMismatch"/>.</summary>
     private const string CefXFreeIssue = "https://github.com/chromiumembedded/cef/issues/4384";
 
-    /// <summary>glibc's abort message for <see cref="CefXFreeAllocatorMismatch"/>, as the fixture's own output carries it.</summary>
+    /// <summary>
+    /// glibc's abort message for <see cref="CefXFreeAllocatorMismatch"/>. glibc writes it to standard error, which the failure's
+    /// message carries (<see cref="FixtureChildProcess.RunToSuccessAsync"/>: the child's exit code and its standard error).
+    /// </summary>
     private const string CefXFreeAbort = "free(): invalid pointer";
 
     private const string CefImportScenario = "cef-import";

@@ -412,8 +412,9 @@ jobs:
             real+="${real:+|}FullyQualifiedName~$name"
           done
           scope="${TEST_FILTER:+($TEST_FILTER)&}"
-          # Each pass runs through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries
-          # the signature of one of its Unstable causes, and passes it only when every failure was one and passed again.
+          # Each pass runs through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's
+          # message carries the signature of one of its Unstable causes, and passes it only when every failure was one and
+          # passed again.
           python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }} --trx-name macos-${{ matrix.rid }}.trx -- \
             eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed"
           # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
@@ -879,8 +880,8 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'X64' || '' }}
           DENICE_COVERAGE_TARGET: win-x64
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries the signature of
-        # one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
         run: python -IB eng/rerun-unstable-tests.py dotnet-test --label win-x64 --trx-name windows.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
@@ -1427,8 +1428,8 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'Arm64' || '' }}
           DENICE_COVERAGE_TARGET: linux-arm64
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries the signature of
-        # one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
         run: python3 -IB eng/rerun-unstable-tests.py dotnet-test --label linux-arm64 --trx-name linux.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
@@ -1615,8 +1616,8 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
-        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose output carries the signature of
-        # one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
         run: |
           "$PYTHON" -IB eng/rerun-unstable-tests.py dotnet-test --label ${{ matrix.rid }} --trx-name ${{ matrix.rid }}.trx -- \
             dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"

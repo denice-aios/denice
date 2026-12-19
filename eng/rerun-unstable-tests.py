@@ -314,7 +314,7 @@ def decide(args, command):
             continue
         found = match(failure, causes)
         if found is None:
-            failure["reason"] = "its output matches none of its causes (" + "; ".join(cause.cause for cause in causes) + ")"
+            failure["reason"] = "its message matches none of its causes (" + "; ".join(cause.cause for cause in causes) + ")"
             continue
         cause, matched = found
         failure.update({"cause": cause.cause, "issue": cause.issue, "signature": cause.signature, "matched": matched})

@@ -31,7 +31,7 @@ if ($HardwareFixtures -or $HardwareCoverage) {
     # One run of the payload's hardware fixtures through VSTest, under the time limit, its output kept in a results directory.
     # Its standard output and error go to <Log>.stdout.txt and <Log>.stderr.txt there; What names the run in its failure.
     # More holds further VSTest arguments, unquoted. A run that failed goes through eng/rerun-unstable-tests.py, which reruns
-    # once, alone and the same way, each failed fixture whose output carries the signature of one of its Unstable causes
+    # once, alone and the same way, each failed fixture whose failure's message carries the signature of one of its Unstable causes
     # (unstable-reruns.json and unstable-reruns\ in the results directory), and passes the run only when every failure was
     # such a fixture and passed its rerun.
     function Invoke-DeniceHardwareFixtures([string]$Filter, [string]$Results, [string]$Trx, [string[]]$More, [string]$Log, [string]$What) {

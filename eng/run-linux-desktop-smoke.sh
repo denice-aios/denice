@@ -392,9 +392,10 @@ fixtures_command() {
 }
 # One run of the payload's hardware fixtures through VSTest, its output kept in a results directory:
 # run_fixtures <label> <filter> <results directory> <trx name> [more VSTest arguments]. A failed run goes through
-# eng/rerun-unstable-tests.py, which reruns once, alone and the same way, each failed fixture whose output carries the
-# signature of one of its Unstable causes (unstable-reruns.json and unstable-reruns/ in the results directory). Its exit
-# status is VSTest's (124 past the limit), or 0 when every failure was such a fixture and passed its rerun.
+# eng/rerun-unstable-tests.py, which reruns once, alone and the same way, each failed fixture whose failure's message
+# carries the signature of one of its Unstable causes (unstable-reruns.json and unstable-reruns/ in the results
+# directory). Its exit status is VSTest's (124 past the limit), or 0 when every failure was such a fixture and passed its
+# rerun.
 run_fixtures() {
   local label=$1 filter=$2 results=$3 trx=$4 status=0
   shift 4
