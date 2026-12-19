@@ -30,4 +30,13 @@
     <ProjectReference Include="../Denice.Analyzers/Denice.Analyzers.csproj" />
   </ItemGroup>
 
+  <!-- The build slots' logic (eng/build-slots/BuildSlots.cs), the one source MSBuild compiles into the inline task, here
+       without its MSBuild task class, which needs MSBuild's assemblies (BuildSlotsTests). -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);DENICE_BUILD_SLOT_LOGIC_ONLY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../eng/build-slots/BuildSlots.cs" Link="BuildSlots/BuildSlots.cs" />
+  </ItemGroup>
+
 </Project>
