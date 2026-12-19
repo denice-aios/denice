@@ -95,11 +95,11 @@
   },
   "cef": {
    "os": "all",
-   "name": "CEF runtime (shared Denice.Desktop)"
+   "name": "CEF runtime and browser-frame hand-off (shared Denice.Desktop)"
   },
   "desktop-shared": {
    "os": "all",
-   "name": "Shared desktop frames and mixer (Denice.Desktop)"
+   "name": "Shared desktop mixer, audio trace and orb drawing (Denice.Desktop)"
   },
   "posix": {
    "os": "all",
@@ -134,8 +134,8 @@
   },
   "byArea": {
    "abstractions-handle": 1,
-   "cef": 9,
-   "desktop-shared": 20,
+   "cef": 12,
+   "desktop-shared": 17,
    "linux-audio": 568,
    "linux-egl": 74,
    "linux-patching": 61,
@@ -291,12 +291,12 @@
    },
    "cef": {
     "borrowed-field": 1,
-    "signature": 5,
+    "signature": 8,
     "not-disposable": 3
    },
    "desktop-shared": {
     "borrowed-field": 3,
-    "signature": 17
+    "signature": 14
    },
    "abstractions-handle": {
     "signature": 1
@@ -328,8 +328,8 @@
    },
    "byArea": {
     "abstractions-handle": 1,
-    "cef": 9,
-    "desktop-shared": 20,
+    "cef": 12,
+    "desktop-shared": 17,
     "mac-appkit": 288,
     "mac-audio": 171,
     "mac-metal": 99,
@@ -383,12 +383,12 @@
     },
     "cef": {
      "borrowed-field": 1,
-     "signature": 5,
+     "signature": 8,
      "not-disposable": 3
     },
     "desktop-shared": {
      "borrowed-field": 3,
-     "signature": 17
+     "signature": 14
     },
     "abstractions-handle": {
      "signature": 1
@@ -419,8 +419,8 @@
    },
    "byArea": {
     "abstractions-handle": 1,
-    "cef": 9,
-    "desktop-shared": 20,
+    "cef": 12,
+    "desktop-shared": 17,
     "win-audio": 160,
     "win-com": 84,
     "win-d3d": 274,
@@ -483,12 +483,12 @@
     },
     "cef": {
      "borrowed-field": 1,
-     "signature": 5,
+     "signature": 8,
      "not-disposable": 3
     },
     "desktop-shared": {
      "borrowed-field": 3,
-     "signature": 17
+     "signature": 14
     },
     "abstractions-handle": {
      "signature": 1
@@ -519,8 +519,8 @@
    },
    "byArea": {
     "abstractions-handle": 1,
-    "cef": 9,
-    "desktop-shared": 20,
+    "cef": 12,
+    "desktop-shared": 17,
     "linux-audio": 568,
     "linux-egl": 74,
     "linux-patching": 61,
@@ -587,12 +587,12 @@
     },
     "cef": {
      "borrowed-field": 1,
-     "signature": 5,
+     "signature": 8,
      "not-disposable": 3
     },
     "desktop-shared": {
      "borrowed-field": 3,
-     "signature": 17
+     "signature": 14
     },
     "abstractions-handle": {
      "signature": 1
@@ -821,7 +821,7 @@
     "linux-patching": 5,
     "abstractions-handle": 3,
     "linux-egl": 33,
-    "desktop-shared": 1
+    "cef": 1
    }
   },
   "linux-audio": {
@@ -1065,7 +1065,7 @@
     "mac-recording": 5,
     "abstractions-handle": 4,
     "mac-patching": 3,
-    "desktop-shared": 1
+    "cef": 1
    }
   },
   "mac-recording": {
@@ -1505,7 +1505,7 @@
     "win-patching": 18,
     "abstractions-handle": 17,
     "win-recording": 2,
-    "desktop-shared": 1
+    "cef": 1
    }
   },
   "win-recording": {
@@ -1570,7 +1570,7 @@
     "win-d3d": 27,
     "win-patching": 4,
     "abstractions-handle": 2,
-    "desktop-shared": 2
+    "cef": 2
    }
   },
   "win-window": {
@@ -1847,7 +1847,7 @@
    }
   },
   "cef": {
-   "findings": 9,
+   "findings": 12,
    "typesWithFindings": [
     "Denice.Desktop.Browser.BrowserHandle",
     "Denice.Desktop.Browser.CefChromiumRuntime",
@@ -1857,13 +1857,23 @@
     "Denice.Desktop.Browser.CefRuntimeLoader",
     "Denice.Desktop.Browser.ChromiumFrames",
     "Denice.Desktop.Browser.ICefRuntimeLoader",
-    "Denice.Desktop.Browser.IPlatformBrowserFrameSink"
+    "Denice.Desktop.Browser.IPlatformBrowserFrameSink",
+    "Denice.Desktop.DesktopRun",
+    "Denice.Desktop.Frames.DesktopFrames",
+    "Denice.Desktop.Frames.IWindowFrames"
    ],
    "goesAway": [],
    "callers": [
     "Denice.CrossPlatform.Linux.Browser.LinuxChromiumHost",
+    "Denice.CrossPlatform.Linux.Desktop.LinuxDesktopWindow",
+    "Denice.CrossPlatform.Linux.Registration",
     "Denice.CrossPlatform.MacOS.Browser.MacChromiumHost",
+    "Denice.CrossPlatform.MacOS.Desktop.MacGpuWindow",
+    "Denice.CrossPlatform.MacOS.Recording.MacVideoEncoder",
+    "Denice.CrossPlatform.PlatformServices",
     "Denice.CrossPlatform.Windows.Browser.WindowsChromiumHost",
+    "Denice.CrossPlatform.Windows.Desktop.WindowsDesktopWindow",
+    "Denice.CrossPlatform.Windows.Recording.WindowsVideoEncoder",
     "Denice.Desktop.Browser.BrowserState",
     "Denice.Desktop.Browser.CefBrowserView",
     "Denice.Desktop.Browser.CefChromiumRuntime.Lifetime",
@@ -1874,7 +1884,10 @@
     "Denice.Desktop.Browser.IChromiumRuntime",
     "Denice.Desktop.Browser.IPlatformBrowser",
     "Denice.Desktop.Browser.PageCheck",
-    "Denice.Desktop.DesktopRun",
+    "Denice.Desktop.Frames.FrameThread",
+    "Denice.Desktop.Frames.IDesktopWindow",
+    "Denice.Desktop.Frames.IFrameRunner",
+    "Denice.Desktop.Frames.OrbScene",
     "Denice.Desktop.Registration"
    ],
    "filesWithFindings": [
@@ -1883,12 +1896,23 @@
     "src/Denice.Desktop/Browser/CefRuntimeLoader.cs",
     "src/Denice.Desktop/Browser/ChromiumFrames.cs",
     "src/Denice.Desktop/Browser/ICefRuntimeLoader.cs",
-    "src/Denice.Desktop/Browser/IPlatformBrowserFrameSink.cs"
+    "src/Denice.Desktop/Browser/IPlatformBrowserFrameSink.cs",
+    "src/Denice.Desktop/DesktopRun.cs",
+    "src/Denice.Desktop/Frames/DesktopFrames.cs",
+    "src/Denice.Desktop/Frames/IWindowFrames.cs"
    ],
    "callerFiles": [
     "src/Denice.CrossPlatform.Linux/Browser/LinuxChromiumHost.cs",
+    "src/Denice.CrossPlatform.Linux/Desktop/LinuxDesktopWindow.cs",
+    "src/Denice.CrossPlatform.Linux/Registration.cs",
     "src/Denice.CrossPlatform.MacOS/Browser/MacChromiumHost.cs",
+    "src/Denice.CrossPlatform.MacOS/Desktop/MacGpuWindow.cs",
+    "src/Denice.CrossPlatform.MacOS/PlatformServices.cs",
+    "src/Denice.CrossPlatform.MacOS/Recording/MacVideoEncoder.cs",
     "src/Denice.CrossPlatform.Windows/Browser/WindowsChromiumHost.cs",
+    "src/Denice.CrossPlatform.Windows/Desktop/WindowsDesktopWindow.cs",
+    "src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs",
+    "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs",
     "src/Denice.Desktop/Browser/BrowserState.cs",
     "src/Denice.Desktop/Browser/CefBrowserView.cs",
     "src/Denice.Desktop/Browser/CefPlatformBrowser.cs",
@@ -1898,15 +1922,20 @@
     "src/Denice.Desktop/Browser/IChromiumRuntime.cs",
     "src/Denice.Desktop/Browser/IPlatformBrowser.cs",
     "src/Denice.Desktop/Browser/PageCheck.cs",
-    "src/Denice.Desktop/DesktopRun.cs",
+    "src/Denice.Desktop/Frames/FrameThread.cs",
+    "src/Denice.Desktop/Frames/IDesktopWindow.cs",
+    "src/Denice.Desktop/Frames/IFrameRunner.cs",
+    "src/Denice.Desktop/Frames/OrbScene.cs",
     "src/Denice.Desktop/Registration.cs"
    ],
-   "files": 20,
-   "types": 24,
-   "uses": {}
+   "files": 34,
+   "types": 37,
+   "uses": {
+    "desktop-shared": 5
+   }
   },
   "desktop-shared": {
-   "findings": 20,
+   "findings": 17,
    "typesWithFindings": [
     "Denice.Desktop.Audio.AudioTrace",
     "Denice.Desktop.Audio.IMixer",
@@ -1915,9 +1944,6 @@
     "Denice.Desktop.Audio.MixerClaim",
     "Denice.Desktop.Audio.MixerCore",
     "Denice.Desktop.Audio.NoRedirectionProbe",
-    "Denice.Desktop.DesktopRun",
-    "Denice.Desktop.Frames.DesktopFrames",
-    "Denice.Desktop.Frames.IWindowFrames",
     "Denice.Desktop.Frames.OrbScene",
     "Denice.Desktop.Frames.ShapeBase"
    ],
@@ -1936,7 +1962,6 @@
     "Denice.CrossPlatform.Linux.Browser.RedirectionFailures",
     "Denice.CrossPlatform.Linux.Browser.SpeechBridge.Link",
     "Denice.CrossPlatform.Linux.Browser.SpeechUtterance",
-    "Denice.CrossPlatform.Linux.Desktop.LinuxDesktopWindow",
     "Denice.CrossPlatform.Linux.Registration",
     "Denice.CrossPlatform.MacOS.Browser.AudioOutputRedirection",
     "Denice.CrossPlatform.MacOS.Browser.ICoreAudioProbe",
@@ -1947,8 +1972,6 @@
     "Denice.CrossPlatform.MacOS.Browser.RedirectedStreamSource",
     "Denice.CrossPlatform.MacOS.Browser.SpeechRedirection",
     "Denice.CrossPlatform.MacOS.Browser.StreamRateConverter",
-    "Denice.CrossPlatform.MacOS.Desktop.MacGpuWindow",
-    "Denice.CrossPlatform.MacOS.Recording.MacVideoEncoder",
     "Denice.CrossPlatform.PlatformServices",
     "Denice.CrossPlatform.Windows.Browser.CefAudioSink",
     "Denice.CrossPlatform.Windows.Browser.IWindowsRedirectionProbe",
@@ -1960,8 +1983,6 @@
     "Denice.CrossPlatform.Windows.Browser.WaveOutSource",
     "Denice.CrossPlatform.Windows.Browser.WindowsBrowserAudioRedirection",
     "Denice.CrossPlatform.Windows.Browser.WindowsRedirectedMixing",
-    "Denice.CrossPlatform.Windows.Desktop.WindowsDesktopWindow",
-    "Denice.CrossPlatform.Windows.Recording.WindowsVideoEncoder",
     "Denice.Desktop.Audio.BrowserMixer",
     "Denice.Desktop.Audio.HostSound",
     "Denice.Desktop.Audio.HostSoundQueue",
@@ -1969,10 +1990,8 @@
     "Denice.Desktop.Audio.TraceText",
     "Denice.Desktop.Browser.IBrowserAudioRedirection",
     "Denice.Desktop.Browser.RedirectedBrowserAudio",
+    "Denice.Desktop.Frames.DesktopFrames",
     "Denice.Desktop.Frames.FrameStatistics",
-    "Denice.Desktop.Frames.FrameThread",
-    "Denice.Desktop.Frames.IDesktopWindow",
-    "Denice.Desktop.Frames.IFrameRunner",
     "Denice.Desktop.Frames.OrbBody",
     "Denice.Desktop.Frames.OrbCrustMap",
     "Denice.Desktop.Frames.OrbParticles",
@@ -1997,9 +2016,6 @@
     "src/Denice.Desktop/Audio/MixerClaim.cs",
     "src/Denice.Desktop/Audio/MixerCore.cs",
     "src/Denice.Desktop/Audio/NoRedirectionProbe.cs",
-    "src/Denice.Desktop/DesktopRun.cs",
-    "src/Denice.Desktop/Frames/DesktopFrames.cs",
-    "src/Denice.Desktop/Frames/IWindowFrames.cs",
     "src/Denice.Desktop/Frames/OrbScene.cs",
     "src/Denice.Desktop/Frames/ShapeBase.cs"
    ],
@@ -2017,7 +2033,6 @@
     "src/Denice.CrossPlatform.Linux/Browser/Speech/PageSpeech.cs",
     "src/Denice.CrossPlatform.Linux/Browser/Speech/SpeechBridge.cs",
     "src/Denice.CrossPlatform.Linux/Browser/Speech/SpeechUtterance.cs",
-    "src/Denice.CrossPlatform.Linux/Desktop/LinuxDesktopWindow.cs",
     "src/Denice.CrossPlatform.Linux/Registration.cs",
     "src/Denice.CrossPlatform.MacOS/Browser/AudioOutputRedirection.cs",
     "src/Denice.CrossPlatform.MacOS/Browser/ICoreAudioProbe.cs",
@@ -2028,9 +2043,7 @@
     "src/Denice.CrossPlatform.MacOS/Browser/RedirectedStreamSource.cs",
     "src/Denice.CrossPlatform.MacOS/Browser/SpeechRedirection.cs",
     "src/Denice.CrossPlatform.MacOS/Browser/StreamRateConverter.cs",
-    "src/Denice.CrossPlatform.MacOS/Desktop/MacGpuWindow.cs",
     "src/Denice.CrossPlatform.MacOS/PlatformServices.cs",
-    "src/Denice.CrossPlatform.MacOS/Recording/MacVideoEncoder.cs",
     "src/Denice.CrossPlatform.Windows/Browser/CefAudioSink.cs",
     "src/Denice.CrossPlatform.Windows/Browser/IWindowsRedirectionProbe.cs",
     "src/Denice.CrossPlatform.Windows/Browser/RedirectedClientSource.cs",
@@ -2041,8 +2054,6 @@
     "src/Denice.CrossPlatform.Windows/Browser/WaveOutSource.cs",
     "src/Denice.CrossPlatform.Windows/Browser/WindowsBrowserAudioRedirection.cs",
     "src/Denice.CrossPlatform.Windows/Browser/WindowsRedirectedMixing.cs",
-    "src/Denice.CrossPlatform.Windows/Desktop/WindowsDesktopWindow.cs",
-    "src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs",
     "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs",
     "src/Denice.Desktop/Audio/BrowserMixer.cs",
     "src/Denice.Desktop/Audio/HostSound.cs",
@@ -2051,10 +2062,8 @@
     "src/Denice.Desktop/Audio/TraceText.cs",
     "src/Denice.Desktop/Browser/IBrowserAudioRedirection.cs",
     "src/Denice.Desktop/Browser/RedirectedBrowserAudio.cs",
+    "src/Denice.Desktop/Frames/DesktopFrames.cs",
     "src/Denice.Desktop/Frames/FrameStatistics.cs",
-    "src/Denice.Desktop/Frames/FrameThread.cs",
-    "src/Denice.Desktop/Frames/IDesktopWindow.cs",
-    "src/Denice.Desktop/Frames/IFrameRunner.cs",
     "src/Denice.Desktop/Frames/OrbBody.cs",
     "src/Denice.Desktop/Frames/OrbCrustMap.cs",
     "src/Denice.Desktop/Frames/OrbParticles.cs",
@@ -2066,10 +2075,10 @@
     "src/Denice.Desktop/Frames/ShapePainter.cs",
     "src/Denice.Desktop/Registration.cs"
    ],
-   "files": 73,
-   "types": 77,
+   "files": 63,
+   "types": 67,
    "uses": {
-    "cef": 1
+    "cef": 2
    }
   },
   "abstractions-handle": {
@@ -6200,11 +6209,12 @@
     "other": 1
    },
    "cef": {
-    "into-service": 1
+    "into-service": 2,
+    "other": 1
    },
    "desktop-shared": {
-    "into-service": 4,
-    "other": 2
+    "into-service": 3,
+    "other": 1
    }
   },
   "items": [
@@ -6213,6 +6223,21 @@
     "callee": "Denice.Desktop.Browser.IPlatformBrowserFrameSink::OnAcceleratedFrame",
     "crosses": "argument 'frame' (Handle)",
     "fileLine": "src/Denice.Desktop/Browser/ChromiumFrames.cs:21",
+    "os": [
+     "Linux",
+     "Windows",
+     "macOS"
+    ],
+    "kind": "into-service",
+    "area": "cef",
+    "handle": true,
+    "nativeName": false
+   },
+   {
+    "caller": "Denice.Desktop.Frames.DesktopFrames",
+    "callee": "Denice.Desktop.Frames.IWindowFrames::ImportBrowserFrame",
+    "crosses": "argument 'frame' (Handle)",
+    "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:353",
     "os": [
      "Linux",
      "Windows",
@@ -6258,21 +6283,6 @@
     "callee": "Denice.Desktop.Audio.IRedirectionProbe::RecordCall",
     "crosses": "argument 'stream' (Handle)",
     "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
-    "os": [
-     "Linux",
-     "Windows",
-     "macOS"
-    ],
-    "kind": "into-service",
-    "area": "desktop-shared",
-    "handle": true,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.Desktop.Frames.DesktopFrames",
-    "callee": "Denice.Desktop.Frames.IWindowFrames::ImportBrowserFrame",
-    "crosses": "argument 'frame' (Handle)",
-    "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:353",
     "os": [
      "Linux",
      "Windows",
@@ -8962,25 +8972,25 @@
     "nativeName": false
    },
    {
-    "caller": "Denice.Desktop.Audio.MixerCore",
-    "callee": "Denice.Desktop.Audio.MixerClaim::.ctor",
-    "crosses": "argument 'source' (Handle)",
-    "fileLine": "src/Denice.Desktop/Audio/MixerCore.cs:146",
+    "caller": "Denice.Desktop.DesktopRun",
+    "callee": "Denice.Desktop.Frames.DesktopFrames::Import",
+    "crosses": "argument 'frame' (Handle)",
+    "fileLine": "src/Denice.Desktop/DesktopRun.cs:162",
     "os": [
      "Linux",
      "Windows",
      "macOS"
     ],
     "kind": "other",
-    "area": "desktop-shared",
+    "area": "cef",
     "handle": true,
     "nativeName": false
    },
    {
-    "caller": "Denice.Desktop.DesktopRun",
-    "callee": "Denice.Desktop.Frames.DesktopFrames::Import",
-    "crosses": "argument 'frame' (Handle)",
-    "fileLine": "src/Denice.Desktop/DesktopRun.cs:162",
+    "caller": "Denice.Desktop.Audio.MixerCore",
+    "callee": "Denice.Desktop.Audio.MixerClaim::.ctor",
+    "crosses": "argument 'source' (Handle)",
+    "fileLine": "src/Denice.Desktop/Audio/MixerCore.cs:146",
     "os": [
      "Linux",
      "Windows",
@@ -21397,17 +21407,12 @@
    "area": "desktop-shared",
    "order": 1,
    "after": [],
-   "shape": "IMixer.Register/Unregister(Handle), IRedirectedSource.MixInto(Handle), IWindowFrames.ImportBrowserFrame(Handle) and IPlatformBrowserFrameSink.OnAcceleratedFrame(Handle) pass per-OS objects as opaque Handles that per-OS code unwraps with TryValue; OrbScene/ShapeBase keep Skia objects they were handed.",
+   "shape": "IMixer.Register/Unregister(Handle) and IRedirectedSource.MixInto(Handle) pass the per-OS mixer streams as opaque Handles (LinuxMixerStream, MacMixerStream, WasapiMixerStream, WaveOutMixerStream) that each OS's IRedirectedSource unwraps; OrbScene/ShapeBase keep Skia objects they were handed.",
    "owners": [
     [
      "IMixerSource (new interface, Denice.Desktop)",
-     "implemented by the per-OS stream classes (Linux RedirectedStream, Mac RedirectedStream, RedirectedClientSource, WaveOutSource)",
+     "implemented by the per-OS stream classes (Linux RedirectedStream, Mac RedirectedStream, RedirectedClientSource, WaveOutSource); each mixes itself and joins the mixer itself",
      "the stream class leaves the mixer in its own Dispose"
-    ],
-    [
-     "IBrowserFrame (new interface, Denice.Desktop)",
-     "implemented by the per-OS frame classes (DmaBuffer, the Mac and Windows frame classes)",
-     "the frame class releases its GPU frame in Dispose"
     ],
     [
      "OrbScene / ShapeBase",
@@ -21415,8 +21420,8 @@
      "dispose what they own"
     ]
    ],
-   "removes": "LinuxMixerStream, MacMixerStream, WasapiMixerStream, WaveOutMixerStream and LinuxBrowserFrame (Handle records) and every TryValue unwrap of them; MixerClaim.Source becomes IMixerSource.",
-   "fit": "Fits. Cross-OS: one PR changes Denice.Desktop and the stream/frame classes of all three OSes together, so it lands first and alone."
+   "removes": "LinuxMixerStream, MacMixerStream, WasapiMixerStream and WaveOutMixerStream (Handle records) and every unwrap of them; IRedirectedSource and its per-OS implementations (LinuxRedirectedSource, RedirectedStreamSource, WindowsRedirectedMixing), since each source mixes itself; MixerClaim.Source becomes IMixerSource.",
+   "fit": "Fits. Cross-OS: one PR changes Denice.Desktop and the stream classes of all three OSes together, so it lands first and alone. Re-scoped to the mixer and the Skia fields: the browser-frame half (IWindowFrames.ImportBrowserFrame, IPlatformBrowserFrameSink.OnAcceleratedFrame, IBrowserFrame, LinuxBrowserFrame) moved to step 18 (CEF), where the per-OS frame owners are made."
   },
   {
    "area": "win-patching",
@@ -21859,7 +21864,7 @@
     "win-d3d",
     "linux-egl"
    ],
-   "shape": "CefChromiumRuntime, Client and Application own CEF handlers but are not IDisposable; BrowserHandle keeps a CefBrowser it was handed; ICefRuntimeLoader.CopyAudioPlanes takes a float** as nint; CefAcceleratedPaintInfo.SharedTexture (nint: an IOSurface on macOS, an NT handle on Windows, dmabuf planes on Linux) reaches Denice.Desktop (OnAcceleratedPaint, ChromiumFrames.Forward, IChromiumHost.ForwardFrame) and each OS ForwardFrame, which turns it into BorrowedSurface/BorrowedTexture Handle<nint> records.",
+   "shape": "CefChromiumRuntime, Client and Application own CEF handlers but are not IDisposable; BrowserHandle keeps a CefBrowser it was handed; ICefRuntimeLoader.CopyAudioPlanes takes a float** as nint; CefAcceleratedPaintInfo.SharedTexture (nint: an IOSurface on macOS, an NT handle on Windows, dmabuf planes on Linux) reaches Denice.Desktop (OnAcceleratedPaint, ChromiumFrames.Forward, IChromiumHost.ForwardFrame) and each OS ForwardFrame, which turns it into BorrowedSurface/BorrowedTexture Handle<nint> records. Moved here from step 1: IWindowFrames.ImportBrowserFrame(Handle) and IPlatformBrowserFrameSink.OnAcceleratedFrame(Handle) (with DesktopRun.OnAcceleratedFrame and DesktopFrames.Import) pass the per-OS frame as an opaque Handle (LinuxBrowserFrame, BorrowedSurface, BorrowedTexture) that per-OS code unwraps.",
    "owners": [
     [
      "CefChromiumRuntime (IDisposable)",
@@ -21880,9 +21885,14 @@
      "Per-OS accelerated frame owner (MetalImportedSurface / OpenedSharedTexture / DmaBufFrame)",
      "made by the per-OS host inside OnAcceleratedPaint from CefAcceleratedPaintInfo: retains the IOSurface / opens the NT handle with OpenSharedResource1 / dups the dmabuf fds",
      "releases the IOSurface / the opened texture / closes the fds; Denice.Desktop passes only the IBrowserFrame interface on"
+    ],
+    [
+     "IBrowserFrame (new interface, Denice.Desktop; moved here from step 1)",
+     "implemented by the per-OS accelerated frame owners above",
+     "the frame owner releases its GPU frame in Dispose"
     ]
    ],
-   "removes": "the nint parameter of ICefRuntimeLoader.CopyAudioPlanes; the borrowed BrowserHandle.browser field; CefAcceleratedPaintInfo in IChromiumHost.ForwardFrame and ChromiumFrames.Forward (the render handler asks the per-OS host for the frame owner and hands on IBrowserFrame); BorrowedSurface and BorrowedTexture.",
+   "removes": "the nint parameter of ICefRuntimeLoader.CopyAudioPlanes; the borrowed BrowserHandle.browser field; CefAcceleratedPaintInfo in IChromiumHost.ForwardFrame and ChromiumFrames.Forward (the render handler asks the per-OS host for the frame owner and hands on IBrowserFrame); IWindowFrames.ImportBrowserFrame and IPlatformBrowserFrameSink.OnAcceleratedFrame take IBrowserFrame instead of a Handle; LinuxBrowserFrame, BorrowedSurface and BorrowedTexture (Handle records) and every unwrap of them.",
    "fit": "Fits; CefGlue objects are reference-counted proxies, so \"owner\" means disposing the proxy. The shared texture is CEF's for the length of the callback only, so its owner is made and opened inside the callback."
   },
   {
@@ -22320,6 +22330,108 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:344",
+   "message": "parameter 'frame' of 'DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect) parameter 'frame'",
+   "class": "DesktopFrames",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Frames.DesktopFrames"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:344",
+   "message": "parameter 'frame' of 'DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect) parameter 'frame'",
+   "class": "DesktopFrames",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Frames.DesktopFrames"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:344",
+   "message": "parameter 'frame' of 'DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect) parameter 'frame'",
+   "class": "DesktopFrames",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Frames.DesktopFrames"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/DesktopRun.cs:145",
+   "message": "parameter 'frame' of 'DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool) parameter 'frame'",
+   "class": "DesktopRun",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.DesktopRun"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/DesktopRun.cs:145",
+   "message": "parameter 'frame' of 'DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool) parameter 'frame'",
+   "class": "DesktopRun",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.DesktopRun"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/DesktopRun.cs:145",
+   "message": "parameter 'frame' of 'DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool) parameter 'frame'",
+   "class": "DesktopRun",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.DesktopRun"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
    "fileLine": "src/Denice.Desktop/Browser/ICefRuntimeLoader.cs:22",
    "message": "interface member 'data' of 'ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "interface member",
@@ -22416,6 +22528,57 @@
    "site": "service-interface",
    "area": "cef",
    "holderType": "Denice.Desktop.Browser.IPlatformBrowserFrameSink"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Frames/IWindowFrames.cs:55",
+   "message": "interface member 'frame' of 'IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int) parameter 'frame'",
+   "class": "IWindowFrames",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Frames.IWindowFrames"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Frames/IWindowFrames.cs:55",
+   "message": "interface member 'frame' of 'IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int) parameter 'frame'",
+   "class": "IWindowFrames",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Frames.IWindowFrames"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Frames/IWindowFrames.cs:55",
+   "message": "interface member 'frame' of 'IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int) parameter 'frame'",
+   "class": "IWindowFrames",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Frames.IWindowFrames"
   },
   {
    "rule": "DN0115",
@@ -22728,108 +22891,6 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:344",
-   "message": "parameter 'frame' of 'DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect) parameter 'frame'",
-   "class": "DesktopFrames",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Frames.DesktopFrames"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:344",
-   "message": "parameter 'frame' of 'DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect) parameter 'frame'",
-   "class": "DesktopFrames",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Frames.DesktopFrames"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Frames/DesktopFrames.cs:344",
-   "message": "parameter 'frame' of 'DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "DesktopFrames.Import(BrowserLayer, Handle, CefColorType, int, int, SKRect) parameter 'frame'",
-   "class": "DesktopFrames",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Frames.DesktopFrames"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/DesktopRun.cs:145",
-   "message": "parameter 'frame' of 'DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool) parameter 'frame'",
-   "class": "DesktopRun",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.DesktopRun"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/DesktopRun.cs:145",
-   "message": "parameter 'frame' of 'DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool) parameter 'frame'",
-   "class": "DesktopRun",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.DesktopRun"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/DesktopRun.cs:145",
-   "message": "parameter 'frame' of 'DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "DesktopRun.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool) parameter 'frame'",
-   "class": "DesktopRun",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.DesktopRun"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
    "fileLine": "src/Denice.Desktop/Audio/IMixer.cs:37",
    "message": "interface member 'source' of 'IMixer.Register(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
    "place": "interface member",
@@ -23079,57 +23140,6 @@
    "site": "service-interface",
    "area": "desktop-shared",
    "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Frames/IWindowFrames.cs:55",
-   "message": "interface member 'frame' of 'IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int) parameter 'frame'",
-   "class": "IWindowFrames",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Frames.IWindowFrames"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Frames/IWindowFrames.cs:55",
-   "message": "interface member 'frame' of 'IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int) parameter 'frame'",
-   "class": "IWindowFrames",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Frames.IWindowFrames"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Frames/IWindowFrames.cs:55",
-   "message": "interface member 'frame' of 'IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IWindowFrames.ImportBrowserFrame(BrowserLayer, int, Handle, CefColorType, int, int) parameter 'frame'",
-   "class": "IWindowFrames",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Frames.IWindowFrames"
   },
   {
    "rule": "DN0113",
