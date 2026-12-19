@@ -99,6 +99,14 @@ internal sealed class NativeThings
         return name is not null && NameCreationWords.Any(word => name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
     }
 
+    /// <summary>Returns whether a method is the Invoke of a delegate marked <c>[UnmanagedFunctionPointer]</c>: a call into
+    /// native code, as a P/Invoke is.</summary>
+    /// <param name="method">The method.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsNativeDelegateInvoke(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.DelegateInvoke
+        && method.ContainingType.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute"));
+
     /// <summary>Returns whether a type is Denice's own <c>Handle</c> (<c>Denice.Abstractions.Contracts.Handle</c>) or a
     /// record derived from it (every <c>Handle&lt;T&gt;</c>, whatever its <c>T</c>). It is read by name, so a compilation
     /// that only references the contracts sees it too.</summary>
@@ -195,9 +203,7 @@ internal sealed class NativeThings
     {
         if (method.MethodKind == MethodKind.DelegateInvoke)
         {
-            bool native = method.ContainingType.GetAttributes()
-                .Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute"));
-            return native ? method.ContainingType.Name : null;
+            return IsNativeDelegateInvoke(method) ? method.ContainingType.Name : null;
         }
 
         return PInvoke.IsPInvoke(method) ? EntryPointOf(method) : null;

@@ -110,6 +110,34 @@ internal sealed class NativeNames
         return carriers;
     }
 
+    /// <summary>For each symbol of this compilation, the members of other assemblies its value is read from (followed to a
+    /// fixed point): a crossing that depends on one of them is a candidate, decided by that assembly's own names.</summary>
+    /// <returns>The other assemblies' members by symbol, as join keys.</returns>
+    internal Dictionary<ISymbol, HashSet<string>> ExternalSources()
+    {
+        var external = new Dictionary<ISymbol, HashSet<string>>(SymbolEqualityComparer.Default);
+        (ISymbol Target, ISymbol[] Sources, bool Seed)[] edges = _edges.ToArray();
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach ((ISymbol target, ISymbol[] sources, bool _) in edges)
+            {
+                foreach (string key in sources.SelectMany(source => KeysOf(source, external)).ToArray())
+                {
+                    if (!external.TryGetValue(target, out HashSet<string>? keys))
+                    {
+                        external[target] = keys = new HashSet<string>(StringComparer.Ordinal);
+                    }
+
+                    changed |= keys.Add(key);
+                }
+            }
+        }
+
+        return external;
+    }
+
     /// <summary>The calls that hand a native name from one type to another: crossings this compilation decides, and
     /// candidates whose source is a member of another assembly.</summary>
     /// <param name="carriers">The carriers (<see cref="Carriers"/>).</param>
@@ -117,6 +145,7 @@ internal sealed class NativeNames
     /// when decided here).</returns>
     internal IEnumerable<(INamedTypeSymbol Caller, IMethodSymbol Callee, string Crosses, Location Where, string? DependsOn)> Crossings(HashSet<ISymbol> carriers)
     {
+        Dictionary<ISymbol, HashSet<string>> external = ExternalSources();
         foreach (Call call in _calls)
         {
             foreach ((IParameterSymbol parameter, ISymbol[] sources, bool seed) in call.Arguments)
@@ -126,9 +155,9 @@ internal sealed class NativeNames
                 {
                     yield return (call.Caller, call.Callee, what, call.Where, null);
                 }
-                else if (sources.FirstOrDefault(IsElsewhere) is { } other)
+                else if (sources.SelectMany(source => KeysOf(source, external)).Distinct(StringComparer.Ordinal).OrderBy(key => key, StringComparer.Ordinal).ToArray() is { Length: > 0 } keys)
                 {
-                    yield return (call.Caller, call.Callee, what, call.Where, KeyOf(other));
+                    yield return (call.Caller, call.Callee, what, call.Where, string.Join(";", keys));
                 }
             }
 
@@ -175,6 +204,7 @@ internal sealed class NativeNames
         IParenthesizedOperation parenthesized => SourcesOf(parenthesized.Operand),
         IConditionalOperation conditional => SourcesOf(conditional.WhenTrue).Concat(SourcesOf(conditional.WhenFalse)),
         ICoalesceOperation coalesce => SourcesOf(coalesce.Value).Concat(SourcesOf(coalesce.WhenNull)),
+        IConditionalAccessOperation access => SourcesOf(access.WhenNotNull),
         IInvocationOperation invocation => new ISymbol[] { invocation.TargetMethod.OriginalDefinition },
         _ when SymbolOf(value) is { } symbol => new[] { symbol },
         _ => NoSources,
@@ -184,7 +214,8 @@ internal sealed class NativeNames
     {
         IConversionOperation conversion => IsSeed(conversion.Operand),
         IParenthesizedOperation parenthesized => IsSeed(parenthesized.Operand),
-        IInvocationOperation invocation => NativeThings.IsNameCreation(invocation.TargetMethod) && IsInteger(invocation.TargetMethod.ReturnType),
+        IInvocationOperation invocation => NativeThings.IsNameCreation(invocation.TargetMethod) && IsInteger(invocation.TargetMethod.ReturnType)
+            && !invocation.TargetMethod.Parameters.Any(parameter => parameter.RefKind is RefKind.Out or RefKind.Ref),
         _ => false,
     };
 
@@ -197,6 +228,17 @@ internal sealed class NativeNames
         IMethodSymbol method => method.ReturnType,
         _ => null,
     };
+
+    // The other assemblies' members a source is read from: itself when it is one, else what reaches it.
+    private IEnumerable<string> KeysOf(ISymbol source, Dictionary<ISymbol, HashSet<string>> external)
+    {
+        if (IsElsewhere(source))
+        {
+            return new[] { KeyOf(source) };
+        }
+
+        return external.TryGetValue(source, out HashSet<string>? keys) ? keys : Enumerable.Empty<string>();
+    }
 
     private bool IsElsewhere(ISymbol symbol) =>
         symbol is not ILocalSymbol && !SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _assembly)
@@ -234,7 +276,7 @@ internal sealed class NativeNames
         }
 
         INamedTypeSymbol? caller = containing as INamedTypeSymbol ?? containing.ContainingType;
-        if (caller is not null && !PInvoke.IsPInvoke(method) && ServiceType.IsDenice(method.ContainingType.ContainingAssembly)
+        if (caller is not null && !PInvoke.IsPInvoke(method) && !NativeThings.IsNativeDelegateInvoke(method) && ServiceType.IsDenice(method.ContainingType.ContainingAssembly)
             && !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, caller.OriginalDefinition))
         {
             _calls.Add(new Call(caller.OriginalDefinition, method.OriginalDefinition, passed, call.Syntax.GetLocation()));

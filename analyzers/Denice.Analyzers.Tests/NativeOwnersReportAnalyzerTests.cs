@@ -82,6 +82,9 @@ public class NativeOwnersReportAnalyzerTests
             {
                 [DllImport("gl", EntryPoint = "glGetError")]
                 internal static extern uint GetError();
+
+                [DllImport("cuda", EntryPoint = "cuMemAlloc_v2")]
+                internal static extern int MemAlloc(out ulong pointer, nuint bytes);
             }
 
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -114,6 +117,14 @@ public class NativeOwnersReportAnalyzerTests
                 internal void Check(uint status)
                 {
                 }
+
+                internal void Use(ulong pointer)
+                {
+                }
+
+                internal void Result(int status)
+                {
+                }
             }
 
             internal sealed class Recorder
@@ -121,8 +132,12 @@ public class NativeOwnersReportAnalyzerTests
                 internal void Run(Textures textures, Cuda cuda)
                 {
                     var texture = new Texture { Name = textures.Make() };
-                    cuda.Register(texture.Name);
+                    Texture? maybe = texture;
+                    cuda.Register(maybe?.Name ?? 0);
                     cuda.Check(textures.Error());
+                    int status = Gl.MemAlloc(out ulong pointer, 8);
+                    cuda.Use(pointer);
+                    cuda.Result(status);
                 }
             }
         }
@@ -132,6 +147,7 @@ public class NativeOwnersReportAnalyzerTests
     private static readonly string[] NameCrossings =
     {
         "crossing|Denice.Product.Recorder|Denice.Product.Cuda::Register|argument 'texture' (uint, native name)",
+        "crossing|Denice.Product.Recorder|Denice.Product.Cuda::Use|argument 'pointer' (ulong, native name)",
         "crossing|Denice.Product.Recorder|Denice.Product.Textures::Make|return (uint, native name)",
     };
 
@@ -174,7 +190,7 @@ public class NativeOwnersReportAnalyzerTests
     }
 
     [Fact]
-    public async Task ANativeNameHandedToAnotherType_IsACrossing_AndAStatusCodeIsNot()
+    public async Task ANativeNameHandedToAnotherType_IsACrossing_AndAStatusCodeIsNot_EvenFromACreatingCall()
     {
         string[] records = await RunAsync(NameSource, Production);
 
