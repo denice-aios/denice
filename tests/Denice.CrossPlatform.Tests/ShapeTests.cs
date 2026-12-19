@@ -44,6 +44,40 @@ public sealed class ShapeTests
     }
 
     [Fact]
+    public void EachBase_DrawsItsCurvesExactlyAsThePathItWasMadeFrom_AndKeepsNoPath()
+    {
+        // The base keeps only the tracing of its curves and makes the path inside its drawing: the same pixels, and the
+        // same points handed to Skia, as the path made directly. The arc parses to conics, the symbol fills even-odd.
+        const string Arcs = "M-1 0 A1 1 0 0 1 1 0 Q0 1 -1 0 Z";
+        const string Holed = "M-1 -1 H1 V1 H-1 Z M-0.5 -0.5 H0.5 V0.5 H-0.5 Z";
+        var units = new SKMatrix(0.9f, 0.1f, 0.05f, -0.2f, -0.8f, 0.1f, 0, 0, 1);
+        (ShapeBase Base, Func<SKPath> Made)[] cases =
+        [
+            (ShapeBase.Circle(0.9f), () => Built(path => path.AddCircle(0, 0, 0.9f, SKPathDirection.Clockwise))),
+            (ShapeBase.Rectangle(1.6f, 1), () => Built(path => path.AddRect(SKRect.Create(-0.8f, -0.5f, 1.6f, 1), SKPathDirection.Clockwise))),
+            (ShapeBase.Polygon([new Vector2(-1, -1), new Vector2(1, -0.5f), new Vector2(0, 1)]), () => Built(path => path.AddPoly([new SKPoint(-1, -1), new SKPoint(1, -0.5f), new SKPoint(0, 1)], true))),
+            (ShapeBase.Curve("M0 0 C1 0 1 1 0 1"), () => Parsed("M0 0 C1 0 1 1 0 1", SKMatrix.Identity, SKPathFillType.Winding)),
+            (ShapeBase.CurveOutline(Arcs, units), () => Parsed(Arcs, units, SKPathFillType.Winding)),
+            (ShapeBase.Symbol(Holed, units), () => Parsed(Holed, units, SKPathFillType.EvenOdd)),
+        ];
+
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White, Style = SKPaintStyle.Fill };
+        foreach ((ShapeBase shape, Func<SKPath> made) in cases)
+        {
+            using SKPath path = made();
+            Drawn(canvas => shape.DrawCurves(canvas, paint), canvas => canvas.DrawPath(path, paint)).Should().Be(0, $"a {shape.Kind} is drawn from its tracing as from the path it was made from");
+            Drawn(canvas => shape.DrawCurves(canvas, paint), _ => { }).Should().BePositive($"a {shape.Kind} draws something");
+            shape.CurvePoints.Should().Be(path.PointCount);
+        }
+
+        typeof(ShapeBase).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+            .Should().NotContain(field => typeof(SKNativeObject).IsAssignableFrom(field.FieldType), "a base keeps no Skia object");
+        using var pixel = new SKBitmap(1, 1);
+        using var onPixel = new SKCanvas(pixel);
+        FluentActions.Invoking(() => ShapeBase.Point().DrawCurves(onPixel, paint)).Should().Throw<InvalidOperationException>("a point has no curves");
+    }
+
+    [Fact]
     public void EachDepth_PlacesTheBasesPlane()
     {
         ShapeDepth.None.Placements().Should().HaveCount(1);
@@ -140,6 +174,42 @@ public sealed class ShapeTests
 
         using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
         lines.Draw(canvas, paint);
+        canvas.Flush();
+        return bitmap;
+    }
+
+    private static SKPath Built(Action<SKPathBuilder> trace)
+    {
+        using var builder = new SKPathBuilder();
+        trace(builder);
+        return builder.Detach();
+    }
+
+    private static SKPath Parsed(string svg, SKMatrix units, SKPathFillType fill)
+    {
+        SKPath path = SKPath.ParseSvgPathData(svg);
+        path.Transform(units);
+        path.FillType = fill;
+        return path;
+    }
+
+    // How far two drawings' pixels differ, each on a fresh bitmap (Fill).
+    private static long Drawn(Action<SKCanvas> first, Action<SKCanvas> second)
+    {
+        using SKBitmap a = Fill(first);
+        using SKBitmap b = Fill(second);
+        return Difference(a, b);
+    }
+
+    // A base's curves filled on a fresh bitmap, scaled up about its centre with a little perspective, as a face is drawn.
+    private static SKBitmap Fill(Action<SKCanvas> draw)
+    {
+        var bitmap = new SKBitmap(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(Ground);
+        var plane = new SKMatrix(Size / 3f, 4, Size / 2f, -3, Size / 3f, Size / 2f, 0.0008f, 0.0005f, 1);
+        canvas.Concat(in plane);
+        draw(canvas);
         canvas.Flush();
         return bitmap;
     }

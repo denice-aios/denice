@@ -11,10 +11,11 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// <summary>
 /// One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples, as plain
 /// state. Chromium's render callback is kept as the handle the redirection was given and pulled through
-/// <see cref="IAudioToolbox.Render"/> into the stream's pinned channel buffers, so the stream holds no pointers. The mixer
-/// holds it through its <see cref="MixerHandle"/> and pulls it through the registered <see cref="RedirectedStreamSource"/>.
+/// <see cref="IAudioToolbox.Render"/> into the stream's pinned channel buffers, so the stream holds no pointers. It is the
+/// <see cref="IMixerSource"/> the registered mixer pulls: it joins and leaves the mixer itself, and its Dispose leaves it if
+/// it is still in.
 /// </summary>
-internal sealed class RedirectedStream : IDisposable
+internal sealed class RedirectedStream : IMixerSource, IDisposable
 {
     private const int MaximumFrames = 4096;
     private const int MaximumChannels = 8;
@@ -23,20 +24,13 @@ internal sealed class RedirectedStream : IDisposable
 
     /// <summary>Initializes a new instance of the <see cref="RedirectedStream"/> class for a new HAL output unit.</summary>
     /// <param name="unit">The real unit.</param>
-    internal RedirectedStream(Handle unit)
-    {
-        Unit = unit;
-        MixerHandle = new MacMixerStream(this);
-    }
+    internal RedirectedStream(Handle unit) => Unit = unit;
 
     /// <summary>Gets the largest frame count one pull may request.</summary>
     internal static int FrameCapacity => MaximumFrames;
 
     /// <summary>Gets the real, never-started HAL output unit Chromium created.</summary>
     internal Handle Unit { get; }
-
-    /// <summary>Gets the stream's one handle in the mixer, which joins and leaves it.</summary>
-    internal MacMixerStream MixerHandle { get; }
 
     /// <summary>
     /// Gets or sets Chromium's render callback, which it passed with kAudioUnitProperty_SetRenderCallback; null until
@@ -82,17 +76,24 @@ internal sealed class RedirectedStream : IDisposable
         }
 
         _disposed = true;
+        if (State == StreamState.Registered)
+        {
+            Leave();
+        }
+
         Converter?.Dispose();
     }
 
     /// <summary>
     /// Render thread, with the stream's claim held so Chromium has not freed the callback's context: pulls the stream's
-    /// frames for the Core Audio cycle in progress and adds them to the mix.
+    /// frames for the Core Audio cycle in progress and adds them to the mix. The cycle's time is the registered Core Audio
+    /// cycle's, so the host time is not read.
     /// </summary>
     /// <param name="left">The left mix.</param>
     /// <param name="right">The right mix.</param>
+    /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
     /// <param name="cycle">The mixer cycle.</param>
-    internal void MixInto(Span<float> left, Span<float> right, long cycle)
+    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (Callback is not { } callback || ServiceLookup.Get<CoreAudioCycle>().Time is not { } time)
         {
@@ -117,28 +118,28 @@ internal sealed class RedirectedStream : IDisposable
     }
 
     /// <summary>
-    /// Joins the mixer: the stream's source is added to the snapshot the render callback reads, on the registered Core Audio
-    /// cycle. Joining while joined changes nothing.
+    /// Joins the registered mixer: the stream is added to the snapshot the render callback reads, on the registered Core
+    /// Audio cycle. Joining while joined changes nothing.
     /// </summary>
-    /// <param name="core">The mixer core.</param>
-    internal void Join(IMixer core)
+    internal void Join()
     {
-        ArgumentNullException.ThrowIfNull(core);
-
-        Claim = core.Register(MixerHandle);
+        Claim = ServiceLookup.Get<IMixer>().Register(this);
         State = StreamState.Registered;
     }
 
     /// <summary>
     /// Leaves the mixer and returns only when the render thread is not inside this stream's Chromium callback and can never
     /// enter it again, keeping Core Audio's promise that no callback runs after a stop returns. Chromium frees the
-    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="IMixer.Unregister"/>).
+    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="IMixer.Unregister"/>). A
+    /// stream that has not joined only takes the state.
     /// </summary>
-    /// <param name="core">The mixer core.</param>
-    internal void Leave(IMixer core)
+    internal void Leave()
     {
-        ArgumentNullException.ThrowIfNull(core);
-        core.Unregister(MixerHandle);
+        if (State == StreamState.Registered)
+        {
+            ServiceLookup.Get<IMixer>().Unregister(this);
+        }
+
         State = StreamState.Unregistered;
     }
 

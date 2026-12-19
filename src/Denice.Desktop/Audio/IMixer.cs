@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
-
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -30,11 +28,11 @@ public interface IMixer : IMixerRender
 
     /// <summary>
     /// Adds a source to the snapshot the render thread reads; registering a registered source changes nothing. The source is
-    /// found again by reference, so the same handle must be passed to <see cref="Unregister"/>.
+    /// found again by reference, so the same source must be passed to <see cref="Unregister"/>.
     /// </summary>
-    /// <param name="source">The source: an OS's handle to its stream, which its registered redirected-source mixing reads.</param>
+    /// <param name="source">The source: an OS's stream, which mixes itself.</param>
     /// <returns>The source's registration.</returns>
-    IMixerClaim Register(Handle source);
+    IMixerClaim Register(IMixerSource source);
 
     /// <summary>
     /// Takes the source out of the mix and returns only when the render thread is not inside its mix call and can never
@@ -42,8 +40,8 @@ public interface IMixer : IMixerRender
     /// lasts exactly as long as the source's own running call. Waiting longer than two seconds is reported while the wait
     /// continues.
     /// </summary>
-    /// <param name="source">The source, the same handle passed to <see cref="Register"/>.</param>
-    void Unregister(Handle source);
+    /// <param name="source">The source, the same one passed to <see cref="Register"/>; one that is not registered changes nothing.</param>
+    void Unregister(IMixerSource source);
 
     /// <summary>Queues speech already converted to the mixer rate, as one mono block.</summary>
     /// <param name="samples">The 48 kHz mono samples.</param>

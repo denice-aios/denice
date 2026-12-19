@@ -82,10 +82,11 @@ public sealed class BrowserAudioMixerTests
         using TestLayer layer = streams.Begin();
         var buffers = new RenderBuffers(Frames);
         var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
         using RedirectedStream first = streams.Create(1, streams.Constant);
         using RedirectedStream second = streams.Create(2, streams.Constant);
-        first.Join(mixer);
-        second.Join(mixer);
+        first.Join();
+        second.Join();
         mixer.QueueSpeech(Block(Frames, 0.125f));
         buffers.Render(mixer);
         var log = new SinkLog();
@@ -142,14 +143,15 @@ public sealed class BrowserAudioMixerTests
         using TestLayer layer = streams.Begin();
         var buffers = new RenderBuffers(Frames);
         var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
         using RedirectedStream mono = streams.Create(1, streams.EveryChannel);
         mono.Format = new OutputUnitFormat(48000, 0x29, 1, 32);
         mono.Converter = StreamRateConverter.Create(mono);
         using RedirectedStream failed = streams.Create(2, streams.Failing);
         using RedirectedStream unconnected = streams.Create(3, null);
-        mono.Join(mixer);
-        failed.Join(mixer);
-        unconnected.Join(mixer);
+        mono.Join();
+        failed.Join();
+        unconnected.Join();
 
         buffers.Render(mixer);
 
@@ -208,8 +210,9 @@ public sealed class BrowserAudioMixerTests
         using TestLayer layer = streams.Begin();
         var buffers = new RenderBuffers(Frames);
         var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
         using RedirectedStream stream = streams.Create(1, streams.Constant);
-        stream.Join(mixer);
+        stream.Join();
         for (int index = 0; index < 400; index++)
         {
             buffers.Render(mixer);
@@ -228,12 +231,37 @@ public sealed class BrowserAudioMixerTests
         using TestLayer layer = streams.Begin();
         var buffers = new RenderBuffers(Frames);
         var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
         using RedirectedStream stream = streams.Create(1, streams.Constant);
-        stream.Join(mixer);
+        stream.Join();
         buffers.Render(mixer);
-        stream.Leave(mixer);
+        stream.Leave();
         Assert.Equal(StreamState.Unregistered, stream.State);
         Assert.False(stream.InCallback);
+    }
+
+    [Fact]
+    public void AStream_LeavesTheMixerInItsOwnDispose()
+    {
+        using var streams = new FakeStreams();
+        using TestLayer layer = streams.Begin();
+        var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
+        RedirectedStream stream = streams.Create(1, streams.Constant);
+        try
+        {
+            stream.Join();
+            stream.Join();
+            Assert.Equal(1, mixer.RegisteredSources);
+            Assert.Equal(StreamState.Registered, stream.State);
+        }
+        finally
+        {
+            stream.Dispose();
+        }
+
+        Assert.Equal(0, mixer.RegisteredSources);
+        Assert.Equal(StreamState.Unregistered, stream.State);
     }
 
     [Theory]
@@ -249,8 +277,9 @@ public sealed class BrowserAudioMixerTests
         using var streams = new FakeStreams();
         using TestLayer layer = streams.Begin(ObservedClock.Create(time, pauses.Writer));
         var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
         await using BlockedRender blocked = BlockedRender.Start(streams, mixer, null);
-        Task unregister = DedicatedThread.Run(() => blocked.Stream.Leave(mixer));
+        Task unregister = DedicatedThread.Run(() => blocked.Stream.Leave());
 
         // The removal's first pause on the clock comes after it reads its start time.
         await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
@@ -277,9 +306,10 @@ public sealed class BrowserAudioMixerTests
         using var streams = new FakeStreams();
         using TestLayer layer = streams.Begin(ObservedClock.Create(new FakeTimeProvider(), pauses.Writer));
         var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
         using RedirectedStream counted = streams.Create(2, streams.Counting);
         await using BlockedRender blocked = BlockedRender.Start(streams, mixer, counted);
-        counted.Leave(mixer);
+        counted.Leave();
         Assert.False(pauses.Reader.TryRead(out _), "Removing an idle stream must not wait for another stream's callback.");
         streams.Release.Set();
         await blocked.Render.ConfigureAwait(true);
@@ -432,8 +462,8 @@ public sealed class BrowserAudioMixerTests
             RedirectedStream? stream = streams.Create(1, streams.Blocking);
             try
             {
-                stream.Join(mixer);
-                after?.Join(mixer);
+                stream.Join();
+                after?.Join();
 
                 streams.Entered.Reset();
                 streams.Release.Reset();

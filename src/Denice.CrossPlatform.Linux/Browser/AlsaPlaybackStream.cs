@@ -87,7 +87,7 @@ internal sealed class AlsaPlaybackStream : RedirectedStream
     internal long Delay => PcmMath.Delay(_ring.Pending, PeriodFrames);
 
     /// <inheritdoc />
-    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (_state == Running)
         {

@@ -1,26 +1,51 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// One Linux stream the mixer pulls (a redirected Chromium playback handle or stream, or a captured speech sink): its
-/// <see cref="MixerHandle"/> is what <see cref="IMixer.Register"/> takes. The registered <see cref="LinuxRedirectedSource"/>
-/// mixes it on the mixer's render thread through <see cref="MixInto"/>.
+/// One Linux stream the mixer pulls (a redirected Chromium playback handle or stream, or a captured speech sink): the
+/// <see cref="IMixerSource"/> the registered mixer mixes on its render thread. The stream joins and leaves the mixer
+/// itself, and its Dispose leaves it if it is still in.
 /// </summary>
-internal abstract class RedirectedStream
+internal abstract class RedirectedStream : IMixerSource, IDisposable
 {
-    /// <summary>Initializes a new instance of the <see cref="RedirectedStream"/> class, with its one mixer handle.</summary>
-    protected RedirectedStream() => MixerHandle = new LinuxMixerStream(this);
+    private IMixerClaim? _claim;
 
-    /// <summary>Gets the stream's one handle in the mixer, which joins and leaves it.</summary>
-    internal LinuxMixerStream MixerHandle { get; }
+    /// <inheritdoc />
+    public abstract void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle);
 
-    /// <summary>Adds the stream's next cycle into the mix, on the mixer's render thread.</summary>
-    /// <param name="left">The left channel of the cycle.</param>
-    /// <param name="right">The right channel of the cycle.</param>
-    /// <param name="hostNanoseconds">The cycle's host time in nanoseconds.</param>
-    /// <param name="cycle">The cycle number.</param>
-    internal abstract void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle);
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Joins the registered mixer; joining while joined changes nothing.</summary>
+    internal void Join() => Volatile.Write(ref _claim, ServiceLookup.Get<IMixer>().Register(this));
+
+    /// <summary>
+    /// Leaves the registered mixer, returning only when the render thread is not inside this stream's mix and can never
+    /// enter it again (<see cref="IMixer.Unregister"/>); leaving a stream that is not in changes nothing.
+    /// </summary>
+    internal void Leave()
+    {
+        if (Interlocked.Exchange(ref _claim, null) is not null)
+        {
+            ServiceLookup.Get<IMixer>().Unregister(this);
+        }
+    }
+
+    /// <summary>Leaves the mixer; a derived stream releases its own resources and calls this.</summary>
+    /// <param name="disposing">Whether this is a call from <see cref="Dispose()"/>.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            Leave();
+        }
+    }
 }

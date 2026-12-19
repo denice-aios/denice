@@ -331,6 +331,32 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void EachRedirectedSource_JoinsTheMixerItself_AndLeavesItInItsOwnDispose()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        var wave = new WaveOutSource(2, 16);
+        var client = new RedirectedClientSource();
+        try
+        {
+            wave.Join();
+            wave.Join();
+            client.Join();
+            Assert.Equal(2, core.RegisteredSources);
+        }
+        finally
+        {
+            wave.Dispose();
+            client.Dispose();
+        }
+
+        Assert.Equal(0, core.RegisteredSources);
+        wave.Leave();
+        client.Leave();
+        Assert.Equal(0, core.RegisteredSources);
+    }
+
+    [Fact]
     public void TheClientsBufferHandleFreesItsMemory()
     {
         using TestLayer t = Begin();

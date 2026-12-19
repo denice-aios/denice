@@ -85,7 +85,7 @@ internal sealed class AlsaRedirection : IAlsaRedirection
             return Invalid;
         }
 
-        _ = ServiceLookup.Get<IMixer>().Register(stream.MixerHandle);
+        stream.Join();
         AudioTrace.Note($"redirected ALSA stream {pcm}: buffer {stream.BufferFrames} frames");
         return 0;
     }
@@ -137,7 +137,8 @@ internal sealed class AlsaRedirection : IAlsaRedirection
                 return Invalid;
             }
 
-            ServiceLookup.Get<IMixer>().Unregister(stream.MixerHandle);
+            // Out of the mix first, so the counts noted are final.
+            stream.Leave();
             AudioTrace.Note($"closed redirected ALSA stream {pcm}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
@@ -145,6 +146,10 @@ internal sealed class AlsaRedirection : IAlsaRedirection
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
+        }
+        finally
+        {
+            stream?.Dispose();
         }
     }
 

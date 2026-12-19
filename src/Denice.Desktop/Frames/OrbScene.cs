@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Numerics;
+using Denice.Abstractions.Ownership;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -156,7 +157,7 @@ internal sealed class OrbScene : IDisposable
     private FogGather _fogGather;
     private LinkGather _linkGather;
 
-    private OrbScene(SKImage sprite, OrbMark mark, OrbMotion motion, int workers)
+    private OrbScene([Owned] SKImage sprite, OrbMark mark, OrbMotion motion, int workers)
     {
         _sprite = sprite;
         _mark = mark;

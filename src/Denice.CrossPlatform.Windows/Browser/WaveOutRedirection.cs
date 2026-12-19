@@ -60,7 +60,7 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
             _sources[stream] = source;
         }
 
-        _ = ServiceLookup.Get<IMixer>().Register(source.MixerHandle);
+        source.Join();
         return Ok;
     }
 
@@ -92,19 +92,27 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     /// <inheritdoc />
     public uint Close(Handle stream)
     {
-        WaveOutSource? source;
-        lock (_gate)
+        WaveOutSource? source = null;
+        try
         {
-            _ = _sources.Remove(stream, out source);
-        }
+            lock (_gate)
+            {
+                _ = _sources.Remove(stream, out source);
+            }
 
-        if (source is not null)
+            if (source is not null)
+            {
+                // Out of the mix first, so the count noted is final.
+                source.Leave();
+                AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
+            }
+
+            return Ok;
+        }
+        finally
         {
-            ServiceLookup.Get<IMixer>().Unregister(source.MixerHandle);
-            AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
+            source?.Dispose();
         }
-
-        return Ok;
     }
 
     private uint SetPaused(Handle stream, bool paused)

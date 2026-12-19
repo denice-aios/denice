@@ -100,7 +100,7 @@ internal sealed class PulsePlaybackStream : RedirectedStream
     internal ulong LatencyMicroseconds => (ulong)((_ring.Pending + 240) * 1_000_000 / IMixer.SampleRate);
 
     /// <inheritdoc />
-    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!_corked)
         {

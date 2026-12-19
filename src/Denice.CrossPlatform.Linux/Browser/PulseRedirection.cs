@@ -206,7 +206,7 @@ internal sealed class PulseRedirection : IPulseRedirection
         try
         {
             PulsePlaybackStream playback = Held(stream);
-            ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
+            playback.Leave();
             playback.State = StreamTerminated;
             AudioTrace.Note($"pa_stream_disconnect {stream}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
             AudioTrace.Count("redirected playback disconnects");
@@ -220,23 +220,22 @@ internal sealed class PulseRedirection : IPulseRedirection
     /// <inheritdoc />
     public void Release(Handle stream)
     {
+        PulsePlaybackStream? playback = null;
         try
         {
-            PulsePlaybackStream? playback;
             lock (_gate)
             {
                 _ = _playback.Remove(stream, out playback);
                 _ = _pending.Remove(stream);
             }
-
-            if (playback is not null)
-            {
-                ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle);
-            }
         }
         catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
+        }
+        finally
+        {
+            playback?.Dispose();
         }
     }
 
@@ -276,7 +275,7 @@ internal sealed class PulseRedirection : IPulseRedirection
             _playback[stream] = playback;
         }
 
-        _ = ServiceLookup.Get<IMixer>().Register(playback.MixerHandle);
+        playback.Join();
         AudioTrace.Count("redirected playback connects");
         AudioTrace.Note($"redirected pa_stream_connect_playback {stream} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes");
         return 0;

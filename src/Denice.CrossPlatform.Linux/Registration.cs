@@ -36,7 +36,6 @@ public static class Registration
         r.Shared<AudioInputMaker>(_ => source => new GstAudioInput(source));
         r.Shared<RecordingFileMaker>(_ => LinuxPosixVariant.CreateRecordingFile);
         r.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
-        r.Shared<IRedirectedSource>(_ => new LinuxRedirectedSource());
         r.Shared<IChromiumHost>(_ => new LinuxChromiumHost());
         r.Shared<IReduceMotionSetting>(_ => new LinuxReduceMotion());
         r.Shared<IBrowserAudioRedirection>(_ => new LinuxBrowserAudioRedirection());
