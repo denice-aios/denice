@@ -90,7 +90,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 
             if (callback is null && stream.State == StreamState.Registered)
             {
-                Leave(stream);
+                stream.Leave();
             }
 
             stream.Callback = callback;
@@ -139,14 +139,14 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             if (restart)
             {
                 // A format change on a playing stream: stop pulling it, rebuild its converter, then pull it again.
-                Leave(stream);
+                stream.Leave();
             }
 
             stream.Format = format;
             if (restart)
             {
                 PrepareConverter(stream);
-                Join(stream);
+                stream.Join();
             }
 
             AudioTrace.Note($"unit {unit} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
@@ -191,7 +191,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 
                 PrepareConverter(stream);
                 Timed("start-before-register", unit, stream);
-                Join(stream);
+                stream.Join();
                 Timed("start-after-register", unit, stream);
                 lock (_gate)
                 {
@@ -232,7 +232,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             }
 
             Timed("stop-before-unregister", unit, stream);
-            Leave(stream);
+            stream.Leave();
             Timed("stop-after-unregister", unit, stream);
             AudioTrace.Note($"redirected stop of unit {unit}");
             return true;
@@ -255,7 +255,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 return;
             }
 
-            Leave(stream);
+            stream.Leave();
             Timed("dispose", unit, stream);
             lock (_gate)
             {
@@ -264,7 +264,6 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             }
 
             // Unregister has returned, so the render thread is not inside this stream's callback and never enters it again.
-            stream.State = StreamState.Disposed;
             stream.Dispose();
         }
         catch (Exception error) when (Record(error))
@@ -346,16 +345,6 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         lock (_gate)
         {
             return _streams.GetValueOrDefault(unit);
-        }
-    }
-
-    private void Join(RedirectedStream stream) => stream.Join(Mixer!);
-
-    private void Leave(RedirectedStream stream)
-    {
-        if (Mixer is { } core)
-        {
-            stream.Leave(core);
         }
     }
 

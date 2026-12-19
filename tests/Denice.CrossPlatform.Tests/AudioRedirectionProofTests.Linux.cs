@@ -144,13 +144,13 @@ public sealed class AudioRedirectionProofTests
         return bursts;
     }
 
-    private static void Register(MixerCore core, PulseSpeechCapture? speech)
+    private static void Register(PulseSpeechCapture? speech)
     {
         // The speech monitor is always sounding (silence included), so it joins the mix only once the browser drains it.
         if (speech is not null)
         {
             speech.Arm();
-            _ = core.Register(speech.MixerHandle);
+            speech.Join();
         }
     }
 
@@ -260,7 +260,7 @@ public sealed class AudioRedirectionProofTests
     {
         MixerCore core = ServiceLookup.Get<MixerCore>();
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, ProofChromiumHost.ExplicitDevice, text => Stage(directory, text), () => Register(core, speech));
+        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, ProofChromiumHost.ExplicitDevice, text => Stage(directory, text), () => Register(speech));
         if (speech is not null)
         {
             facts["speechCapturedFrames"] = speech.FramesCaptured;
@@ -269,7 +269,7 @@ public sealed class AudioRedirectionProofTests
             facts["speechFramesMixed"] = speech.FramesMixed;
             facts["speechSink"] = speech.Sink;
             facts["speechBursts"] = SpeechBursts(_bursts, evidence.PageOffsetMilliseconds);
-            core.Unregister(speech.MixerHandle);
+            speech.Leave();
         }
 
         return evidence;

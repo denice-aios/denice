@@ -18,7 +18,7 @@ namespace Denice.Desktop;
 /// the CEF library loader, the page speech of a desktop with none, the redirection's trace probe, and the desktop's
 /// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, and the run settings run.record, run.duration, run.diagnosticsScript). Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), encoder (IVideoEncoder), mixer output
-/// (IMixerOutput), redirected-source mixing (IRedirectedSource), CEF host (IChromiumHost), audio redirection
+/// (IMixerOutput), CEF host (IChromiumHost), audio redirection
 /// (IBrowserAudioRedirection) and page speech (IPageSpeech).
 /// </summary>
 public static class Registration

@@ -11,9 +11,9 @@ namespace Denice.Desktop.Frames;
 /// turn with the planet and lie on the approved surface-features look (Tim: "Okay so surface features (C)..."). Each
 /// contour is traced once (marching squares over longitude and latitude) and kept as an object of the shape model: a closed
 /// one a polygon, one cut by the poles' edge a line, its material wire at its opacity. They belong to the shell layer: the
-/// shell rig's routes carry them a little (<see cref="OrbRigField"/>), the shell's work.
+/// shell rig's routes carry them a little (<see cref="OrbRigField"/>), the shell's work. It owns its shapes and disposes them.
 /// </summary>
-internal sealed class OrbCrustMap
+internal sealed class OrbCrustMap : IDisposable
 {
     /// <summary>The feature level of the coasts: halfway from sea to land.</summary>
     internal const double Coast = 0.5;
@@ -29,6 +29,15 @@ internal sealed class OrbCrustMap
     /// <summary>Gets the shapes: the coasts, then the highlands.</summary>
     internal IReadOnlyList<ShapeObject> Shapes { get; }
 
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        foreach (ShapeObject shape in Shapes)
+        {
+            shape.Dispose();
+        }
+    }
+
     /// <summary>Traces the crust's contours into shapes.</summary>
     /// <param name="color">Their colour.</param>
     /// <returns>The map.</returns>
@@ -36,17 +45,26 @@ internal sealed class OrbCrustMap
     {
         var placement = new ShapePlacement(Vector3.Zero, Quaternion.Identity, (float)OrbParticles.CrustRadius);
         var shapes = new List<ShapeObject>();
-        foreach ((string name, double level, double opacity) in new[] { ("coast", Coast, 0.55), ("highland", Highland, 0.3) })
+        try
         {
-            var material = new ShapeMaterial(ShapeMaterialKind.Wire, color, opacity);
-            foreach (Contour contour in Contours(level))
+            foreach ((string name, double level, double opacity) in new[] { ("coast", Coast, 0.55), ("highland", Highland, 0.3) })
             {
-                ShapeBase shapeBase = contour.Closed ? ShapeBase.Polygon(contour.Points, ShapeSurface.Sphere) : ShapeBase.Line(contour.Points, ShapeSurface.Sphere);
-                shapes.Add(new ShapeObject(name, shapeBase, ShapeDepth.None, material, placement, ShapeFacing.Space, ShapeMoves.Turns | ShapeMoves.Moves));
+                var material = new ShapeMaterial(ShapeMaterialKind.Wire, color, opacity);
+                foreach (Contour contour in Contours(level))
+                {
+                    shapes.Add(new ShapeObject(name, contour.Closed ? ShapeBase.Polygon(contour.Points, ShapeSurface.Sphere) : ShapeBase.Line(contour.Points, ShapeSurface.Sphere), ShapeDepth.None, material, placement, ShapeFacing.Space, ShapeMoves.Turns | ShapeMoves.Moves));
+                }
             }
-        }
 
-        return new OrbCrustMap([.. shapes]);
+            var map = new OrbCrustMap([.. shapes]);
+            shapes.Clear();
+            return map;
+        }
+        finally
+        {
+            // A contour that fails leaves the shapes made before it to be released here.
+            shapes.ForEach(shape => shape.Dispose());
+        }
     }
 
     private static double FeatureAt(int lon, int lat)

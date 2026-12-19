@@ -96,13 +96,9 @@ internal sealed class MixerCore : IMixer
             Span<float> mixLeft = left[..count];
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
-            if (claims.Length > 0)
+            foreach (MixerClaim claim in claims)
             {
-                IRedirectedSource mixing = ServiceLookup.Get<IRedirectedSource>();
-                foreach (MixerClaim claim in claims)
-                {
-                    MixSource(mixing, claim, mixLeft, mixRight, hostNanoseconds, cycle);
-                }
+                MixSource(claim, mixLeft, mixRight, hostNanoseconds, cycle);
             }
 
             int speech = _speech.MixInto(mixLeft, mixRight);
@@ -132,7 +128,7 @@ internal sealed class MixerCore : IMixer
     }
 
     /// <inheritdoc />
-    public IMixerClaim Register(Handle source)
+    public IMixerClaim Register(IMixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         lock (_gate)
@@ -150,7 +146,7 @@ internal sealed class MixerCore : IMixer
     }
 
     /// <inheritdoc />
-    public void Unregister(Handle source)
+    public void Unregister(IMixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         MixerClaim? removed;
@@ -234,7 +230,7 @@ internal sealed class MixerCore : IMixer
         MainThreadTick?.Invoke();
     }
 
-    private static void MixSource(IRedirectedSource mixing, MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    private static void MixSource(MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!claim.TryEnter())
         {
@@ -244,7 +240,7 @@ internal sealed class MixerCore : IMixer
 
         try
         {
-            mixing.MixInto(claim.Source, left, right, hostNanoseconds, cycle);
+            claim.Source.MixInto(left, right, hostNanoseconds, cycle);
         }
         finally
         {

@@ -145,13 +145,34 @@ public sealed class AlsaRedirectionTests
     public void PlaybackStream_AcceptsOnlyInterleaved16BitOrFloatWithOneToEightChannels(int format, int access, uint channels, uint rate, uint latency)
     {
         using TestLayer t = Install();
-        var stream = new AlsaPlaybackStream(new AlsaEnginePcm(0x10), "default");
+        using var stream = new AlsaPlaybackStream(new AlsaEnginePcm(0x10), "default");
 
         bool accepted = stream.Configure(format, access, channels, rate, latency);
 
         Assert.Equal(format == Float32 && channels == 8, accepted);
         Assert.Equal(accepted ? 2 * AlsaPlaybackStream.PeriodFrames : 0, stream.BufferFrames);
         Assert.Equal(0, stream.Write(ReadOnlySpan<byte>.Empty, 0));
+    }
+
+    [Fact]
+    public void APlaybackStream_JoinsTheMixerItself_AndLeavesItInItsOwnDispose()
+    {
+        using TestLayer t = Install();
+        var stream = new AlsaPlaybackStream(new AlsaEnginePcm(0x10), "default");
+        try
+        {
+            stream.Join();
+            stream.Join();
+            Assert.Equal(1, _core.RegisteredSources);
+        }
+        finally
+        {
+            stream.Dispose();
+        }
+
+        Assert.Equal(0, _core.RegisteredSources);
+        stream.Leave();
+        Assert.Equal(0, _core.RegisteredSources);
     }
 
     // The test's layer: the mixer core, and the real image patcher wrapped so nothing is patched (this process's

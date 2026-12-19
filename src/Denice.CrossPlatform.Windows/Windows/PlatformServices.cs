@@ -43,7 +43,6 @@ public static class PlatformServices
         r.Shared<IWindowsRedirectionProbe>(_ => new WindowsRedirectionProbe());
         r.Shared<RedirectedClientMaker>(_ => device => new WasapiRedirectedClient(device));
         r.Shared<WaveOutSourceMaker>(_ => (channels, bits) => new WaveOutSource(channels, bits));
-        r.Shared<IRedirectedSource>(_ => new WindowsRedirectedMixing());
         r.Shared<IMixerOutput>(_ => new WasapiMixerOutput());
         r.Shared<IBrowserAudioRedirection>(_ => new WindowsBrowserAudioRedirection());
 

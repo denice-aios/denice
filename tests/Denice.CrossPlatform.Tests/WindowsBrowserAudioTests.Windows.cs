@@ -331,6 +331,32 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void EachRedirectedSource_JoinsTheMixerItself_AndLeavesItInItsOwnDispose()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        var wave = new WaveOutSource(2, 16);
+        var client = new RedirectedClientSource();
+        try
+        {
+            wave.Join();
+            wave.Join();
+            client.Join();
+            Assert.Equal(2, core.RegisteredSources);
+        }
+        finally
+        {
+            wave.Dispose();
+            client.Dispose();
+        }
+
+        Assert.Equal(0, core.RegisteredSources);
+        wave.Leave();
+        client.Leave();
+        Assert.Equal(0, core.RegisteredSources);
+    }
+
+    [Fact]
     public void TheClientsBufferHandleFreesItsMemory()
     {
         using TestLayer t = Begin();
@@ -608,6 +634,21 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(0, core.RegisteredSources);
         Assert.Equal(5u, WaveOutHooks.WriteCall(streams, handle, header.Address));
         Assert.Null(core.Failure);
+    }
+
+    [Fact]
+    public void AWaveOutClose_RecordsAFailureLeavingTheMixer_AndNeverThrowsIntoChromium()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        t.Use<IMixer>(new LeaveFailingMixer(core));
+        var streams = new WaveOutStreams(new WaveOutRedirection());
+        Assert.Equal(0u, OpenWaveOut(streams, 48000, 0, 0, out nint handle));
+        Assert.Equal(1, core.RegisteredSources);
+
+        Assert.Equal(0u, WaveOutHooks.CloseCall(streams, handle));
+
+        Assert.Contains(LeaveFailingMixer.Failure, core.Failure, StringComparison.Ordinal);
     }
 
     [Fact]

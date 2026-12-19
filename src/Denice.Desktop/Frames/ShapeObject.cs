@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Numerics;
+using Denice.Abstractions.Ownership;
 
 namespace Denice.Desktop.Frames;
 
@@ -9,21 +10,21 @@ namespace Denice.Desktop.Frames;
 /// (<see cref="ShapeDepth"/>), its material (<see cref="ShapeMaterial"/>, at any level of transparency), where it stands
 /// (<see cref="ShapePlacement"/>: 3D position, facing and size), whether a 2D object faces the viewer or turns in space,
 /// and its movement abilities (<see cref="ShapeMoves"/>). Its rings at each placement of its depth are worked out once,
-/// so a frame only turns and projects them. Tim: "every 3D shape is a 2D shape plus one way of giving it depth".
+/// so a frame only turns and projects them. It owns its base and disposes it. Tim: "every 3D shape is a 2D shape plus one way of giving it depth".
 /// </summary>
-internal sealed class ShapeObject
+internal sealed class ShapeObject : IDisposable
 {
     private readonly Vector3[][][] _rings;
 
     /// <summary>Initializes a new instance of the <see cref="ShapeObject"/> class.</summary>
     /// <param name="name">Its name, from its data.</param>
-    /// <param name="shapeBase">Its base.</param>
+    /// <param name="shapeBase">Its base, which it now owns.</param>
     /// <param name="depth">Its depth.</param>
     /// <param name="material">Its material.</param>
     /// <param name="placement">Where it stands.</param>
     /// <param name="facing">Whether it faces the viewer or turns in space.</param>
     /// <param name="moves">Its movement abilities.</param>
-    internal ShapeObject(string name, ShapeBase shapeBase, ShapeDepth depth, ShapeMaterial material, ShapePlacement placement, ShapeFacing facing, ShapeMoves moves)
+    internal ShapeObject(string name, [Owned] ShapeBase shapeBase, ShapeDepth depth, ShapeMaterial material, ShapePlacement placement, ShapeFacing facing, ShapeMoves moves)
     {
         ArgumentNullException.ThrowIfNull(shapeBase);
         Name = name;
@@ -67,16 +68,14 @@ internal sealed class ShapeObject
     /// <summary>Gets the placements that are its faces: a closed outline's first and last, unless its depth closes on itself.</summary>
     internal int[] Faces { get; }
 
+    /// <inheritdoc />
+    public void Dispose() => Base.Dispose();
+
     /// <summary>Gets a ring of its base at one of its placements, in its own units.</summary>
     /// <param name="placement">The placement.</param>
     /// <param name="ring">The base's ring.</param>
     /// <returns>The ring's points.</returns>
     internal ReadOnlySpan<Vector3> Ring(int placement, int ring) => _rings[placement][ring];
-
-    /// <summary>Gets the same object made of another material: the same at another opacity, say.</summary>
-    /// <param name="material">The material.</param>
-    /// <returns>The object.</returns>
-    internal ShapeObject With(ShapeMaterial material) => new(Name, Base, Depth, material, Placement, Facing, Moves);
 
     /// <summary>A base's point where it lies: on its plane, or wrapped onto the unit sphere (longitude, latitude in degrees).</summary>
     private static Vector3 OnSurface(ShapeSurface surface, Vector2 point)

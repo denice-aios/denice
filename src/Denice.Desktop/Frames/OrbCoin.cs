@@ -14,24 +14,29 @@ namespace Denice.Desktop.Frames;
 /// leaves, all standing on the coin's glass body, the enterprise circle. It turns about its upright axis by the boot
 /// show's turns alone (<see cref="BootShow.CoinTurnsAt"/>), never by the core's steady turn or the jitter's tumble; the core's points gather onto its face and turn with it
 /// (<see cref="OrbBody"/>). Its parts are drawn far to near each frame, sorted in the drawer's own room
-/// (<see cref="Order"/>): the coin is read once and shared, so it holds nothing a frame changes. Its units are the mark's
-/// half-width, y up.
+/// (<see cref="Order"/>), so it holds nothing a frame changes. Each orb reads its own coin and disposes it: the coin owns its
+/// parts and their curves. Its units are the mark's half-width, y up.
 /// </summary>
-internal sealed class OrbCoin
+internal sealed class OrbCoin : IDisposable
 {
     /// <summary>How far in front of the coin's centre its face lies, where the core's points gather, in its units.</summary>
     internal const float Face = 0.085f;
 
-    private static readonly Lazy<OrbCoin> Embedded = new(Load);
     private readonly ShapeObject[] _parts;
 
     private OrbCoin(ShapeObject[] parts) => _parts = parts;
 
-    /// <summary>Gets the coin embedded in the app.</summary>
-    internal static OrbCoin Aaie => Embedded.Value;
-
     /// <summary>Gets the coin's parts: its body first, then the mark's parts.</summary>
     internal IReadOnlyList<ShapeObject> Parts => _parts;
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        foreach (ShapeObject part in _parts)
+        {
+            part.Dispose();
+        }
+    }
 
     /// <summary>Reads the coin from its embedded file.</summary>
     /// <returns>The coin.</returns>
@@ -56,7 +61,23 @@ internal sealed class OrbCoin
 
         // The art's units, y down from its top left, to the coin's: its half-width, y up from its centre.
         var units = new SKMatrix(1 / half, 0, -centre / half, 0, -1 / half, centre / half, 0, 0, 1);
-        return new OrbCoin([.. parts.EnumerateArray().Select(part => ShapeData.Read(part, units, Light(light, part)))]);
+        var read = new List<ShapeObject>();
+        try
+        {
+            foreach (JsonElement part in parts.EnumerateArray())
+            {
+                read.Add(ShapeData.Read(part, units, Light(light, part)));
+            }
+
+            var made = new OrbCoin([.. read]);
+            read.Clear();
+            return made;
+        }
+        finally
+        {
+            // A part that fails to read leaves the ones read before it to be released here.
+            read.ForEach(part => part.Dispose());
+        }
     }
 
     /// <summary>Gets the coin's turn about its upright axis, as a stored number of turns.</summary>
