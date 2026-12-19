@@ -6,8 +6,10 @@
 #      and 2 s its native and managed stacks are kept (the managed ones show HoldTheTeardown), every file the .txt names
 #      is there, and the log says how long after the run ended Denice ended, to a tenth of a second.
 #   2. A run whose teardown is quick: no teardown stacks, and the log still says how long teardown took, under a second.
-#   3. A stack tool still running when its wait is over is stopped with all it started: its unfinished file is removed,
-#      the log says so, the .txt names only finished files, and no dotnet-stack is left running.
+#   3. A stack tool still running when its wait is over is stopped with all it started: the child serves a diagnostics
+#      socket and never answers, so the real dotnet-stack waits on it for good. Its unfinished files are removed, the log
+#      says so, the .txt names only finished files, and no dotnet-stack is left running, dotnet tool run's own child
+#      (dotnet-stack.dll) included.
 #   4. A stack tool that fails (dotnet-stack on a child that is not .NET) leaves no file and is not named as stacks; the
 #      log says it failed.
 #
@@ -16,7 +18,16 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# Ends any child a case stopped, then removes the work folder.
+finish() {
+  local held
+  for held in $(cat "$work"/*/held 2> /dev/null); do
+    kill -CONT "$held" 2> /dev/null || true
+    kill -9 "$held" 2> /dev/null || true
+  done
+  rm -rf "$work"
+}
+trap finish EXIT
 passed=0
 fail() { echo "test-run-diagnostics.sh: FAIL $*" >&2; exit 1; }
 ok() { passed=$((passed + 1)); echo "test-run-diagnostics.sh: ok  $*"; }
@@ -44,9 +55,32 @@ dotnet build "$work/hold/hold.csproj" -c Release -o "$work/hold/out" -nologo -v 
   || { cat "$work/hold/build.log" >&2; fail "the .NET child could not be built"; }
 child="$work/hold/out/hold.dll"
 
-# layout <name> <seconds the child stays after the run ended> [seconds the loader stays] [child command]: a fake layout
-# whose loader starts the child, which prints a started run and its end, then holds (the .NET child, or the command
-# given); the loader waits for it, or with a stay of its own ends then, leaving the child running.
+# The mute child: it serves a .NET diagnostics socket under its own id, as a .NET process does, and never answers on it,
+# so the real dotnet-stack waits on it for good. (A stopped .NET process refuses the connection and one that has ended
+# fails dotnet-stack at once, so neither keeps it waiting.)
+cat > "$work/mute.py" <<'EOF'
+import os, socket, sys, tempfile, time
+path = os.path.join(tempfile.gettempdir(), f"dotnet-diagnostic-{os.getpid()}-0-socket")
+server = socket.socket(socket.AF_UNIX)
+server.bind(path)
+server.listen(8)
+server.settimeout(0.2)
+held = []
+try:
+    end = time.time() + float(sys.argv[1])
+    while time.time() < end:
+        try:
+            held.append(server.accept()[0])
+        except socket.timeout:
+            pass
+finally:
+    os.unlink(path)
+EOF
+
+# layout <name> <seconds the child stays after the run ended> [seconds the loader stays] [child command] [held]: a fake
+# layout whose loader starts the child, which prints a
+# started run and its end, then holds (the .NET child, or the command given); the loader waits for it, or with a stay of
+# its own ends then, leaving the child running. With held, the loader notes the child's id for the cleanup to end it.
 layout() {
   local dir="$work/$1/layout"
   mkdir -p "$dir/Denice.app/Contents/MacOS" "$dir/versions/0"
@@ -54,6 +88,7 @@ layout() {
 #!/bin/bash
 [ "\$1" = settings ] && exit 0
 /bin/bash -c 'echo "DENICE interface: fake"; echo "diagnostics run state=Passed stage=\"Run ended\""; exec ${4:-dotnet "$child"} $2' &
+${5:+echo \$! > "$work/$1/held"}
 ${3:+sleep $3; exit 0}
 wait
 EOF
@@ -61,11 +96,11 @@ EOF
   echo "$dir"
 }
 
-# run <name> <stay> [stack wait] [loader's stay] [child command]: runs the diagnostics step on the fake, with teardown
-# marks 1 and 2 and no stall marks.
+# run <name> <stay> [stack wait] [loader's stay] [child command] [held]: runs the diagnostics step on the fake,
+# with teardown marks 1 and 2 and no stall marks.
 run() {
   local dir out
-  dir="$(layout "$1" "$2" "${4:-}" "${5:-}")"
+  dir="$(layout "$1" "$2" "${4:-}" "${5:-}" "${6:-}")"
   out="$work/$1/out"
   DENICE_DIAGNOSTICS_STALL_SAMPLES="" DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES="1 2" DENICE_DIAGNOSTICS_STACK_WAIT="${3:-20}" GITHUB_SHA=test \
     bash "$here/run-diagnostics.sh" "$dir" osx-arm64 "$out" diagnostics/graphics-crash.yaml > /dev/null 2>&1 || true
@@ -74,7 +109,7 @@ run() {
 
 # no_tool_left <case>: no stack tool the step started is still running.
 no_tool_left() {
-  ! pgrep -f "dotnet-stack report" > /dev/null || fail "$1: a dotnet-stack is still running"
+  ! pgrep -f "dotnet-stack(\.dll)? report" > /dev/null || fail "$1: a dotnet-stack is still running: $(pgrep -fl "dotnet-stack(\.dll)? report")"
   ! pgrep -f "sample .*teardown-sample" > /dev/null || fail "$1: a sample is still running"
 }
 
@@ -101,13 +136,15 @@ grep -Eq '^run-diagnostics: Denice ended 0\.[0-9] s after the run ended$' "$out/
   || fail "the log does not say the quick teardown took under a second: $(grep 'Denice ended' "$out/diagnostics-macos.log" || true)"
 ok "a quick teardown keeps no stacks, and the log says it took under a second"
 
-# The loader ends at 2.3 s and its child stays: the 1 s mark's sample, 2 s from about 1 s on the living child, is still
-# running when the wait of 0 s is over.
-out="$(run stopped 5 0 2.3)"
-grep -q '^run-diagnostics: teardown-sample-1s.txt was not finished 0 s after Denice ended; the tool was stopped and the file removed$' "$out/diagnostics-macos.log" \
-  || fail "the unfinished sample was not stopped and named: $(grep 'run-diagnostics:' "$out/diagnostics-macos.log" || true)"
-[ ! -e "$out/teardown-sample-1s.txt" ] || fail "the unfinished sample's file was kept"
-grep -qxF "teardown stacks: teardown-sample-1s.txt" "$out/diagnostics-macos.txt" && fail "the .txt names the unfinished sample"
+# The mute child stays and the loader ends at 2.3 s: at each mark dotnet-stack waits on the child, and the 1 s mark's
+# sample, 2 s long, is still running, when the wait of 0 s is over (the loader ends before the 2 s mark).
+out="$(run stopped 30 0 2.3 "python3 -I $work/mute.py" held)"
+for file in teardown-managed-1s.txt teardown-sample-1s.txt; do
+  grep -q "^run-diagnostics: $file was not finished 0 s after Denice ended; the tool was stopped and the file removed$" "$out/diagnostics-macos.log" \
+    || fail "the unfinished $file was not stopped and named: $(grep 'run-diagnostics:' "$out/diagnostics-macos.log" || true)"
+  [ ! -e "$out/$file" ] || fail "the unfinished $file was kept"
+  grep -qxF "teardown stacks: $file" "$out/diagnostics-macos.txt" && fail "the .txt names the unfinished $file"
+done
 no_tool_left "the stopped tools"
 ok "a stack tool still running after its wait is stopped with all it started, its file removed and not named"
 
