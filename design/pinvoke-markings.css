@@ -1,0 +1,43 @@
+/* pinvoke-markings.html: two tabs. Decide: a list of decisions on the left, one decision filling the rest. All: one
+   compact line per P/Invoke that opens to its details. Text at least 14px; the decision body 16px. */
+#head{align-items:center}
+#summary{font-size:14px;color:var(--dn-muted);margin-left:8px}
+#summary b{color:var(--dn-text)}
+
+/* Decide */
+.pane-list button.problem{border-left-color:#ff4d4f}
+.pane-view .kind{font-size:14px;color:#ff8a8c;font-weight:600}
+.pane-view .kind.amb{color:#e6b450}
+.pane-view blockquote{margin:2px 0 6px;padding:4px 12px;border-left:3px solid var(--dn-secondary);font-style:italic}
+.pane-view blockquote a{font-style:normal;font-size:14px;color:var(--dn-accent);margin-left:8px}
+.choices{display:flex;flex-direction:column;gap:6px}
+.choices button{font:inherit;font-size:16px;text-align:left;color:var(--dn-text);background:var(--dn-raised);border:2px solid var(--dn-secondary);border-radius:6px;padding:8px 12px;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;align-items:baseline}
+.choices button b{font-size:17px}
+.choices button .rec{font-size:14px;font-weight:700;color:var(--dn-ground);background:var(--dn-secure);border-radius:8px;padding:0 8px;justify-self:start}
+.choices button .says{grid-column:1/-1}
+.choices button .why{grid-column:1/-1;font-size:15px;color:var(--dn-secure)}
+.choices button:hover{border-color:var(--dn-accent)}
+.choices button.on{border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 22%,var(--dn-raised))}
+.pane-view textarea,#rows textarea{font:inherit;font-size:15px;color:var(--dn-text);background:var(--dn-ground);border:1px solid var(--dn-secondary);border-radius:4px;padding:6px 8px;width:100%;box-sizing:border-box;min-height:56px;resize:vertical}
+
+/* All */
+#all{display:flex;flex-direction:column;gap:6px}
+#countsLine{font-size:14px;color:var(--dn-muted)}
+#countsLine b{color:var(--dn-text)}
+#rows{overflow:auto;display:flex;flex-direction:column;gap:3px;min-height:0;flex:1}
+.line{background:var(--dn-raised);border-left:5px solid var(--m);border-radius:4px}
+.line>.l{display:grid;grid-template-columns:18px 330px 1fr 140px 330px;gap:10px;align-items:center;padding:4px 8px;cursor:pointer;font-size:15px}
+.line>.l .tw{color:var(--dn-muted)}
+.line>.l .fn{color:var(--dn-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line>.l .pm{font-weight:700;color:var(--m)}
+.line>.l .ctl{display:flex;gap:6px;align-items:center;justify-content:flex-end;white-space:nowrap;font-size:14px}
+.line button,.line select{font:inherit;font-size:14px;color:var(--dn-text);background:var(--dn-ground);border:1px solid var(--dn-secondary);border-radius:4px;padding:2px 10px;cursor:pointer}
+.line button.on{background:var(--dn-accent);color:var(--dn-ground);border-color:var(--dn-accent)}
+.line button.on.chg{background:#e6b450;border-color:#e6b450}
+.line a.dec{color:#ff8a8c;font-size:14px}
+.line .details{padding:4px 12px 8px 36px;font-size:15px;line-height:1.45;border-top:1px solid color-mix(in srgb,var(--dn-text) 10%,transparent)}
+.line .details dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0}
+.line .details dt{color:var(--dn-muted)}
+.line .details dd{margin:0}
+.line .details a{color:var(--dn-accent)}
+.line .details .where{font-size:14px;color:var(--dn-muted)}

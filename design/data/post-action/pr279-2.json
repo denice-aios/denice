@@ -1,0 +1,166 @@
+{
+  "id": "pr279-2",
+  "agent": "one-ownership-tracker worker (PR #279 into working, branch one-ownership-tracker, head a10e5baa), second review after the fixes for pr279-1 and the merge of working (#290)",
+  "work": "Since 149264f0: DN0109 reads field and property initializers (the tenth load site, libobjc in ObjectiveCRuntime, now kept), one library handle per library, the speech hook's Dispose undoes its whole install, a layer takes on nothing new to dispose once it begins to end, and the Close() test case is back. Then working was merged in (#290: libcef's loader moved to Denice.Desktop.Native, with the handle in the instance field CefRuntimeLoader._libcef). 'Kept for the process' was widened from static fields to any field of a native owner class whose every written value is a library handle or an export of one. DN0110 and DN0113 read this through one check, OwnershipFacts.IsKeptForProcess. CI run 50510086025 green on every leg (Dec 19, 10:18 to 11:00 AM).",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Earlier findings (pr279-1) fixed",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Fixed: a service built on a layer whose disposal has begun is disposed at once and its build fails. The check sits under the same lock that begins disposal. Tests cover a service built during disposal and one built from another thread.",
+          "where": "src/Denice.Composition/Layer.cs (Keep, End); tests/Denice.Tests/Composition/TestLayerTests.cs",
+          "evidence": "Layer.cs:261 `if (disposed && toDispose is not null)` disposes and throws 'first built while its layer is ending'. Denice.Tests passed 921 of 921 on linux-x64 and osx-arm64 in run 50510086025.",
+          "fix": "None."
+        },
+        {
+          "what": "Fixed: SpeechSynthesizerHook.Dispose undoes the whole install. It puts back the replaced method entries, clears the target and the kept original, releases the proxy delegate and frees both blocks. The test now runs Install against a fake that hands out known values, checks those exact values are released, and installs again.",
+          "where": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs:113-126; tests/Denice.CrossPlatform.Tests/SpeechSynthesizerHookTests.MacOS.cs",
+          "evidence": "Dispose calls RestoreMethods, Release(Interlocked.Exchange(ref _proxy, 0)) and two FreeGlobalBlock calls. The test asserts `[BufferBlock, MarkerBlock]` were freed, the Replaced entries restored, and `DelegateClass + 0x11` released.",
+          "fix": "None."
+        },
+        {
+          "what": "Fixed: DN0109 reads field and property initializers. The libobjc load that dropped its handle (ObjectiveCRuntime.cs:24) is now a kept Lazy<nint>. Tests cover a Lazy<nint> kept in an owner, the same outside an owner (reported), and a load dropped inside an initializer, in an owner or outside one (reported).",
+          "where": "analyzers/Denice.Analyzers/DisposeOwnedObjectsAnalyzer.cs; analyzers/Denice.Analyzers.Tests/NativeOwnershipTests.cs (ALibraryHandleAnInitializer... tests)",
+          "evidence": "`git grep 'NativeLibrary.Load(' a10e5baa -- src` shows one Lazy field per library: AppKit, Security, QuartzCore, libobjc, libSystem, AVFAudio. The other loads are freed in a finally block (VideoWriter CoreVideo, GstMedia) or were already kept (VideoWriter AVFoundation, LinuxImagePatcher libc).",
+          "fix": "None."
+        },
+        {
+          "what": "Fixed: 'kept for the process' now checks the value as well as the field. Only a library handle (NativeLibrary.Load/TryLoad) or an export (GetExport/TryGetExport) passes. AllocHGlobal in an owner's static field is reported, tested three ways (method write, initializer, Lazy).",
+          "where": "analyzers/Denice.Analyzers/OwnershipFacts.cs:100 IsKeptForProcess; NativeOwnershipTests ANativeValueOtherThanALibraryHandleInANativeOwnersStaticField_IsStillReported; NativeValueConfinementAnalyzerTests ANativeOwnersStaticFieldHoldingAnythingButALibraryHandleOrExport_IsReported",
+          "evidence": "Created origins must have NativeThings.IsLibraryLoad(origin.Maker), and handed origins NativeThings.IsLibraryExport(origin.Source).",
+          "fix": "None."
+        },
+        {
+          "what": "Fixed: the Close() case is back as its own test. Its name states the new result: a release in a public Close counts as a release in Dispose, as CA2213 counts it.",
+          "where": "analyzers/Denice.Analyzers.Tests/NativeValueConfinementAnalyzerTests.cs AFieldReleasedInAPublicClose_IsReleasedInDispose_AsCA2213CountsCloseAsADisposeMethod",
+          "evidence": "The one removed InlineData line in the diff against working is this case. It moved into the new Fact.",
+          "fix": "None."
+        },
+        {
+          "what": "Fixed (DRY): one handle per library. AccessibilityDisplay reads AppKit through AppKitApplication. MacImagePatcher calls mach_task_self() and holds no libSystem handle. Each field has a one-line pointer to NativeOwnerTable.KeepsForProcess instead of the repeated three-line comment.",
+          "where": "src/Denice.CrossPlatform.MacOS.Native/*.cs",
+          "evidence": "Six 'Kept for the process' lines, one per library field.",
+          "fix": "None."
+        },
+        {
+          "what": "Carried over, now handled elsewhere: the production layer is still never ended, and the PR body says so. That work is PR #297, 'Dispose every production service at shutdown, on every exit path' (open).",
+          "where": "PR body; PR #297 (branch shutdown-dispose)",
+          "evidence": "gh pr list --head shutdown-dispose: #297 OPEN.",
+          "fix": "None in this PR."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "The widening is sound (no non-library value, no non-owner class)",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Both rejections hold and are tested for DN0110. A library handle in an instance field of a class that is not an owner is reported. An owner's instance field holding AllocHGlobal memory is reported. A library handle in an owner's instance or static field is accepted. The field test is the owner table alone (IsAnyOwner). The value test requires at least one write, and every origin must be a library load or export.",
+          "where": "analyzers/Denice.Analyzers/NativeOwnerTable.cs:71 KeepsForProcess; OwnershipFacts.cs:100 IsKeptForProcess; NativeOwnershipTests ALibraryHandleANativeOwnersFieldKeeps_IsKeptForTheProcess_WithNoDispose, ALibraryHandleAnotherClasssFieldKeeps_IsReported, ANativeOwnersFieldHoldingAnythingButALibraryHandle_IsReported",
+          "evidence": "`internal bool KeepsForProcess(Compilation compilation, IFieldSymbol field) => IsAnyOwner(compilation, field.ContainingType);`. The three new DN0110 tests run on the fixture owner table. Analyzers.Tests passed 1566 of 1566 in run 50510086025.",
+          "fix": "None."
+        },
+        {
+          "what": "The doc comment states a limit the code does not check. It says an instance field qualifies when it belongs to 'the process's one owner service'. The code accepts an instance field of any owner class, however many instances exist. An owner class made per use, such as one made per recording, could load a library into an instance field in every instance and never be reported. The new test is that shape: an instance method `Load(string path) { _library = NativeLibrary.Load(path); }` passes and can be called again. In src today, the only instance-field load is CefRuntimeLoader._libcef, and that class is registered Shared, so nothing leaks now.",
+          "where": "analyzers/Denice.Analyzers/NativeOwnerTable.cs:63-71 (doc and KeepsForProcess); src/Denice.Desktop.Native/Registration.cs:18",
+          "evidence": "Doc: 'a field of a native owner class (static, or an instance field of the process's one owner service)'. Code: `=> IsAnyOwner(compilation, field.ContainingType)`. No check of field.IsStatic, the registration kind, or the number of instances.",
+          "fix": "Make the code match the stated limit: accept an instance field only for an owner row that needs one (the libcef row, LoadsPackagedLibrary), or only when the field is written once (in a constructor or a guarded first load). Add a test that a second load into the same field is reported. Alternatively, reword the doc to what the code checks."
+        },
+        {
+          "what": "DN0113's side of the widening has no test of its own. DN0113's tests cover static fields only: an owner's static library handle is silent, a non-owner's is reported, and an owner's static AllocHGlobal is reported. The new instance-field cases (owner accepted, non-owner reported, non-library value reported) are tested only through DN0110. The predicate is shared, but DN0113 reaches it through WhyNotOwned, which takes another path.",
+          "where": "analyzers/Denice.Analyzers.Tests/NativeValueConfinementAnalyzerTests.cs; analyzers/Denice.Analyzers/NativeValueConfinementAnalyzer.cs:94-130",
+          "evidence": "In the merge, the test changes for the widening are the three DN0110 tests in NativeOwnershipTests.cs. NativeValueConfinementAnalyzerTests has no new test for an instance field.",
+          "fix": "Add the same three instance-field cases to NativeValueConfinementAnalyzerTests (accepted in the owner; reported in a non-owner; AllocHGlobal in the owner reported)."
+        },
+        {
+          "what": "'Every written value is a library handle' is checked as 'no written value has a non-library origin'. A write whose value has no origin passes. That covers a constant sentinel, which is intended and tested (ANativeOwnersStaticFieldHoldingAConstantSentinel_IsNotReported). It also covers a copy of the class's own field, because the holder's own members add no origin. In an owner class, `_kept = _scratch;` where `_scratch = Marshal.AllocHGlobal(16)` makes `_kept` count as kept for the process, with no DN0113 finding. The memory is still reported on `_scratch`, so the leak itself is not hidden. The widening extends this from static fields to instance fields. Found by reading OwnershipFacts.Origins.cs, not run.",
+          "where": "analyzers/Denice.Analyzers/OwnershipFacts.cs:100-104; OwnershipFacts.Origins.cs MemberOrigins ('the holder's own members, constants and zero add nothing')",
+          "evidence": "`WritesOf(slot) is { Count: > 0 } writes && writes.SelectMany(write => write.Origins).All(...)`. All() over no origins is true.",
+          "fix": "Require each write to have at least one library origin, or to be a constant. Add a test that an owner's field copied from another own field holding AllocHGlobal is reported."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "DRY: one check",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "DN0110 and DN0113 both call OwnershipFacts.IsKeptForProcess. The old copy, NativeValueConfinementAnalyzer.IsLibraryHandle, is gone. DN0109 decides inside its per-method pass (a static field write, OwnershipAnalysis.Values.cs:605), where whole-compilation write facts do not exist yet. It reuses the same field test (DisposalTypes.KeepsForProcess) and the same value test (NativeThings.IsLibraryLoad), so there is no second definition.",
+          "where": "analyzers/Denice.Analyzers/DisposeOwnedFieldsAnalyzer.cs:149; NativeValueConfinementAnalyzer.cs:98; OwnershipAnalysis.Values.cs:605",
+          "evidence": "`git grep KeepsForProcess\\|IsKeptForProcess a10e5baa -- analyzers` lists only these call sites, plus DisposalTypes forwarding to NativeOwnerTable.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Rule breaks in the diff",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Stale wording left by the widening. DN0113's hint still says 'a static or function pointer is kept for the whole process only by its library's owner class'. It is still computed from `field.IsStatic || field.Type is IFunctionPointerTypeSymbol`, but an owner's instance nint field is now kept as well. NativeThings.IsLibraryLoad's doc still says 'kept ... in a static field of its native owner'. NativeOwnerTable.KeepsForProcess's doc says 'Only a library handle ... is kept there', but exports are kept too.",
+          "where": "analyzers/Denice.Analyzers/NativeValueConfinementAnalyzer.cs:97,126-128; NativeThings.cs:108-109; NativeOwnerTable.cs:63-66",
+          "evidence": "Quoted from a10e5baa.",
+          "fix": "Change the three texts to say what the code does now: any field of a native owner class that holds a library handle or an export of one."
+        },
+        {
+          "what": "No warning suppressions, NoWarn or WarningsNotAsErrors changes. No test is deleted or weakened. DN0116 is an error and passes: it is declared as Warning, TreatWarningsAsErrors and CodeAnalysisTreatWarningsAsErrors are true, and WarningsNotAsErrors stays empty in Directory.Build.props. The strict builds passed on all six RIDs. Nothing beyond the brief: the diff against working (dcee5bf4, which a10e5baa contains) touches only analyzers/, src/ and tests/. The src changes are the ones the PR body lists. CefRuntimeLoader is unchanged from #290.",
+          "where": "git diff dcee5bf4 a10e5baa; Directory.Build.props:57-67; AnalyzerReleases.Unshipped.md:71",
+          "evidence": "A grep of the added lines for pragma, SuppressMessage, NoWarn, WarningsNotAsErrors and Skip finds nothing. Only one test line is removed, and it moved (check 1).",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Needs re-proving: the PR body's per-RID counts table predates this merge, as the body says ('After' is 65017dd3, 'before #276/#282/#290/#291 were merged in'). The merge changes the counted code and the rule. Merged into working: #290 moved libcef into the new Denice.Desktop.Native assembly. In the rule: owners' instance fields are now kept. So the DN0113/DN0114/DN0115 numbers (420/262/703, 14/16/14, 37/44/64) and their 'what moved' text are not the counts of the head. The test counts are also stale. The body says 'Analyzer tests: 1550 passed' and 'Denice.Tests 915'; CI on a10e5baa ran 1566 and 921.",
+          "where": "PR #279 body, sections 'Counts per RID' and 'Checks'",
+          "evidence": "Run 50510086025: 'Passed: 1566' Denice.Analyzers.Tests and 'Passed: 921' Denice.Tests, on both osx-arm64 and linux-x64.",
+          "fix": "Run the per-RID SARIF count again on a10e5baa (or the final head), with 'before' = working at dcee5bf4, and replace the table, the 'what moved' text and the test counts."
+        },
+        {
+          "what": "Checked: 'P/Invokes are not creations until marked' and the 62 unmarked P/Invokes are unchanged, and the body still says so. The markings proposal (design/data/pinvoke-markings.json: 22 Owned, 24 Not owned, 12 not a handle) is not applied in this PR. The native-owners plan says 'the markings come last'. No open issue or PR tracks applying them.",
+          "where": "PR body 'Creation'; design-site design/data/pinvoke-markings.json; native-owners.json compareNotes",
+          "evidence": "`gh pr list` and `gh issue list` find nothing about markings. `git grep 'return: Owned' a10e5baa -- src` finds only the attribute's doc.",
+          "fix": "Open an issue for applying the P/Invoke markings, so the later step is tracked."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "A run exists for head a10e5baa and is green on every leg: run 50510086025, Dec 19, 10:18 to 11:00 AM. That covers macOS arm64 and x64, windows, win-arm64 and linux-x64 target tests, linux-media x64 and arm64, gpu-linux (prepare, linux-fixtures, linux), gpu-windows (prepare, windows-fixtures, windows), gpu-proof-save, coverage on all 6 RIDs, devsetup on 3 OSes, release-checks and gate. A second run for the same SHA (50510087209) skipped everything after its plan step. That is not a failure, but it proves nothing; 50510086025 is the proof.",
+          "where": "gh run list --commit a10e5baa; gh pr view 279 statusCheckRollup",
+          "evidence": "gpu-linux / linux: CrossPlatform 16 of 16 passed. gpu-windows / windows: 'GpuHardware tests executed on win-x64: 11 of 11' and 'every fixture passed with coverage'. linux-x64 target-tests: Analyzers 1566, Denice 921, Runtime 48, CrossPlatform 883, all passed, 0 failed.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Still tracked elsewhere: release recognition by name is a lower bound (stated). The 24 managed-T Handle records go in #281. Shutdown disposal is #297. DeviceFrame.Handle still makes a new record on each read, which was accepted in pr279-1.",
+          "where": "PR body; #281; #297",
+          "evidence": "PR text and open PRs and issues.",
+          "fix": "None."
+        }
+      ]
+    }
+  ],
+  "decisions": []
+}

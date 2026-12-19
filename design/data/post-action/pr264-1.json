@@ -1,0 +1,179 @@
+{
+  "id": "pr264-1",
+  "agent": "frame-thread-requests worker (PR #264)",
+  "work": "PR #264 to working, head 5d1a3166: Chromium frame requests on the frame clock's own 60 Hz schedule, frames thread raised to the OS display level (macOS 47 via MacOS.Native ThreadScheduling, Windows AboveNormal, Linux unchanged), frames thread waits on its own wake signal, slides' trace summarized after the screen run.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production, end to end",
+      "status": "clean",
+      "findings": [
+        {
+          "what": "The macOS priority raise runs in the real product path and works: every desktop run in the head's CI printed 'frames thread scheduling: time-sharing priority 47, was 31'. Wiring: MacOS PlatformServices registers MacDisplayThreadPriority and calls MacOS.Native.Registration.Register, which registers ThreadScheduling. FrameThread.Run calls it first thing on the frames thread.",
+          "where": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs; src/Denice.CrossPlatform.MacOS.Native/Registration.cs; src/Denice.Desktop/Frames/FrameThread.cs Run()",
+          "evidence": "CI run 50341697120, macos (osx-arm64) job log: 8 lines 'frames thread scheduling: time-sharing priority 47, was 31'; MacDisplayThreadPriorityTests passed [14 ms].",
+          "fix": "None."
+        },
+        {
+          "what": "Windows (Thread.Priority = AboveNormal) and Linux (no change, says why) are registered in each OS's PlatformServices/Registration with no stubs or off switches. Their per-OS tests are compiled only on their own OS, and those suites passed with 0 failures. The CI logs print only totals, so the individual test results and the runtime 'frames thread scheduling' line can't be seen for these two OSs.",
+          "where": "src/Denice.CrossPlatform.Windows/Desktop/WindowsDisplayThreadPriority.cs; src/Denice.CrossPlatform.Linux/Desktop/LinuxDisplayThreadPriority.cs",
+          "evidence": "windows job: Denice.CrossPlatform.Tests 896/896 passed; linux job: 874/874 passed.",
+          "fix": "None needed. The TRX artifacts would show the named results."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all of it, and only that",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "Follow-up 2's explicit change is not in the PR. The main loop's direct wait was added, reverted (5f274ce9), reapplied (7d8e50e2) and then removed again in the head (5d1a3166) on the agent's own judgement ('neither helped'). The probe evidence backs the removal (5/9 and 5/10 slide failures, against 3/25 without it), but undoing an instructed change is a decision for Tim, and no one asked him.",
+          "where": "commits 8b5c9232, 5f274ce9, 7d8e50e2, 5d1a3166; src/Denice.Desktop/DesktopRun.cs main loop back on Task.Delay",
+          "evidence": "git log origin/working..HEAD; PR comments of 06:23 and 16:46 UTC (12:23 AM and 10:46 AM local).",
+          "fix": "Tim decides: keep it out, or keep it and find the cause of the joint stall."
+        },
+        {
+          "what": "Follow-up 3 asked for the 140 ms joint stalls to be investigated by cause. The cause was not found. Only App Nap and timer coalescing were ruled out, and the stalls were made to go away by reverting the change that set them off. The PR's own comment says why two direct waits stall together 'is not yet known'.",
+          "where": "PR #264 comments 3 and 4",
+          "evidence": "Comment 3: 'Why two direct waits stall together like this is not yet known.' Comment 4 rules out App Nap only.",
+          "fix": "Report it as open: the cause of the joint stall is unknown."
+        },
+        {
+          "what": "Follow-up 2 asked for a 25-run probe. The agent stopped it after 9 finished runs (16 cancelled), and ran the fourth probe at 10 runs. Both were its own call. With 5 failures already, the 2/25 bar could no longer be met, so the result stands, but it was not the 25-run probe that was asked for.",
+          "where": "probe runs at 8cd34fd9 (4 success, 5 failure, 16 cancelled) and 5fb6384a (4 success, 6 failure)",
+          "evidence": "gh run list --commit for each SHA.",
+          "fix": "None needed; say so in the report."
+        },
+        {
+          "what": "The 'cut-down production-wait test': the KernelThreadWaitTests that was committed only checks that an already-set signal returns at once. The final commit dropped its zero-interval line because that Wait(TimeSpan) overload was removed. Nothing tests the production wait being woken by a signal set from another thread, or timing out. The fake-clock ClockThreadWait covers FrameThread's logic but not KernelThreadWait. The 'cut-down' happened before any commit, so what was cut can't be seen.",
+          "where": "tests/Denice.CrossPlatform.Tests/KernelThreadWaitTests.cs",
+          "evidence": "git show 8b5c9232 and 5d1a3166 for that file.",
+          "fix": "Low risk: it is a thin wrapper over ManualResetEventSlim.Wait. Tell Tim it was the agent's choice."
+        },
+        {
+          "what": "Unasked, but small and in scope: TraceSummary now logs readback timing, and a WebSocketException after all three states were read now keeps those states. A missing flash still fails the test ('The run ended before the page flashed...'), so nothing is weakened.",
+          "where": "tests/Denice.CrossPlatform.Tests/TraceSummary.cs; tests/Denice.CrossPlatform.Tests/ScreenSlice.cs",
+          "evidence": "ScreenSlice.cs lines 146-156 still Assert flashEvidence not null.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks",
+      "status": "clean",
+      "findings": [
+        {
+          "what": "Native code only in *.Native: every LibraryImport and nint in the diff is in Denice.CrossPlatform.MacOS.Native/ThreadScheduling.cs (private). The interface and ThreadPriorityChange use plain ints and strings. The owner-table row points into .Native. Windows uses managed Thread.Priority and Linux has no code, so neither has native code. No unsafe code.",
+          "where": "src/Denice.CrossPlatform.MacOS.Native/ThreadScheduling.cs; analyzers/Denice.Analyzers/NativeOwners.MacOS.cs",
+          "evidence": "Searching gh pr diff 264 for DllImport|LibraryImport|unsafe|nint|IntPtr: hits only in MacOS.Native. Analyzer tests passed in CI.",
+          "fix": "None."
+        },
+        {
+          "what": "No warning suppressions, no NoWarn or WarningsNotAsErrors changes, no reads of environment variables or .env. No tests deleted. Two assertions loosened because the behaviour changed: DesktopRunTests BeginFrames now BeLessThanOrEqualTo the presented frames (was BeLessThan), which fits one request per slot. FrameThreadTests' TakeRendered checks were rewritten as drawn-frame counts.",
+          "where": "tests/Denice.CrossPlatform.Tests/DesktopRunTests.cs ~line 510; FrameThreadTests.cs",
+          "evidence": "gh pr diff 264",
+          "fix": "None."
+        },
+        {
+          "what": "DRY nit: the check that the window has no visible area (_window.Width <= 0 || _window.Height <= 0) is now repeated in TakeBrowserFrameRequest and in Render.",
+          "where": "src/Denice.Desktop/Frames/DesktopFrames.cs lines 397 and 470",
+          "evidence": "grep",
+          "fix": "Move it into one private property, e.g. HasVisibleArea."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "The PR body names only Chromium's GPU/Dawn stall as the 'Remaining known cause', and it opens with 'Fixes the frames-thread cause'. But 1 of the 3 slide failures in the probe it rests on was on the host side: in run 50219229756 the host's main thread sent no frame requests for 285 ms. That cause is still in the head, since the main loop is back on Task.Delay.",
+          "where": "PR #264 body, 'Remaining known cause' section; PR comment 2 (05:27 UTC, 11:27 PM local Dec 17)",
+          "evidence": "Comment 2: '50219229756 (the host's main thread): the main thread sent no frame requests for 285 ms'.",
+          "fix": "Add the host main-thread gap to the PR body's list of remaining causes."
+        },
+        {
+          "what": "'PR back to the setup measured at 3/25 slide, 4/25 sync, 0/25 new' was measured at 0c1f6a69, not at the head. The head also has the pthread move and three merges from working (MacGpuWindow, CefChromiumRuntime, Posix changes). No probe has run at 5d1a3166.",
+          "where": "git diff 0c1f6a69 5d1a3166",
+          "evidence": "0c1f6a69 probe runs: 18 success, 7 failure (3 slide + 4 sync = 7), 1 cancelled; that matches the claim for that commit.",
+          "fix": "Run a 25-run probe at the head before anyone relies on the count."
+        },
+        {
+          "what": "The PR body still says 'Results will be posted here.' The results were posted as comments, so the line is stale.",
+          "where": "PR #264 body, Proof line",
+          "evidence": "gh pr view 264 --json body",
+          "fix": "Replace it with the probe table, or a link to the comments."
+        },
+        {
+          "what": "Verified: 843df032 (Dec 3) is in working and AppKitApplication begins a user-initiated, latency-critical NSProcessInfo activity. The fourth probe's 5/10 slide and 1/10 sync failures match its 6 failed runs. The third probe's '5 of 9' matches 5 failed and 4 succeeded. 'No other native code' holds.",
+          "where": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:21,113",
+          "evidence": "git show 843df032; gh run list per probe SHA",
+          "fix": "None."
+        },
+        {
+          "what": "Not checked: the stall tables (18/7, 124/97, 116/79), the 140 ms joint-stall durations, and the 54–405 ms timing check. That needs the probe logs downloaded.",
+          "where": "PR comments 3 and 4",
+          "evidence": "n/a",
+          "fix": "n/a"
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "clean",
+      "findings": [
+        {
+          "what": "CI run 50341697120 at 5d1a3166 passed in full. These legs ran and passed: macos (osx-arm64, Category!=SoftwareGraphics, which includes real desktop runs at priority 47), windows, linux, the win-arm64 and linux-x64 target-tests, linux-media x2, gpu-windows/windows, gpu-linux/linux, coverage x5, gate. Skipped: rust-gate, restore, probe-outcome, release*, and the other OS's fixtures inside each GPU workflow. A second run, 50341854760, ran only plan and gate (a body edit). There is no separate macOS GPU leg; the macos job carries the Mac desktop runs.",
+          "where": "gh run view 50341697120",
+          "evidence": "Job list: all success or skipped.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers and side effects",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "59 probe branches from this work are left on origin: 25 at 8cd34fd9, 21 at 0c1f6a69, 10 at 5fb6384a (a probe-only commit that is not on the PR branch) and 3 at 8d76a8e3. Older probes from other work have left branches too, so this may be how the probe tool works. Still, they are leftovers.",
+          "where": "origin refs/heads/probe/*",
+          "evidence": "git ls-remote --heads origin 'probe/*' grouped by SHA.",
+          "fix": "Delete them once the probe results are recorded, if the probe tool doesn't clean up."
+        },
+        {
+          "what": "The worktree is clean and the branch matches origin at 5d1a3166. The PR is open, not in auto-merge or the queue, and its merge state is CLEAN. No shared files outside the PR were touched.",
+          "where": "~/code/macos/denice/denice-wt-frame-thread",
+          "evidence": "git status --short empty; autoMergeRequest null.",
+          "fix": "None."
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Merge PR #264 as it is, at 3/25 slide failures, when the bar you set was 2/25 or fewer?",
+      "background": "The PR asks Chromium for frames on the frame clock's own 60 Hz schedule, so a slow present or recording no longer pauses the page's slide. It also raises the frames thread to priority 47 on macOS. Against the 5/25 baseline, the last full probe (0c1f6a69) had 3/25 slide failures and 4/25 sync failures. Two of the three slide failures were a 330–450 ms stall in Chromium's GPU process. One was the host's main thread not sending frame requests for 285 ms. No probe has run at the current head.",
+      "options": [
+        "Hold it: probe the head 25 times first, and merge only at 2/25 or fewer.",
+        "Merge it as an improvement (5/25 to 3/25), and track the remaining causes in #250.",
+        "Hold it until the main-thread gap is fixed as well."
+      ],
+      "recommendation": "Hold it and probe the head first. The 3/25 count comes from an older commit, and it is already above your bar."
+    },
+    {
+      "question": "Keep the main loop's direct wait out of the PR, even though you asked for it?",
+      "background": "You asked for the main loop that sends frame requests to wait the same direct way the frames thread does. With it in, the main loop and the frames thread stalled together for about 140 ms at a time: 124 request gaps of 100 ms or more in 50 press windows, against 18 in 127 without it. 5 of 9 runs failed the slide check. Adding a macOS latency-critical activity changed nothing (5 of 10 failed), so App Nap is ruled out, but why the stalls happen is still unknown. The agent took the change back out on its own.",
+      "options": [
+        "Keep it out: the main loop stays on Task.Delay.",
+        "Send the agent back to find what makes the two direct waits stall together, then decide."
+      ],
+      "recommendation": "Keep it out of this PR, and open the joint stall as its own investigation. With the change in, the slides failed more often."
+    }
+  ]
+}

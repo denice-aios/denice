@@ -1,0 +1,60 @@
+/* assemblies-types.html: the proposed-bare layout (its own <style> is kept as is), with every text at least 13px, the
+   category bar, the count badges and the side panel. */
+#stage{padding:4px 14px 2px!important}
+#stage .asm>.an,#stage .sx,#stage .c,#stage .sub,#stage .band,#stage .door{font-size:13px!important}
+#stage .proc>.pn,#stage .cp>.ct,#stage .grp>.gt,#stage .arrow,#stage .harrow,#stage .varrow,#stage .legend,#stage .legend span{font-size:13px!important}
+#stage .proc>.pn,#stage .cp>.ct{letter-spacing:.02em!important}
+#stage .sx{padding:1px 5px!important}
+#stage .sxs{gap:3px!important}
+#stage .asm{padding:3px 6px!important}
+#stage .toprow{margin-bottom:22px}
+#stage .legend{margin-top:4px!important;gap:2px 14px!important}
+
+/* The title on top. */
+#bar{display:flex;align-items:center;gap:10px;margin:0 0 4px}
+#bar h1{margin:0!important;font-size:16px!important;white-space:nowrap}
+#bar .pagelink{font-size:14px;color:var(--dn-accent)}
+
+/* The category pickers at the bottom: large cards (category-cards.css); wrap to a second row when they do not fit. */
+#catbar{display:flex;align-items:flex-end;gap:12px;margin-top:10px;flex-wrap:wrap}
+#catbar .key{font-size:14px;color:var(--dn-muted);white-space:nowrap}
+#srcline{color:var(--dn-text);white-space:nowrap}
+#srcline em{font-style:normal;color:rgb(var(--dn-warn-rgb))}
+
+/* Badges: a box's count after its name, a tag's count inside it. */
+.cnt{display:inline-block;min-width:14px;margin-left:4px;padding:0 4px;border-radius:8px;font-size:13px;font-weight:600;line-height:17px;text-align:center;color:var(--dn-text);background:color-mix(in srgb,var(--dn-text) 16%,transparent)}
+.picked .cnt{background:var(--cat);color:#fff}
+.cnt.none{background:transparent;color:var(--dn-muted);font-weight:400;font-style:italic;padding:0}
+.cnt.um{background:transparent;color:rgb(var(--dn-warn-rgb));font-weight:600;padding:0;margin-left:8px}
+.asm>.an,.sx{cursor:pointer}
+.asm>.an:hover,.sx:hover{outline:1px solid var(--dn-text);outline-offset:1px}
+.sel-on{outline:2px solid var(--dn-text)!important;outline-offset:1px}
+.picked .asm.zero{border-color:color-mix(in srgb,var(--dn-accent) 25%,transparent)}
+.picked .asm.zero>.an,.picked .sx.zero{opacity:.35}
+
+/* The side panel, over the right of the diagram. */
+#panel{position:fixed;top:0;right:0;bottom:0;width:420px;box-sizing:border-box;background:var(--dn-surface,#0d1522);border-left:2px solid var(--dn-accent);box-shadow:-8px 0 24px rgba(0,0,0,.6);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--dn-text);z-index:10}
+#panel[hidden]{display:none}
+#close{position:absolute;top:6px;right:8px;font:inherit;font-size:20px;line-height:1;color:var(--dn-muted);background:none;border:0;cursor:pointer}
+#panelBody{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1}
+#panel h2{margin:0 24px 0 0;font-size:16px;font-weight:600}
+#panel .sub2{color:var(--dn-muted)}
+#panel table{border-collapse:collapse;width:100%}
+#panel td{padding:2px 4px;border-bottom:1px solid color-mix(in srgb,var(--dn-text) 8%,transparent)}
+#panel td.n{text-align:right;width:60px}
+#panel td.n button{font:inherit;font-weight:600;color:var(--dn-accent);background:none;border:0;cursor:pointer;padding:0 2px;text-decoration:underline}
+#panel td.n button[disabled]{color:var(--dn-muted);text-decoration:none;cursor:default;font-weight:400}
+#panel td.n button.on{background:var(--dn-accent);color:var(--dn-ground);text-decoration:none;border-radius:3px}
+#panel tr.sep td{border-top:1px solid var(--dn-secondary)}
+#panel .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:var(--m)}
+#panel .note{color:var(--dn-muted)}
+#panel .warn{color:rgb(var(--dn-warn-rgb))}
+#list{min-height:0;flex:1;overflow:auto;display:flex;flex-direction:column;gap:3px}
+#list h3{margin:4px 0 2px;font-size:13px;color:var(--dn-muted);font-weight:600}
+#list .t{padding:3px 6px;border-radius:3px;background:var(--dn-raised);overflow-wrap:anywhere}
+#list .t b{font-weight:600}
+#list .t span{color:var(--dn-muted)}
+#list .t span.cats{color:var(--dn-text)}
+#list .t span.hw{color:#ff8a8c}
+#list .t.err{border-left:4px solid #ff4d4f}
+#list .errmark{font-style:normal;font-weight:700;color:#fff;background:#e5484d;border-radius:3px;padding:0 5px;margin-right:6px}

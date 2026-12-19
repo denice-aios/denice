@@ -1,0 +1,31 @@
+/* callback-handoffs.html: three tabs (report-page.css). Text at least 14px; sentences 16px. */
+#head{align-items:center}
+.scroll{overflow:auto;font-size:16px;line-height:1.5}
+.headline{font-size:19px;font-weight:600;margin:4px 0 6px}
+.rule{color:var(--dn-muted);font-size:15px;margin:0 0 8px}
+.question{border:2px solid #e6b450;border-radius:6px;padding:6px 12px;margin:0 0 10px;background:color-mix(in srgb,#e6b450 10%,var(--dn-ground))}
+.question b{color:#e6b450}
+.groups{columns:2;column-gap:18px}
+.group{break-inside:avoid;background:var(--dn-raised);border-left:5px solid #ff4d4f;border-radius:4px;padding:6px 10px;margin:0 0 10px}
+.group h3{margin:0 0 4px;font-size:17px}
+.group h3 span{font-size:14px;font-weight:400;color:var(--dn-muted)}
+.group ul{margin:0;padding-left:16px;font-size:15px}
+.group li b{font-weight:600}
+.group li span{color:var(--dn-muted)}
+.cls{display:inline-block;min-width:20px;text-align:center;font-size:14px;font-weight:700;border-radius:8px;padding:0 6px;color:#fff;background:var(--m)}
+.cb{margin:0 0 10px;background:var(--dn-raised);border-radius:4px;padding:6px 10px}
+.cb h4{margin:0 0 4px;font-size:16px}
+.cb table{border-collapse:collapse;width:100%;font-size:15px}
+.cb td{padding:3px 6px;vertical-align:top;border-top:1px solid color-mix(in srgb,var(--dn-text) 8%,transparent)}
+.cb td.uses{color:var(--dn-muted)}
+.cb .where{font-size:14px;color:var(--dn-muted)}
+.key{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin:0 0 8px}
+#counts table{border-collapse:collapse;font-size:16px;margin-top:6px}
+#counts th,#counts td{padding:5px 12px;text-align:right;border-bottom:1px solid color-mix(in srgb,var(--dn-text) 10%,transparent)}
+#counts th{color:var(--dn-muted);font-weight:600;font-size:15px}
+#counts th:first-child,#counts td:first-child{text-align:left}
+#counts tr.total td{font-weight:700;border-top:1px solid var(--dn-secondary)}
+.cb table{table-layout:fixed}
+.cb td:nth-child(1){width:210px}
+.cb td:nth-child(2){width:36px}
+.cb td:nth-child(3){width:320px}

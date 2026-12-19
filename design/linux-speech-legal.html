@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice: Linux speech helper, legal research</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="report-page.css">
+<link rel="stylesheet" href="linux-speech-legal.css">
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="page" class="full">
+  <div id="notAdvice">Research to inform counsel, not legal advice</div>
+  <div id="head">
+    <h1 id="title"></h1>
+    <div id="tabs" class="tabs" role="tablist"><button data-tab="risks" role="tab">Risks</button><button data-tab="recs" role="tab">Recommendations</button><button data-tab="questions" role="tab">Questions answered</button><button data-tab="counsel" role="tab">For counsel</button></div>
+    <nav class="pagelinks"><a href="post-action-report.html">All reports</a></nav>
+  </div>
+  <details id="banner"><summary></summary><div id="bannerMore"></div></details>
+  <div id="risks" class="panel twopane"><nav class="pane-list"></nav><article class="pane-view"></article></div>
+  <div id="recs" class="panel twopane" hidden><nav class="pane-list"></nav><article class="pane-view"></article></div>
+  <div id="questions" class="panel twopane" hidden><nav class="pane-list"></nav><article class="pane-view"></article></div>
+  <div id="counsel" class="panel scroll" hidden></div>
+</div>
+<script src="report-page.js"></script>
+<script src="linux-speech-legal.js"></script>
+</body>
+</html>

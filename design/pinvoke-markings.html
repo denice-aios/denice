@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice: P/Invoke ownership markings (review)</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="report-page.css">
+<link rel="stylesheet" href="pinvoke-markings.css">
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="page" class="full">
+  <div id="head">
+    <h1>P/Invoke ownership markings</h1>
+    <div id="tabs" class="tabs" role="tablist"><button id="tabDecide" role="tab"></button><button id="tabAll" role="tab"></button></div>
+    <span id="summary"></span><button id="export">Export my answers</button>
+    <nav class="pagelinks"><a href="pinvokes.html">P/Invokes</a><a href="assemblies-types.html">Types by category</a></nav>
+  </div>
+  <div id="decide" class="panel twopane"><nav id="dlist" class="pane-list"></nav><article id="dview" class="pane-view"></article></div>
+  <div id="all" class="panel" hidden><div id="countsLine"></div><div id="rows"></div></div>
+</div>
+<script src="report-page.js"></script>
+<script src="pinvoke-markings.js"></script>
+</body>
+</html>

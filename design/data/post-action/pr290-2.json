@@ -1,0 +1,164 @@
+{
+  "id": "pr290-2",
+  "agent": "desktop-native worker (PR #290 into working, branch desktop-native, head 66138da6), second review after the fixes for pr290-1",
+  "work": "Fixes since 29987f20: CrossPlatformBoundary gets one set, SharedNativeAssemblyNames (Posix.Native and Desktop.Native), kept out of the per-OS set so DN0009 bans OS branching there while DN0008 still allows their P/Invokes, with tests for both assemblies; the CPU pixel span (CefRuntimeLoader.Pixels) and AllowUnsafeBlocks are removed and ICefPaintTarget.OnPaint carries no pixels; the libcef handle is kept in a CefRuntimeLoader instance field; the Windows audio reference proof was run through the denice-audio-proof label (run 50464957458). working was merged in twice (build slots). CI run 50473422054 green at attempt 2.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The render path and the CEF library load through Denice.Desktop.Native work on every OS CI runs. The Mac leg (osx-arm64, with the diagnostics run), the Windows and Linux GPU fixtures, and the release checks all passed on the head.",
+          "where": "Run 50473422054, attempt 2",
+          "evidence": "Jobs macos (osx-arm64), gpu-windows / windows-fixtures, gpu-linux / linux-fixtures, release-checks, gate: success.",
+          "fix": "None."
+        },
+        {
+          "what": "The moved audio handler (CefPlanarAudioHandler with CopyAudioPlanes) really ran in the Windows audio reference proof on both Windows legs. On win-x64 it carried 2902 packets (696480 frames) from 'audio started (2 ch, 48000 Hz)' to 'audio stopped'. On win-arm64 it carried 2748 packets. The proof passed.",
+          "where": "Run 50464957458 (Audio redirection proof), jobs windows-w1 win-x64 and win-arm64",
+          "evidence": "Job log timeline: 'audio stopped after 2902 packets, 696480 frames'; run conclusion success.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The unused unsafe pixel view is gone. CefRuntimeLoader.Pixels is deleted. ICefPaintTarget.OnPaint is now (type, width, height). CefPaintHandler does not read CEF's CPU buffer. AllowUnsafeBlocks is removed from Denice.Desktop.Native.csproj, so the compiler would now refuse any unsafe code there. No unsafe, fixed, stackalloc or pointer cast remains in src/Denice.Desktop.Native.",
+          "where": "src/Denice.Desktop.Native/CefRuntimeLoader.cs, CefPaintHandler.cs, ICefPaintTarget.cs, Denice.Desktop.Native.csproj",
+          "evidence": "git diff 29987f20 66138da6; git grep 'unsafe|fixed (|stackalloc|*)' at 66138da6 finds nothing in src/Denice.Desktop.Native.",
+          "fix": "None."
+        },
+        {
+          "what": "The libcef handle is kept for the process in a CefRuntimeLoader instance field (_libcef). The import resolver reads that field. Registration registers the loader once as a shared service (r.Shared<ICefRuntimeLoader>), so there is one loader per process. The handle never leaves the class. ICefRuntimeLoader's public members are Load(string), CreateRenderHandler(ICefPaintTarget) and CreateAudioHandler(ICefAudioTarget). None of them takes or returns an nint or pointer.",
+          "where": "src/Denice.Desktop.Native/CefRuntimeLoader.cs, ICefRuntimeLoader.cs, Registration.cs",
+          "evidence": "Files read at 66138da6.",
+          "fix": "None."
+        },
+        {
+          "what": "The libcef owner row points into Desktop.Native. It names ICefRuntimeLoader in namespace Denice.Desktop.Native, gated by OwnerClass.InAssembly(DesktopNativeName). The test now also asserts that the gate is false for Denice.Desktop, and that the loader compiled into Denice.Desktop gets both DN0101 findings.",
+          "where": "analyzers/Denice.Analyzers/NativeOwners.Desktop.cs; analyzers/Denice.Analyzers.Tests/DesktopNativeOwnerRowsTests.cs",
+          "evidence": "gh pr diff 290.",
+          "fix": "None."
+        },
+        {
+          "what": "Nothing beyond the brief. Since the first review, the PR changed only the shared-.Native set, the analyzer gate, the tests, the pixel removal and the handle field. It also listed the project in Denice.slnx and merged working. The merged build-slots and devsetup files come from #291, which is already in working, and are not in the PR diff.",
+          "where": "git diff 29987f20 66138da6; gh pr diff 290 --name-only",
+          "evidence": "The PR file list has no eng/build-slots or devsetup files.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "DN0009 still applies to both shared .Native assemblies, through one definition. CrossPlatformBoundary.SharedNativeAssemblyNames holds Posix.Native and Desktop.Native. It joins PlatformAssemblyNames, so DN0008 still allows their P/Invokes. PerOsImplementationAssemblyNames now removes it ('.Except(SharedNativeAssemblyNames)'), so they no longer get DN0037-only treatment. NoOsBranchingOutsideCrossPlatformAnalyzer lets them fall through to DN0009 (IsSharedNativeAssembly). New test OsBranching_InASharedNativeLibrary_IsReportedAsAg0009 runs for both assemblies over IsWindows(), IsMacOS(), !IsWindows() and '#if WINDOWS', and expects exactly one DN0009 each time. DllImport_InAPerOsNativeLibrary_IsNotReported now includes both assemblies.",
+          "where": "analyzers/Denice.Analyzers/CrossPlatformBoundary.cs; NoOsBranchingOutsideCrossPlatformAnalyzer.cs; analyzers/Denice.Analyzers.Tests/NoOsBranchingOutsideCrossPlatformAnalyzerTests.cs; InteropOnlyInCrossPlatformLibrariesAnalyzerTests.cs",
+          "evidence": "Test sources at 66138da6: OperatingSystemBranchSource = IsWindows(), SingleOsMacBranchSource = IsMacOS(), WindowsGateSource = !IsWindows(), PlatformIfDirectiveSource = '#if WINDOWS'.",
+          "fix": "None."
+        },
+        {
+          "what": "Two names now say 'per-OS' about assemblies that are not. The DN0008 test that covers both shared assemblies is still called DllImport_InAPerOsNativeLibrary_IsNotReported. Its comment says 'A per-OS native-owner assembly is part of its OS's implementation'. PlatformAssemblyNames' doc comment says platform-specific code is permitted in every member. For the shared .Native members, DN0009 now forbids it.",
+          "where": "analyzers/Denice.Analyzers.Tests/InteropOnlyInCrossPlatformLibrariesAnalyzerTests.cs; analyzers/Denice.Analyzers/CrossPlatformBoundary.cs PlatformAssemblyNames summary",
+          "evidence": "gh pr diff 290: the test's two new InlineData rows sit under the unchanged name and comment.",
+          "fix": "Rename the test, for example DllImport_InANativeLibrary_IsNotReported. Fix its comment and the PlatformAssemblyNames summary so they say shared .Native assemblies get native calls only."
+        },
+        {
+          "what": "Posix.Native leaving the per-OS set also takes it out of DN0029's Boundaries gate, PathPurity's separator-owner gate and DN0101's IPlatformFileSystem gate. The brief asked for this, and only the Posix and Posix.Native projects reference it. CI found no new findings. No test pins these three rules' scope for the shared .Native assemblies.",
+          "where": "OneDoorIntoPerOsAnalyzer.IsPerOsType; PathPurityAnalyzer.InSeparatorOwnerAssembly; CrossPlatformBoundary.IsAnyPerOsImplementationLibrary",
+          "evidence": "git grep IsPerOsImplementationAssembly at 66138da6.",
+          "fix": "None needed for this PR."
+        },
+        {
+          "what": "No suppressions. The PR adds no NoWarn, #pragma, SuppressMessage, WarningsNotAsErrors or dotnet_diagnostic severity change. Directory.Build.props keeps TreatWarningsAsErrors and an empty WarningsNotAsErrors. No workflow or script mentions DN0116. No test was weakened. TheRule_IsReportOnly became an assertion that every finding is a Warning. The owner-row tests gained negative asserts. The only test code removed is the Windows proof's own ReferenceAudio handler, now replaced by ICefAudioTarget.",
+          "where": "gh pr diff 290; Directory.Build.props; .github",
+          "evidence": "grep of every added line in the PR diff.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The claim 'No nint, pointer or native struct leaves Desktop.Native' holds for the types DN0116 counts. But the shared texture's handle still crosses into Denice.Desktop: ICefPaintTarget.OnAcceleratedPaint hands Denice.Desktop CEF's CefAcceleratedPaintInfo, whose SharedTexture is an nint. Denice.Desktop passes it on to IChromiumHost.ForwardFrame in the .MacOS, .Windows and .Linux libraries. This is decision 1 from the first review, still open. I found no ruling in the design site or the progress doc.",
+          "where": "src/Denice.Desktop.Native/ICefPaintTarget.cs OnAcceleratedPaint; src/Denice.Desktop/Browser/CefChromiumRuntime.cs PaintTarget.OnAcceleratedPaint; src/Denice.CrossPlatform.{MacOS,Linux,Windows}/Browser/*ChromiumHost.cs ForwardFrame",
+          "evidence": "git grep CefAcceleratedPaintInfo at 66138da6.",
+          "fix": "See the decision."
+        },
+        {
+          "what": "The audio proof ran on d6729443, not on the head 66138da6. The PR text says 'It was run on this head', and the head has since moved. The one commit after d6729443 merges working (build slots, devsetup, ci.yml) and touches no file under src or tests, so the proven code is unchanged. The PR text no longer implies the proof ran in CI before. It says it 'is not part of CI' and was run through the denice-audio-proof label, and the PR comment names d6729443.",
+          "where": "PR #290 body; run 50464957458 headSha d6729443",
+          "evidence": "git diff --stat d6729443 66138da6: 13 files, none under src or tests.",
+          "fix": "Change 'on this head' to 'on d6729443 (the head before the last merge of working, which changed no src or test file)'."
+        },
+        {
+          "what": "DN0116 reports 0 findings on all three RIDs and fails the build. Its descriptor and the release table say Warning. Warnings are errors. The osx-arm64, linux (x64) and windows (x64) build jobs of the head's run each show 'Build succeeded. 0 Warning(s) 0 Error(s)'.",
+          "where": "Run 50473422054, jobs 155762551158, 155762551287, 155762574685",
+          "evidence": "Job logs: '0 Warning(s)', '0 Error(s)'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Run 50473422054 on 66138da6 succeeded at attempt 2, on every leg the plan picked, gpu-windows and gpu-linux included. Attempt 1 failed only because of infrastructure. gpu-windows / windows (job 155748885133, self-hosted runner denice-win-gpu) never got past 'Set up job', after 10 minutes. GitHub's annotation says 'The self-hosted runner lost communication with the server'. The gate then failed because that job had not succeeded. No test ran or failed in attempt 1.",
+          "where": "Run 50473422054 attempts 1 and 2",
+          "evidence": "Job 155748885133 steps: only 'Set up job', conclusion null; log blob absent.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Comments follow the code. CefPaintHandler, ICefPaintTarget and the csproj comment say the CPU buffer is not read and does not leave the assembly. native-owner.globalconfig names Desktop.Native among the projects that reference it. Its S6640=none is now unused there, because Desktop.Native has no unsafe code. It is harmless and shared with the other .Native projects.",
+          "where": "src/Denice.Desktop.Native/*; eng/native-owner.globalconfig",
+          "evidence": "Diff read.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": [
+        {
+          "what": "A note, not a defect. The CEF audio handler (CefPlanarAudioHandler, with its public ICefAudioTarget) lives in Denice.Desktop.Native although only the Windows audio reference proof uses it. No shipping OS host makes an audio handler. It is there because it reads CEF's raw per-channel pointers, so it must sit in a .Native assembly, and the proof's test assembly may not hold native code. The proof runs only through its label or its own workflow, not in CI.",
+          "where": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs; tests/Denice.CrossPlatform.Tests/AudioRedirectionProofTests.Reference.Windows.cs",
+          "evidence": "IChromiumHost.CreateAudioHandler returns null by default and no OS host overrides it.",
+          "fix": "None."
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Does the CEF frame-info object, which holds the shared texture's native handle, count as native code when it passes through Denice.Desktop and the per-OS libraries?",
+      "background": "Your rule: no native code outside a *.Native assembly, and nint or pointers always count as native. PR #290 moves every raw pointer CEF hands Denice into Denice.Desktop.Native, and DN0116 now fails the build. One CEF object still goes through ordinary assemblies: CefAcceleratedPaintInfo, the information about each GPU frame. It holds the shared texture's native handle as an nint (SharedTexture). Denice.Desktop.Native passes it to Denice.Desktop (ICefPaintTarget.OnAcceleratedPaint), which passes it to IChromiumHost.ForwardFrame in Denice.CrossPlatform.MacOS, .Windows and .Linux. Only the .Native assemblies read the handle (BorrowedSurface.From, BorrowedTexture.From). DN0116 does not report it, because the object is a CEF class, not an nint field or parameter. This question was first asked in the review of 29987f20 and has no answer yet.",
+      "options": [
+        "A: That's fine. Only the .Native assemblies read the handle, and the object just passes through.",
+        "B: It counts. Denice.Desktop.Native should turn the frame info into a Denice-owned description with no handle in it, and keep the handle on its side.",
+        "C: It counts, and DN0116 should also report CEF types that carry a native handle, so the analyzer enforces it."
+      ]
+    }
+  ]
+}

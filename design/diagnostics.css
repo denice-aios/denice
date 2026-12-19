@@ -1,0 +1,89 @@
+/* PROPOSED: the Diagnostics cards' stylesheet (diagnostics.js): the OS card and the CPU card. Moves into components.css
+   when Tim says yes, as the speech control's did. Every number is a token or on the 8-point grid (4 as the half step). */
+
+/* ── CardsView: the cards in the place the window gives Diagnostics; 8 around and between (16 in the display) ── */
+.dn-dg-view { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--dn-space-2);
+  padding: var(--dn-space-2); font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-view[data-density="golden"] { gap: var(--dn-space-4); }
+/* Full: the Golden cards side by side, at least 352 wide each */
+.dn-dg-view[data-density="full"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(352px, 1fr)); gap: var(--dn-space-4); align-content: start; }
+/* In the right bar the view replaces the bar's design-pages note */
+.dn-panel:has(> .dn-dg-view) > .dn-rightbar-note { display: none; }
+
+/* ── HeadCard: the OS card and the CPU card (one component) ──
+   Compact (the OS card's D, decided by Tim 2026-12-03): JARVIS .compact-tile on the 8-point grid, 76 -> 80 tall,
+   radius 16, padding 8; logo 40, gap 8; line 1 24, line 2 20, centred beside the logo. Logo 40 and padding 8 so every
+   line fits the right bar at 256 (1280 x 800) as well as 288 (style guide: "Content fits its space").
+   Golden (the OS card's A, decided by Tim 2026-12-03): padding 16; logo 80, gap 16; line 1 32, lines 2 and 3 24; 112 tall. */
+.dn-dg-head { position: relative; flex: none; min-width: 0; display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center;
+  column-gap: var(--dn-space-2); height: 80px; padding: var(--dn-space-2);
+  border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-head-logo { display: flex; align-items: center; justify-content: center; color: var(--dn-accent); }
+.dn-dg-head-logo img, .dn-dg-head-logo svg { width: 40px; height: 40px; display: block; object-fit: contain; }
+.dn-dg-head-logo svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dn-dg-head-text { min-width: 0; display: flex; flex-direction: column; }
+.dn-dg-head-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dn-dg-head-text b { font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
+.dn-dg-head-text span { font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+.dn-dg-head-text sub { font-size: var(--dn-text-s); font-weight: 400; color: var(--dn-secondary); vertical-align: baseline; position: relative; top: 4px; }
+.dn-dg-head[data-density="golden"] { height: 112px; padding: var(--dn-space-4); grid-template-columns: 80px minmax(0, 1fr); column-gap: var(--dn-space-4); }
+.dn-dg-head[data-density="golden"] .dn-dg-head-logo img, .dn-dg-head[data-density="golden"] .dn-dg-head-logo svg { width: 80px; height: 80px; }
+.dn-dg-head[data-density="golden"] .dn-dg-head-text b { font-size: var(--dn-text-xl); line-height: 32px; }
+.dn-dg-head[data-density="golden"] .dn-dg-head-text span { font-size: var(--dn-text-l); line-height: 24px; }
+
+/* ── Credits: the button at the window's bottom left, 8 from both edges; the panel slides up from the bottom edge ── */
+.dn-dg-credits-host { position: absolute; inset: 0; pointer-events: none; z-index: 60; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-credits-button { position: absolute; left: var(--dn-space-2); bottom: var(--dn-space-2); pointer-events: auto; }
+.dn-dg-credits { position: absolute; left: var(--dn-space-2); right: var(--dn-space-2); bottom: 0; max-height: 50%; overflow-y: auto;
+  padding: var(--dn-space-4) var(--dn-space-4) calc(var(--dn-size-small) + var(--dn-space-4));   /* clears the button (24 + 8 + 8) */ border-radius: var(--dn-radius-m) var(--dn-radius-m) 0 0;
+  transform: translateY(100%); visibility: hidden; pointer-events: auto;
+  transition: transform var(--dn-motion-region), visibility 0s linear var(--dn-motion-region); }
+/* Over the window: the scrim alone lets the orb and the speech show through, so the panel sits on the ground colour */
+.dn-dg-credits.dn-panel[data-emphasis="soft"] { background: linear-gradient(rgba(var(--dn-accent-rgb), .04), rgba(var(--dn-accent-rgb), .04)), var(--dn-ground); }
+.dn-dg-credits[data-open="true"] { transform: none; visibility: visible; transition: transform var(--dn-motion-region); }
+@media (prefers-reduced-motion: reduce) { .dn-dg-credits { transition: none; } }
+.dn-dg-credits-title { margin: 0; font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
+.dn-dg-credits-oss { margin: var(--dn-space-1) 0 var(--dn-space-2); font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+.dn-dg-credits-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--dn-space-2); }
+.dn-dg-credits-list li { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: var(--dn-space-3); align-items: center; }
+.dn-dg-credits-list li > span:last-child { display: flex; flex-direction: column; font-size: var(--dn-text-m); line-height: 20px; }
+.dn-dg-credits-list li > span:last-child > span { color: var(--dn-secondary); }
+.dn-dg-credits-logo img { width: 56px; height: 32px; display: block; object-fit: contain; }
+
+/* ── The diagnostics run (Golden Right). A card comes in the way the display does: from the right (--dn-motion-display),
+   fading in; reduced motion: it only fades. Once shown it stays. ── */
+.dn-dg-head[data-enter="true"] { animation: dn-dg-enter var(--dn-motion-display) ease-out both; }
+@keyframes dn-dg-enter { from { opacity: 0; transform: translateX(var(--dn-space-6)); } to { opacity: 1; transform: none; } }
+@keyframes dn-dg-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dn-dg-head[data-enter="true"] { animation-name: dn-dg-fade; } }
+
+/* RunnerPanel: the bottom half of the display (Tim: "about 1/2 of the bottom of the display"); the cards above it */
+.dn-dg-view:has(> .dn-dg-runner) { overflow: hidden; }
+.dn-dg-runner { flex: 0 0 50%; margin-top: auto; min-height: 0; display: flex; flex-direction: column; gap: var(--dn-space-4);
+  padding: var(--dn-space-4); border: 1px solid var(--dn-divider); border-radius: 16px; font-size: var(--dn-text-l); line-height: 24px; overflow-y: auto; }
+.dn-dg-runner-head { display: flex; align-items: baseline; gap: var(--dn-space-3); font-size: var(--dn-text-xl); line-height: 24px; }
+/* a state, in its colour, everywhere */
+.dn-dg-st { color: var(--dn-muted); font-weight: 600; }
+.dn-dg-st[data-state="running"] { color: var(--dn-accent); }
+.dn-dg-st[data-state="passed"] { color: var(--dn-secure); }
+.dn-dg-st[data-state="failed"] { color: var(--dn-error); }
+.dn-dg-runstage { margin: 0; color: var(--dn-secondary); }
+/* the listing: number, command, state; the running line lit, its stage under it */
+.dn-dg-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--dn-space-2); }
+.dn-dg-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: var(--dn-space-3); align-items: center;
+  padding: var(--dn-space-2) var(--dn-space-3); border-radius: var(--dn-radius-m); border-left: 4px solid transparent; }
+.dn-dg-list li[aria-current="step"] { border-left-color: var(--dn-accent); background: rgba(var(--dn-accent-rgb), .08); }
+.dn-dg-list-n { color: var(--dn-muted); font-variant-numeric: tabular-nums; }
+.dn-dg-list-cmd { font-weight: 600; }
+.dn-dg-list li[data-state="waiting"] .dn-dg-list-cmd { color: var(--dn-secondary); font-weight: 400; }
+.dn-dg-list-stage { grid-column: 2 / -1; color: var(--dn-text); font-size: var(--dn-text-xl); line-height: 24px; margin-top: var(--dn-space-1); }
+
+/* MessageCard (Tim, 2026-12-06): the OS card's Golden frame and size (1px divider, radius 16, padding 16, 112 tall);
+   the message centred, weight 600, sized by MessageCard to fit (18 to 48), wrapping between words, never cut. It
+   enters like the OS card. */
+.dn-dg-msg { flex: none; height: 112px; padding: var(--dn-space-4); display: flex;
+  border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-msg-text { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  text-align: center; font-weight: 600; line-height: 1.15; overflow: hidden; }
+.dn-dg-msg[data-enter="true"] { animation: dn-dg-enter var(--dn-motion-display) ease-out both; }
+@media (prefers-reduced-motion: reduce) { .dn-dg-msg[data-enter="true"] { animation-name: dn-dg-fade; } }

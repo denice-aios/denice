@@ -1,0 +1,162 @@
+{
+  "id": "pr274-1",
+  "agent": "gpu-windows-settle / xunit-conservative worker (PR #274, #261 requeue)",
+  "work": "Cause of #261's merge-queue failure (run 50237060490, Denice.Tests ApplicationEndpointTests.AMessageOfOneMebibyteIsReceivedAndALargerOneClosesTheConnection, SocketException) found as xUnit 2.7.0's parallel algorithm; PR #274 to working (head 7a09dbaa) bumps xunit 2.7.0 -> 2.9.3 in Directory.Packages.props, nothing else. Evidence PR (host-load sampler + --blame-hang) not opened. #261 requeued and merged; #274 in the merge queue.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "Unreported slowdown on linux-x64 in #274's own CI. The CrossPlatform test step took 12.5 min against 6.5 min in the run just before it (#261's queue run), and the CPU-heavy Orb tests ran 2-6 times slower. The report lists the 10 tests over 60 s on linux-x64 but leaves out that each one was much faster before. One sample, and the job length was already 4-15 min, so this may be runner noise. It is not proven either way.",
+          "where": "Run 50347643069, target-tests (linux-x64), Denice.CrossPlatform.Tests trx; compared with run 50342960324",
+          "evidence": "Step start-finish: 17:25:27-17:38:00 against 16:58:19-17:04:48. Per test, before -> after: OrbMotionTests.TheEmbeddedMotionIsTheBake 12 -> 78 s; OrbPlanetTests.EveryParticleLeavesTheCore... 10 -> 64 s; OrbTakeTests.TheWalkIsTheSameEveryTime... 11 -> 74 s; OrbWorkersTests.TheSplitFog(workers: 7) 38 -> 84 s. All Orb tests together: 511 -> 1168 s. linux-x64 job length 19 min, the longest of the last 10 runs (others 4-15 min). win-x64 got faster (6.0 -> 4.4 min).",
+          "fix": "Compare linux-x64 CrossPlatform step time and Orb durations over the next 3-5 runs on 2.9.3 against the 2.7.0 runs before them. If the slowdown holds, it needs its own look. Under 'conservative', a test holds its slot while it awaits, so fewer tests may overlap."
+        },
+        {
+          "what": "Compatible with every test project. All four (Denice.Tests, Denice.CrossPlatform.Tests, Denice.Runtime.Tests, Denice.Analyzers.Tests) take xunit from the central Directory.Packages.props; none sets its own version. No xunit.runner.json or parallelAlgorithm setting anywhere. Denice.Runtime.Tests turns parallel runs off (assembly CollectionBehavior), so the change does not reach it. Microsoft.CodeAnalysis.Testing.Verifiers.XUnit 1.1.2 needs only xunit.assert >= 2.3.0. xunit.runner.visualstudio 2.5.7 runs xunit v2 2.x, and the algorithm sits in xunit's execution library, so the runner is not involved.",
+          "where": "Directory.Packages.props; tests/*/*.csproj; analyzers/Denice.Analyzers.Tests/Denice.Analyzers.Tests.csproj; tests/Denice.Runtime.Tests/Parallelization.cs; nuspecs in ~/.nuget/packages",
+          "evidence": "git grep on origin/main; Verifiers.XUnit nuspec: xunit.assert 2.3.0. Run 50347643069 trx files on win-x64, win-arm64, linux-x64, linux-arm64: all passed. Analyzers 1444, Tests 911, Runtime 48, CrossPlatform 890/868. Those counts match the run before, less the 2 FixtureChildProcessTests that #261 added after #274's base.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The evidence PR was explicitly asked for ('(1) open the evidence PR ... merge when green'). The agent dropped it on its own call, without bringing that back first. Its reason is right: tests legitimately run over 60 s (Orb tests at 60-97 s on linux-x64), so a 60 s --blame-hang would kill passing runs. But Tim's rule is to stop on the unexpected and not improvise, so the change of plan should have come back to him before the agent acted.",
+          "where": "Agent's final report; no evidence branch on origin",
+          "evidence": "git ls-remote / branch list: no host-load or blame-hang branch. The report says 'Evidence PR not opened (cause found; --blame-hang 60 s would kill passing runs)'.",
+          "fix": "Tim decides whether the evidence PR is still wanted (see decisions)."
+        },
+        {
+          "what": "#261 was requeued and merged at 5:34 PM, before the fix (#274) was in. It passed this time (queue run 50342960324), but on the old xunit, where 5 win-x64 tests still stalled 63-153 s. So it merged by luck, not because the fix was in place.",
+          "where": "PR #261; run 50342960324 evidence-windows trx",
+          "evidence": "#261 mergedAt 17:34:09Z. In that run's win-x64 CrossPlatform trx: MixerCoreTests.Unregister_Waits... 137 s; RestartingApplicationTests.Restart_... 140 s; WindowsBrowserAudioTests.AStartThatTimesOut... 153 s.",
+          "fix": "None now (merged). Worth knowing: the queue will stay at risk until #274 lands."
+        },
+        {
+          "what": "Nothing unasked in the diff. MixerCore.WaitWhileInCallback was left alone, as reported.",
+          "where": "gh pr diff 274",
+          "evidence": "1 file, +1/-1.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "A dependency change (xunit 2.7.0 -> 2.9.3) went into the merge queue. Standing rule: dependency changes need Tim's approval. Nothing I could reach shows he approved it: no PR comment or review, and no DECISIONS.md found. The tistocks account queued it at 5:50 PM, but agents use that same account, so that does not show Tim did it.",
+          "where": "PR #274; merge-queue event 2026-12-18T17:50:38Z by tistocks",
+          "evidence": "gh pr view 274: no comments and no reviews. GraphQL AddedToMergeQueueEvent actor tistocks.",
+          "fix": "Tim approves or rejects the bump (see decisions). If he rejects it, take #274 out of the queue before run 50353883922 finishes."
+        },
+        {
+          "what": "No warning suppressions, no deleted or weakened tests, no .env use. The change is one version line in the existing central file, so it is DRY.",
+          "where": "Directory.Packages.props:57",
+          "evidence": "gh pr diff 274",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The PR body says the stall in CrossPlatform 'starved Denice.Tests, which runs beside it'. The failing run's evidence points elsewhere: Denice.Tests stalled on its own, in its own process. It had 10 tests over 60 s, and the failing test ran 98 s and ended in TaskCanceledException. The fix still covers it, because Denice.Tests takes the same central xunit, and on 2.9.3 Denice.Tests had 0 tests over 60 s. But the explanation in the PR is not proven and is probably wrong.",
+          "where": "PR #274 body; run 50237060490 evidence-windows Denice.Tests/windows.trx",
+          "evidence": "Failing run, Denice.Tests over 60 s: VersionInstallerTests 181 s, TestLayerTests.FastGet... 150 s, DiagnosticsDisplayTests 134 s, ApplicationServerTests 119 s ... ApplicationEndpointTests.AMessageOfOneMebibyte... 98 s, Failed: TaskCanceledException -> IOException -> SocketException 'I/O operation has been aborted'.",
+          "fix": "Correct the PR description: the same xunit stall inside Denice.Tests' own process, not starvation from CrossPlatform."
+        },
+        {
+          "what": "Confirmed: 'conservative' has been xUnit v2's default since 2.8. It starts only as many tests as max parallel threads, and an async test keeps its slot until it finishes. 'aggressive', the old algorithm, starts as many tests as it can and sends awaiting tests back to a shared pool, where they 'may wait longer to resume'.",
+          "where": "https://xunit.net/docs/running-tests-in-parallel (Algorithms); https://xunit.net/releases/v2/2.8.0",
+          "evidence": "Docs: Conservative 'will only start as many tests as your max parallel threads setting', the default since Core Framework v2 2.8. 2.8.0 release notes: 'there is a new default parallelism algorithm'.",
+          "fix": "None."
+        },
+        {
+          "what": "Confirmed: in run 50347643069 no test was over 60 s on win-x64, win-arm64 or linux-arm64 (any project), and on linux-x64 only the 10 CPU-heavy Orb/Desktop tests were (60-97 s). The baseline run had 5 tests stalled on win-x64 (63-153 s) and 12 on linux-x64 (84-330 s), all async ones such as MixerCoreTests and SpeechBridgeTests.",
+          "where": "Run 50347643069 trx files (evidence-windows, evidence-win-arm64, evidence-linux, evidence-linux-x64)",
+          "evidence": "Parsed every UnitTestResult duration.",
+          "fix": "None."
+        },
+        {
+          "what": "Not verified: '7 of 33 Windows runs had tests stuck over 60 s on Dec 18, against about 1 in 10 before', and the local DOTNET_PROCESSOR_COUNT=4 table (11 tests at 98-314 s on 2.7.0 against 0 on 2.9.3). Checking would mean downloading 33+ runs' trx files and rerunning the CrossPlatform suite on the Mac.",
+          "where": "PR #274 body",
+          "evidence": "Not checked.",
+          "fix": "Treat both as the agent's own numbers."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "pending",
+      "findings": [
+        {
+          "what": "A PR run exists for head 7a09dbaa and passed. Run 50347643069: every test leg, coverage on all 5 targets, gpu-linux and the gate all passed. gpu-windows, windows-start and windows-stop were skipped, as they are on a pull_request run.",
+          "where": "Run 50347643069",
+          "evidence": "gh run view: conclusion success.",
+          "fix": "None."
+        },
+        {
+          "what": "The merge-queue run is still going: 50353883922 (gh-readonly-queue/working/pr-274-97c04440, started 5:50 PM). windows, linux, target-tests linux-x64 and win-arm64 are still running, with no failures so far. It is queued behind #273's queue run 50351796290.",
+          "where": "Run 50353883922",
+          "evidence": "gh run view: status in_progress, failed [].",
+          "fix": "Wait for it to finish. Then check that run's linux-x64 CrossPlatform step time against the slowdown above."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "#261 is merged, but its branch gpu-windows-settle is still on origin and its worktree is still there. The #274 worktree will need removing once #274 merges.",
+          "where": "origin/gpu-windows-settle (fcbe5ba7); ~/code/macos/denice/denice-wt-gpu-windows-settle; ~/code/macos/denice/denice-wt-xunit-conservative",
+          "evidence": "git ls-remote; git worktree list. Both worktrees are clean. No testhost or dotnet test process is running.",
+          "fix": "Delete the remote branch and remove the worktree for #261 now, and for #274 after it merges."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Approve moving the test framework xunit from 2.7.0 to 2.9.3 for every test project?",
+      "background": "xunit 2.7.0 starts a new test whenever a thread is free, including while an async test is awaiting. The waiting test then sits behind long tests, sometimes for 1.5-6 minutes, and tests with a time limit fail. That is what failed #261 in the queue. 2.9.3's default ('conservative', the default since 2.8) makes an awaiting test keep its slot. #274's CI: no async test stuck on any platform, and the same test counts. One risk not yet proven either way: in that run, linux-x64's CrossPlatform step took 12.5 min instead of 6.5, and the Orb tests ran 2-6 times slower. #274 is already in the merge queue, with no record that you approved the bump.",
+      "options": [
+        "Approve: let #274 merge, then watch the linux-x64 step time over the next few runs",
+        "Hold: take #274 out of the queue until 2-3 more linux-x64 runs on 2.9.3 show whether the slowdown is real",
+        "Reject: stay on 2.7.0 and fix the stalls in the tests themselves"
+      ],
+      "recommendation": "Approve. The cause fits the official xunit docs and the CI evidence, and the change is one line. Keep the linux-x64 timing check as a follow-up."
+    },
+    {
+      "question": "Still open the evidence PR (host-load sampler plus --blame-hang for CrossPlatform tests on hosted Windows) that you asked for?",
+      "background": "You asked for it. The agent skipped it, saying the cause was found and that a 60 s hang limit would kill runs that pass. That second point checks out: Orb tests legitimately run 60-97 s on linux-x64. A sampler alone, or --blame-hang with a longer limit such as 180 s, would not have that problem.",
+      "options": [
+        "Drop it: the xunit cause is shown",
+        "Open it without --blame-hang (host-load sampler only)",
+        "Open it with --blame-hang at a limit above the longest real test (e.g. 180 s)"
+      ],
+      "recommendation": "Drop it unless stalls come back after #274 merges."
+    }
+  ]
+}

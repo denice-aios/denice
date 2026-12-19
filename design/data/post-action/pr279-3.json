@@ -1,0 +1,104 @@
+{
+  "id": "pr279-3",
+  "agent": "one-ownership-tracker worker (PR #279 into working, branch one-ownership-tracker, head cd4880d2), third review after the fixes for pr279-2",
+  "work": "Two commits since a10e5baa. eda37336: a library handle or export in an instance field counts as kept for the process only in an owner class registered with Registrar.Shared (read from the compilation's registration files); every write must be a library value or a constant, so a write the facts cannot trace is not kept; NativeThings.IsConstantRaw is the one sentinel check; DN0110 and DN0113 tests for the instance-field cases. cd4880d2: exports follow the same rule; AlsaPcm.OpenPlayback is folded into Open. The PR body's counts table is redone with 'after' = cd4880d2 and 'before' = working dcee5bf4, test counts updated, #301 linked for the P/Invoke markings. CI run 50521680760 green on every leg (Dec 19, 12:09 to 12:54 PM).",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "The five new macOS DN0113 findings and the plan steps named for them",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Steps 4 and 5 of the native-owners plan cover three of the five, not all five. Covered: ReplaceMethods/RestoreMethods, ReplacedMethod ×3 and the speech hook's _replaced. Step 4's MethodReplacement is this same record struct (src/Denice.CrossPlatform.MacOS.Native/MethodReplacement.cs, the argument of IObjectiveCRuntime.ReplaceMethods). Step 4 makes it an owner class that 'puts the original IMP back', which is the job ReplacedMethod and RestoreMethods do now. Not covered: FreeGlobalBlock. Step 5's 'removes' keeps blocks as raw nint on purpose: 'everything that is not a class, selector or block (those are process-lifetime)'. This PR makes the speech hook's global blocks freeable, so they are no longer process-lifetime, and step 5 as written leaves FreeGlobalBlock(nint block) as it is. Not covered: AppKitApplication.AppKitExport. It is a static method on AppKitApplication returning a library export. Step 5 removes nint only 'on IObjectiveCRuntime/ICoreFoundation', and its AppKitApplication row is about NSApplication and its run state. No step names exports.",
+          "where": "design/native-owners.html plan (design/data/native-owners.json plan[3] mac-patching, plan[4] mac-appkit); PR body 'New members this PR adds that carry native values'; src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:129, IObjectiveCRuntime.cs:335",
+          "evidence": "plan[4].removes: 'nint object parameters and returns on IObjectiveCRuntime/ICoreFoundation for everything that is not a class, selector or block (those are process-lifetime); hand retain/release calls in callers.' The body gives step 5's 'fit' text ('raw ids stay inside ObjectiveCRuntime') as the reason. That is a target, and the 'removes' line it sits under excludes blocks.",
+          "fix": "Update step 5 in native-owners.json: global blocks become owned (the block owner frees them) and their nint leaves IObjectiveCRuntime, and AppKitExport goes away with AppKitApplication's step (or name the step that removes it). Alternatively, resolve these two findings in this PR."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "AlsaPcm.Open (was OpenPlayback)",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The token is allocated, handed to the engine and written back in one place, and CloseHandle frees it. One failure path leaks it. The try now holds engine.PlaybackOpened as well as the allocation. PlaybackOpened allocates (new AlsaEnginePcmState, the _pcms insert) and then calls Target.PlaybackOpened. An OutOfMemoryException from any of these, once Target.Failed accepts it, returns OutOfMemory to the engine without freeing the token. If the throw comes from Target.PlaybackOpened, the token also stays registered in _pcms. The engine never gets the token, so it never calls snd_pcm_close on it. In working (dcee5bf4) only the allocation was inside the try. The leak is not new in this round, because a10e5baa already called OpenPlayback inside the try. The inline version keeps the same shape.",
+          "where": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:100-112 (Open); AlsaEngineRedirection.cs:73-82 (PlaybackOpened)",
+          "evidence": "`try { nint token = (nint)NativeMemory.AllocZeroed(HandleBytes); engine.PlaybackOpened(token, device, mode); *pcm = token; return 0; } catch (OutOfMemoryException failure) when (engine.Target.Failed(failure)) { return OutOfMemory; }`. Found by reading, not run.",
+          "fix": "When PlaybackOpened throws after the allocation, remove the token from _pcms if it got there and free it, then return OutOfMemory. Or allocate in its own try, as dcee5bf4 did, and give PlaybackOpened its own cleanup. Add a test with a target that throws OutOfMemoryException from PlaybackOpened, and check the token is freed."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "pr279-2 findings fixed",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "(2) Fixed. An instance field counts as kept only in an owner class that a registration file of its own compilation registers with Registrar.Shared. Static fields of owner classes are unchanged. A per-use (Each) owner, an unregistered owner and a non-owner are reported. CefRuntimeLoader is registered `r.Shared<ICefRuntimeLoader>(_ => new CefRuntimeLoader())`, so _libcef stays kept.",
+          "where": "analyzers/Denice.Analyzers/OwnershipFacts.cs:113-117 IsKeptForProcess, SharedServices; LocatedRegistration.IsShared; src/Denice.Desktop.Native/Registration.cs:18",
+          "evidence": "`&& (field.IsStatic || SharedServices.Contains(field.ContainingType.OriginalDefinition))`. DN0110 tests: shared accepted, per-use reported, unregistered reported, non-owner reported, AllocHGlobal in a shared owner reported. DN0113 tests: shared accepted, per-use reported, non-owner reported, AllocHGlobal in a shared owner reported.",
+          "fix": "None."
+        },
+        {
+          "what": "(2, 3, 4) Test gaps against the body's claim. The body says 'Tested for both rules: an owner service's instance field is accepted; per-use owners, non-owners, an owner's AllocHGlobal and the field copy are reported.' DN0113 has no unregistered-owner instance-field test. The field-copy case (`_kept = _scratch`) is tested for DN0113 only, and only with static fields. There is no instance-field copy test and no DN0110 copy test.",
+          "where": "analyzers/Denice.Analyzers.Tests/NativeValueConfinementAnalyzerTests.cs:178-206; NativeOwnershipTests.cs:204-237",
+          "evidence": "The only field-copy test is ANativeOwnersFieldCopiedFromAnotherFieldOfTheClass_IsReported, with `private static nint _scratch` and `private static nint _kept`. DN0113's new instance-field tests are SharedInstance, PerUse, NonOwner and Allocation. There is no unregistered one.",
+          "fix": "Add DN0113 'unregistered owner's instance field is reported' and an instance-field copy case, or narrow the body sentence to what is tested."
+        },
+        {
+          "what": "(4) An untraced write is now reported. Each write must be a constant or have at least one origin, all from a library. The old All() over no origins is gone. There is one sentinel check: OwnershipFacts.IsConstant and OwnershipFacts.Origins both call NativeThings.IsConstantRaw, and the old inline IntPtr-from-constant case is gone. One gap, found by reading and not run: IsConstant reads the points-to value. A nonzero constant that the compiler folds, such as `(nint)(-1)` or `-1` written to a nint, comes out of ValueOfLiteral as PointsTo.NoLocation. That is neither IsNull nor a creation. So that sentinel is not counted as a constant, although IsConstantRaw's own doc names `(nint)(-1)`. The result is safe: a library field that also takes such a sentinel would be reported, so nothing is hidden. The tested sentinel is `new IntPtr(-1)` only.",
+          "where": "analyzers/Denice.Analyzers/OwnershipFacts.cs:251-254 IsConstant; OwnershipAnalysis.cs:236-243 ValueOfLiteral; NativeThings.cs:125-138",
+          "evidence": "`write.Value.Locations.All(location => location.IsNull || (location.Creation is { } made && NativeThings.IsConstantRaw(made)))`; ValueOfLiteral returns `PointsTo.NoLocation` for a nonzero constant.",
+          "fix": "Accept ObjectLocation.None from a constant write in IsConstant, or check the written operation with IsConstantRaw. Add a test of a library field that is also reset to `(nint)(-1)`."
+        },
+        {
+          "what": "(5) The three texts are fixed. DN0113's hint now reads 'a library handle, or an export of one, is kept for the whole process only in a field of its library's owner class in the native owner table (an instance field only in the owner service registered Shared)'. NativeThings.IsLibraryLoad's doc names exports and IsKeptForProcess. NativeOwnerTable.KeepsForProcess's doc now describes the class test only. Two small new text defects. (a) NativeOwnerTable.KeepsForProcess's doc says 'DN0109 and DN0113 read the class test here alone'. DN0110 reads it as well, through IsKeptForProcess. (b) Inserting IsLibraryValue/IsConstant left GivenTo's comment ('// The values a call is given: its arguments and the object it is made on.') on top of IsConstant's comment. GivenTo now has no comment.",
+          "where": "analyzers/Denice.Analyzers/NativeValueConfinementAnalyzer.cs:129; NativeThings.cs:107-111; NativeOwnerTable.cs:63-67; OwnershipFacts.cs:250-256",
+          "evidence": "Quoted from cd4880d2.",
+          "fix": "Say 'DN0109, DN0110 and DN0113' and move the GivenTo comment back above GivenTo."
+        },
+        {
+          "what": "(1) Done in the body and consistent; not recounted here (read-only review, no builds). 'Before' is now working dcee5bf4 and 'after' is cd4880d2. The 'what moved' deltas add up to the table on every RID: DN0113 osx 413−8+17=422, win 264−2+2=264, linux 701−7+13=707; DN0115 osx 32+5=37, linux 56−3+11=64. The osx +11 matches the new members listed: AppKitExport 1, FreeGlobalBlock 2, ReplaceMethods 2, RestoreMethods 2, ReplacedMethod 3, _replaced 1. Test counts were updated to 1573 analyzer tests and 921 Denice.Tests, and CI ran exactly those numbers.",
+          "where": "PR #279 body 'Counts per RID', 'Checks'; run 50521680760",
+          "evidence": "Every Analyzers.Tests leg: 'Passed: 1573, Total: 1573'. Denice.Tests on linux-x64, linux-arm64, win-x64 and win-arm64: 'Passed: 921'.",
+          "fix": "None."
+        },
+        {
+          "what": "(6) Done. The body says 'Applying the proposed markings (22 to be marked Owned) is tracked in #301'. Issue #301 is open, titled 'Mark the P/Invokes that make something owned ([return: Owned] / [Owned] out), after the native-ownership refactor', and has done-when criteria.",
+          "where": "PR body 'Creation'; issue #301",
+          "evidence": "gh issue view 301: OPEN.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Rule breaks, suppressions, weakened tests, scope",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "There are no suppressions: the added lines have no pragma, SuppressMessage, NoWarn, WarningsNotAsErrors or Skip. No test was weakened. The one removed Theory (owner instance and static field, both accepted) became four Facts. The static case is still accepted, the shared instance case is accepted, and the per-use and unregistered cases are now reported. Two existing tests now register the subject Shared, so the AllocHGlobal and export cases pass the Shared gate and test the value rule itself. Nothing beyond the brief: a10e5baa..cd4880d2 touches only analyzers/ and AlsaPcm.Redirection.cs. The whole PR against dcee5bf4 touches only analyzers/, src/ and tests/.",
+          "where": "git diff a10e5baa cd4880d2; git diff dcee5bf4 cd4880d2 --name-only",
+          "evidence": "The grep of added lines finds nothing. The removed test lines are only the Theory and its two InlineData lines, and both cases are still tested.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Run 50521680760 is for head cd4880d2 (pull_request event, Dec 19, 12:09 to 12:54 PM) and concluded success on every leg. That covers macOS osx-arm64 and osx-x64, windows, win-arm64 target tests, linux (arm64) and linux-x64 target tests, linux-media x64 and arm64, gpu-linux (prepare, linux-fixtures, linux), gpu-windows (prepare, windows-fixtures, windows), gpu-proof-save, coverage on all 6 RIDs, devsetup on 3 OSes, release-checks and gate. The skipped jobs are the same set run 50510086025 skipped: restore, rust-gate, the other OS's GPU legs, and release/probe. A second run for the same SHA, 50526955826 (1:00 PM), also succeeded.",
+          "where": "gh run view 50521680760; gh run list --commit cd4880d2",
+          "evidence": "gpu-linux / linux: CrossPlatform 16 of 16. linux-x64 target-tests: Analyzers 1573, Denice 921, Runtime 48, CrossPlatform 883, 0 failed. win-x64 and win-arm64: CrossPlatform 904, 0 failed.",
+          "fix": "None."
+        }
+      ]
+    }
+  ],
+  "decisions": []
+}

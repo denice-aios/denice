@@ -1,0 +1,127 @@
+{
+  "id": "pr277-1",
+  "agent": "remove-allocation-counter-tests worker (PR #277 into working, branch remove-allocation-counter-tests, head 487ce72a)",
+  "work": "Removed the 6 tests that read GC.GetAllocatedBytesForCurrentThread (OrbFogTests.AFogFrameAllocatesNothing, OrbWorkersTests.RunningWork_AllocatesNothingOnTheDrawingThread, StreamRateConverterTests.TenThousandPullsAllocateNoManagedMemory, and TestLayerTests' FastGet_OfASharedService_IsTheSameObject_AndAllocatesNothing, FastGet_StaysAllocationFree_WhileAnotherTestOnItsOwnLayerAnswersTheSameTypeAndRegisters, FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded_WithNothingAllocated), plus AllocationEvidence.cs and AllocationMeasurements.cs. Two TestLayer checks came back as behaviour tests with no allocation measurement: FastGet_KeepsThisThreadsAnswer_WhileAnotherTestOnItsOwnLayerAnswersTheSameTypeAndRegisters and FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded. Two commits: 7319db0e (removal), 487ce72a (the two behaviour tests). CI run 50405506177 green on attempt 3.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Does what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "All allocation measurement is gone and nothing else was removed. The PR touches 6 files, all tests. No GetAllocatedBytes, AllocationEvidence, AllocationMeasurements or any removed test name is left anywhere in the tree at 487ce72a. No analyzer, rule or replacement check was added. Besides the 6 tests and 2 helpers, the only other removals are things only those tests used: the FogPath and PullPath type lists, the WarmUpWindows/MeasuredWindows constants, the Frame and AllocatedOverPulls helpers, IMeasured/Measured, and the [Collection(AllocationMeasurements.Name)] on StreamRateConverterTests. Its summary now reads 'cases 1 to 6', because case 7's managed half was the removed pull test.",
+          "where": "gh pr diff 277; git grep at 487ce72a",
+          "evidence": "git grep -i 'GetAllocatedBytes|AllocationEvidence|AllocationMeasurements|AllocatesNothing|AllocationFree|NothingAllocated' 487ce72a: no hits in tests or CI config. PR files: AllocationEvidence.cs -169, AllocationMeasurements.cs -16, OrbFogTests.cs -47, OrbWorkersTests.cs -28, StreamRateConverterTests.MacOS.cs +1/-83, TestLayerTests.cs +14/-45.",
+          "fix": "None."
+        },
+        {
+          "what": "The third removed TestLayer test, FastGet_OfASharedService_IsTheSameObject_AndAllocatesNothing, also checked that a shared service comes back as the same object. Other tests still check that, so no behaviour check was lost.",
+          "where": "tests/Denice.Tests/Composition/ServiceLookupTests.cs:26, AllTests.cs:123/131",
+          "evidence": "Assert.Same(resolver.Get<IDep>(), lookup.Fast<IDep>()); Assert.Same(production, lookup.Fast<IConsumer>())",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "The two restored tests really test behaviour",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Both tests catch the Lookup regressions they claim to catch. Lookup.Remembered checks this thread's Answered<T>.Mine first, then the shared Answered<T>.Last, and copies Last into Mine. Remember creates a new Answered record only on the full path. The tests assert which record ended up in Mine, which shows directly which path ran. That is the real signal, not a proxy. If the Mine check is removed, or Mine stops being per-thread, or Holds ignores the layer, the first test fails: Mine is no longer the 'kept' record, or Fast returns the other test's Dep. If the Last check is removed, the second test fails because the full path creates a new record, so Mine != handed. If the copy of Last into Mine is removed, it fails because Mine stays null. Without the Mine assertions, the Assert.Same checks on the service alone would not catch a broken path, because a shared service is the same object either way. The Mine assertions are the part that catches it.",
+          "where": "tests/Denice.Tests/Composition/TestLayerTests.cs:230-282; src/Denice.Composition/Lookup.cs:194-283 (Fast, Remembered, Remember); src/Denice.Composition/Answered.cs",
+          "evidence": "Assert.Same(kept, Answered<IDep>.Mine) inside the 100-round loop; Assert.Same(handed, Answered<IAnsweredElsewhere>.Mine) after the second Get. Remembered: 'if (Answered<T>.Last is { } last && last.Holds(layer, changes)) { Answered<T>.Mine = last; return last.Service; }'",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks (suppressions, WarningsNotAsErrors, DRY)",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No suppressions, no pragma, no NoWarn, no WarningsNotAsErrors change, no skipped tests. No duplicated code was added. Unused usings and members were removed with the tests. ITestOutputHelper is still used in StreamRateConverterTests.",
+          "where": "gh pr diff 277",
+          "evidence": "No added line matches pragma|SuppressMessage|NoWarn|WarningsNotAsErrors|Skip =. The CI build (warnings as errors) passed on every RID.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The A/V sync failure that caused the second rerun is not tracked anywhere. In attempt 2, DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent(scenario: \"screen\") failed: 'A/V sync not measured: tone interrupted: 16417–16520 ms (103 ms of silence...)', with host frame-loop stalls of 106–136 ms. The PR changes only test files that do not touch this path, so the PR did not cause it. But it was rerun with no issue filed. The closest open issue, #195 (sound 140–180 ms ahead of the picture), is a different symptom.",
+          "where": "Run 50405506177 attempt 2, macos osx-arm64 job 155532719263; tests/Denice.CrossPlatform.Tests/AvSync.cs:139",
+          "evidence": "gh issue list --search 'tone interrupted' and --search 'A/V sync': only #195 found.",
+          "fix": "File an issue for the tone gap / host frame-loop stall, with this run's evidence, separate from this PR."
+        },
+        {
+          "what": "The report says 'one osx-arm64 rerun', but the run took 3 attempts. Attempt 1 and attempt 2 both failed on osx-arm64, so there were two reruns. The causes it gives for each attempt check out.",
+          "where": "Run 50405506177",
+          "evidence": "Attempt 1: macos job 155518906103 + gate failed; attempt 2: macos job 155532719263 + gate failed; attempt 3: all green.",
+          "fix": "Reword the report: two reruns."
+        },
+        {
+          "what": "Confirmed: the final run is for head 487ce72a and is green. Attempt 1 failed with 'Denice exited 2' after the graphics-crash diagnostics run had passed every step. Issue #283 (open) tracks this as Chromium's teardown watchdog, created during this work. Reruns of failed jobs follow docs/release-checks.md: no GPU job failed, so 'reruns the failed jobs only'. No rule forbids rerunning a failure that the PR did not cause.",
+          "where": "gh run view 50405506177; docs/release-checks.md:103-113; issue #283",
+          "evidence": "headSha 487ce72a05cb4bb7fd32ec928d3c253479a22d1e, attempt 3, conclusion success; macos osx-arm64 success; gate success.",
+          "fix": "None."
+        },
+        {
+          "what": "The claim 'Composition 58/58' is plausible but was not re-run, because this review is read-only. The Composition folder has 55 [Fact]/[Theory] methods plus 4 InlineData rows, which fits 58.",
+          "where": "tests/Denice.Tests/Composition/*",
+          "evidence": "git grep -c '[(Fact|Theory)' = 55; 4 InlineData lines.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "OrbFogTests' class summary still promises the removed test: it ends '...and a frame allocates nothing.' No test in the class checks that now.",
+          "where": "tests/Denice.CrossPlatform.Tests/OrbFogTests.cs:10-17",
+          "evidence": "'reading the stored knots back is the same many at a time as one by one; and a frame allocates nothing.'",
+          "fix": "Drop the last clause from the summary, in this PR."
+        },
+        {
+          "what": "Production doc comments still say these paths allocate nothing. No test checks any of them now. See the decision below.",
+          "where": "src/Denice.Composition/Lookup.cs:187-190, 218-222 (Fast, AllOf); src/Denice.Composition/Answered.cs:8-16; src/Denice.Desktop/Frames/OrbFog.cs:16; OrbStrips.cs:11; OrbWorkers.cs:18; src/Denice.CrossPlatform.MacOS.Native/IAudioToolbox.cs:41, 59",
+          "evidence": "e.g. Lookup.Fast: '...is handed back with no lock and nothing allocated.'",
+          "fix": "Tim decides (see decisions)."
+        },
+        {
+          "what": "Clean: no CI config, test filter, collection or doc names the removed tests or helpers. Issue #240 (the linux-x64 fog allocation failure) is already closed.",
+          "where": ".github/workflows, docs, tests",
+          "evidence": "git grep of each removed test name and 'Allocation measurements' at 487ce72a: no hits.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "What should happen to the code comments that say the fog, the orb workers, the audio converter and the service lookup 'allocate nothing', now that no test checks it?",
+      "background": "PR #277 removed every test that measured allocation with the thread's GC counter, as you asked: no replacement and no later rule. The production code still has doc comments saying these paths allocate nothing: the service lookup's fast Get and AllOf (Lookup.cs, Answered.cs), the orb's fog, strips and workers (OrbFog.cs, OrbStrips.cs, OrbWorkers.cs), and the macOS audio converter calls (IAudioToolbox.cs). The code was written to keep buffers and records from frame to frame, so the comments describe how it is designed. Nothing proves them any more, and the standing rule says an unproven claim gets proven, not quietly kept or dropped. Your stated way to monitor allocation is to route the code through one class and fake it. No such class exists for these paths.",
+      "options": [
+        "A: Keep the comments as they are. They describe the design intent, and no test backs them.",
+        "B: Reword them to describe the design (for example 'keeps its buffers from frame to frame') without claiming 'allocates nothing', and do it in PR #277.",
+        "C: Leave the comments and open a separate piece of work: route allocation on these paths through one class and fake it in tests, as your rule describes. That proves the claims later."
+      ],
+      "recommendation": "B. It keeps what the code really does and stops claiming something nothing checks. It needs no new design. C stays open if you ever want allocation monitored."
+    }
+  ]
+}

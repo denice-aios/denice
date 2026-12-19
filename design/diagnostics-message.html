@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Diagnostics: the message card</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+<link rel="stylesheet" href="diagnostics.css">
+<link rel="stylesheet" href="diagnostics-message.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <h1>Diagnostics: the message card</h1>
+  <p class="pg-lede">A step shows a message card so the recording shows what the run is doing. Denice's real window, Golden Right, with the OS card and the run from <a href="diagnostics.html">Diagnostics</a>. New: <code>MessageCard</code>, in <code>diagnostics.js</code> and <code>diagnostics.css</code> with the OS and CPU cards.</p>
+
+  <div class="pg-quote dm-quote">Tim: "we need a message way and a way to SHOW what we are doing.  THE display kind of has it.. but. We need a dignostics.show: { card: message, message: "Display Graphics System Crash" } Or somethign... And this would send a card that woudl show that message.  (I'll want a page showing this visually for the agent to work off of and for me to approve)."</div>
+  <div class="dm-play">
+    <div class="dg-fit dm-fit" id="frame"></div>
+    <aside class="dm-side">
+      <div class="pg-tools" id="tools"></div>
+      <h3>The script being played <span class="pg-small pg-soft">(denice-script/1)</span></h3>
+      <ol class="dm-script" id="script"></ol>
+      <p class="dm-fact"><span class="pg-sample">Sample</span><code>webengine.graphics</code> is <code id="fact" data-v="up">up</code>. The page plays the crash: the graphics go down 0.6 seconds after the crash and come back 4 seconds later.</p>
+    </aside>
+  </div>
+  <p class="dg-where pg-soft" id="where"></p>
+
+  <section class="dm-spec" id="spec">
+    <h2>The spec</h2>
+    <ol>
+      <li><b>The step.</b> <code>call: { action: diagnostics.show, with: { card: message, message: "..." } }</code>. <code>message</code> is the text, exactly as the script wrote it. The step is Passed when the card's entrance ends, as for the OS card.<span class="dg-cite">Tim: "We need a dignostics.show: { card: message, message: "Display Graphics System Crash" } Or somethign... And this would send a card that woudl show that message."</span></li>
+      <li><b>The card.</b> MessageCard (diagnostics.js, diagnostics.css): the OS card's Golden frame and size, 112 tall (1px divider, radius 16, padding 16). Its only content is the message, exactly as the script wrote it, centred, weight 600, at the largest size that fits inside the padding (18 to 48), wrapping between words, never cut. No logo, no title, no other field.<span class="dg-cite">Tim: "let's make the message box larger. AND the text fit it." On 160: "THAT seems high... WHART is our OS card height?"</span></li>
+      <li><b>In the display.</b> Cards appear in the order the script shows them, each below the ones before it. This script shows the message first, so the message card is on top and the OS card comes in under it. Each card enters from the right like the OS card (fades only with reduced motion). There is no hide action yet; a shown card stays until the run ends.<span class="dg-cite">Tim: "WE just haven't needed diagnostics.hide."</span></li>
+    </ol>
+  </section>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script src="diagnostics.js"></script>
+<script src="diagnostics-message.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h, LayoutShell } = DeniceUI, { WindowFrame } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics, M = DeniceDiagnosticsMessage;
+  const W = 1280, H = 800, MODE = 'goldenRight';
+  // PROPOSAL (not approved): a status card that shows webengine.graphics up or down, live. On with ?status=1.
+  const WITH_STATUS = new URLSearchParams(location.search).get('status') === '1';
+  const statusCards = [];
+  function StatusCard(part) {
+    const state = h('p', { class: 'dm-status-state' });
+    const el = h('section', { class: 'dn-dg-msg dm-status', 'aria-label': part }, [h('p', { class: 'dm-status-part', text: part }), state]);
+    const c = { el, set: (v) => { state.textContent = v === 'down' ? 'Down' : 'Up'; el.dataset.v = v; el.setAttribute('aria-label', part + ': ' + state.textContent); } };
+    statusCards.push(c); c.set(graphics); return c;
+  }
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ── SAMPLE: the fact the loop reads, and the crash it follows ──
+  let graphics = 'up';
+  const factEl = document.getElementById('fact');
+  const setGraphics = (v) => { graphics = v; factEl.textContent = v; factEl.dataset.v = v; statusCards.forEach((c) => c.set(v)); };
+  const waitWhile = async (v) => { while (graphics === v) await later(100); };
+
+  // ── The window: Golden Right, Diagnostics in the display, the run in its bottom half ──
+  const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
+  const win = P.ProposedWindow(frame.stage, MODE, W, H);
+  const runner = D.RunnerPanel({});
+  const view = M.MessageView({ footer: runner.el });
+  const caption = DeniceUI.SubmenuDisplay();
+  const credits = D.Credits({});
+  const g = win.showDecided({ mode: MODE, W, H, state: 'idle', diagnostics: true });
+  caption.set({ name: 'Diagnostics', child: '', onBack: null, onClose: () => {}, content: view.el });
+  win.s.parts.display.empty.replaceChildren(caption.el);
+  frame.stage.querySelector('.dn-shell').append(credits.el);
+  const R = (r) => r.width + ' × ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
+  document.getElementById('where').textContent = 'Golden: ' + LayoutShell.MODES.find((m) => m.id === MODE).name + ' at ' + W + ' × ' + H +
+    '. The cards are in the display, ' + R(g.display) + ', the run in its bottom half. The OS card is Tim’s Mac.';
+
+  // ── The script, in denice-script/1. Each step: its lines, the name the run shows, its stages, and what it does ──
+  const msg = (text) => ({
+    lines: ['  - call: { action: diagnostics.show, with: { card: message, message: "' + text + '" } }'], message: text,
+    name: 'diagnostics.show: “' + text + '”', stage: 'Showing the message', done: 'The message is shown',
+    do: () => view.add(D.MessageCard({ message: text }).el) });
+  const pause = (s, indent) => ({ lines: [(indent || '  ') + '- call: { action: pause, with: { seconds: ' + s + ' } }'] });
+  const loop = (v, stage, done) => ({
+    lines: ['  - while:', '      test: { equal: [ { fact: webengine.graphics }, ' + v + ' ] }', '      do:', pause('0.1', '        ').lines[0]],
+    name: 'while webengine.graphics = ' + v, stage, done, do: () => waitWhile(v) });
+  const STEPS = [
+    msg('Display Graphics System Crash'),
+    { lines: ['  - call: { action: diagnostics.show, with: { card: os } }'], name: 'diagnostics.show: os', stage: D.COMMANDS['show OS'].stage, done: D.COMMANDS['show OS'].done,
+      do: () => view.add(D.HeadCard({ density: 'golden', head: D.osHead(D.OS.macos, []) }).el) },
+    ...(WITH_STATUS ? [{ lines: ['  - call: { action: diagnostics.show, with: { card: status, part: webengine.graphics } }'], name: 'diagnostics.show: status webengine.graphics',
+      stage: 'Showing the status card', done: 'The status card is shown', do: () => view.add(StatusCard('webengine.graphics').el) }] : []),
+    Object.assign(pause(3), { name: 'pause: 3 seconds', stage: 'Pausing 3 seconds', done: 'Paused 3 seconds', do: () => later(3000) }),
+    { lines: ['  - call: { action: webengine.graphics.crash }'], name: 'webengine.graphics.crash', stage: 'Forcing a crash of the web engine’s graphics', done: 'The crash was forced',
+      // The action ends only once Denice has recorded the web engine's graphics as down.
+      do: async () => { await later(600); setGraphics('down'); setTimeout(() => setGraphics('up'), 4000); } },
+    loop('down', 'Waiting while the web engine’s graphics are down', 'The web engine’s graphics are back'),
+    Object.assign(pause(5), { name: 'pause: 5 seconds', stage: 'Pausing 5 seconds', done: 'Paused 5 seconds', do: () => later(5000) }),
+    { lines: ['  - end:'], name: 'end', stage: D.COMMANDS.end.stage, done: D.COMMANDS.end.done, do: () => later(1000) },
+  ];
+  // The run reads its commands from diagnostics.js's one list, so this page adds its steps there (in this page only).
+  STEPS.forEach((s) => { D.COMMANDS[s.name] = { stage: s.stage, done: s.done, does: '', do: s.do }; });
+  const SCRIPT = STEPS.map((s) => s.name);
+
+  // The script listing beside the window: every line numbered; the lines of the running step lit.
+  const line = (n, text, step) => h('li', { 'data-step': step == null ? '' : String(step), 'data-msg': String(step != null && !!STEPS[step].message) },
+    [h('span', { text: String(n) }), h('span', { text })]);
+  const all = [['language: denice-script/1', null], ['run:', null]].concat(STEPS.flatMap((s, i) => s.lines.map((l) => [l, i])));
+  const lineEls = all.map(([t, i], n) => line(n + 1, t, i));
+  document.getElementById('script').append(...lineEls);
+
+  function show(snap) {
+    runner.set({ snap });
+    const cur = runner.el.querySelector('[aria-current="step"]');
+    if (cur) { const list = runner.el; list.scrollTop = Math.max(0, cur.offsetTop - list.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2); }
+    snap.steps.forEach((x, i) => lineEls.forEach((el) => { if (el.dataset.step === String(i)) el.dataset.state = x.state.toLowerCase(); }));
+  }
+
+  // ── Play: the run from the start, the page pacing 0.5 seconds between steps so the eye can follow ──
+  const playBtn = h('button', { type: 'button', class: 'pg-btn', text: 'Play' });
+  const pick = (on, label) => h('a', { class: 'pg-btn' + ((on === WITH_STATUS) ? ' is-on' : ''), href: on ? '?status=1' : '?', text: label, 'aria-current': on === WITH_STATUS ? 'true' : null });
+  document.getElementById('tools').append(pick(false, 'Approved script'), pick(true, 'With status card (proposal)'));
+  document.getElementById('tools').append(playBtn,
+    h('span', { class: 'pg-small pg-soft', text: 'Pauses and the crash play in real time; the page waits 0.5 seconds between steps.' }));
+  let playing = false;
+  async function play() {
+    if (playing) return;
+    playing = true; playBtn.disabled = true; view.clear(); statusCards.length = 0; setGraphics('up');
+    await D.run(SCRIPT, { pause: () => later(500) }, show);
+    playing = false; playBtn.disabled = false; playBtn.textContent = 'Replay';
+  }
+  playBtn.addEventListener('click', play);
+  play();
+})();
+</script>
+</body>
+</html>

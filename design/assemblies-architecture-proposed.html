@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice architecture: proposed</title>
+<link rel="stylesheet" href="components.css">
+<style>
+html,body{margin:0;background:var(--dn-ground)}
+#stage{width:1344px;box-sizing:border-box;padding:var(--dn-space-4) var(--dn-space-6)}
+h1{margin:0 0 8px;font-size:var(--dn-text-xl);font-weight:600}
+h3{margin:0 0 6px;font-size:13px;color:var(--dn-muted);font-weight:600}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{font:inherit;font-size:13px;color:var(--dn-text);background:var(--dn-raised);border:1px solid var(--dn-secondary);border-radius:4px;padding:5px 12px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:color-mix(in srgb,var(--dn-accent) 30%,var(--dn-raised));border-color:var(--dn-accent)}
+.view{display:none}.view.on{display:block}
+.asm{border:1.5px solid color-mix(in srgb,var(--dn-accent) 70%,transparent);border-radius:6px;padding:20px 6px 6px;position:relative;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;min-height:40px;flex:1}
+.asm>.an{position:absolute;top:3px;left:8px;font-size:12px;font-weight:600;color:var(--dn-text)}
+.asm.rust{border-color:color-mix(in srgb,var(--dn-secure) 70%,transparent)}
+.asm.os{border-left:5px solid var(--dn-meter-mid,#d9a441)}
+.row{display:flex;gap:8px;align-items:stretch}
+.stack{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}
+.stack>.asm{flex:1 0 auto}.row>.asm,.stack>.row>.asm{flex:1 1 0;min-width:0}.sx{max-width:100%;box-sizing:border-box}.asm{height:auto}
+.proc{border:3px solid color-mix(in srgb,var(--dn-secure) 70%,transparent);border-radius:10px;padding:24px 8px 8px;position:relative;display:flex;flex-direction:column;gap:8px}
+.proc>.pn{position:absolute;top:5px;left:10px;font-size:11px;color:var(--dn-muted);letter-spacing:.04em;text-transform:uppercase}
+.arrow{font-size:12px;color:var(--dn-muted);padding:6px 0 6px 24px;border-left:2px solid color-mix(in srgb,var(--dn-secure) 70%,transparent);margin-left:40px}
+.arrow.inner{margin:0 0 0 30px;padding:2px 0 2px 16px}
+.cp{border:2px solid var(--dn-meter-mid,#d9a441);border-radius:8px;padding:22px 8px 8px;position:relative;display:flex;flex-direction:column;gap:8px}
+.cp>.ct{position:absolute;top:4px;left:10px;font-size:11px;color:var(--dn-text);letter-spacing:.04em;text-transform:uppercase}
+.door{font-size:11px;color:var(--dn-text);border:1px dashed var(--dn-meter-mid,#d9a441);border-radius:10px;padding:2px 10px;align-self:flex-start}
+.grp{border:1px dashed var(--dn-secondary);border-radius:6px;padding:18px 6px 6px;position:relative;display:flex;flex-direction:column;gap:8px}
+.grp>.gt{position:absolute;top:2px;left:8px;font-size:11px;color:var(--dn-muted)}
+.band{font-size:12px;color:var(--dn-text);text-align:center;padding:4px;border:1px dashed var(--dn-meter-mid,#d9a441);border-radius:4px}
+.netwrap{display:flex;gap:8px}
+.asm.bus{flex:0 0 150px;border-width:2px;border-color:var(--dn-accent);background:color-mix(in srgb,var(--dn-accent) 22%,var(--dn-raised));justify-content:flex-start}
+.asm.plane{margin-top:8px;background:color-mix(in srgb,var(--dn-accent) 18%,var(--dn-raised))}
+.sub{font-size:12px;color:var(--dn-text);text-align:center}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+svg text{font-family:inherit}
+.box{fill:var(--dn-raised);stroke:color-mix(in srgb,var(--dn-accent) 70%,transparent);stroke-width:1.5}
+.box.os{stroke:var(--dn-meter-mid,#d9a441)}
+.cpbox{fill:none;stroke:var(--dn-meter-mid,#d9a441);stroke-width:2}
+.tx{fill:var(--dn-text);font-size:13px;text-anchor:middle}.tx.s{font-size:11px}.tx.b{font-weight:600}.tx.big{font-size:18px}
+.gx{fill:var(--dn-muted);font-size:11px}
+.hubc{fill:color-mix(in srgb,var(--dn-accent) 30%,var(--dn-raised));stroke:var(--dn-accent);stroke-width:2.5}
+.l{stroke-width:2}.l.both{stroke:var(--dn-accent)}.l.reg{stroke:var(--dn-accent);stroke-dasharray:6 4}.l.contracts{stroke:var(--dn-muted);stroke-dasharray:2 4}
+.ring{fill:color-mix(in srgb,var(--dn-accent) 8%,transparent);stroke:var(--dn-accent);stroke-width:2;stroke-dasharray:8 5}
+.core{fill:color-mix(in srgb,var(--dn-accent) 26%,var(--dn-raised));stroke:var(--dn-accent);stroke-width:2.5}
+.port{fill:var(--dn-ground);stroke:var(--dn-accent);stroke-width:1.5}
+.legend{display:flex;flex-wrap:wrap;gap:var(--dn-space-6);font-size:var(--dn-text-s);color:var(--dn-muted);margin-top:var(--dn-space-3)}
+.legend i{display:inline-block;width:16px;height:11px;border-radius:2px;vertical-align:middle;margin-right:6px;border:1.5px solid}
+.legend i.ln{height:0;border-width:2px 0 0;border-color:var(--dn-accent);border-radius:0}.legend i.reg{border-top-style:dashed}.legend i.contracts{border-top-style:dotted;border-color:var(--dn-muted)}
+.asm .in{display:flex;flex-wrap:wrap;gap:4px}
+.c{flex:1 1 auto;padding:5px 8px;border-radius:3px;background:color-mix(in srgb,var(--dn-accent) 16%,var(--dn-raised));font-size:12px;color:var(--dn-text);text-align:center}
+.c.moved{background:transparent;border:1px dashed var(--dn-accent)}
+</style></head><body class="dn-theme" data-dn-theme="dark"><div id="stage"><h1>Denice architecture: proposed</h1><div class="proc"><span class="pn">process: denice (the loader)</span><div class="asm rust" style=""><span class="an">denice-loader</span></div></div><div class="arrow">starts and supervises one installed version &darr;</div><div class="proc"><span class="pn">process: denice-v&lt;version&gt; (the entry)</span><div class="asm rust" style=""><span class="an">denice-entry</span><div class="row"><div class="asm rust" style=""><span class="an">denice-core</span></div></div></div><div class="arrow inner">hosts .NET in this process &darr;</div><div class="netwrap">
+ <div class="asm bus"><span class="an">Denice.Composition</span><div class="in"><div class="c">service lookup: every assembly registers its services here and finds the ones it needs here</div></div></div>
+ <div class="stack">
+  <div class="asm " style=""><span class="an">Denice.Runtime</span><div class="in"><div class="c">command line</div><div class="c">run the desktop</div><div class="c">update progress</div></div></div>
+  <div class="row"><div class="asm " style="flex:2"><span class="an">Denice.Engine</span><div class="in"><div class="c">screen server</div><div class="c">page messages</div><div class="c">diagnostics</div><div class="c moved">diagnostics script launch</div><div class="c moved">run recording</div><div class="c">machine facts</div></div></div><div class="asm " style=""><span class="an">Denice.Scripting</span><div class="in"><div class="c">script language</div><div class="c">script runs</div><div class="c">actions</div><div class="c">values</div></div></div><div class="asm " style=""><span class="an">Denice.Settings</span><div class="in"><div class="c">settings catalog</div><div class="c">settings providers</div></div></div><div class="asm " style=""><span class="an">Denice.Updates</span><div class="in"><div class="c">update service</div><div class="c">versions</div></div></div></div>
+  <div class="asm " style=""><span class="an">Denice.Desktop</span><div class="in"><div class="c">Orb</div><div class="c">WebEngine</div><div class="c">Audio</div><div class="c">Video: window and frames</div><div class="c">Video: recording</div><div class="c">desktop settings</div></div></div>
+  <div class="band">CrossPlatform supplies Desktop&rsquo;s window, WebEngine, audio and video &uarr;</div>
+  <div class="cp"><span class="ct">CrossPlatform: the only code that may know the operating system</span>
+ <div class="asm os" style=""><span class="an">Denice.CrossPlatform</span><div class="in"><div class="c">files and environment</div><div class="c">failure recording</div><div class="c">audio helpers</div></div><div class="door">door: PlatformServices.Register, called once by Engine</div></div>
+ <div class="row">
+  <div class="asm os" style=""><span class="an">CrossPlatform.Windows</span><div class="in"><div class="c">WebEngine</div><div class="c">Audio</div><div class="c">Video</div><div class="c">system facts, file system</div></div><div class="asm os" style=""><span class="an">CrossPlatform.Windows.Native</span><div class="in"><div class="c">WebEngine frame handles</div><div class="c">Audio: WASAPI, COM audio</div><div class="c">Video: Direct3D, ANGLE, Media Foundation</div><div class="c">COM runtime</div></div></div></div>
+  <div class="grp" style="flex:2"><span class="gt">POSIX</span><div class="row"><div class="asm os" style=""><span class="an">CrossPlatform.MacOS</span><div class="in"><div class="c">WebEngine</div><div class="c">Audio</div><div class="c">Video</div><div class="c">system facts</div></div><div class="asm os" style=""><span class="an">CrossPlatform.MacOS.Native</span><div class="in"><div class="c">WebEngine frame handles</div><div class="c">Audio: Core Audio, speech</div><div class="c">Video: Metal, AVFoundation</div><div class="c">Objective-C runtime, code signing</div></div></div></div><div class="asm os" style=""><span class="an">CrossPlatform.Linux</span><div class="in"><div class="c">WebEngine</div><div class="c">Audio</div><div class="c">Video</div><div class="c">system facts</div><div class="c">helper processes</div></div><div class="asm os" style=""><span class="an">CrossPlatform.Linux.Native</span><div class="in"><div class="c">Audio: PulseAudio, ALSA</div><div class="c">Video: X11, EGL, CUDA, GStreamer</div><div class="c">ELF image patching</div></div></div></div></div><div class="asm os" style=""><span class="an">CrossPlatform.Posix</span><div class="in"><div class="c">POSIX file system</div></div></div></div>
+ </div></div>
+  <div class="row"><div class="asm " style=""><span class="an">Denice.Boundaries</span><div class="in"><div class="c">build info</div><div class="c">console</div></div></div><div class="asm " style=""><span class="an">Denice.Yaml</span><div class="in"><div class="c">YAML reader</div></div></div></div>
+ </div>
+</div>
+<div class="asm plane" style=""><span class="an">Denice.Abstractions</span><div class="in"><div class="c">contracts</div><div class="c">ownership marks</div></div></div></div><div class="arrow">the WebEngine (Chromium, run by Denice.Desktop) starts one per Chromium process &darr;</div><div class="proc"><span class="pn">process: denice-browser-helper</span><div class="asm rust" style=""><span class="an">denice-browser-helper</span></div></div><div class="legend"><span><i style="border-color:var(--dn-accent)"></i>.NET assembly</span><span><i style="border-color:var(--dn-secure)"></i>Rust program or library</span><span><i style="border:3px solid color-mix(in srgb,var(--dn-secure) 70%,transparent)"></i>process</span><span><i style="border-color:var(--dn-accent);border-left:5px solid var(--dn-meter-mid,#d9a441)"></i>CrossPlatform: the only code that may know the operating system</span><span><i style="border:1px dashed var(--dn-accent)"></i>moved here from Runtime</span></div></div></body></html>

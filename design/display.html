@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Browser Display</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <h1>The browser display</h1>
+  <p class="pg-lede">The approved mock-up, rebuilt only from library components: <code>Panel</code> (strong) frame, three toolbar <code>IconButton</code>s, the address bar as the one <code>TextField</code> with a <code>SecurityIndicator</code>, a <code>ProgressLine</code>, the move-away <code>IconButton</code>, and the view slot the host draws the tab into. Each drawing is shown whole, zoomed to fit the page. Pages and addresses are <span class="pg-sample">Sample</span>.</p>
+  <div class="pg-quote">Tim: "Have the display enter and enter from the right of the screen and we are good." / "Okay that's good.  Give that to the agent."</div>
+
+  <h2>Live</h2>
+  <div class="pg-tools" id="tools"></div>
+  <div class="pg-viewport dn-theme" data-dn-theme="dark" id="liveport" style="position:relative;padding:16px;background:#050812"><div class="st live dn-theme" data-dn-theme="dark" id="live"></div></div>
+  <p class="pg-small pg-soft">Try: a link (in from the right), Back (in from the left), Reload (fade), type an address, the move-away arrow (out past the right edge), then the tab at the right edge (Tim: "A tab at the right edge") brings it back, in from the right. "Dictate into the address bar" plays sample words.</p>
+
+  <h2>Every state</h2>
+  <div class="pg-grid" id="states"></div>
+
+  <h2>Measurements (fixed, never scale)</h2>
+  <div class="pg-table-wrap"><table><tbody>
+    <tr><th>Frame</th><td>Panel strong: 1px accent at 60%, radius 8, accent fill 4%, glow 0 0 10px accent 60%; padding 8</td></tr>
+    <tr><th>Browser box</th><td>1px <code>--dn-edge</code> (#607892), radius 6; page colour <code>Canvas</code> at 62% over a 14px blur (the host draws the blur: CSS cannot see the GPU scene)</td></tr>
+    <tr><th>Toolbar</th><td>padding 6, gap 4, 1px divider at CanvasText 14%, Canvas at 70%; height 42 (30 + 12)</td></tr>
+    <tr><th>Toolbar buttons</th><td>IconButton size toolbar: 30 × 30, radius 6, icon 16, stroke 1.8; disabled 35%</td></tr>
+    <tr><th>Address</th><td>TextField variant address: height 30, pill, padding 0 10, gap 6, 13px; SecurityIndicator 13 × 13 (green #16a34a lock, red #dc2626 warning)</td></tr>
+    <tr><th>Progress</th><td>2px #2b8fd6 at the top of the view; grows over 500ms, fills, clears 520ms after load</td></tr>
+    <tr><th>Minimum width</th><td>280: 18 (frame) + 2 (box) + 12 (toolbar padding) + 4 × 30 (buttons) + 4 × 4 (gaps) + 112 (address)</td></tr>
+    <tr><th>Motion</th><td>Away and back: translateX past the window's right edge and opacity, 450ms, cubic-bezier(.2,.8,.2,1). Pages: 40px slide + fade, 350ms. Reduced motion: no slide, no fade, instant.</td></tr>
+  </tbody></table></div>
+</div>
+
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { BrowserDisplay, h } = DeniceUI, { Picker, SampleBrowser, DictationSim, samplePage, Fit } = DesignPages;
+
+  // Live
+  const live = document.getElementById('live');
+  const edge = DeniceProposed.EdgeTab({ onClick: () => { d.set({ away: false }); edge.set({ shown: false }); } });
+  const d = BrowserDisplay({ awayDistance: 0, onMoveAway: () => { d.set({ away: true }); edge.set({ shown: true }); } });
+  live.append(d.el);
+  Fit(live);
+  document.getElementById('liveport').append(edge.el);
+  const sb = SampleBrowser(d);
+  const tools = document.getElementById('tools');
+  tools.append(h('button', { class: 'pg-btn', type: 'button', text: 'Dictate into the address bar', onclick: () => {
+    d.address.input.focus();
+    DictationSim((s) => d.set({ dictation: s.dictation, interim: s.interim, draft: s.value }), '', 'example dot com slash two', {
+      final: 'example.com/two', onDone: () => { d.set({ draft: null }); sb.go('https://example.com/two'); } });
+  } }));
+  Picker(tools, [['system', 'Page: system'], ['light', 'Page light'], ['dark', 'Page dark']], 'system', (v) => d.set({ pageTheme: v }));
+
+  // States: each is one BrowserDisplay with fixed props
+  const page = { title: 'Sample page', body: 'Sample text.', links: ['https://example.com/two'] };
+  const STATES = [
+    ['Secure, loaded, first page', 'Back and Forward disabled (no history).', { url: 'https://example.com/' }],
+    ['Loading', 'Progress line at 60% while the page loads.', { url: 'https://example.com/two', loading: true, progress: .6, canGoBack: true }],
+    ['Not secure', 'http: the red warning replaces the lock; its name is "Not secure".', { url: 'http://example.net/', canGoBack: true }],
+    ['Back and Forward enabled', 'After Back: both have history.', { url: 'https://example.com/two', canGoBack: true, canGoForward: true }],
+    ['Dictating into the address bar', 'Listening mark and blue ring; interim words muted with a dotted underline.', { url: 'https://example.com/', draft: '', dictation: 'listening', interim: 'example dot com slash', canGoBack: true }],
+    ['Page light', 'The page follows its own light/dark; Denice’s frame does not change.', { url: 'https://example.com/', pageTheme: 'light' }],
+    ['Page dark', '', { url: 'https://example.com/', pageTheme: 'dark' }],
+    ['Empty display (Diagnostics)', 'Tim: "I only want the diagnostics and and an empty display for diagnostics when opened as the options right now."', { content: 'empty' }],
+    ['Narrowest: 280 wide', 'The minimum width; the address field takes what is left.', { url: 'https://example.com/' }, 'narrow'],
+  ];
+  const host = document.getElementById('states');
+  STATES.forEach(([title, note, props, cls]) => {
+    const st = h('div', { class: 'st dn-theme' + (cls ? ' ' + cls : ''), 'data-dn-theme': 'dark' });
+    const card = h('div', { class: 'pg-card' }, [h('h3', { text: title, style: 'margin-top:0' }), note ? h('p', { class: 'pg-small pg-soft', text: note }) : null,
+      h('div', { class: 'pg-demo' }, [st])]);
+    host.append(card);
+    const b = BrowserDisplay(props);
+    st.append(b.el);
+    Fit(st);
+    if (props.content !== 'empty') samplePage(b.view, page, 'f');
+  });
+
+  // Moving away and coming back, looped
+  const st = h('div', { class: 'st dn-theme', 'data-dn-theme': 'dark' });
+  host.append(h('div', { class: 'pg-card' }, [h('h3', { text: 'Moving away and coming back (loops)', style: 'margin-top:0' }),
+    h('p', { class: 'pg-small pg-soft', text: 'Out past the right edge, then back in from the right. With reduced motion it simply disappears and reappears.' }),
+    h('div', { class: 'pg-demo' }, [st])]));
+  const m = BrowserDisplay({ url: 'https://example.com/' });
+  st.append(m.el); Fit(st); samplePage(m.view, page, 'f');
+  let away = false; setInterval(() => { away = !away; m.set({ away }); }, 1800);
+})();
+</script>
+</body>
+</html>

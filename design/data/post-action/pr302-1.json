@@ -1,0 +1,135 @@
+{
+ "id": "pr302-1",
+ "agent": "native-owners step 1 worker (PR #302 into working, branch for step 1, head 00af2670)",
+ "work": "Step 1 of the native-owners plan, re-scoped to the mixer and the orb's Skia fields (browser frames moved to step 18). New IMixerSource (Denice.Desktop): Linux RedirectedStream (ALSA, PulseAudio, the proof's speech capture), macOS RedirectedStream, Windows RedirectedClientSource and WaveOutSource each mix themselves, join and leave the mixer themselves, and leave in their own Dispose. IMixer.Register/Unregister and MixerClaim.Source take IMixerSource. Gone: the four mixer Handle records, IRedirectedSource and its three implementations. The redirections dispose a stream where they drop it. OrbScene takes its sprite as [Owned]. ShapeBase keeps no SKPath: it keeps a tracing of its curves and builds the path inside DrawCurves each time a face is drawn. CI run 50519914867 green (Dec 19, 11:52 AM to 12:55 PM); its Linux test legs were reused from run 50517721055 on the same SHA.",
+ "verdict": "problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works in production end to end",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "Every face of the orb's coin now builds a new Skia path on every frame. ShapePainter.DrawFaces calls ShapeBase.DrawCurves, which makes an SKPathBuilder, replays every segment into it one native call at a time, detaches an SKPath, draws it and frees both. The coin (aaie-coin.json) has 13 filled, extruded parts with 2 faces each, about 1,580 SVG commands in all. So each frame the coin is drawn makes 26 builders and 26 paths (52 native objects, each also a finalizable managed object), and about 3,200 extra native calls to replay the segments. Before, it was 26 DrawPath calls on paths made once. During the Degraded shove the object is drawn once per slice it crosses, so the count multiplies. Every frame also hands Skia a path it has never seen, so any GPU cache keyed on the path cannot be reused. Nothing in the PR measures frame time before and after. The orb's look does not change. This is a CPU cost on the frame thread, and how big it is is unknown.",
+     "where": "src/Denice.Desktop/Frames/ShapeBase.cs:171-176 (DrawCurves), 189-195 (Path), 248-279 (Trace); src/Denice.Desktop/Frames/ShapePainter.cs:206-231; src/Denice.Desktop/Boot/aaie-coin.json",
+     "evidence": "Read at 00af2670. ShapeObject.Faces is the first and last placement of a closed plane outline, so each extruded part has 2 faces. All 13 coin parts use glass, solid or glow materials, and every material except Wire fills. 1,578 SVG commands counted across the parts.",
+     "fix": "Use the plan's other option, which also matches the approved rule (created in the constructor, released only in Dispose). ShapeBase becomes the owner of its SKPath: it builds the path once in its constructor and releases it in Dispose. Whoever makes the bases owns them. OrbCoin.Aaie is a static today, so OrbScene should read its own coin and dispose it in OrbScene.Dispose (and the same for OrbCrustMap's bases). DrawCurves then draws the kept path with no allocation. If the per-draw build is kept instead, measure the frame thread's time with the coin showing (Normal and Degraded) and put the numbers in the PR."
+    },
+    {
+     "what": "A failure while a PulseAudio stream leaves the mixer can now escape into Chromium's own native call and end the process. PulseRedirection.Release now disposes the playback in a finally block, after the catch that records failures. That dispose calls Leave, which calls the mixer's Unregister when the stream was never disconnected, and that happens outside the guard. Release runs inside the [UnmanagedCallersOnly] pa_stream_unref hook (PulseAudio.Redirection.cs Unref, then PulseEngineRedirection.Release), which has no catch of its own. Before, Unregister ran inside the try, so a failure was recorded for the main thread. ALSA Close is safe: Leave has already run inside its try, so the dispose in finally does nothing.",
+     "where": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:220-240; src/Denice.CrossPlatform.Linux.Native/PulseAudio.Redirection.cs:371-381; src/Denice.CrossPlatform.Linux.Native/PulseEngineRedirection.cs:199-215",
+     "evidence": "Diff of PulseRedirection.Release: 'ServiceLookup.Get<IMixer>().Unregister(playback.MixerHandle)' moved from inside try to 'finally { playback?.Dispose(); }'.",
+     "fix": "Dispose the playback inside the try, after it is removed from the table, so the existing catch with RedirectionFailures.Record covers it. Add a test where leaving the mixer fails during a release and check that the failure is recorded and does not escape."
+    },
+    {
+     "what": "The mixer works end to end on all three OSes. Each stream class joins the mixer where Chromium starts a stream: ALSA in set_params, PulseAudio in connect_playback, macOS in start and on a format change, WASAPI in Start, waveOut in open. Each leaves where Chromium stops it and again in its own Dispose. Leave is safe to call twice: on Linux and Windows it swaps the claim out first, on macOS it checks State. MixerCore finds a source by reference. No stream is disposed twice to any effect. Removing IRedirectedSource is safe: nothing in src or tests still names it, and each OS's PlatformServices no longer registers one. The macOS stream also leaves on Dispose if it is still registered, which the old code skipped when the redirection was not installed.",
+     "where": "src/Denice.CrossPlatform.Linux/Browser/{AlsaRedirection,PulseRedirection,RedirectedStream}.cs; src/Denice.CrossPlatform.MacOS/Browser/{AudioOutputRedirection,RedirectedStream}.cs; src/Denice.CrossPlatform.Windows/Browser/{WasapiRedirectedClient,WaveOutRedirection,WaveOutSource,RedirectedClientSource}.cs; src/Denice.Desktop/Audio/MixerCore.cs:131-170",
+     "evidence": "Read at 00af2670. git grep IRedirectedSource: no hits outside the deleted files. New tests on each OS check join twice = one source, Dispose = zero, and a later Leave changes nothing. They passed in CI: Linux 884, Windows 906, macOS by name.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did what was asked, all of it, and only that",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "All of step 1 as re-scoped is done, and nothing more. IMixerSource is added. The four Handle records, IRedirectedSource and its three implementations are gone. MixerClaim.Source is an IMixerSource. OrbScene takes its sprite as [Owned]. ShapeBase holds no Skia object. The browser-frame half was left alone, as the plan page moves it to step 18. All 36 changed files are the mixer, its stream classes and redirections, the orb's sprite and shape files, and their tests.",
+     "where": "gh pr view 302 files; design/data/native-owners.json plan entry order 1 (owners, removes, fit)",
+     "evidence": "36 files: 22 src mixer/audio, 4 src orb (OrbScene, ShapeBase, ShapePainter, Registration doc), 6 tests.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "DRY: the join and leave code is copied three times, nearly word for word, plus a fourth variant. Linux RedirectedStream, Windows RedirectedClientSource and Windows WaveOutSource each have the same _claim field, the same Join ('Volatile.Write(ref _claim, ServiceLookup.Get<IMixer>().Register(this))') and the same Leave (Interlocked.Exchange, then Unregister). macOS RedirectedStream does the same job through State.",
+     "where": "src/Denice.CrossPlatform.Linux/Browser/RedirectedStream.cs:15-40; src/Denice.CrossPlatform.Windows/Browser/RedirectedClientSource.cs:20,63-75; src/Denice.CrossPlatform.Windows/Browser/WaveOutSource.cs:19,49-61; src/Denice.CrossPlatform.MacOS/Browser/RedirectedStream.cs:124-144",
+     "evidence": "Diff at 00af2670.",
+     "fix": "Put the membership in Denice.Desktop.Audio once, for example an abstract MixerSource : IMixerSource, IDisposable with Join, Leave and Dispose (leaving), and have the four stream classes use it."
+    },
+    {
+     "what": "No conflict with PR #277's [AllocationFree]/DN0118 rule today, but this goes against it. In #277 (head 17b3ea78) DN0118 checks only marked methods and what they call. The orb's marked methods are OrbFog.MoveToTick and Trail and OrbWorkers Start and Finish. ShapePainter, DrawFaces and ShapeBase.DrawCurves are not marked, and no marked method reaches them. A trial merge of the two heads (git merge-tree) has no conflicts: they overlap only in MixerCore.cs and Registration.cs, in different hunks. But DrawCurves allocates managed objects (SKPathBuilder, SKPath) on every face draw. So DN0118 would fail as soon as the face drawing is marked, and it adds the kind of per-frame allocation #277 exists to stop. ShapePainter's own summary says its buffers are kept from object to object. Its point glow already makes an SKShader per drawn point; that is older code.",
+     "where": "PR #277 at 17b3ea78: src/Denice.Desktop/Frames/OrbFog.cs:19,111,190,203; OrbWorkers.cs:125,137; src/Denice.Desktop/Frames/ShapePainter.cs:8-16,189",
+     "evidence": "git grep AllocationFree on pr277: no hit in ShapePainter.cs, ShapeBase.cs or OrbScene.cs. git merge-tree --write-tree pr277 00af2670 printed no conflicts.",
+     "fix": "Fixed by the owner change in check 1: the path is made once, so drawing a face allocates nothing."
+    },
+    {
+     "what": "No suppressions and no weakened tests. The diff adds no pragma, SuppressMessage, NoWarn, Skip or Unstable, and no nint or pointer outside *.Native. No assertion is removed from the tests. MixerCoreTests lose only the TestSourceMixing shim, because the test sources now mix themselves.",
+     "where": "git diff 00af2670^ 00af2670",
+     "evidence": "grep of the added lines for nint, IntPtr, unsafe, pragma, SuppressMessage, Skip, NoWarn, Unstable: none. grep of removed test lines for Assert or Should: none.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "'24 to 0 findings' holds. Before (design-site data from #299 f8920d5b), the mixer and Skia set is 18 DN0113, 3 DN0114 and 3 DN0115. In the step-1 SARIF runs (osx-arm64, win-x64, linux-x64), none of those 24 remains. Five findings still name mixer or orb types, and none is one of the 24. OrbScene's DN0114 says it is a Resource that owns _sprite and releases it in Dispose, which is the intended state. ICoreAudioProbe and NoCoreAudioProbe.OnControl 'unit' belong to step 12. WaveOutRedirection._sources (DN0113/DN0115) belongs to step 17.",
+     "where": "design/data/native-owners.json items; ~/code/macos/denice/native-owners-runs/step1/*/*.sarif",
+     "evidence": "Distinct (rule, file:line) counted from both sides. The SARIF was built at 11:44 AM from a worktree that is now deleted, after the 11:31 AM commit, and its line numbers match 00af2670 (for example the Linux RedirectedStream class is at line 13 and the Unregister cref at line 32).",
+     "fix": "None."
+    },
+    {
+     "what": "'14 to 0 crossings' holds. Before, there were 14 DN0119 crossing items naming a mixer type: MixerCore to IRedirectedSource.MixInto, MixerCore to the MixerClaim constructor, and 12 per-OS Register/Unregister calls passing a Handle. After, the SARIF has no crossing row naming IMixer, MixerClaim, MixerCore, IMixerSource or a stream class.",
+     "where": "native-owners.json crossings.items; step1 SARIF DN0119 rows starting 'crossing|'",
+     "evidence": "Filtered both sides on the same type names.",
+     "fix": "None."
+    },
+    {
+     "what": "'Pixel-identical shapes' holds for every kind of segment. A new test draws six bases from their tracing and from the path made directly, under a perspective transform: circle, rectangle, polygon, cubic curve, an outline whose arc parses to conics plus a quad, and an even-odd symbol with a hole. It checks for 0 differing pixels and the same point count. That covers every verb the tracing replays (move, line, quad, conic, cubic, close) and both fill rules. The test draws on the CPU, not the real coin on the GPU. Since the same verbs, points, weights and fill rule are replayed, the GPU result cannot differ.",
+     "where": "tests/Denice.CrossPlatform.Tests/ShapeTests.cs:46-78",
+     "evidence": "Passed on macOS CI by name (EachBase_DrawsItsCurvesExactlyAsThePathItWasMadeFrom_AndKeepsNoPath).",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "CI exists for 00af2670 and passed every leg the PR asked for. Run 50519914867 (attempt 2, after the PR body gained 'CI: +osx-arm64 +osx-x64 +gpu-windows') passed macos osx-arm64, macos osx-x64, windows, gpu-windows, gpu-linux, target-tests, coverage for all six RIDs, and gate. The Linux unit leg (884 CrossPlatform tests) and win-arm64 were reused from run 50517721055 on the same SHA, which also passed. New tests seen passing: ShapeTests and BrowserAudioMixerTests.AStream_LeavesTheMixerInItsOwnDispose on macOS. On Windows, CrossPlatform.Tests passed 906 of 906.",
+     "where": "runs 50519914867, 50517721055",
+     "evidence": "gh run list --commit 00af2670: two CI runs, both success. gh pr checks 302: every non-skipped check passes.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers and side effects",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "Nine Handle findings in the trace probe have no step. On the plan page's data they are filed under step 1's area (desktop-shared), but step 1's 'removes' does not list them and the PR left them. Seven are in Denice.Desktop, on all three OSes: AudioTrace.Call (two overloads) and AudioTrace.OwnHandle, IRedirectionProbe.RecordCall and OwnHandle, and NoRedirectionProbe.RecordCall and OwnHandle. Two are macOS-only, NoCoreAudioProbe.RecordCall and OwnHandle. AudioTrace.Call is called only from Linux AlsaRedirection (4 sites), with the intercepted snd_pcm_t Handle as the trace key.",
+     "where": "src/Denice.Desktop/Audio/AudioTrace.cs:53,59,69; IRedirectionProbe.cs:31,35; NoRedirectionProbe.cs:33,39; src/Denice.CrossPlatform.MacOS/Browser/NoCoreAudioProbe.cs:33,38; src/Denice.CrossPlatform.Linux/Browser/AlsaRedirection.cs (4 calls)",
+     "evidence": "step1 SARIF: 7 distinct on 3 OSes plus 2 macOS-only. git grep 'AudioTrace.(Call|OwnHandle)(' in src: only AlsaRedirection.cs.",
+     "fix": "Give them to step 9 (Linux audio). That step makes RedirectedAlsaPcm the stand-in for each intercepted PCM, and the plan already says callbacks turn the pointer into the stand-in first. The trace then takes the stand-in (or its managed id) instead of a Handle, and IRedirectionProbe, NoRedirectionProbe and the macOS NoCoreAudioProbe change with it. Record this on the plan page's step 9 entry."
+    },
+    {
+     "what": "Side effect, a good one: ShapeBase's old SKPath objects were never disposed (the coin is a static), so they leaked for the life of the process. Now nothing is held. If the fix in check 1 is taken, the owner must be per scene, not static, or the leak comes back.",
+     "where": "src/Denice.Desktop/Frames/OrbScene.cs:165 (_coin = OrbCoin.Aaie)",
+     "evidence": "Read at 00af2670^ and 00af2670.",
+     "fix": "Part of the check 1 fix."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "clean",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}

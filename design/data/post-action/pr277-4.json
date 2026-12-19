@@ -1,0 +1,146 @@
+{
+ "id": "pr277-4",
+ "agent": "remove-allocation-counter-tests worker (PR #277 into working, branch remove-allocation-counter-tests, head 54cc0fdc)",
+ "work": "Fourth round on top of pr277-3 (0baaf6be, a68af567, then 54cc0fdc merging working). DN0118 now reports a [ThreadStatic] field read, a static field read of another assembly's type unless on a new list (empty), and matches list entries with parameter types to that overload only. The remembered lookup keeps each layer's shared answers in an array at a per-type slot (AnswerSlot<T>); Answered<T> has no statics; Resolution.Building is unmarked. RecordingAudioHandOff (8 blocks reserved for a start or stop, dropped packets and marks counted apart, a stop with no room delivered late) replaces DesktopRun's own queue code. New tests: RecordingAudioHandOffTests, a DesktopRun test with a runner that holds posted work for the pass, FrameThreadTests for Every (race fixed in a68af567). Two unused usings removed. CI run 50512229349 green on attempt 2, with the windows, linux, osx-x64 and other legs reused from run 50508813103.",
+ "verdict": "problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works in production end to end",
+   "status": "problems",
+   "findings": [
+    {
+     "what": "The real-time audio threads still allocate on their first cycle, on every OS, because the code each OS's audio thread actually enters is not marked and calls ServiceLookup.Get every cycle. Get goes through Lookup.Fast, whose first line reads Resolution.Building, the [ThreadStatic] field this round unmarked because 'the runtime makes a thread's storage for it on its first use'. So pr277-3's finding 1 (the audio thread allocates a thread's storage on first use) is moved out of marked code, not off the audio thread. macOS: Core Audio's callback runs MacMixerOutput's IAudioRenderTarget.Render (Get<IMixer>, Get<CoreAudioCycle>) and CoreAudioCycle.Render (Get<ICoreMedia>, Get<ICoreAudioProbe>, then the unmarked ICoreAudioProbe.OnCycle) before the marked MixerCore.RenderCycle. Linux: LinuxMixerOutput.Fill on the libpulse thread calls Get<IMixer> and Get<TimeProvider> each cycle and invokes the ObservePulseRender delegate. Windows: WasapiMixerOutput.FillCycle calls Get<TimeProvider> and does '_left = new float[frames]; _right = new float[frames];' on the render thread whenever the device offers more free frames than before. Answered<T>'s new comment says Core Audio's real-time thread reads 'with no lock and no thread-static storage', which is not what that thread does.",
+     "where": "src/Denice.CrossPlatform.MacOS/Browser/MacMixerOutput.cs:69-81; src/Denice.CrossPlatform.MacOS/Browser/CoreAudioCycle.cs:31-37; src/Denice.CrossPlatform.MacOS.Native/AudioToolbox.cs:280-297 (RenderOutput); src/Denice.CrossPlatform.Linux/Browser/LinuxMixerOutput.cs Fill; src/Denice.CrossPlatform.Windows/Browser/WasapiMixerOutput.cs FillCycle; src/Denice.Composition/Lookup.cs Fast (if (Resolution.Building is { } scope)); src/Denice.Composition/Resolution.cs:27-34",
+     "evidence": "None of these members carries [AllocationFree] at 54cc0fdc. dotnet/runtime release/10.0 threadstatics.cpp (cited in pr277-3) allocates a thread's thread-static storage on its first access. Earlier reviews did not look at these entry points.",
+     "fix": "Mark each OS's render entry and what it calls (MacMixerOutput.Render, CoreAudioCycle.Render, ICoreAudioProbe.OnCycle and both implementations, LinuxMixerOutput.Fill, WasapiMixerOutput's render pass) and switch their lookups to ServiceLookup.Remembered, got first on the control thread. Size Windows' buffers once, when the stream opens, from its buffer size."
+    },
+    {
+     "what": "RecordingAudioHandOff.Drain can hand the recording a new stream's start and packets before the late stop it is meant to deliver first. Drain clears the wait flag with Interlocked.Exchange(ref _stopWaiting, 0) and only then runs the second HandOver and receiver.Stopped(). As soon as the flag is 0, the main thread (the writer) takes Started and Packet calls again, so anything it queues in that window is handed over before the stop. The comment 'Nothing was taken after the stop that had no room: what is queued now came before it' holds only while the flag is still set. The order breaks only when the queue was completely full and a new stream starts within microseconds, so it is rare, but it breaks the stated guarantee. The single-threaded test cannot show it. Separately, a start refused while a stop waits means the next stream's packets reach the recording with no format. That is reported as a dropped mark, so it is not silent.",
+     "where": "src/Denice.Desktop/Recording/RecordingAudioHandOff.cs Drain",
+     "evidence": "if (Interlocked.Exchange(ref _stopWaiting, 0) != 0) { HandOver(receiver); receiver.Stopped(); }. The writer's Packet, Mark and Stopped read _stopWaiting with Volatile.Read and accept work once it is 0.",
+     "fix": "Read the flag, hand over, deliver the stop, and only then clear it (Volatile.Read, HandOver, receiver.Stopped(), Volatile.Write 0). Add a test with a receiver that calls the writer from inside HandOver to show nothing written after the flag clears comes before the stop."
+    },
+    {
+     "what": "Confirmed: AnswerSlot<T>'s static storage is never made on a marked path unless that path then throws. AnswerSlot<T> is touched in two places only: Layer.Remember<T> (unmarked, reached from Lookup.Fast and AllOf when they remember an answer) and Layer.Answer<T> (marked, reached from Lookup.Remembered). The only marked caller is Lookup.Known<T>. A type whose slot was never given has a fresh slot number, the largest so far, so slot < held.Length is false on every layer, Answer returns null, and Known throws. Slots are per type, process-wide, not per thread, so once any thread has remembered T, a read on any other thread makes nothing. One correction: it is not 'an int static' as the PR body says. Of is a static field of the struct type AnswerSlot<T>, which CoreCLR boxes when the type's statics are made (a frozen-heap object, since it holds no references). That box is made on the first touch, which is shown above to be off the marked path.",
+     "where": "src/Denice.Composition/AnswerSlot.cs; Layer.cs Answer/Remember; Lookup.cs Known, Remembered, Fast, AllOf; PR #277 body 'an int static whose initializer only counts'",
+     "evidence": "git grep at 54cc0fdc: AnswerSlot<T> is used only in Layer.Answer and Layer.Remember. dotnet/runtime release/10.0 methodtable.cpp AllocateRegularStaticBox -> AllocateStaticBox (FrozenObjectHeapManager::TryAllocateObject, else AllocateObject) for each by-value static field.",
+     "fix": "Correct the PR body: a struct static the runtime boxes on the type's first use, which is Remember on the thread that got the service."
+    },
+    {
+     "what": "DN0118 does not count the storage the runtime makes for one of our types' statics on that type's first use. It follows a touched type's static initializers and static constructor, but not the boxes CoreCLR allocates for struct-typed static fields (AllocateRegularStaticBoxes) or the handle-table slots for reference statics (AllocateGCHandlesBytesForStaticVariables, which can allocate a new pinned object[]). A marked path that is the first to touch such a type allocates once and passes. This is the same kind of gap as the thread-static one. No case was found on a marked path today: AnswerSlot<T> is shown safe above, and ServiceLookup's statics are made by Start.",
+     "where": "analyzers/Denice.Analyzers/AllocationFreeCheck.cs Uses; AllocationWalker.VisitFieldReference",
+     "evidence": "dotnet/runtime release/10.0: MethodTable::EnsureStaticDataAllocated -> LoaderAllocator::AllocateGCHandlesBytesForStaticVariables (AllocateObjRefPtrsInLargeTable for non-collectible types) and AllocateRegularStaticBoxes.",
+     "fix": "Report a marked path's touch of one of our types that has a struct-typed or reference static field, unless the type is shown to be first used off the marked path (for example, by a listed reason, as for other assemblies). Add tests."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did what was asked, all and only",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "pr277-3 finding 1 is fixed in marked code, with tests. VisitFieldReference reports a [ThreadStatic] field read. ThreadLocal<T>.Value is reported as an unlisted call. The remembered lookup reads Layer.answers with Volatile.Read and no thread statics. Answered<T> has no statics. Resolution.Building is unmarked, and no marked member reads it. What the audio thread still does outside marked code is in check 1.",
+     "where": "AllocationWalker.cs VisitFieldReference; AllocationFreeAnalyzerTests rows PerThread.Value and local.Value; Answered.cs; Resolution.cs",
+     "evidence": "Rows: '_ = PerThread.Value;' -> \"reads the [ThreadStatic] field 'Value'...\"; '_ = local.Value;' -> \"ThreadLocal<T>.Value.get', which is in another assembly\".",
+     "fix": "None."
+    },
+    {
+     "what": "pr277-3 finding 2 is fixed, with a test. A static field read of another assembly's type is reported unless AllocationFreeLibrary.Statics lists it, and the list is empty. CI built every RID with DN0118 on, so no marked path reads one today.",
+     "where": "AllocationFreeCheck.cs (fact.Touched && !IsOurs -> AllowsStatics); AllocationFreeLibrary.cs Statics; test row TimeSpan.Zero",
+     "evidence": "'_ = System.TimeSpan.Zero;' -> \"reads a static field of 'TimeSpan', in another assembly, whose static initialization DN0118 cannot see\".",
+     "fix": "None."
+    },
+    {
+     "what": "pr277-3's allow-list finding is fixed, with tests. An entry with parameter types matches that overload only, by its definition's parameter types, and 'primitive' also requires every type argument to be a primitive or an enum. string.Equals is down to Equals(string) and Equals(string, string). MemoryExtensions IndexOf, Contains and SequenceEqual are down to the comparer-free forms. SemaphoreSlim is down to Wait(), Wait(int), Wait(TimeSpan), Release() and Release(int). Culture, StringComparison and record-struct overloads are reported in tests. Two wording points, neither an allocation. (a) 'primitive' covers SpecialType Boolean through Double, which includes decimal, float and double. Those are compared through Equals, not bit for bit as the reason says, but that allocates nothing. (b) AsyncLocal<T>.get_Value's reason, 'reads the value the flow's execution context already holds', is not true on a thread the runtime did not start. Its first read runs Thread.CurrentThread, which makes the managed Thread object (InitializeCurrentThread -> ThreadNative_GetCurrentThread -> GetExposedObject). Lookup.Current reads it only when 'testing' is set, so production's marked path never does.",
+     "where": "analyzers/Denice.Analyzers/AllocationFreeLibrary.cs Entries, Member.Matches, IsComparedBitForBit; Lookup.cs Current/TestOrProduction",
+     "evidence": "dotnet/runtime release/10.0 Thread.cs: 'return t_currentThread ?? InitializeCurrentThread();'; ExecutionContext.GetLocalValue reads Thread.CurrentThread._executionContext. Lookup.Current: Volatile.Read(ref testing) ? TestOrProduction : production.",
+     "fix": "Word the MemoryExtensions reason so it covers decimal, float and double, or limit 'primitive' to the bitwise types. Give the AsyncLocal entry the true reason: allocation-free once the thread's Thread object exists, and read on a marked path only under tests."
+    },
+    {
+     "what": "RecordingAudioHandOff does what pr277-3 asked, apart from the race in check 1. TryWrite keeps _reservedForMarks blocks back unless mayUseReserve. Started and Stopped may use the reserve; packets and SilentThrough may not. AudioBlockQueue counts _dropped (packets) and _droppedMarks apart, and Drain reports each with its own message, removing a late stop from the mark count. A stop with no room still reaching the recording allocates nothing. On the writer it is Interlocked.Increment and Volatile.Write of a flag. On the reader, Drain delivers it with receiver.Stopped(), on the recording's thread, which is unmarked and allocates only for the failure messages.",
+     "where": "src/Denice.Desktop/Recording/RecordingAudioHandOff.cs; src/Denice.Desktop/Audio/AudioBlockQueue.cs TryWrite; RecordingAudioHandOffTests",
+     "evidence": "Stopped(): '_queue.TryMark(StoppedMark, 0, true)' else 'Interlocked.Increment(ref _stopsLate); Volatile.Write(ref _stopWaiting, 1);'. marks = DroppedMarks - _stopsLate + _marksRefused.",
+     "fix": "None beyond check 1."
+    },
+    {
+     "what": "Done as asked: the two unused 'using Denice.Composition;' lines are gone. GPU frame forwarding is unmarked and described honestly. It goes through state.Contain with a static lambda and a value tuple, and macOS and Windows still wrap each frame in a new BorrowedSurface or BorrowedTexture record, which the native-ownership refactor is to remove. The merge 54cc0fdc changes nothing by hand: its tree equals GitHub's own merge of a68af567 into working.",
+     "where": "IChromiumHost.cs, LinuxChromiumHost.cs; CefChromiumRuntime.cs:359; BorrowedSurface.cs, BorrowedTexture.cs; PR body 'GPU frames'",
+     "evidence": "git rev-parse 54cc0fdc^{tree} = 84606907^{tree} = 43445d00.",
+     "fix": "None."
+    },
+    {
+     "what": "The PR body is stale in one place. 'What is marked' still lists Resolution.Building among the lookup's marked members, while a later section says it is no longer marked.",
+     "where": "PR #277 body, 'What is marked' > Lookup",
+     "evidence": "'the remembered path, which is Lookup.Current, TestOrProduction, ProcessTestsOrProduction, Remembered, Layer.Changes, Resolution.Building and Answered.Holds'.",
+     "fix": "Replace Resolution.Building with Layer.Answer there, and fix the AnswerSlot wording (check 1)."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks",
+   "status": "ok",
+   "findings": [
+    {
+     "what": "No suppression, pragma, NoWarn, WarningsNotAsErrors change, skip or coverage exclusion was added. No test was weakened. TestLayerTests' two lookup tests now check the layer's slot (mine.Answer<IDep>()) where they checked the thread's (Answered<IDep>.Mine), with the same assertions. AudioBlockQueueTests only gained the new TryMark argument.",
+     "where": "git diff 86b1ca4e 54cc0fdc",
+     "evidence": "No added line matches pragma|SuppressMessage|NoWarn|WarningsNotAsErrors|Skip =|ExcludeFromCodeCoverage.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "The DesktopRun test does what the agent says. With HoldsPostedWork, InlineFrameRunner queues posted work and runs it in Pass after the work set for every pass, which is FrameThread.RunWork's order. If the start were posted apart from the hand-off, the pass would hand over the packet before the start, and LastRecordingError would be set. The agent's revert was not repeated here, because this review runs no tests.",
+     "where": "tests/Denice.CrossPlatform.Tests/DesktopRunTests.cs TheBrowserAudioStreamsFormatReachesTheRecordingBeforeItsFirstPacket_WhenPostedWorkWaitsForThePass; InlineFrameRunner.cs Post/Pass",
+     "evidence": "Read at 54cc0fdc.",
+     "fix": "None."
+    },
+    {
+     "what": "FrameThreadTests' order check cannot fail if the order were reversed. FrameThread passes every ~1 ms and runs the Every work on each one, so whichever order RunWork used, the entry before 'invoked' in the shared queue is the 'every' of the same or the previous pass. The test proves that Every runs on every pass and that its failure reaches the main thread. It does not prove that Every runs before posted work, which is what it is named for and what the PR body says it shows. a68af567 fixed the race where the first pass ran before Every was set.",
+     "where": "tests/Denice.CrossPlatform.Tests/FrameThreadTests.cs WorkSetForEveryPassRunsBeforePostedWork_OnEachPass_AndItsFailureReachesTheMainThread; src/Denice.Desktop/Frames/FrameThread.cs Run/RunWork",
+     "evidence": "order[invoked - 1].Should().Be(\"every\"); Run loops RunWork, Render and Task.Delay(PumpInterval).",
+     "fix": "Make the order decisive. For example, have the Every work hold on a gate while the test posts, then release it, and check that the posted work saw the Every count of that same pass and that no render ran between them. Or give FrameThread a test clock so passes run only when the test steps it."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI for the head SHA",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "Run 50512229349 (pull_request, head 54cc0fdc) passed on attempt 2. It ran macOS osx-arm64, linux-media linux-x64, coverage osx-arm64, gpu-linux and gpu-windows. The windows and linux jobs were skipped because the plan found them 'proven': each unit's key is identical to run 50508813103's (head a68af567), which passed windows, linux, macOS osx-x64, linux-media, target-tests, release-checks, devsetup and every coverage job but osx-arm64. The reuse is legitimate. Both runs built GitHub's merge with working, and the two merge commits have the same tree as 54cc0fdc itself, so those legs tested exactly this code. They do not need to run again.",
+     "where": "gh run view 50512229349 (plan job 'proven', 'units.*.hit'); run 50508813103 attempt 3 jobs",
+     "evidence": "Plan keys equal (e.g. windows abc950db..., linux abd6e451...). Trees: 84606907 (run 50508813103's checkout) = bbddd026 (this run's checkout) = 54cc0fdc = 43445d00.",
+     "fix": "None."
+    },
+    {
+     "what": "The failures the agent put elsewhere are not from this PR's code. 0baaf6be windows: ApplicationEndpointTests' 1 MiB WebSocket connect timed out after 2 min (open issue #296). 0baaf6be and a68af567 gpu-linux and gpu-windows 'prepare' (5 jobs over the attempts): 'Checkout commit ... does not have the source head and base as parents', because working moved. a68af567 osx-arm64: the screen fixture's 'A/V sync not measured: tone interrupted ... 27 ms of silence' (the known #285 failure; the same failure hit a test-only head of this PR before the hand-off existed). The rerun attempts 2 and 3 did not rerun that job, but the next run on the identical tree passed it. 54cc0fdc attempt 1 windows-start: Azure '(Conflict) Run command extension execution is in progress'; attempt 2 passed. The coverage and gate failures only follow the failed test jobs ('no coverage was produced'). 0baaf6be's osx-arm64 failure was the agent's own FrameThreadTests race, fixed in a68af567. Two loose ends: the prepare failure is a defect in CI itself and has no issue, and #285 has no note of this new 27 ms case.",
+     "where": "runs 50499004079, 50499004070, 50508813103 (attempts 1-3), 50512229349 attempt 1; .github/workflows/ci.yml:232; .github/workflows/desktop-capability.yml:207",
+     "evidence": "ci.yml writes source.json's base_sha from 'github.event.pull_request.base.sha || github.sha'. For run 50508813103 it recorded base 4ccaad09, while the checkout 84606907 is 'Merge a68af567 into dcee5bf4', so the parent check failed on all 3 attempts. Issue search for the message finds none; #285 has 0 comments.",
+     "fix": "Open an issue for the stale base SHA, and fix it by recording the checkout merge commit's actual second parent. Add this run's 27 ms case to #285."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers",
+   "status": "ok",
+   "findings": []
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "ok",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}

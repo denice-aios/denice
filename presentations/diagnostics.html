@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Diagnostics</title>
+<!-- The decided visuals are drawn live by the design site's own components (../design/), not redrawn here.
+     Everything loads from this repo: no network. Keys: Right/Left (or Space, PageDown/PageUp), Home/End, F for full screen,
+     P to replay the slide's animation. #3 opens slide 3. ?clean hides the counter and the hint (for screen capture). -->
+<link rel="stylesheet" href="../design/components.css">
+<link rel="stylesheet" href="../design/pages.css">
+<link rel="stylesheet" href="../design/conversation/conversation.css">
+<link rel="stylesheet" href="../design/diagnostics.css">
+<style>
+  /* The deck's own chrome, on the style guide's tokens (dark = JARVIS classic). */
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+  body { font-family: var(--dn-font); color: var(--dn-text); }
+  .dk-viewport { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
+  .dk-stage { position: relative; width: 1920px; height: 1080px; flex: none; transform-origin: center; overflow: hidden;
+    background: radial-gradient(1200px 700px at 50% 42%, rgba(var(--dn-accent-rgb), .07), transparent 70%), var(--dn-ground); }
+  .dk-slide { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr; padding: 72px 96px 88px; gap: 32px;
+    opacity: 0; visibility: hidden; transition: opacity var(--dn-motion-page) var(--dn-ease-standard), visibility 0s linear var(--dn-motion-page); }
+  .dk-slide[data-on="true"] { opacity: 1; visibility: visible; transition: opacity var(--dn-motion-page) var(--dn-ease-standard); }
+  .dk-slide[hidden] { display: none; }
+  .dk-head h1 { margin: 0; font-size: 64px; line-height: 72px; font-weight: 600; letter-spacing: -.01em; max-width: none; }
+  .dk-head p { margin: 16px 0 0; font-size: 28px; line-height: 40px; color: var(--dn-secondary); max-width: 1400px; }
+  .dk-head q, .dk-quote { quotes: '\201C' '\201D'; }
+  .dk-head .dk-tim { font-style: italic; }
+  .dk-visual { position: relative; min-height: 0; display: grid; place-items: center; }
+  .dk-accent { color: var(--dn-accent); }
+  .dk-count { position: fixed; right: 24px; bottom: 16px; z-index: 5; font: 600 15px/24px var(--dn-font); color: var(--dn-muted);
+    font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+  .dk-hint { position: fixed; left: 24px; bottom: 16px; z-index: 5; font: 13px/24px var(--dn-font); color: var(--dn-muted); }
+  body.dk-clean .dk-count, body.dk-clean .dk-hint { display: none; }
+
+  /* Denice's window, through the design site's own harness (WindowFrame, fit). Only the harness's size labels are hidden. */
+  .dk-win { width: 100%; height: 100%; }
+  .dk-win .pg-viewport { height: 100%; border: 0; padding: 0; display: grid; place-items: center; overflow: hidden; }
+  .dk-win .pg-size, .dk-win .pg-zoomtag { display: none; }
+  .dk-win .pg-window { box-shadow: 0 0 0 1px rgba(var(--dn-accent-rgb), .18), 0 0 80px rgba(var(--dn-accent-rgb), .12); }
+
+  /* 1. The boot */
+  .dk-boot { grid-template-rows: 1fr auto; }
+  .dk-boot .dk-head, .dk-close .dk-head { text-align: center; }
+  .dk-boot .dk-head p, .dk-close .dk-head p { margin-left: auto; margin-right: auto; }
+  .dk-boot .dk-head h1 { font-size: 80px; line-height: 88px; }
+  .dk-power { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; font: 600 22px/1 var(--dn-font);
+    color: var(--dn-text); background: rgba(var(--dn-accent-rgb), .14); border: 1px solid var(--dn-accent); border-radius: var(--dn-radius-pill);
+    padding: 16px 32px; cursor: pointer; }
+  .dk-power[hidden] { display: none; }
+  #orbTools, #orbTimeline, #orbStripHost, #orbHidden { display: none; }
+
+  /* 2. The script */
+  .dk-code { margin: 0; padding: 40px 56px; border: 1px solid var(--dn-divider); border-radius: 16px; background: var(--dn-surface);
+    font: 34px/56px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-secondary); counter-reset: ln; min-width: 900px; }
+  .dk-code span { display: block; padding: 0 16px; border-left: 4px solid transparent; transition: background var(--dn-motion-control), color var(--dn-motion-control), border-color var(--dn-motion-control); }
+  .dk-code span[data-lit="true"] { color: var(--dn-text); background: rgba(var(--dn-accent-rgb), .10); border-left-color: var(--dn-accent); }
+  .dk-code .k { color: var(--dn-accent); }
+  .dk-file { margin-top: 16px; font: 22px/32px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-muted); text-align: center; }
+
+  /* 4. Three views */
+  .dk-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; width: 100%; align-content: center; }
+  .dk-three figure { margin: 0; display: grid; grid-template-rows: 380px auto; min-height: 0; }
+  .dk-three figcaption { text-align: center; font-size: 28px; line-height: 40px; color: var(--dn-secondary); padding-top: 12px; }
+  .dk-three figcaption b { color: var(--dn-text); font-weight: 600; }
+
+  /* 6. CI on three systems; 7. recordings */
+  .dk-flow { display: grid; grid-template-columns: 320px 200px 360px 200px 440px; align-items: center; justify-content: center; }
+  .dk-box { border: 1px solid var(--dn-divider); border-radius: 16px; background: var(--dn-surface); padding: 24px 28px; text-align: center; }
+  .dk-box b { display: block; font-size: 30px; line-height: 40px; font-weight: 600; }
+  .dk-box span { display: block; font-size: 22px; line-height: 32px; color: var(--dn-secondary); }
+  .dk-box code, .dk-mono { font: 22px/32px ui-monospace, SFMono-Regular, Menlo, monospace; background: none; padding: 0; color: var(--dn-accent); }
+  .dk-lanes { display: grid; gap: 142px; }
+  .dk-lane { display: grid; grid-template-columns: 1fr; }
+  .dk-wire { position: relative; height: 4px; margin: 0 16px; border-radius: 2px; background: var(--dn-divider); overflow: hidden; }
+  .dk-wire::after { content: ''; position: absolute; top: 0; left: -30%; width: 30%; height: 100%; border-radius: 2px;
+    background: linear-gradient(90deg, transparent, var(--dn-accent), transparent); animation: dk-flow 1.6s linear infinite; }
+  .dk-wire[data-d="1"]::after { animation-delay: .4s; } .dk-wire[data-d="2"]::after { animation-delay: .8s; }
+  @keyframes dk-flow { to { left: 100%; } }
+  .dk-rec { display: grid; grid-template-columns: 1fr; gap: 24px; }
+  .dk-rec .dk-box { display: grid; grid-template-columns: 48px 1fr; gap: 16px; align-items: center; text-align: left; }
+  .dk-dot { width: 20px; height: 20px; border-radius: 50%; background: var(--dn-error); justify-self: center; animation: dk-blink 1.2s ease-in-out infinite; }
+  @keyframes dk-blink { 50% { opacity: .25; } }
+  .dk-out { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; width: 100%; }
+  .dk-film { border: 1px solid var(--dn-divider); border-radius: 16px; background: var(--dn-surface); overflow: hidden; }
+  .dk-film .dk-screen { height: 240px; display: grid; place-items: center; background: #04070b; position: relative; }
+  .dk-play { width: 0; height: 0; border-left: 44px solid var(--dn-accent); border-top: 28px solid transparent; border-bottom: 28px solid transparent; margin-left: 12px; }
+  .dk-film .dk-tag { position: absolute; left: 16px; top: 16px; font: 600 15px/24px var(--dn-font); letter-spacing: .08em; text-transform: uppercase; color: var(--dn-muted); }
+  .dk-film footer { padding: 20px 24px; display: grid; gap: 4px; }
+  .dk-film footer b { font: 24px/32px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-text); }
+  .dk-film footer span { font: 20px/28px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-secondary); }
+  .dk-dest { margin-top: 40px; display: flex; justify-content: center; gap: 32px; }
+  .dk-pill { font-size: 26px; line-height: 40px; padding: 8px 28px; border-radius: var(--dn-radius-pill); border: 1px solid var(--dn-accent); color: var(--dn-text); background: rgba(var(--dn-accent-rgb), .10); }
+
+  /* 8. Build log */
+  .dk-log { position: relative; width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); gap: 24px; align-items: end; }
+  .dk-log::before { content: ''; position: absolute; left: 0; right: 0; bottom: -28px; height: 4px; border-radius: 2px; background: var(--dn-divider); }
+  .dk-pr { border: 1px solid var(--dn-divider); border-radius: 16px; background: var(--dn-surface); padding: 20px; opacity: 0; transform: translateY(24px); }
+  .dk-slide[data-on="true"] .dk-pr { animation: dk-rise var(--dn-motion-display) var(--dn-ease-standard) both; }
+  .dk-pr:nth-child(2) { animation-delay: .5s !important; } .dk-pr:nth-child(3) { animation-delay: 1s !important; }
+  .dk-pr:nth-child(4) { animation-delay: 1.5s !important; } .dk-pr:nth-child(5) { animation-delay: 2s !important; }
+  @keyframes dk-rise { to { opacity: 1; transform: none; } }
+  .dk-pr .dk-screen { height: 150px; border-radius: 8px; background: #04070b; display: grid; place-items: center; margin-bottom: 16px; }
+  .dk-pr .dk-play { border-left-width: 30px; border-top-width: 19px; border-bottom-width: 19px; }
+  .dk-pr b { display: block; font-size: 24px; line-height: 32px; font-weight: 600; }
+  .dk-pr span { display: block; font: 18px/28px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-secondary); }
+
+  /* 9. Marketing */
+  .dk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; width: 100%; height: 100%; }
+  .dk-two figure { margin: 0; display: grid; grid-template-rows: 1fr auto; min-height: 0; }
+  .dk-two figcaption { text-align: center; font-size: 30px; line-height: 40px; padding-top: 16px; }
+  .dk-two figcaption span { display: block; font-size: 22px; line-height: 32px; color: var(--dn-secondary); }
+
+  /* 10. Command line only */
+  .dk-cli { display: grid; grid-template-columns: auto 120px auto 120px auto; align-items: center; }
+  .dk-term { width: 900px; border: 1px solid var(--dn-divider); border-radius: 16px; background: #04070b; overflow: hidden; }
+  .dk-term header { height: 40px; display: flex; gap: 8px; align-items: center; padding: 0 16px; background: var(--dn-raised); }
+  .dk-term header i { width: 12px; height: 12px; border-radius: 50%; background: var(--dn-edge); }
+  .dk-term pre { margin: 0; padding: 32px; font: 28px/44px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-text); white-space: pre; }
+  .dk-term pre em { font-style: normal; color: var(--dn-accent); }
+  .dk-caret { display: inline-block; width: 16px; height: 34px; vertical-align: -6px; background: var(--dn-accent); animation: dk-blink 1s steps(1) infinite; }
+  .dk-lock { width: 200px; height: 200px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--dn-accent);
+    box-shadow: 0 0 48px rgba(var(--dn-accent-rgb), .25); color: var(--dn-accent); }
+  .dk-lock svg { width: 96px; height: 96px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .dk-arrow { height: 4px; margin: 0 16px; background: var(--dn-accent); position: relative; }
+  .dk-arrow::after { content: ''; position: absolute; right: -2px; top: -10px; border-left: 18px solid var(--dn-accent); border-top: 12px solid transparent; border-bottom: 12px solid transparent; }
+
+  /* 11. Status */
+  .dk-status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; width: 100%; }
+  .dk-st { border: 1px solid var(--dn-divider); border-radius: 16px; background: var(--dn-surface); padding: 40px; text-align: center; }
+  .dk-st i { display: block; width: 32px; height: 32px; margin: 0 auto 24px; border-radius: 50%; border: 3px solid var(--dn-divider); }
+  .dk-st b { display: block; font-size: 36px; line-height: 48px; font-weight: 600; }
+  .dk-st span { display: block; margin-top: 8px; font-size: 26px; line-height: 36px; color: var(--dn-secondary); }
+  .dk-st[data-st="done"] { border-color: var(--dn-accent); }
+  .dk-st[data-st="done"] i { border-color: var(--dn-accent); background: var(--dn-accent); }
+  .dk-st[data-st="now"] i { border-color: var(--dn-accent); animation: dk-pulse 1.4s ease-in-out infinite; }
+  .dk-st[data-st="next"] { opacity: .6; }
+  @keyframes dk-pulse { 50% { box-shadow: 0 0 0 12px rgba(var(--dn-accent-rgb), .0), 0 0 24px rgba(var(--dn-accent-rgb), .6); } }
+
+  /* 12. Close */
+  .dk-close { grid-template-rows: 1fr auto; }
+  .dk-close .dk-visual img { width: 520px; height: 520px; filter: drop-shadow(0 0 48px rgba(var(--dn-accent-rgb), .18)); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dk-slide, .dk-slide[data-on="true"] { transition: none; }
+    .dk-wire::after, .dk-dot, .dk-caret, .dk-st[data-st="now"] i { animation: none; }
+    .dk-slide[data-on="true"] .dk-pr { animation-name: dn-dg-fade; }
+  }
+</style>
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div class="dk-viewport"><div class="dk-stage" id="stage">
+
+  <!-- 1. The boot: the orb startup, live (orb-startup.js) -->
+  <section class="dk-slide dk-boot" data-anim="boot" aria-label="Denice Diagnostics">
+    <div class="dk-visual">
+      <div class="dk-win" id="frame"></div>
+      <button class="dk-power" id="power" type="button" hidden>Power on</button>
+    </div>
+    <div class="dk-head"><h1>Denice <span class="dk-accent">Diagnostics</span></h1><p>Every build runs one script, and records it.</p></div>
+  </section>
+
+  <!-- 2. The script (script-language.html, "The CPU card, end to end") -->
+  <section class="dk-slide" data-anim="script">
+    <div class="dk-head"><h1>One script per build.</h1><p>Plain YAML, kept in the repo's <span class="dk-mono">diagnostics/</span> folder.</p></div>
+    <div class="dk-visual"><div><pre class="dk-code" id="code"></pre><div class="dk-file">diagnostics/ &middot; one script for each build</div></div></div>
+  </section>
+
+  <!-- 3. The run: Golden Right, the cards and the runner playing the script -->
+  <section class="dk-slide" data-anim="run">
+    <div class="dk-head"><h1>Watch it run.</h1><p>A live cursor walks the script. Each step reports where it is.</p></div>
+    <div class="dk-visual"><div class="dk-win" id="runWin"></div></div>
+  </section>
+
+  <!-- 4. One card, three views -->
+  <section class="dk-slide" data-anim="views">
+    <div class="dk-head"><h1>One card, three views.</h1><p>The OS card and the CPU card in Compact, Golden and Full.</p></div>
+    <div class="dk-visual"><div class="dk-three" id="three"></div></div>
+  </section>
+
+  <!-- 5. Unknown, never made up -->
+  <section class="dk-slide" data-anim="unknown">
+    <div class="dk-head"><h1>Nothing made up.</h1><p>A fact Denice can't read says <b>Unknown</b>, with the reason.</p></div>
+    <div class="dk-visual"><div class="dk-win" id="unknownWin"></div></div>
+  </section>
+
+  <!-- 6. CI on three systems -->
+  <section class="dk-slide" data-anim="ci">
+    <div class="dk-head"><h1>Every build, on three systems.</h1><p>CI launches Denice through the real loader on macOS, Windows and Linux.</p></div>
+    <div class="dk-visual">
+      <div class="dk-flow">
+        <div class="dk-box"><b>The build's script</b><code>diagnostics/</code></div>
+        <div class="dk-wire"></div>
+        <div class="dk-box"><b>The real loader</b><span>loader &rarr; host &rarr; Denice</span></div>
+        <div class="dk-lanes"><div class="dk-wire"></div><div class="dk-wire" data-d="1"></div><div class="dk-wire" data-d="2"></div></div>
+        <div class="dk-rec">
+          <div class="dk-box"><i class="dk-dot"></i><div><b>macOS</b><span>recording</span></div></div>
+          <div class="dk-box"><i class="dk-dot"></i><div><b>Windows</b><span>recording</span></div></div>
+          <div class="dk-box"><i class="dk-dot"></i><div><b>Linux</b><span>recording</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. The recordings go into the release output and the PR -->
+  <section class="dk-slide" data-anim="out">
+    <div class="dk-head"><h1>Recorded, and kept.</h1><p>A video and a result for each system, in the release output and linked from the PR.</p></div>
+    <div class="dk-visual"><div style="width:100%">
+      <div class="dk-out">
+        <div class="dk-film"><div class="dk-screen"><span class="dk-tag">macOS</span><i class="dk-play"></i></div><footer><b>diagnostics-macos.mp4</b><span>+ result .txt</span></footer></div>
+        <div class="dk-film"><div class="dk-screen"><span class="dk-tag">Windows</span><i class="dk-play"></i></div><footer><b>diagnostics-windows.mp4</b><span>+ result .txt</span></footer></div>
+        <div class="dk-film"><div class="dk-screen"><span class="dk-tag">Linux</span><i class="dk-play"></i></div><footer><b>diagnostics-linux.mp4</b><span>+ result .txt</span></footer></div>
+      </div>
+      <div class="dk-dest"><span class="dk-pill">Release output</span><span class="dk-pill">Linked from the PR</span></div>
+    </div></div>
+  </section>
+
+  <!-- 8. The build log -->
+  <section class="dk-slide" data-anim="log">
+    <div class="dk-head"><h1>A build log you can watch.</h1><p class="dk-tim">&ldquo;This is how we will start documenting features as they come in with a PR and build the build log and visual notice of what we have done.&rdquo; &mdash; Tim</p></div>
+    <div class="dk-visual"><div class="dk-log">
+      <div class="dk-pr"><div class="dk-screen"><i class="dk-play"></i></div><b>Feature PR</b><span>diagnostics-&lt;os&gt;.mp4</span></div>
+      <div class="dk-pr"><div class="dk-screen"><i class="dk-play"></i></div><b>Feature PR</b><span>diagnostics-&lt;os&gt;.mp4</span></div>
+      <div class="dk-pr"><div class="dk-screen"><i class="dk-play"></i></div><b>Feature PR</b><span>diagnostics-&lt;os&gt;.mp4</span></div>
+      <div class="dk-pr"><div class="dk-screen"><i class="dk-play"></i></div><b>Feature PR</b><span>diagnostics-&lt;os&gt;.mp4</span></div>
+      <div class="dk-pr"><div class="dk-screen"><i class="dk-play"></i></div><b>Feature PR</b><span>diagnostics-&lt;os&gt;.mp4</span></div>
+    </div></div>
+  </section>
+
+  <!-- 9. Proof for us, footage for everyone -->
+  <section class="dk-slide" data-anim="show">
+    <div class="dk-head"><h1>Proof for us. Footage for everyone.</h1><p>The recording that checks a build also shows what Denice can do.</p></div>
+    <div class="dk-visual"><div class="dk-two">
+      <figure><div class="dk-win" id="showWin"></div><figcaption>For the team<span>Did this build do what its script says?</span></figcaption></figure>
+      <figure><div class="dk-win" id="footWin"></div><figcaption>For everyone else<span>Real Denice, on a real machine, every build</span></figcaption></figure>
+    </div></div>
+  </section>
+
+  <!-- 10. Command line only -->
+  <section class="dk-slide" data-anim="cli">
+    <div class="dk-head"><h1>Command line only.</h1><p class="dk-tim">&ldquo;Diagnostic scripts must be cli launched for now.&rdquo; &mdash; Tim</p></div>
+    <div class="dk-visual"><div class="dk-cli">
+      <div class="dk-term"><header><i></i><i></i><i></i></header><pre>$ denice gui <em>--diagnostics-script</em> &lt;script.yaml&gt;
+  <em>--record</em> &lt;file.mp4&gt; <span class="dk-caret"></span></pre></div>
+      <div class="dk-arrow"></div>
+      <div class="dk-lock" aria-label="Locked"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <div class="dk-arrow"></div>
+      <div class="dk-box"><b>Runs</b><span>nothing else can start one</span></div>
+    </div></div>
+  </section>
+
+  <!-- 11. Where it stands -->
+  <section class="dk-slide" data-anim="status">
+    <div class="dk-head"><h1>Where it stands.</h1><p>The design is decided. The build is under way.</p></div>
+    <div class="dk-visual"><div class="dk-status">
+      <div class="dk-st" data-st="done"><i></i><b>Design</b><span>Decided</span></div>
+      <div class="dk-st" data-st="now"><i></i><b>Production build</b><span>Being built now</span></div>
+      <div class="dk-st" data-st="next"><i></i><b>First CI recordings</b><span>Next</span></div>
+    </div></div>
+  </section>
+
+  <!-- 12. Close -->
+  <section class="dk-slide dk-close" data-anim="close">
+    <div class="dk-visual"><img src="../design/brand/aaie-logo-assembled-02.png" alt="The Adaptive AI Enterprise"></div>
+    <div class="dk-head"><h1>Denice</h1><p>The Adaptive AI Enterprise</p></div>
+  </section>
+
+</div></div>
+<div class="dk-count" id="count" aria-live="polite"></div>
+<div class="dk-hint">&larr; &rarr; or click &middot; F full screen &middot; P replay</div>
+
+<!-- orb-startup.js expects its page's parts; the deck shows only the window, so its controls stay hidden here -->
+<div id="orbHidden"><div id="orbTools"></div><div id="orbTimeline"></div><div id="orbStripHost"><ol id="orbStrip"></ol></div><canvas id="jarvisOrb"></canvas><canvas id="deniceOrb"></canvas></div>
+
+<script src="../design/layout.js"></script>
+<script src="../design/components.js"></script>
+<script src="../design/pages.js"></script>
+<script src="../design/conversation/conversation.js"></script>
+<script src="../design/diagnostics.js"></script>
+<script src="../design/brand/aaie-logo-02-points.js"></script>
+<script src="../design/denice-orb.js"></script>
+<script>
+  // orb-startup.js finds its parts by id (#tools, #frame, #timeline, #strip). The deck gives it the window (#frame, on
+  // slide 1) and hidden stand-ins for the rest, renamed back here before it loads.
+  ['tools', 'timeline', 'strip'].forEach((id) => { document.getElementById('orb' + id[0].toUpperCase() + id.slice(1)).id = id; });
+  // The JARVIS reference orb (beside Denice's on orb-startup.html) is not shown in the deck: a no-op stands in for it,
+  // so the 4,000-line three.js bundle and its WebGL context are not loaded for a canvas nobody sees.
+  window.JarvisOrb = { createOrb: () => ({ setState() {} }) };
+</script>
+<script src="../design/orb-startup.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h, applyTheme } = DeniceUI, { WindowFrame } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics;
+  const W = 1280, H = 800;
+  const stage = document.getElementById('stage');
+  const slides = [...stage.querySelectorAll('.dk-slide')];
+  if (new URLSearchParams(location.search).has('clean')) document.body.classList.add('dk-clean');
+
+  // Marketing: no third-party logos. Every brand is put on the cards' own opt-out list, so each card shows the design
+  // site's plain display mark and the name instead (diagnostics.js, logoFor / HeadCard: "No logo (the maker opted out)").
+  const NO_LOGOS = Object.keys(D.BRANDS);
+  const VIEWS = {
+    compact: { name: 'Compact', mode: 'compactBoth', diagnostics: 'rightBar', where: 'rightBar' },
+    golden: { name: 'Golden', mode: 'goldenRight', diagnostics: true, where: 'display' },
+    full: { name: 'Full', mode: 'full', diagnostics: true, where: 'display' },
+  };
+  const SCRIPT = ['show OS', 'show Chip', 'end'];
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Denice's window with Diagnostics in one view, drawn by the design site's ProposedWindow, CardsView and RunnerPanel
+   *  (as diagnostics.html does). run(): plays the script in Golden (a newer run makes an older one stop drawing). */
+  function DiagWindow(host, view, machine) {
+    const frame = WindowFrame(host, { width: W, height: H, fit: true });
+    const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
+    const cv = D.CardsView({}), runner = view === 'golden' ? D.RunnerPanel({}) : null;
+    const HEADS = { os: () => D.osHead(D.OS[machine], NO_LOGOS), cpu: () => D.cpuHead(D.CPU[machine], NO_LOGOS) };
+    const shown = [];
+    const heads = (keys) => keys.map((k) => HEADS[k]());
+    function draw(keys, enter) {
+      const V = VIEWS[view];
+      win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
+      D.place(win, cv, V.where);
+      cv.set({ density: view, heads: heads(keys), footer: runner ? runner.el : null, enter });
+    }
+    let gen = 0;
+    async function run(loop) {
+      const me = ++gen;
+      do {
+        shown.length = 0; draw([], true);
+        await D.run(SCRIPT, {
+          show: (what) => new Promise((done) => {
+            if (me !== gen) return;
+            shown.push(what);
+            cv.set({ heads: heads(shown), onShown: (i) => { if (i === shown.length - 1) done(); } });
+          }),
+          stopRecording: () => later(1000),
+          pause: () => later(1000),
+        }, (snap) => { if (me === gen && runner) runner.set({ snap }); });
+        if (loop && me === gen) await later(2500);
+      } while (loop && me === gen);
+    }
+    if (runner) runner.set({ snap: { run: { state: 'Waiting', stage: 'Not started' }, steps: SCRIPT.map((command) => ({ command, state: 'Waiting' })) } });
+    draw(runner ? [] : ['os', 'cpu'], false);
+    return { run, stop: () => { gen++; } };
+  }
+
+  // ── 1. The boot: orb-startup.js has drawn its window into #frame; Play is its own button ──
+  const orbButtons = [...document.querySelectorAll('#tools button')];
+  const orbPlay = orbButtons.find((b) => b.textContent === 'Play');
+  const tightBeat = document.querySelector('#timeline .os-beat[data-id="tight"]');
+  const power = document.getElementById('power');
+  // The startup's sound needs a user's press first (browsers hold audio until then): before any press the orb holds its
+  // first beat and Power on is shown; any key or click starts it.
+  function boot() {
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) { tightBeat.click(); power.hidden = false; return; }
+    power.hidden = true; orbPlay.click();
+  }
+  power.addEventListener('click', (e) => { e.stopPropagation(); boot(); });
+
+  // ── 2. The script: script-language.html's "The CPU card, end to end" YAML, lit line by line in step with the run ──
+  const TRACE = [['language: denice-script/1'], ['run:'], ['  - call:', 's0'], ['      action: diagnostics.show', 's0'], ['      with: { card: os }', 's0'],
+    ['  - call:', 's1'], ['      action: diagnostics.show', 's1'], ['      with: { card: cpu }', 's1'], ['  - end:', 's2']];
+  const code = document.getElementById('code');
+  const lines = TRACE.map(([text, id]) => {
+    const m = text.match(/^(\s*-?\s*)([\w.]+)(:)(.*)$/);
+    const el = h('span', { 'data-id': id || '' });
+    el.append(m ? m[1] : '', m ? h('i', { class: 'k', style: 'font-style:normal', text: m[2] }) : text, m ? m[3] + m[4] : '');
+    return el;
+  });
+  code.append(...lines);
+  let codeTimer = null;
+  function litScript() {
+    clearInterval(codeTimer);
+    let i = -1;
+    const step = () => { i = (i + 1) % 4; lines.forEach((l) => (l.dataset.lit = String(i < 3 && l.dataset.id === 's' + i))); };
+    step(); codeTimer = setInterval(step, 1400);
+  }
+
+  // ── 3, 4, 5, 9: Denice's windows ──
+  const runWin = DiagWindow(document.getElementById('runWin'), 'golden', 'macos');
+  const three = document.getElementById('three');
+  const threeWins = ['compact', 'golden', 'full'].map((v) => {
+    const fig = h('figure', {}, [h('div', { class: 'dk-win' }), h('figcaption', {}, [h('b', { text: VIEWS[v].name })])]);
+    three.append(fig);
+    return DiagWindow(fig.firstChild, v, 'macos');
+  });
+  DiagWindow(document.getElementById('unknownWin'), 'full', 'windows');
+  const showWin = DiagWindow(document.getElementById('showWin'), 'golden', 'linux');
+  // 9's second window: the same run on the Mac's readings, looping, as the footage would show it
+  const showWin2 = DiagWindow(document.getElementById('footWin'), 'golden', 'macos');
+
+  // Every Denice window in the deck is drawn dark (JARVIS classic), whatever the system's setting.
+  document.querySelectorAll('.dn-shell').forEach((el) => applyTheme(el, 'dark'));
+
+  // ── The deck ──
+  const ENTER = {
+    boot, script: litScript,
+    run: () => runWin.run(false),
+    views: () => threeWins[1].run(false),
+    show: () => { showWin.run(true); setTimeout(() => showWin2.run(true), 900); },
+  };
+  const LEAVE = { script: () => clearInterval(codeTimer), run: () => runWin.stop(), views: () => threeWins[1].stop(), show: () => { showWin.stop(); showWin2.stop(); } };
+  let at = -1;
+  const count = document.getElementById('count');
+  function go(n, replay) {
+    n = Math.max(0, Math.min(slides.length - 1, n));
+    if (n === at && !replay) return;
+    if (at >= 0) { const a = slides[at].dataset.anim; if (LEAVE[a]) LEAVE[a](); slides[at].dataset.on = 'false'; }
+    at = n;
+    const s = slides[at];
+    // Restart the slide's CSS animations: take it out of the "on" state for one frame
+    s.dataset.on = 'false'; void s.offsetWidth; s.dataset.on = 'true';
+    const a = s.dataset.anim; if (ENTER[a]) ENTER[a]();
+    count.textContent = (at + 1) + ' / ' + slides.length;
+    history.replaceState(null, '', location.search + '#' + (at + 1));
+  }
+  addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); go(at + 1); }
+    else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); go(at - 1); }
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(slides.length - 1);
+    else if (e.key === 'p' || e.key === 'P') go(at, true);
+    else if (e.key === 'f' || e.key === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); }
+  });
+  addEventListener('click', (e) => { if (e.target.closest('button, a')) return; go(e.clientX < innerWidth / 3 ? at - 1 : at + 1); });
+
+  // Fit the 1920 x 1080 stage to the window, 16:9
+  function fit() { stage.style.transform = 'scale(' + Math.min(innerWidth / 1920, innerHeight / 1080) + ')'; }
+  addEventListener('resize', fit); fit();
+  const start = parseInt(location.hash.slice(1), 10);
+  go(Number.isFinite(start) ? start - 1 : 0);
+})();
+</script>
+</body>
+</html>

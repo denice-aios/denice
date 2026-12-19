@@ -1,0 +1,159 @@
+{
+ "id": "pr299-1",
+ "agent": "native-owners report worker (PR #299 into working, draft, branch native-owners-report, head c89829f9)",
+ "work": "DN0113 now treats a Denice Handle (the base record and every record derived from it) as a native value. A record's own IEquatable<itself> is no longer read, so each record is reported once, through its base. New report-only rule DN0119 (Info) reports: each production type's native facts, each member whose signature carries a native value, each reference to another Denice type or member (the callers), and each call that hands a native value or a native name from one type to another. A native name is an integer from a native function whose name says it creates something (gen, create, alloc, new). Its integer out arguments are names. Its integer return is a name only when it has no out, ref or pointer argument. CI run 50516594614 green (Dec 19, 11:20 to 11:39 AM); most jobs were reused from run 50513633939 on the same source tree.",
+ "verdict": "problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works end to end",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "DN0119 counts 10 calls into native functions as crossings from one type to another. EglGraphics calls GLES and EGL functions through [UnmanagedFunctionPointer] delegates (CreateImageFunction, DestroyImageFunction, ImageTargetFunction, FenceSyncFunction x2, DeleteSyncFunction x2, ClientWaitSyncFunction, GetStringFunction, GetStringAtFunction). Each delegate is a nested type, so the rule counts the call as another type's method. The PR's own rule says 'a call into a native delegate is a native call, not a crossing', but only NativeNames applies it. The raw-value path (NativeOwnerFacts.OfCrossing) skips only P/Invokes. All 10 are on the page as 'between other classes' crossings (inside the 1134). The owner-to-owner list is not affected.",
+     "where": "analyzers/Denice.Analyzers/NativeOwnerFacts.cs OfCrossing (skips PInvoke.IsPInvoke only); NativeNames.cs OnCall (also skips NativeThings.IsNativeDelegateInvoke)",
+     "evidence": "DN0119 crossing records in ~/code/macos/denice/native-owners-runs/main4/linux-x64, e.g. 'crossing|...EglGraphics|...GlesFunctions.FenceSyncFunction::Invoke|return (nint)'. GlesFunctions.cs:153 and EglGraphics.cs:47 mark these delegates [UnmanagedFunctionPointer]. design/data/native-owners.json crossings.items: 10 such entries, all of kind 'other'.",
+     "fix": "Use one predicate for 'a call from one Denice type to another that is not a native call' (skip P/Invokes and native delegate Invokes). Have OfCrossing and NativeNames.OnCall both call it. Add a test where a raw nint goes into an [UnmanagedFunctionPointer] delegate. Then regenerate the page."
+    },
+    {
+     "what": "Rule ids are unique. DN0119 appears only in #299. #277 adds DN0118 (AllocationFree), #266 adds DN0111, #297 adds DN0017. #279, #300, #302, #303 and the other open PRs add no ids. The unpushed callback hand-off branch uses DN0117. Working's Unshipped list has no duplicates.",
+     "where": "analyzers/Denice.Analyzers/AnalyzerReleases.Unshipped.md on working and on every open PR head",
+     "evidence": "git diff origin/working...<each open PR head> on AnalyzerReleases.Unshipped.md; git grep '\"DN0119\"' on #277, #279, #300, #303 heads: no hits.",
+     "fix": "None."
+    },
+    {
+     "what": "The report rule does not fail builds. DN0119 is Info. No .editorconfig or globalconfig raises its severity. WarningsNotAsErrors in Directory.Build.props is still only $(WarningsNotAsErrors). In the reused CI run, the linux job built the branch, printed no DN0119 lines, and passed all 1507 analyzer tests.",
+     "where": "NativeOwnersReportAnalyzer.cs (defaultSeverity Info); Directory.Build.props:67; .editorconfig",
+     "evidence": "CI run 50513633939, linux job: 'Passed! - Failed: 0, Passed: 1507 ... Denice.Analyzers.Tests.dll'.",
+     "fix": "None."
+    },
+    {
+     "what": "The head will conflict with two other open PRs. With #277 the conflict is in AnalyzerReleases.Unshipped.md (adjacent new lines). With #279 it is in NativeValueConfinementAnalyzerTests.cs, because both rewrite the DN0113 test runner. Merging #302 causes no conflict.",
+     "where": "git merge-tree review/pr277 review/pr299; git merge-tree review/pr279 review/pr299",
+     "evidence": "CONFLICT (content) in AnalyzerReleases.Unshipped.md (#277) and in NativeValueConfinementAnalyzerTests.cs (#279).",
+     "fix": "Resolve the conflicts in whichever PR lands second."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did all and only what was asked",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "All parts are present: DN0113 counts a Handle, each record once through its base; DN0119 reports types, members, callers and crossings; native names are counted as asked; DXGI shared handles needed no code (they are already nint behind Handle records, and the page lists the 8 crossings). Nothing outside the analyzers changed. On native names, the brief says names count 'only when ... it has no out/ref/pointer argument'. The code makes a creating call's integer out arguments names and treats its return as a status when there is such an argument. That is the only reading that fits the brief's own examples: glGenTextures and cuMemAlloc both give back their name through an out argument (Angle.cs 'GlGenTextures(int count, out uint texture)', 'MemAlloc(out ulong pointer, ...)').",
+     "where": "NativeThings.IsNameCreation; NativeNames.IsSeed and OnCall",
+     "evidence": "Code read; the 11 DN0119 'name' records in main4 are GL textures, framebuffers and CudaDriver::Allocate.",
+     "fix": "None."
+    },
+    {
+     "what": "The PR title still says 'DN0118 report-only facts'. DN0118 is #277's AllocationFree rule. The body and code say DN0119.",
+     "where": "PR #299 title",
+     "evidence": "gh pr view 299 --json title: 'Native owners report: DN0113 counts a Denice Handle as a native value; DN0118 report-only facts'.",
+     "fix": "Change the title to DN0119."
+    },
+    {
+     "what": "The rule's Unshipped.md line and its description don't mention the native-name and name-candidate records the rule now writes.",
+     "where": "AnalyzerReleases.Unshipped.md DN0119 line; NativeOwnersReportAnalyzer Rule description",
+     "evidence": "Diff read.",
+     "fix": "Add the native names to both texts."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks (suppressions, weakened tests, DRY)",
+   "status": "problems",
+   "findings": [
+    {
+     "what": "There are two copies of one test runner. #299's ReportRuleRunner and the callback hand-off branch's ProductionRuleRunner are the same code line for line. Each was pulled out of the same private RunAsync in the DN0113 tests. The only difference is that one takes the rule id and the other reads it from SupportedDiagnostics[0]. Both branches leave the merge to 'when both land'. That postpones a DRY break that exists now. The callback branch is not on origin at all (no remote ref), so #299 cannot see it.",
+     "where": "analyzers/Denice.Analyzers.Tests/ReportRuleRunner.cs (#299); analyzers/Denice.Analyzers.Tests/ProductionRuleRunner.cs (local branch callback-handoff-report, f7b84004, worktree denice-wt-callback-handoff)",
+     "evidence": "Files compared; git ls-remote origin 'refs/heads/callback-handoff*' returns nothing; f7b84004's comment: 'when both land they become one'.",
+     "fix": "Push the callback hand-off branch with a PR based on #299's branch, so it uses ReportRuleRunner and deletes ProductionRuleRunner. Or move the one runner into whichever PR lands first and rebase the other onto it."
+    },
+    {
+     "what": "The rule tells native calls from crossings in two places that disagree (see check 1). NativeOwnerFacts.OfCrossing and NativeNames.OnCall each repeat 'caller is a type, callee is in a Denice assembly, callee's type is not the caller's'. Only one of them skips native delegates. Handle is also identified two ways: NativeThings.IsHandleValue matches by name, and NativeOwnerFacts.BoxedTypeOf uses GetTypeByMetadataName(Handle`1).",
+     "where": "NativeOwnerFacts.cs OfCrossing, BoxedTypeOf; NativeNames.cs OnCall; NativeThings.IsHandleValue",
+     "evidence": "Code read.",
+     "fix": "One crossing predicate, as in check 1. BoxedTypeOf should walk the base types with the same name match IsHandleValue uses."
+    },
+    {
+     "what": "Three parts of native names have no test. (1) The return of a creating call with no out, ref or pointer argument (glCreateProgram), which the PR names as a source: the tests cover only a gen delegate's out argument and three status returns. (2) The 'namecandidate' records for the cross-assembly join, which the page reports 373 of. (3) Calls into [UnmanagedFunctionPointer] delegates not being crossings.",
+     "where": "analyzers/Denice.Analyzers.Tests/NativeOwnersReportAnalyzerTests.cs NameSource fixture",
+     "evidence": "The fixture has GetError, MemAlloc(out ...), ConverterNew(nint*) and a GenTexturesFunction delegate, and no create-returning-integer declaration. No test asserts a 'namecandidate|' record.",
+     "fix": "Add the three cases."
+    },
+    {
+     "what": "Nothing else broken: no new #pragma, SuppressMessage, NoWarn or Skip; WarningsNotAsErrors untouched; no DN0113 test removed or loosened. The old inline runner became the shared one, and every earlier InlineData case is unchanged.",
+     "where": "Full diff origin/working...c89829f9",
+     "evidence": "grep of added lines for pragma/SuppressMessage/NoWarn/Skip: none.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "problems",
+   "findings": [
+    {
+     "what": "The PR's crossing counts are out of date. The body says 1123 crossings, 467 of them between two native owners. The page data, rebuilt from the same SARIF logs, gives 1134 and 472 (211 into a service, 451 other). The other body counts match: 2388 findings, 771 on a Handle, 0 signatures DN0119 lists that DN0113 misses.",
+     "where": "PR #299 body 'Counts'; design/data/native-owners.json crossings.count/byKind",
+     "evidence": "Ran design/tools/native-owners.py (scratchpad copy) on ~/code/macos/denice/native-owners-runs/main4. The output is field-for-field identical to the committed native-owners.json: 2388 findings, 771 Handle, 1134 crossings, owner-to-owner 472.",
+     "fix": "Update the body to 1134 and 472, or regenerate both after the check 1 fix, which changes 'other' by 10."
+    },
+    {
+     "what": "Only this Mac can reproduce the page's counts. The SARIF logs were built from the local merge branch native-owners-build (283af8d0 = b7c68aac + the callback hand-off branch). That branch's DN0117 is in no pushed branch or PR, and DN0117 supplies the callback findings (141 callback-raw + 237 callback-signature, with 96 callbacks converted). The build is also not of the PR head: c89829f9 merged working afterwards (14 analyzer files and production code changed). The page says 'Source: DN0113, DN0114, DN0115, DN0117 in report mode'. It doesn't name DN0119 as the source of the crossings and doesn't say which commit was built.",
+     "where": "design/native-owners.html src line; design/data/native-owners.json (no commit recorded); ~/code/macos/denice/native-owners-runs/main4-build.out",
+     "evidence": "native-owners-build reflog: 283af8d0 at 10:52:27 AM; main4 build 10:52 to 11:00 AM; git ls-remote shows no callback-handoff branch on origin.",
+     "fix": "Push the callback hand-off branch (see check 3). Record the built commit in native-owners.json and show it, with DN0119, in the page's Source line. Rebuild from pushed heads."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI for the head SHA",
+   "status": "ok",
+   "findings": [
+    {
+     "what": "One CI run exists for c89829f9 (pull_request, 50516594614) and it passed. It ran plan, version, linux-media linux-x64, restore, gpu-linux (prepare, linux, linux-fixtures), linux-start/stop, gpu-proof-save and gate.",
+     "where": "CI run 50516594614, Dec 19 11:20 to 11:39 AM",
+     "evidence": "gh run list --commit c89829f9: one run, success.",
+     "fix": "None."
+    },
+    {
+     "what": "The planner's skips were legitimate. linux, windows, target-tests (linux-x64, win-arm64), all four coverage legs, linux-media arm64, requirements, release-checks, backmerge-checks and devsetup-checks were proven by run 50513633939 (head b7c68aac, 10:52 AM). Proofs are keyed by a hash of the source tree (plan.py key(): source tree, job definition, matrix, upstream keys). c89829f9 only merged working into the branch, so the pull request's merged tree was the same, and every key matched. In that run all reused jobs succeeded, including the analyzer tests (1507 passed). The run failed only at gpu-linux / prepare ('Checkout commit e5d0d1a9 does not have the source head and base as parents', the base-recording problem #303 fixes), and gpu-linux ran fresh here and passed. rust-gate was reused from 50472690240 (Rust unchanged). macOS, gpu-windows and the release and probe jobs are not on the working stage (macOS matrix empty).",
+     "where": ".github/actions/ci-proof-plan/plan.py run_plan/key; plan job log of 50516594614",
+     "evidence": "Plan output: proven = backmerge-checks, coverage x4, devsetup-checks x2, linux, linux-media x2, release-checks, requirements, rust-gate x2, target-tests x2, windows; restore diagnostics-layout-linux-x64 from 50513633939.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers",
+   "status": "minor problems",
+   "findings": [
+    {
+     "what": "The PR depends on local-only work: the callback hand-off branch (callback-handoff-report, worktree denice-wt-callback-handoff, 2 commits) and the merge branch native-owners-build (worktree denice-wt-native-owners) are not pushed. The SARIF inputs for the page are in ~/code/macos/denice/native-owners-runs (main to main4, step1), outside any repo.",
+     "where": "git worktree list; git ls-remote origin",
+     "evidence": "No remote refs for either branch.",
+     "fix": "Push the callback hand-off branch with its PR. native-owners-build is only a local merge for measuring; delete it once the page is rebuilt from pushed heads."
+    },
+    {
+     "what": "The PR body says 1495 analyzer tests pass locally; CI ran 1507 after the working merge. That is not an error, just out of date.",
+     "where": "PR #299 body 'Tests'",
+     "evidence": "CI run 50513633939 linux job.",
+     "fix": "Refresh with the count fix in check 4."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "ok",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}

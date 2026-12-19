@@ -1,0 +1,224 @@
+/* The speech control's styles, Tim's decided design (the Speech control page; the style guide's border-label rule).
+   Nothing here restyles an existing component's current look: every rule targets a proposed class (prefix dn-p-),
+   a proposed data attribute on an existing component (Transcript `data-look`, `data-density`: the proposed `look`
+   prop), or the layout of an existing component INSIDE the speech control. When the speech control is built into
+   components.js, these rules move into components.css and the dn-p- prefix becomes dn-.
+   Spacing follows the style guide: the 8-point grid with a 4-point half step, and internal <= external. */
+
+:root {
+  --dn-p-chip-height: 16px;        /* the status label, on the transcript's top border */
+
+  /* ── The bubble look (Speech control, The bubbles). Two densities from one scale: compact is half of comfortable. ── */
+  --dn-p-bubble-max: 80%;          /* of the log's inner width; the other speaker's side keeps >= 20% clear */
+  --dn-p-bubble-join: 4px;         /* the corner on the speaker's side where a run of turns joins */
+  --dn-p-meta-gap: 4px;            /* label/time line to its bubble (Innovaccer: 4px metadata to bubble) */
+  --dn-p-fade: 16px;               /* top edge fade where earlier turns scroll out of view (and under the chip) */
+  --dn-p-closed-box: 96px;         /* the closed transcript box before the decided one; SpeechRegion sets 124 (box) */
+  /* compact = closed live window */
+  --dn-p-pad-y: 4px;  --dn-p-pad-x: 8px;  --dn-p-radius: 12px;
+  --dn-p-run-gap: 4px; --dn-p-turn-gap: 8px;
+  --dn-p-log-pad-y: 4px; --dn-p-log-pad-x: 8px;
+}
+/* comfortable = open conversation */
+.dn-transcript[data-density="comfortable"] {
+  --dn-p-pad-y: 8px;  --dn-p-pad-x: 12px; --dn-p-radius: 16px;
+  --dn-p-run-gap: 8px; --dn-p-turn-gap: 16px;
+  --dn-p-log-pad-y: 8px; --dn-p-log-pad-x: 12px;
+}
+
+/* ── SpeechRegion layout ── */
+.dn-p-speech { height: 100%; display: flex; flex-direction: column; gap: var(--dn-speech-gap); }
+.dn-p-twrap { position: relative; flex: none; }
+.dn-p-row { flex: none; display: flex; align-items: center; gap: var(--dn-space-2); height: var(--dn-size-small); }
+.dn-p-row > .dn-voice { margin-left: auto; }
+.dn-p-row [hidden], .dn-p-twrap [hidden], .dn-p-speech > [hidden], .dn-p-convo > [hidden] { display: none !important; }
+.dn-p-input { flex: none; }
+
+/* The conversation part (chip, Transcript, Jump, message input): ONE element. Closed it sits in the speech region
+   (96pt box); open it is moved into the display's frame and fills it, at most --dn-speech-max wide, centred. */
+.dn-p-convo { flex: none; display: flex; flex-direction: column; gap: var(--dn-space-2); min-height: 0; }
+.dn-p-convo[data-open="true"] { flex: 1; height: 100%; width: 100%; max-width: var(--dn-speech-max); margin: 0 auto; }
+.dn-p-convo { transition: opacity var(--dn-motion-page) var(--dn-ease-standard); }
+.dn-p-convo.dn-p-in { opacity: 0; }
+.dn-display-empty:has(> .dn-p-convo) { display: flex; min-height: 0; }
+.dn-p-convo[data-open="true"] .dn-p-twrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dn-p-convo[data-open="true"] .dn-transcript { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dn-p-convo[data-open="true"] .dn-transcript[data-look="lines"] { padding-top: var(--dn-space-3); }
+.dn-p-convo[data-open="true"] .dn-transcript-scroll { flex: 1; min-height: 0; height: auto !important; display: flex; flex-direction: column; }
+/* Newest at the bottom, also when the history is shorter than the box (a log grows upward, as JARVIS's history). */
+.dn-p-convo[data-open="true"] .dn-transcript-scroll > :first-child { margin-top: auto; }
+.dn-p-convo[data-open="true"] .dn-transcript[data-look="lines"] .dn-turn + .dn-turn { margin-top: var(--dn-space-1); }
+
+/* ── Transcript look="bubbles" (and look="sides", the fill-less comparison for the closed window) ──
+   The log is a column; Denice's turns sit on the LEFT (the orb's side), the user's on the RIGHT. */
+.dn-transcript[data-look="bubbles"], .dn-transcript[data-look="sides"] {
+  /* the 1px frame is drawn inside (inset shadow) so the padding is a true grid value: 0 + 4 + 88 + 4 + 0 = 96 */
+  padding: var(--dn-p-log-pad-y) var(--dn-p-log-pad-x); border-width: 0;
+  box-shadow: inset 0 0 0 1px rgba(var(--dn-accent-rgb), .15);
+}
+.dn-transcript[data-look="bubbles"] .dn-transcript-scroll, .dn-transcript[data-look="sides"] .dn-transcript-scroll {
+  height: calc(var(--dn-p-closed-box) - 2 * var(--dn-p-log-pad-y)); display: flex; flex-direction: column;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--dn-p-fade));
+          mask-image: linear-gradient(to bottom, transparent, #000 var(--dn-p-fade));
+}
+.dn-transcript[data-look="bubbles"] .dn-transcript-scroll > :first-child,
+.dn-transcript[data-look="sides"] .dn-transcript-scroll > :first-child { margin-top: auto; }
+.dn-transcript[data-look="bubbles"] .dn-turn, .dn-transcript[data-look="sides"] .dn-turn {
+  flex: none; width: fit-content; max-width: var(--dn-p-bubble-max); margin-top: var(--dn-p-turn-gap);
+}
+.dn-transcript[data-look] .dn-turn[data-run="mid"], .dn-transcript[data-look] .dn-turn[data-run="last"] { margin-top: var(--dn-p-run-gap); }
+.dn-transcript[data-look] .dn-turn[data-who="denice"] { align-self: flex-start; }
+.dn-transcript[data-look] .dn-turn[data-who="user"] { align-self: flex-end; }
+/* Echo and status lines belong to no speaker: centred, no fill, the existing muted one-line look. */
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="echo"], .dn-transcript[data-look="sides"] .dn-turn[data-who="echo"] {
+  align-self: center; max-width: 100%; margin-top: var(--dn-p-turn-gap);
+}
+
+/* Bubble fill and corners. The frame is an inset shadow (no border box), so a one-line bubble is 20 + 2 x pad-y. */
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="denice"], .dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"] {
+  padding: var(--dn-p-pad-y) var(--dn-p-pad-x); border-radius: var(--dn-p-radius);
+}
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="denice"] {
+  background: rgba(var(--dn-accent-rgb), .10); box-shadow: inset 0 0 0 1px rgba(var(--dn-accent-rgb), .22);
+}
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"] {
+  background: color-mix(in srgb, var(--dn-text) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dn-text) 12%, transparent);
+}
+/* Runs: the corners on the speaker's own side tighten where turns join (Messenger: 4px joined corners). */
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="denice"][data-run="first"] { border-bottom-left-radius: var(--dn-p-bubble-join); }
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="denice"][data-run="mid"] { border-top-left-radius: var(--dn-p-bubble-join); border-bottom-left-radius: var(--dn-p-bubble-join); }
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="denice"][data-run="last"] { border-top-left-radius: var(--dn-p-bubble-join); }
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"][data-run="first"] { border-bottom-right-radius: var(--dn-p-bubble-join); }
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"][data-run="mid"] { border-top-right-radius: var(--dn-p-bubble-join); border-bottom-right-radius: var(--dn-p-bubble-join); }
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"][data-run="last"] { border-top-right-radius: var(--dn-p-bubble-join); }
+/* Words still being heard: the one interim look (muted, dotted underline) plus a dotted frame instead of a solid one. */
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"][data-final="false"] {
+  background: none; box-shadow: none; outline: 1px dotted var(--dn-muted); outline-offset: -1px;
+}
+
+/* Label and time: one line above the FIRST bubble of each run, open conversation only (Q8). Visual only: every turn
+   already carries a hidden "Denice:" / "You:" for screen readers. Inset by pad-x so it lines up with the bubble's text. */
+.dn-p-meta {
+  flex: none; display: flex; gap: var(--dn-space-2); margin-top: var(--dn-p-turn-gap); padding: 0 var(--dn-p-pad-x);
+  font: 600 var(--dn-text-s)/16px var(--dn-font); color: var(--dn-secondary); white-space: nowrap;
+}
+.dn-p-meta[data-who="denice"] { align-self: flex-start; color: var(--dn-accent); }
+.dn-p-meta[data-who="user"] { align-self: flex-end; }
+.dn-p-meta time { font-weight: 400; color: var(--dn-muted); font-variant-numeric: tabular-nums; }
+.dn-transcript[data-look] .dn-p-meta + .dn-turn { margin-top: var(--dn-p-meta-gap); }
+
+/* ── Proposed StatusChip: what Denice is doing, on the transcript's top-left border (JARVIS precedent: a capture
+   box's state "sits over the top right of the border"). Light = JARVIS's three-bar activity light. ── */
+.dn-p-chip {
+  position: absolute; left: var(--dn-space-3); top: calc(var(--dn-p-chip-height) / -2); z-index: 2;
+  height: var(--dn-p-chip-height); display: inline-flex; align-items: center; gap: var(--dn-space-1h);
+  padding: 0 var(--dn-space-2) 0 var(--dn-space-1h); border-radius: var(--dn-radius-pill);
+  border: 1px solid rgba(var(--dn-accent-rgb), .3); background: var(--dn-ground);
+  font: 600 var(--dn-text-s)/1 var(--dn-font); letter-spacing: .02em; color: var(--dn-secondary);
+  white-space: nowrap; max-width: calc(100% - 2 * var(--dn-space-3)); overflow: hidden; text-overflow: ellipsis;
+}
+.dn-p-light { flex: none; display: inline-flex; align-items: center; gap: 1px; width: 9px; height: 10px; color: var(--dn-muted); }
+.dn-p-light i { display: block; width: 2px; height: 6px; border-radius: 1px; background: currentColor; }
+.dn-p-light i:nth-child(2) { height: 10px; }
+.dn-p-chip[data-light="rest"] .dn-p-light i { opacity: .45; }
+.dn-p-chip[data-light="hearing"] { color: var(--dn-text); }
+.dn-p-chip[data-light="hearing"] .dn-p-light { color: var(--dn-text); }
+.dn-p-chip[data-light="thinking"], .dn-p-chip[data-light="speaking"], .dn-p-chip[data-light="dictating"] { color: var(--dn-accent); }
+.dn-p-chip[data-light="thinking"] .dn-p-light, .dn-p-chip[data-light="speaking"] .dn-p-light,
+.dn-p-chip[data-light="dictating"] .dn-p-light { color: var(--dn-accent); }
+.dn-p-chip[data-light="overlap"] { color: #f5c518; border-color: rgba(245, 197, 24, .45); }
+.dn-p-chip[data-light="overlap"] .dn-p-light { color: #f5c518; }
+.dn-p-chip[data-light="error"] { color: var(--dn-error); border-color: rgba(var(--dn-danger-rgb), .55); }
+.dn-p-chip[data-light="error"] .dn-p-light { color: var(--dn-error); }
+.dn-p-chip[data-light="hearing"] .dn-p-light i { animation: dn-p-bar .9s ease-in-out infinite alternate; }
+.dn-p-chip[data-light="hearing"] .dn-p-light i:nth-child(2) { animation-delay: -.3s; }
+.dn-p-chip[data-light="hearing"] .dn-p-light i:nth-child(3) { animation-delay: -.6s; }
+.dn-p-chip[data-light="thinking"] .dn-p-light i { animation: dn-p-breathe 1.6s ease-in-out infinite; }
+.dn-p-chip[data-light="thinking"] .dn-p-light i:nth-child(2) { animation-delay: .2s; }
+.dn-p-chip[data-light="thinking"] .dn-p-light i:nth-child(3) { animation-delay: .4s; }
+@keyframes dn-p-bar { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+@keyframes dn-p-breathe { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+/* ── Proposed "Jump to latest": shown only while the user has scrolled back (JARVIS .conversation-jump).
+   Audit fix: its inset now equals its side padding (12 = 12), so internal <= external holds. ── */
+.dn-p-jump {
+  position: absolute; right: var(--dn-space-3); bottom: var(--dn-space-3); z-index: 2;
+  height: var(--dn-size-small); padding: 0 var(--dn-space-3); border-radius: var(--dn-radius-pill);
+  border: 1px solid var(--dn-edge); background: var(--dn-raised); color: var(--dn-text);
+  font: 600 var(--dn-text-s)/1 var(--dn-font); cursor: pointer; box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+}
+.dn-p-jump:focus-visible { outline: 2px solid var(--dn-accent); outline-offset: 2px; }
+
+/* ── The speech control's own parts. Each is one component or one prop; nothing existing is restyled. ── */
+/* "Load earlier": the Jump pill's one look, placed at the top centre of the open log (JARVIS "Load earlier messages"). */
+.dn-p-earlier { right: auto; bottom: auto; top: var(--dn-space-3); left: 50%; transform: translateX(-50%); }
+/* Proposed squeeze prop: below 288 the meter narrows by 16 (16 x 3 + 15 x 2 = 78) so the row fits 256. */
+.dn-p-row[data-squeeze="true"] .dn-meter, .dn-p-row[data-squeeze="true"] .dn-meter-word { width: 78px; }
+.dn-p-row[data-squeeze="true"] .dn-meter-seg { width: 3px; }
+/* Proposed EdgeTab: 24 wide (WCAG 2.5.8 minimum) x 96 tall, on the right edge, vertically centred. */
+.dn-p-edgetab { position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 5; width: var(--dn-size-small); height: 96px; padding: 0;
+  display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--dn-accent);
+  border: 1px solid rgba(var(--dn-accent-rgb), .3); border-right: 0; border-radius: var(--dn-radius-m) 0 0 var(--dn-radius-m);
+  background: linear-gradient(rgba(var(--dn-accent-rgb), .08), rgba(var(--dn-accent-rgb), .08)), var(--dn-scrim); }
+.dn-p-edgetab[hidden] { display: none; }
+.dn-p-edgetab svg { width: var(--dn-icon-toolbar); height: var(--dn-icon-toolbar); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dn-p-edgetab:focus-visible { outline: 2px solid var(--dn-accent); outline-offset: 2px; }
+
+/* ── Reduced motion: nothing pulses; the conversation's move into the display does not fade; colour stays.
+   Bubbles have no entry animation, so nothing else to stop. ── */
+@media (prefers-reduced-motion: reduce) { .dn-p-light i { animation: none !important; } .dn-p-convo { transition: none !important; } }
+.dn-reduce-motion .dn-p-light i { animation: none !important; }
+.dn-reduce-motion .dn-p-convo { transition: none !important; }
+
+/* ── Integrated parts and the border-pill record (decided: the style guide's border labels) ──
+   "Integrated" (Tim): "we put it in the border area so that it takes up less space but visually is tied to what it is
+   connected to." One pill look for everything that sits on a border: the status label (top of the conversation), the
+   voice row (bottom of the conversation), the name and time (top of a bubble), and the actions (bottom of a bubble). */
+.dn-p-meta-in, .dn-p-twrap[data-integrated="true"] > .dn-p-row, .dn-p-x-border > .dn-p-x-head {
+  background: var(--dn-ground); border: 1px solid rgba(var(--dn-accent-rgb), .3); border-radius: var(--dn-radius-pill);
+}
+/* voice row in the conversation's bottom border (right), the status label stays on the top border (left) */
+.dn-p-twrap[data-integrated="true"] { margin-bottom: var(--dn-space-3); }
+.dn-p-twrap[data-integrated="true"] > .dn-p-row {
+  position: absolute; right: var(--dn-space-3); bottom: calc(var(--dn-size-small) / -2); z-index: 2; padding: 0 var(--dn-space-1); gap: var(--dn-space-1);
+}
+.dn-p-twrap[data-integrated="true"] > .dn-p-row > .dn-voice { margin-left: 0; }
+/* closed: the log keeps its full height above the upper half of the voice row (the box grows by that half) */
+.dn-p-twrap[data-integrated="true"] .dn-transcript { padding-bottom: calc(var(--dn-p-log-pad-y) + var(--dn-size-small) / 2); }
+/* the closed box (--dn-p-closed-box) is the frame's outer height: 124 = 4 + 104 (log) + 16 (4 + the row's upper half 12) */
+.dn-p-twrap[data-integrated="true"] .dn-transcript[data-look="bubbles"] .dn-transcript-scroll,
+.dn-p-twrap[data-integrated="true"] .dn-transcript[data-look="sides"] .dn-transcript-scroll { height: calc(var(--dn-p-closed-box) - 2 * var(--dn-p-log-pad-y) - var(--dn-size-small) / 2); }
+/* name and time in the bubble's top border */
+.dn-transcript[data-look="bubbles"] .dn-turn:has(> .dn-p-meta-in) { position: relative; margin-top: calc(var(--dn-p-turn-gap) + 8px); padding-top: calc(var(--dn-p-pad-y) + 4px); }
+.dn-p-meta-in { position: absolute; top: -8px; left: var(--dn-p-pad-x); height: 16px; margin: 0; padding: 0 var(--dn-space-2); align-items: center; font-size: var(--dn-text-s); line-height: 14px; }
+.dn-p-meta-in[data-who="user"] { left: auto; right: var(--dn-p-pad-x); }
+
+/* recorded actions: light grey, expandable; a failed one is red */
+.dn-transcript[data-look] .dn-turn[data-who="action"] { align-self: stretch; width: auto; max-width: none; margin-top: var(--dn-p-run-gap); color: var(--dn-muted); }
+.dn-p-x { display: block; }
+.dn-p-x-head {
+  display: flex; align-items: center; gap: var(--dn-space-2); width: 100%; min-height: 20px; padding: 2px var(--dn-space-2); border: 0; border-radius: var(--dn-radius-s);
+  background: color-mix(in srgb, var(--dn-text) 6%, transparent); color: var(--dn-muted); font: 400 var(--dn-text-m)/20px var(--dn-font); text-align: left; cursor: pointer;
+}
+.dn-p-x-head svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; transition: transform var(--dn-motion-fast, .15s); }
+.dn-p-x[data-open="true"] > .dn-p-x-head svg { transform: rotate(90deg); }
+.dn-p-x-body { display: none; padding: var(--dn-space-1) var(--dn-space-2) var(--dn-space-1) 28px; }
+.dn-p-x[data-open="true"] > .dn-p-x-body { display: flex; flex-direction: column; gap: var(--dn-space-1); }
+.dn-p-step { display: flex; flex-direction: column; font: 400 var(--dn-text-m)/18px var(--dn-font); color: var(--dn-secondary); }
+.dn-p-step-detail { color: var(--dn-muted); }
+.dn-p-x .is-error, .dn-p-step.is-error, .dn-p-step.is-error .dn-p-step-detail, .dn-turn[data-who="action"].is-error .dn-p-x-head { color: var(--dn-error); }
+.dn-turn[data-who="action"].is-error .dn-p-x-head { background: rgba(var(--dn-danger-rgb), .10); }
+/* in her reply's bottom border */
+.dn-transcript[data-look="bubbles"] .dn-turn.has-rec { position: relative; padding-bottom: calc(var(--dn-p-pad-y) + 8px); margin-bottom: 8px; }
+.dn-p-x-border > .dn-p-x-head { position: absolute; left: var(--dn-p-pad-x); bottom: -10px; width: auto; min-height: 0; height: 20px; padding: 0 var(--dn-space-2) 0 var(--dn-space-1); }
+.dn-p-x-border > .dn-p-x-body { padding: var(--dn-space-2) 0 var(--dn-space-1); margin-top: var(--dn-space-2); border-top: 1px solid rgba(var(--dn-accent-rgb), .18); }
+/* the newest turns stay at the bottom of the open log, also when the first bubble carries its name in its border */
+.dn-p-convo[data-open="true"] .dn-transcript-scroll > .dn-turn:first-child:has(> .dn-p-meta-in) { margin-top: auto; }
+/* the pill on a "You" bubble sits at its right (the speaker's side); a record bubble with no words is slim and holds only the pill */
+.dn-transcript[data-look="bubbles"] .dn-turn[data-who="user"] > .dn-p-x-border > .dn-p-x-head { left: auto; right: var(--dn-p-pad-x); }
+.dn-transcript[data-look="bubbles"] .dn-turn.is-rec-only { min-width: 232px; padding-top: 4px; }
+.dn-p-x-border > .dn-p-x-head { white-space: nowrap; }
+.dn-transcript[data-look="bubbles"] .dn-turn.is-rec-only { min-height: 32px; }
+.dn-turn.is-rec-only > .dn-p-x-border > .dn-p-x-body { border-top: 0; margin-top: 0; padding-top: var(--dn-space-1); }
+/* the last bubble's border pill stays clear of the voice row in the conversation's bottom border */
+.dn-p-convo[data-open="true"] .dn-p-twrap[data-integrated="true"] .dn-transcript { padding-bottom: var(--dn-space-6, 24px); }

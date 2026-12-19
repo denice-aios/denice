@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice: built but not working in production</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="report-page.css">
+<link rel="stylesheet" href="unfinished-features.css">
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="page" class="full">
+  <div id="head">
+    <h1>Built but not working in production</h1>
+    <div id="tabs" class="tabs" role="tablist"><button data-tab="cases" role="tab"></button><button data-tab="dropped" role="tab"></button></div>
+    <nav class="pagelinks"><a href="post-action-report.html">All reports</a></nav>
+  </div>
+  <div id="headline"></div>
+  <div id="cases" class="panel twopane"><nav id="caseList" class="pane-list"></nav><article id="caseView" class="pane-view"></article></div>
+  <div id="dropped" class="panel scroll" hidden></div>
+</div>
+<script src="report-page.js"></script>
+<script src="unfinished-features.js"></script>
+</body>
+</html>

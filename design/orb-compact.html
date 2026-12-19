@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orb: lighter compute, compared</title>
+<style>
+  :root {
+    --bg: #0d1016; --panel: #151a23; --panel2: #1b212c; --line: #2a3240;
+    --text: #e6e9ef; --soft: #9aa3b2; --dim: #6b7484;
+    --best: #3fd28a; --bestbg: rgba(63,210,138,.13); --sel: #5aa9ff; --warn: #e8b04a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.38 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  body { padding: 10px 14px; max-width: 1344px; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 14px; margin: 0 0 6px; }
+  h3 { font-size: 13px; margin: 0 0 4px; }
+  .head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { background: var(--panel2); color: var(--soft); border: 1px solid var(--line); border-radius: 6px;
+    padding: 4px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+  .tabs button.on { color: var(--sel); border-color: var(--sel); background: #16233a; }
+  .win { color: var(--soft); margin: 0 0 6px; font-size: 12.5px; }
+  .win b { color: var(--text); font-weight: 600; }
+  .row1 { display: grid; grid-template-columns: minmax(0,1fr) 430px; gap: 12px; align-items: start; }
+  .row2 { display: grid; grid-template-columns: 470px minmax(0,1fr) 330px; gap: 10px; margin-top: 8px; align-items: start; }
+  .row2.nopick { grid-template-columns: 470px minmax(0,1fr); }
+  table { width: 100%; font-size: 12.5px; border-collapse: collapse; background: var(--panel); border-radius: 8px; overflow: hidden; }
+  th, td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--soft); font-weight: 600; font-size: 11.5px; background: var(--panel2); vertical-align: bottom; }
+  th:first-child, td:first-child { text-align: left; }
+  #nums tbody tr { cursor: pointer; }
+  #nums tbody tr:hover { background: #1a2130; }
+  #nums tbody tr.sel { background: #1c2a40; box-shadow: inset 3px 0 0 var(--sel); }
+  td .sub { display: block; color: var(--dim); font-size: 11px; }
+  td.best { color: var(--best); background: var(--bestbg); font-weight: 600; }
+  td.best .sub { color: #7fcfa6; font-weight: 400; }
+  td.nm { color: var(--dim); font-style: italic; }
+  .name { font-weight: 600; }
+  .look-ok { color: var(--best); } .look-loop { color: var(--warn); }
+  .card { background: var(--panel); border-radius: 8px; padding: 8px 12px; font-size: 12.5px; }
+  .pick { border: 1px solid #2c5a44; font-size: 12px; }
+  .pick p { margin: 0 0 4px; }
+  .pick .big { font-size: 13.5px; font-weight: 700; color: var(--best); }
+  .idea { color: var(--text); margin: 0 0 4px; }
+  .where { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--soft); margin-bottom: 6px; }
+  .where b { color: var(--text); font-weight: 500; }
+  ul { margin: 0; padding-left: 16px; }
+  li { margin-bottom: 2px; }
+  .stills { background: var(--panel); border-radius: 8px; padding: 8px 10px; }
+  .sg { display: grid; grid-template-columns: 50px repeat(6, 62px); gap: 4px 4px; align-items: center; }
+  .sg .h { color: var(--soft); font-size: 11.5px; font-weight: 600; text-align: center; }
+  .sg .t { color: var(--soft); font-size: 11px; line-height: 1.25; }
+  .sg img { width: 100%; aspect-ratio: 1; display: block; border-radius: 6px; background: #000; }
+  .vids { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .vid label { display: block; color: var(--soft); font-size: 11.5px; margin-bottom: 3px; }
+  video { width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 6px; display: block; }
+  .ctl { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+  .ctl button, .lbtn { background: var(--panel2); color: var(--sel); border: 1px solid var(--sel); border-radius: 6px; padding: 2px 9px; font: inherit; cursor: pointer; }
+  .ctl span { color: var(--dim); font-size: 11.5px; margin-left: 6px; }
+  .ledger { position: fixed; inset: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; overflow: auto; z-index: 5; }
+  .ledger #ledgerClose { float: right; }
+  .lt { margin-bottom: 12px; } .lt td, .lt th { white-space: normal; text-align: left; vertical-align: top; }
+  .foot { color: var(--soft); font-size: 12px; margin: 0; }
+  sup { color: var(--sel); }
+  tr.proj td { color: #c9a6ff; background: rgba(160,110,255,.08); font-style: italic; }
+  tr.proj td .sub { color: #a68ad6; }
+  .pnote { color: #c9a6ff; font-size: 12px; margin: 4px 0 0; }
+  /* Proof plan */
+  .plan { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+  .plan .card { padding: 7px 10px; }
+  .plan table { background: none; font-size: 12px; }
+  .plan td { white-space: normal; text-align: left; vertical-align: top; padding: 3px 4px; }
+  .plan td:first-child { color: var(--soft); width: 62px; font-weight: 600; }
+  .model { margin-bottom: 8px; }
+  .model p { margin: 0 0 3px; }
+  .model b { color: var(--sel); font-weight: 600; }
+  ol { margin: 0; padding-left: 18px; } ol li { margin-bottom: 3px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="head">
+  <h1>Orb: lighter compute, by scene part</h1>
+  <div class="tabs" id="tabs">
+    <button data-tab="logo">Logo stretch</button>
+    <button data-tab="idle" class="on">Idle</button>
+    <button data-tab="deg">Degraded</button>
+    <button data-tab="plan">Proof plan</button>
+  </div>
+  <button id="ledgerBtn" class="lbtn">What each number means</button>
+</div>
+
+<div id="ledger" class="ledger" hidden>
+<button id="ledgerClose" class="lbtn">Close</button>
+<h2>What each number means</h2>
+<table class="lt"><thead><tr><th>#</th><th>Number</th><th>Exactly what it is</th><th>Measured over</th><th>Who pays it, when</th></tr></thead><tbody>
+<tr><td>1</td><td>Real fps</td><td>Frames Denice actually rendered per second, from the app's own once-a-second count (FrameStatistics.cs). Mean of the whole seconds that lie fully inside the tab's window; the run's last, partial second is dropped.</td><td>Logo stretch: frame 0 to show end (jitter + 2.667 s, BootShow.cs End − JitterFrom), in both recordings. Idle: show end to the end of the idle recording. Degraded: graphics status down to up in the crash run, moved onto the recording's clock by the ready event.</td><td>The user, every frame.</td></tr>
+<tr><td>2</td><td>Frame build ms</td><td><b>Not graphics-card time.</b> Processor time to build and hand off the whole frame, orb plus page (DesktopFrames.cs:450-452). The log gives one mean for the whole run only, never per second, so no window can be cut out of it. The shared orb test (number 3) cannot stand in for it: it times the orb alone, not the page and the hand-off.</td><td>Not measured per window.</td><td>The user, every frame.</td></tr>
+<tr><td>3</td><td>Orb CPU ms</td><td>Processor time to build only the orb in one frame: <b>scene.Draw</b> onto a canvas that draws nothing, at 560 points. <b>One shared test, the same code on every branch</b> (OrbPartCostTests, scratch, not committed). It walks the branch's own boot show frame by frame, ready at 2.0 s, so the hidden core is worked out exactly as in the app. Every frame of the walk is drawn in order; the window's frames are timed one by one, dealt into 7 interleaved rounds, and the median of the 7 round means is shown.</td><td>Logo stretch: frame 0 to show end (440 frames, 7 rounds of 62–63). Idle: the first 420 frames after the show. Degraded: 420 frames while the orb shows Degraded, replaying the crash run's 2.05 s of graphics down, 3 times. All six branches back to back on this Mac, Release, coverage off.</td><td>The user, every frame.</td></tr>
+<tr><td>4</td><td>Storage required</td><td>The bytes that approach must ship to do exactly what it does on that tab, and nothing else. Both Reduce Motion modes count, because the OS setting can be either. Left out: shell routes nothing reads, and core motion worked out after the core has faded. <b>Logo stretch</b>: bytes that change what's drawn only from frame 0 to show end, plus the 8 header bytes. <b>Idle</b>: bytes that change what's drawn after the show, for both modes. <b>Degraded</b>: bytes it needs beyond idle; 0 in every branch, because the jerk and amber are worked out in code from the keyframe count idle already ships (OrbDegraded.cs, OrbJerk.cs). The small line under each figure is the whole scene: all three parts together.</td><td>Every byte of each branch's orb-motion.bin read by a script copying that branch's own reader, then traced through its code.</td><td>Download size; read once on first use.</td></tr>
+<tr><td>5</td><td>Seconds counted</td><td>How many whole seconds went into the fps mean. A window with no whole second inside it shows "not measured".</td><td>Same logs.</td><td>—</td></tr>
+</tbody></table>
+</div>
+
+<section id="scene">
+  <p class="win" id="win"></p>
+  <div class="row1">
+    <div>
+      <table id="nums"><thead id="thead"></thead><tbody id="rows"></tbody></table>
+      <p class="pnote"><sup>P</sup> Projected, not built: the weaker of the measured LOD and Quantized results over this window (fps and orb CPU); storage uses Quantized's format with 10 fog route sets for each Reduce Motion mode.</p>
+    </div>
+    <div>
+      <div class="card" id="text"></div>
+    </div>
+  </div>
+  <div class="row2" id="row2">
+    <div class="stills"><h3 id="stillsTitle"></h3><div class="sg" id="sg"></div></div>
+    <div class="card">
+      <div class="ctl"><button id="both">Play both from the window's start</button><span id="vnote">Left: selected approach. Right: base.</span></div>
+      <div class="vids">
+        <div class="vid"><label id="lblA"></label><video id="vA" controls muted preload="metadata"></video></div>
+        <div class="vid"><label id="lblB"></label><video id="vB" controls muted preload="metadata"></video></div>
+      </div>
+    </div>
+    <aside class="card pick" id="pick">
+        <p class="big">My pick: LOD now, then put quantized storage under it.</p>
+        <p><b>LOD</b> is the only one where the look stays the same, and the fog never loops. But it still simulates the fog live, outside the keyframes. Idle: <span data-fps="lod"></span> fps against the base's <span data-fps="base"></span>.</p>
+        <p><b>Quantized</b> puts the fog inside the keyframes: <span data-fps="quantized"></span> fps idle. The cost: the fog repeats every 1.67 s, fixed by giving it routes (about 0.75 MB per extra set).</p>
+        <p><b>They stack.</b> LOD only changes drawing; quantized, streams and basis only change storage.</p>
+      </aside>
+  </div>
+</section>
+
+<section id="plan" hidden>
+  <div class="card model">
+    <p><b>The shape model.</b> Every object = a <b>base</b> (point 0D; path 1D, where line = straight, curve = with handles, string = able to move; 2D outline: circle, rectangle, polygon, curve outline, SVG symbol) + optional <b>depth</b> (extrude, taper, revolve, sweep: circle extruded = cylinder, tapered = cone, revolved = sphere or torus, swept = tube) + <b>material</b> (glow, solid, glass, wire).</p>
+    <p><b>Transparency at any level is a mandate on every object and every material.</b> Tim: “Transparancy levels will not be an option... THEY ARE A MANDATE.”</p>
+    <p>Every object has a 3D position, facing, size and movement abilities. 2D objects either face the viewer or turn in space. Motion stays keyframes and routes on control points: precomputed keyframes every 10 frames, every other one shared with Degraded, routes between keyframes.</p>
+  </div>
+  <p class="win"><b>Every experiment measures</b> storage required, orb CPU in the one shared test (hidden core included), graphics-card time per frame, real fps and frame build. <b>It passes only if</b> it is clearer (side-by-side stills at the same moment, Tim judges) <b>and</b> cheaper (lower storage required and lower frame cost than LOD + Quantized).</p>
+  <div class="plan" id="planGrid"></div>
+</section>
+
+<script>
+(function () {
+  'use strict';
+  const DIR = 'file:///Users/timothystockstill/Desktop/denice-diagnostics/orb-compact/';
+  const STILLS = 'orb-compact-stills/';
+  // Computed from the recordings' logs and the storage audit by the build script; nothing here is typed by hand.
+  const DATA = {"M":{"base":{"logo":{"end":7.334,"fpsI":[37.57,7],"fpsC":[39.43,7],"endC":8.0,"jitter":4.667},"idle":{"start":7.334,"fps":[48.11,19],"secs":28},"deg":{"down":11.265,"up":13.315,"fps":[30.0,1]},"bytes":{"file":19739856,"idle":476,"startup":3031520,"never":16707860}},"streams":{"logo":{"end":8.667,"fpsI":[50.5,8],"fpsC":[44.5,6],"endC":7.0,"jitter":6.0},"idle":{"start":8.667,"fps":[59.3,20],"secs":30},"deg":{"down":10.075,"up":11.271,"fps":[null,0]},"bytes":{"file":22736468,"idle":1339420,"startup":3519980,"never":17877068}},"quantized":{"logo":{"end":8.0,"fpsI":[54.29,7],"fpsC":[54.57,7],"endC":7.667,"jitter":5.333},"idle":{"start":8.0,"fps":[59.7,20],"secs":29},"deg":{"down":10.426,"up":11.62,"fps":[null,0]},"bytes":{"file":2636588,"idle":746298,"startup":238932,"never":1651358}},"gpu":{"logo":{"end":8.334,"fpsI":[52.88,8],"fpsC":[55.71,7],"endC":7.334,"jitter":5.667},"idle":{"start":8.334,"fps":[58.74,19],"secs":29},"deg":{"down":10.096,"up":11.289,"fps":[null,0]},"bytes":{"file":23065578,"idle":3326198,"startup":3031520,"never":16707860}},"lod":{"logo":{"end":7.334,"fpsI":[45.86,7],"fpsC":[46.67,6],"endC":7.0,"jitter":4.667},"idle":{"start":7.334,"fps":[59.42,19],"secs":28},"deg":{"down":9.754,"up":11.638,"fps":[38.0,1]},"bytes":{"file":19739856,"idle":476,"startup":3031520,"never":16707860}},"basis":{"logo":{"end":8.667,"fpsI":[35.88,8],"fpsC":[41.83,6],"endC":7.0,"jitter":6.0},"idle":{"start":8.667,"fps":[49.45,20],"secs":30},"deg":{"down":9.747,"up":10.928,"fps":[null,0]},"bytes":{"file":7768356,"idle":1802460,"startup":727548,"never":5238348}}},"P":{"logo":{"fpsI":[45.86,null],"fpsC":[46.67,null]},"idle":{"fps":[59.42,null]},"deg":{"fps":[null,null]},"bytes":{"startup":238932,"idle":7458696,"never":7458220},"cpu":{"logo":7.268,"idle":6.251,"deg":18.725},"store":{"logo":238932,"idle":14916916,"deg":0,"scene":15155848}},"C":{"base":{"logo":15.701,"idle":14.207,"deg":23.946},"streams":{"logo":5.923,"idle":6.258,"deg":10.402},"quantized":{"logo":5.085,"idle":4.889,"deg":7.451},"gpu":{"logo":6.602,"idle":6.785,"deg":11.62},"lod":{"logo":7.268,"idle":6.251,"deg":18.725},"basis":{"logo":15.457,"idle":12.33,"deg":18.718}},"S":{"base":{"logo":3031520,"idle":476,"deg":0,"scene":3031996},"streams":{"logo":3519980,"idle":2508628,"deg":0,"scene":6028608},"quantized":{"logo":238932,"idle":1492120,"deg":0,"scene":1731052},"gpu":{"logo":3031520,"idle":3326198,"deg":0,"scene":6357718},"lod":{"logo":3031520,"idle":476,"deg":0,"scene":3031996},"basis":{"logo":727548,"idle":3603960,"deg":0,"scene":4331508}}};
+  const M = DATA.M, P = DATA.P, C = DATA.C;
+
+  const A = [
+    { key: 'base', name: 'Base', branch: 'orb/planet-look', code: '59aa1afc', rec: '3776bbf9', look: ['The design', 'ok'],
+      idea: 'Today’s orb. A live flow simulation moves about 4,000 particles every frame, and each ribbon is drawn through 36 places, 3 vertices across.',
+      changes: [['logo idle deg', 'This is the look the others are compared against.']] },
+    { key: 'streams', name: 'Streams', branch: 'orb/opt-streams', code: '2fd680c4', rec: '12f7dba6', look: ['Loops 1.67 s', 'loop'],
+      idea: 'Play the flow once at bake time and record 1,800 fixed paths. Each frame just places particles along them. Ribbons use 13 places.',
+      changes: [
+        ['idle', 'Still frames look nearly the same: density, jagged currents, ribbon taper, the heart and strays reaching the crust all match closely.'],
+        ['idle', 'Each path repeats every 1.67 s. The base’s currents drifted slowly over 20–40 s.'],
+        ['idle', 'The heart’s surges repeat every 1.67 s instead of irregular 2.3 / 3.7 / 5.9 s waves.'],
+        ['idle', 'About 180 particles leave and 180 land together every 10 frames, instead of spread out.'],
+        ['idle', 'Ribbons are about 30 frames long instead of 35; only the faintest tail is lost.'],
+        ['idle', 'The fog in the middle band is slightly more even, less clumped.']] },
+    { key: 'quantized', name: 'Quantized', branch: 'orb/opt-quantized', code: 'bef4da07', rec: 'f4cefee8', look: ['Loops 1.67 s', 'loop'],
+      idea: 'Bake the fog ahead of time and store it as small 16-bit and 8-bit numbers. Each frame decodes it with vector maths. Ribbons use 10 places.',
+      changes: [
+        ['idle', 'Ribbons keep their character: jagged, tapered, fading, with strays. Average light is within about 3% of the base.'],
+        ['idle', 'The fog’s pattern repeats every 1.67 s. Over a long look this is the biggest change: a short loop, not slowly drifting currents.'],
+        ['idle', 'The heart’s pulse repeats every 1.67 s instead of never-repeating waves.'],
+        ['idle', 'Very short corners (under 4 frames) are slightly cut.'],
+        ['idle', 'Births and landings happen 30 times a second instead of 60.'],
+        ['idle deg', 'Heart, crust, Degraded amber and jerk are unchanged.']] },
+    { key: 'gpu', name: 'GPU shading', branch: 'orb/opt-gpu', code: 'c0bab7ab', rec: '94502643', look: ['Loops 1.67 s', 'loop'],
+      idea: 'Bake fog lanes, then move ribbon feathering and colour, all crust dot shading and the crust glow into GPU shaders. Ribbons use 23 places, 2 vertices across.',
+      changes: [
+        ['idle', 'Close but not identical. Mean brightness is within about 4% of the base.'],
+        ['idle', 'The fog repeats every 1.67 s; in-between motion varies between 2 routes.'],
+        ['idle', 'The fog is a little sparser: about 3,400 ribbons on screen against about 4,000.'],
+        ['idle', 'Ribbons are a little less smooth on curves (23 places instead of 36), and fine jaggedness is slightly smoothed.'],
+        ['idle', 'Crust links no longer get the feed glow; only the dots do.'],
+        ['logo', 'The jitter shake moves the dots but not their lighting.']] },
+    { key: 'lod', name: 'LOD (fewer places)', branch: 'orb/opt-lod', code: 'bc3909fb', rec: 'f998a2cf', look: ['Same as base', 'ok'],
+      idea: 'Keep the live flow as is. Draw each ribbon only through its corners and the ends of straight runs, and skip parts too faint to see.',
+      changes: [
+        ['logo idle', 'By eye the frames look the same. Mean difference is 0.24–0.31 levels out of 255; total light within 0.06%.'],
+        ['idle', 'The fog does not loop: it still drifts exactly like the base.'],
+        ['idle', 'A few single pixels on the edges of bright thin ribbons shift up to 0.3 px.'],
+        ['idle', 'Crust links fainter than 1/255 are dropped, mostly on the night and far side.'],
+        ['deg', 'During a Degraded jerk every place is drawn, so those frames cost about what the base does.']] },
+    { key: 'basis', name: 'Basis (shared motions)', branch: 'orb/opt-basis', code: 'c2ff3b29', rec: '7cb88bcc', look: ['Loops 1.67 s', 'loop'],
+      idea: 'Store the fog as exact keyframes plus 2 shared motions per step, and store each rig route as one curve shape. Ribbons are drawn as before.',
+      changes: [
+        ['idle', 'The fog repeats every 1.67 s, and its streams no longer drift; they only move with the 38 s turn.'],
+        ['idle', 'The heart’s push repeats every 1.67 s.'],
+        ['idle', 'The sharpest zig corners are slightly rounded (on average 0.08 points off).'],
+        ['logo', 'The fog starts already in full flow, with full trails.'],
+        ['idle deg', 'Crust, lighting, Degraded amber and jerk, ribbon shape and ribbon count are unchanged.']] },
+    { key: 'lodquant', proj: true, name: 'LOD + Quantized', branch: 'not built', code: '—', rec: '—', look: ['Same as LOD, no loop', 'ok'],
+      idea: 'Quantized storage under LOD drawing, the fog given 10 route sets so it never repeats, and the unused shell and hidden-core data dropped.',
+      changes: [
+        ['idle', 'Fog paths are stored in the keyframes, so shapes like the logo and expressions drive the fog too.'],
+        ['idle', 'Each step between keyframes picks one of 10 stored fog sets, so the motion only repeats when the same chain of picks comes round.'],
+        ['idle deg', 'Drawn the LOD way: corners and ends of straight runs only, faint parts skipped.'],
+        ['logo', 'The logo stretch moves to the same stored format.']] }
+  ];
+
+  const NM = 'not measured';
+  const mb = (b) => b < 10000 ? n(b) + ' B' : (b / 1e6).toFixed(2) + ' MB';
+  const n = (b) => b.toLocaleString('en-US');
+  const s = (x) => x.toFixed(2) + ' s';
+  const fpsTxt = (f) => f[0] == null ? null : f[0].toFixed(1);
+  const fpsSub = (f) => f[0] == null ? '' : f[1] + ' s counted';
+
+  // One column = header, how to read a row, how to rank it (higher wins or lower wins).
+  const fpsCol = (head, get) => ({ head, val: (a) => fpsTxt(get(a)), sub: (a) => a.proj ? '' : fpsSub(get(a)), num: (a) => get(a)[0], better: 'high' });
+  // Storage required (worked out in the build script): what the approach must ship for this part, both Reduce Motion modes.
+  const storeCol = (part) => ({ head: 'Storage required <sup>4</sup><br>' + (part === 'deg' ? 'beyond idle' : 'this part'), val: (a) => mb(a.store[part]), sub: (a) => 'whole scene ' + mb(a.store.scene), num: (a) => a.store[part], better: 'low' });
+  const buildCol = { head: 'Frame build ms <sup>2</sup><br>this window', val: () => null, sub: () => '', num: () => null };
+  const lookCol = { head: 'Look', look: true };
+  // Orb CPU from the one shared per-part test; the projected row's figure is worked out in the build script.
+  const cpuOf = (a, part) => (a.proj ? P.cpu : C[a.key] || {})[part];
+  const cpuCol = (part) => ({ head: 'Orb CPU ms <sup>3</sup><br>shared test', val: (a) => cpuOf(a, part) == null ? 'measuring' : cpuOf(a, part).toFixed(2),
+    sub: (a) => a.proj || cpuOf(a, part) == null ? '' : Math.round(100 * cpuOf(a, part) / C.base[part]) + '% of base', num: (a) => cpuOf(a, part), better: 'low' });
+
+  const TABS = {
+    logo: {
+      win: () => 'Window: <b>frame 0 to show end</b> (gather, hold until ready, jitter, open; show end = jitter + 2.667 s). Each idle run’s own end: ' +
+        R().map(a => `${a.name.split(' ')[0]} ${s(a.m.logo.end)}`).join(' · ') + '.',
+      cols: [
+        fpsCol('Real fps <sup>1</sup><br>idle run', (a) => a.proj ? P.logo.fpsI : a.m.logo.fpsI),
+        fpsCol('Real fps <sup>1</sup><br>crash run', (a) => a.proj ? P.logo.fpsC : a.m.logo.fpsC),
+        buildCol,
+        cpuCol('logo'),
+        storeCol('logo')],
+      stills: [['logo-gather', 'Gather<br>0.70 s'], ['logo-hold', 'Hold<br>3.00 s'], ['logo-open', 'Open<br>jitter + 1.0 s']],
+      title: 'Logo stretch only (idle recording), cropped to the orb',
+      video: (k) => `${DIR}${k}/idle.mp4#t=0,${M[k].logo.end}`,
+      start: (k) => 0, label: 'logo stretch'
+    },
+    idle: {
+      win: () => 'Window: <b>after the show ends</b> to the end of the idle recording (20 s idle script). Show end per run: ' +
+        R().map(a => `${a.name.split(' ')[0]} ${s(a.m.idle.start)}`).join(' · ') + '.',
+      cols: [
+        fpsCol('Real fps <sup>1</sup><br>idle run', (a) => a.proj ? P.idle.fps : a.m.idle.fps),
+        buildCol,
+        cpuCol('idle'),
+        storeCol('idle'),
+        lookCol],
+      stills: [['idle-12s', 'Idle<br>12 s'], ['idle-20s', 'Idle<br>20 s']],
+      title: 'Idle only (idle recording), same clock time, cropped to the orb',
+      video: (k) => `${DIR}${k}/idle.mp4#t=${M[k].idle.start}`,
+      start: (k) => M[k].idle.start, label: 'idle', pick: true
+    },
+    deg: {
+      win: () => 'Window: <b>graphics status down to up</b> in the graphics crash run. Per run: ' +
+        R().map(a => `${a.name.split(' ')[0]} ${s(a.m.deg.down)}–${s(a.m.deg.up)}`).join(' · ') + '.',
+      cols: [
+        fpsCol('Real fps <sup>1</sup><br>crash run', (a) => a.proj ? P.deg.fps : a.m.deg.fps),
+        buildCol,
+        cpuCol('deg'),
+        storeCol('deg'),
+        { head: 'Window<br>length', val: (a) => a.proj ? '—' : s(a.m.deg.up - a.m.deg.down), sub: () => '', num: () => null }],
+      stills: [['degraded-a', 'Down<br>+ 0.6 s'], ['degraded-b', 'Down<br>+ 1.1 s']],
+      title: 'Degraded only (crash recording), same time after the crash',
+      video: (k) => `${DIR}${k}/diagnostics-macos.mp4#t=${M[k].deg.down},${M[k].deg.up}`,
+      start: (k) => M[k].deg.down, label: 'Degraded window'
+    }
+  };
+
+  A.forEach(a => { a.m = M[a.key]; a.store = a.proj ? P.store : DATA.S[a.key]; });
+  const R = () => A.filter(a => !a.proj);
+
+  let tab = 'idle', cur = 4;
+  const rows = document.getElementById('rows'), thead = document.getElementById('thead');
+  const vA = document.getElementById('vA'), vB = document.getElementById('vB');
+
+  function cell(c, a, bestVal) {
+    if (c.look) return `<td class="look-${a.look[1]}">${a.look[0]}</td>`;
+    const v = c.val(a);
+    if (v == null) return `<td class="nm">${NM}</td>`;
+    const isBest = !a.proj && bestVal != null && c.num(a) === bestVal;
+    const sub = c.sub(a);
+    return `<td class="${isBest ? 'best' : ''}">${v}${sub ? `<span class="sub">${sub}</span>` : ''}</td>`;
+  }
+
+  function render() {
+    const T = TABS[tab];
+    document.getElementById('win').innerHTML = T.win();
+    thead.innerHTML = '<tr><th>Approach</th>' + T.cols.map(c => `<th>${c.head}</th>`).join('') + '</tr>';
+    const bests = T.cols.map(c => {
+      if (!c.better) return null;
+      const v = R().map(c.num).filter(x => x != null);
+      return v.length ? (c.better === 'high' ? Math.max(...v) : Math.min(...v)) : null;
+    });
+    rows.innerHTML = '';
+    A.forEach((a, i) => {
+      const tr = document.createElement('tr');
+      if (a.proj) tr.className = 'proj';
+      tr.innerHTML = `<td><span class="name">${a.name}${a.proj ? ' <sup>P</sup>' : ''}</span><span class="sub">${a.branch}</span></td>` +
+        T.cols.map((c, j) => cell(c, a, bests[j])).join('');
+      tr.addEventListener('click', () => select(i));
+      rows.appendChild(tr);
+    });
+    document.getElementById('pick').hidden = !T.pick;
+    document.getElementById('row2').classList.toggle('nopick', !T.pick);
+    document.querySelectorAll('[data-fps]').forEach(e => { e.textContent = fpsTxt(M[e.dataset.fps].idle.fps); });
+    document.getElementById('stillsTitle').textContent = T.title;
+    const sg = document.getElementById('sg');
+    sg.innerHTML = '<div></div>' + R().map(a => `<div class="h">${a.name.split(' ')[0]}</div>`).join('') +
+      T.stills.map(([f, t]) => `<div class="t">${t}</div>` +
+        R().map(a => `<img src="${STILLS}${f}-${a.key}.jpg" alt="${a.name}, ${t.replace('<br>', ' ')}" loading="lazy">`).join('')).join('');
+    select(cur);
+  }
+
+  function select(i) {
+    cur = i;
+    const a = A[i], T = TABS[tab];
+    [...rows.children].forEach((r, j) => r.classList.toggle('sel', j === i));
+    const here = a.changes.filter(c => c[0].split(' ').includes(tab)).map(c => c[1]);
+    document.getElementById('text').innerHTML =
+      `<h2>${a.name}</h2><p class="idea">${a.idea}</p>` +
+      `<div class="where">Branch <b>${a.branch}</b> · code <b>${a.code}</b> · recorded at <b>${a.rec}</b></div>` +
+      (here.length ? `<h3>What changed in the ${T.label}</h3><ul>${here.map(c => `<li>${c}</li>`).join('')}</ul>` : `<h3>No look change reported in the ${T.label}</h3>`);
+    document.getElementById('lblA').textContent = a.name + ' — ' + T.label;
+    document.getElementById('lblB').textContent = 'Base — ' + T.label;
+    vA.src = a.proj ? '' : T.video(a.key);
+    vB.src = T.video('base');
+  }
+
+  document.getElementById('both').addEventListener('click', () => {
+    const T = TABS[tab], a = A[cur];
+    if (!a.proj) { vA.currentTime = T.start(a.key); vA.play(); }
+    vB.currentTime = T.start('base'); vB.play();
+  });
+
+  // Proof plan: one card per scene part. Shared measures are written once.
+  const MEASURE = (window, stills) => `Over ${window} only; stills at ${stills}.`;
+  const PASS = (tabName, bar) => `Beat the LOD + Quantized row on the ${tabName} tab${bar}.`;
+  const cpuTxt = (v) => v == null ? 'orb CPU measuring' : v.toFixed(2) + ' ms orb CPU';
+  const pf = (f) => f[0] == null ? NM : f[0].toFixed(1) + ' fps';
+  const BUILD = (what) => `Design-page mock-up first, for the look; then in the app on its own branch: ${what}`;
+  const PLAN = [
+    { title: '1 · Logo stretch', rows: [
+      ['Objects', 'The logo as one 2D curve outline that turns in space; the particles gather onto it. Material glow, with its transparency level.'],
+      ['Replaces', 'The 12,000-point core: ' + mb(DATA.S.base.logo) + ' of stored startup motion in base, and the hidden core worked out every frame after it has faded.'],
+      ['Build', BUILD('logo outline with turn, tilt and grow on its control points; gather points placed on the outline.')],
+      ['Measure', MEASURE('frame 0 to show end', 'gather, hold and open')],
+      ['Pass', PASS('Logo stretch', ` (${pf(P.logo.fpsI)}, ${cpuTxt(P.cpu.logo)}, ${mb(P.store.logo)} storage)`)]] },
+    { title: '2 · Idle fog', rows: [
+      ['Objects', 'The fog as strings: paths whose control points move, stored in the keyframes, 10 route sets so it never loops. Material glow, with its transparency level.'],
+      ['Replaces', 'The live flow of 4,000 particles (base, LOD) or the stored fog lanes (' + mb(745822) + ' a set in Quantized).'],
+      ['Build', BUILD('string objects with sway, wave and bend; routes between keyframes; drawn the LOD way.')],
+      ['Measure', MEASURE('the idle window', '12 s and 20 s')],
+      ['Pass', PASS('Idle', ` (${pf(P.idle.fps)}, ${cpuTxt(P.cpu.idle)}, ${mb(P.store.idle)} storage)`) + ' No loop seen in 20 s.']] },
+    { title: '3 · Idle crust', rows: [
+      ['Objects', 'Crust features as 2D shapes laid on the sphere (outlines, rings), turning with the planet. Material glow or wire, with its transparency level.'],
+      ['Replaces', 'The 5,200 crust dots and their links, lit and projected every frame.'],
+      ['Build', BUILD('outline objects wrapped on the sphere.')],
+      ['Measure', MEASURE('the idle window', '12 s and 20 s')],
+      ['Pass', PASS('Idle', '')]] },
+    { title: '4 · Idle heart', rows: [
+      ['Objects', 'The feeding heart as glow: one circle revolved to a sphere, facing the viewer, its pulse a grow. With its transparency level.'],
+      ['Replaces', 'The heart built from the fog’s ribbons and pushes.'],
+      ['Build', BUILD('one revolved glow object.')],
+      ['Measure', MEASURE('the idle window', '12 s and 20 s')],
+      ['Pass', PASS('Idle', '')]] },
+    { title: 'Degraded', rows: [
+      ['Objects', 'The same objects as idle; the jerk moves their control points and amber is their material colour.'],
+      ['Replaces', 'Nothing new: it follows each idle experiment.'],
+      ['Build', 'Jerk and amber on the keyframes shared with Degraded, checked after each idle step.'],
+      ['Measure', MEASURE('status down to up', 'down + 0.6 s and + 1.1 s')],
+      ['Pass', PASS('Degraded', ` (${pf(P.deg.fps)}, ${cpuTxt(P.cpu.deg)})`)]] }
+  ];
+  const STEPS = [
+    'Add graphics-card time per frame and frame build per second to the app’s statistics (the shared orb CPU test already runs on every branch).',
+    'Logo.', 'Fog strings.', 'Crust shapes.', 'Heart.'
+  ];
+  document.getElementById('planGrid').innerHTML =
+    PLAN.map(p => `<div class="card"><h3>${p.title}</h3><table>${p.rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table></div>`).join('') +
+    `<div class="card"><h3>Order of steps</h3><ol start="0">${STEPS.map(x => `<li>${x}</li>`).join('')}</ol>` +
+    `<p class="foot" style="margin-top:6px">Each on its own branch, committed and pushed, recorded on Tim’s Mac one Denice at a time; results added to this page as new rows.</p></div>`;
+
+  document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+    const plan = b.dataset.tab === 'plan';
+    document.getElementById('plan').hidden = !plan;
+    document.getElementById('scene').hidden = plan;
+    if (!plan) { tab = b.dataset.tab; render(); } else { vA.pause(); vB.pause(); }
+  }));
+
+  render();
+  const L = document.getElementById('ledger');
+  document.getElementById('ledgerBtn').onclick = () => { L.hidden = false; };
+  document.getElementById('ledgerClose').onclick = () => { L.hidden = true; };
+  document.addEventListener('click', (e) => { if (e.target.matches('th sup')) { e.stopPropagation(); L.hidden = false; } });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice architecture: as built</title>
+<link rel="stylesheet" href="components.css">
+<style>
+html,body{margin:0;background:var(--dn-ground)}
+#stage{width:1344px;box-sizing:border-box;padding:var(--dn-space-4) var(--dn-space-6)}
+h1{margin:0 0 4px;font-size:var(--dn-text-xl);font-weight:600}
+.rules{font-size:var(--dn-text-s);color:var(--dn-muted);margin:0 0 var(--dn-space-3);line-height:1.5}
+.asm{border:1.5px solid color-mix(in srgb,var(--dn-accent) 70%,transparent);border-radius:6px;padding:20px 6px 6px;position:relative;display:flex;flex-direction:column;gap:6px;box-sizing:border-box}
+.asm>.an{position:absolute;top:3px;left:8px;font-size:12px;font-weight:600;color:var(--dn-text)}
+.asm .in{display:flex;flex-wrap:wrap;gap:4px}
+.c{flex:1 1 auto;padding:5px 8px;border-radius:3px;background:color-mix(in srgb,var(--dn-accent) 16%,var(--dn-raised));font-size:12px;color:var(--dn-text);text-align:center}
+.asm.native{border-color:color-mix(in srgb,var(--dn-accent) 45%,transparent);background:color-mix(in srgb,var(--dn-accent) 3%,var(--dn-ground))}
+.asm.native .c{background:color-mix(in srgb,var(--dn-accent) 7%,var(--dn-raised))}
+.asm.found .c{background:color-mix(in srgb,var(--dn-accent) 26%,var(--dn-raised))}
+.asm.rust{border-color:color-mix(in srgb,var(--dn-secure) 70%,transparent)}
+.asm.rust .c{background:color-mix(in srgb,var(--dn-secure) 16%,var(--dn-raised))}
+.fam{border:1px dashed var(--dn-secondary);border-radius:8px;padding:22px 8px 8px;position:relative}
+.fam>.t{position:absolute;top:4px;left:10px;font-size:11px;color:var(--dn-muted);letter-spacing:.04em;text-transform:uppercase}
+.row{display:flex;gap:8px;align-items:stretch}.row>*{flex:1}
+.col{display:flex;flex-direction:column;gap:8px}
+.link{text-align:center;font-size:11px;color:var(--dn-muted);margin:2px 0}
+.link b{color:var(--dn-text);font-weight:600}
+#host{border:3px solid color-mix(in srgb,var(--dn-secure) 70%,transparent);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:8px}
+.legend{display:flex;flex-wrap:wrap;gap:var(--dn-space-6);font-size:var(--dn-text-s);color:var(--dn-muted);margin-top:var(--dn-space-3)}
+.legend i{display:inline-block;width:16px;height:11px;border-radius:2px;vertical-align:middle;margin-right:6px;border:1.5px solid}
+.asm.os-code{border-left:5px solid var(--dn-meter-mid,#d9a441)}
+.c.moved{background:transparent;border:1px dashed var(--dn-accent)}
+.osgroup{border:1px dashed var(--dn-secondary);border-radius:8px;padding:6px;display:flex;gap:8px}
+</style></head><body class="dn-theme" data-dn-theme="dark"><div id="stage">
+<h1>Denice architecture as built today</h1>
+<div id="host">
+ <div class="row" style="flex:0"><div class="asm rust" style=""><span class="an">denice-loader</span><div class="in"><div class="c">start</div><div class="c">self-update</div></div></div><div class="asm rust" style=""><span class="an">denice-entry</span><div class="in"><div class="c">start the .NET app</div></div></div><div class="asm rust" style=""><span class="an">denice-browser-helper</span><div class="in"><div class="c">Chromium helper process</div></div></div><div class="asm rust" style=""><span class="an">denice-core</span><div class="in"><div class="c">shared host code</div></div></div></div>
+ <div class="asm " style=""><span class="an">Denice.Runtime</span><div class="in"><div class="c">command line</div><div class="c">run the desktop</div><div class="c">update progress</div><div class="c">diagnostics script launch</div><div class="c">run recording</div></div></div>
+ <div class="row">
+  <div class="asm " style="flex:2"><span class="an">Denice.Engine</span><div class="in"><div class="c">screen server</div><div class="c">page messages</div><div class="c">diagnostics</div><div class="c">machine facts</div></div></div>
+  <div class="asm " style=""><span class="an">Denice.Scripting</span><div class="in"><div class="c">script language</div><div class="c">script runs</div><div class="c">actions</div><div class="c">values</div></div></div>
+  <div class="asm " style=""><span class="an">Denice.Settings</span><div class="in"><div class="c">settings catalog</div><div class="c">settings providers</div></div></div>
+  <div class="asm " style=""><span class="an">Denice.Updates</span><div class="in"><div class="c">update service</div><div class="c">versions</div></div></div>
+ </div>
+ <div class="asm " style=""><span class="an">Denice.Desktop</span><div class="in"><div class="c">Orb</div><div class="c">Browser</div><div class="c">Audio</div><div class="c">Video: window and frames</div><div class="c">Video: recording</div><div class="c">desktop settings</div></div></div>
+ <div class="link"><b>&uarr; implement Desktop&rsquo;s interfaces &uarr;</b></div>
+ <div class="fam"><span class="t">one per operating system, implementing Desktop</span>
+  <div class="row">
+   <div class="asm os-code os"><span class="an">CrossPlatform.Windows</span><div class="in"><div class="c">Browser</div><div class="c">Audio</div><div class="c">Video</div><div class="c">system facts, file system</div></div><div class="asm os-code" style=""><span class="an">CrossPlatform.Windows.Native</span><div class="in"><div class="c">Browser frame handles</div><div class="c">Audio: WASAPI, COM audio</div><div class="c">Video: Direct3D, ANGLE, Media Foundation</div><div class="c">COM runtime</div></div></div></div>
+   <div class="fam" style="flex:2;padding-top:20px"><span class="t">POSIX</span>
+    <div class="row">
+     <div class="asm os-code os"><span class="an">CrossPlatform.MacOS</span><div class="in"><div class="c">Browser</div><div class="c">Audio</div><div class="c">Video</div><div class="c">system facts</div></div><div class="asm os-code" style=""><span class="an">CrossPlatform.MacOS.Native</span><div class="in"><div class="c">Browser frame handles</div><div class="c">Audio: Core Audio, speech</div><div class="c">Video: Metal, AVFoundation</div><div class="c">Objective-C runtime, code signing</div></div></div></div>
+     <div class="asm os-code os"><span class="an">CrossPlatform.Linux</span><div class="in"><div class="c">Browser</div><div class="c">Audio</div><div class="c">Video</div><div class="c">system facts</div><div class="c">helper processes</div></div><div class="asm os-code" style=""><span class="an">CrossPlatform.Linux.Native</span><div class="in"><div class="c">Audio: PulseAudio, ALSA</div><div class="c">Video: X11, EGL, CUDA, GStreamer</div><div class="c">ELF image patching</div></div></div></div>
+    </div>
+    <div style="margin-top:8px"><div class="asm os-code " style=""><span class="an">CrossPlatform.Posix</span><div class="in"><div class="c">POSIX file system</div></div></div></div>
+   </div>
+  </div>
+  <div style="margin-top:8px"><div class="asm os-code " style=""><span class="an">Denice.CrossPlatform</span><div class="in"><div class="c">files and environment</div><div class="c">failure recording</div><div class="c">audio helpers</div></div></div></div>
+ </div>
+ <div class="row">
+  <div class="asm" style="flex:3"><span class="an">Denice.Abstractions</span><div class="in"><div class="c">contracts</div><div class="c">ownership marks</div></div></div>
+  <div class="asm" style=""><span class="an">Denice.Composition</span><div class="in"><div class="c">service lookup</div></div></div>
+  <div class="asm " style=""><span class="an">Denice.Boundaries</span><div class="in"><div class="c">build info</div><div class="c">console</div></div></div>
+  <div class="asm " style=""><span class="an">Denice.Yaml</span><div class="in"><div class="c">YAML reader</div></div></div>
+ </div>
+</div>
+<div class="legend">
+ <span><i style="border-color:var(--dn-accent)"></i>.NET assembly (blue)</span>
+ 
+ <span><i style="border-color:var(--dn-secure)"></i>Rust binary</span>
+ <span><i style="border-color:var(--dn-accent);border-left:5px solid var(--dn-meter-mid,#d9a441)"></i>CrossPlatform family: the only code that may know the operating system</span><span><i style="border-style:dashed;border-color:var(--dn-secondary)"></i>group</span>
+</div></div></body></html>

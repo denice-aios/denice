@@ -1,0 +1,187 @@
+{
+  "id": "pr300-2",
+  "agent": "located-types worker (PR #300 into working, branch located-types-load-failures, head ad22f298)",
+  "work": "Second pass on the located-types fix. The pass loads every project 'source only' (DeniceSourceOnlyLoad=true), so the CEF payload check is skipped and the CEF package is left out of that restore. Its restore output goes to each project's obj/located/<rid>/. Before the pass, the build restores every project it loads, once per OS. A project with unresolved-reference errors in its registration files, or a registration call that binds to nothing, counts as not loaded. A project that loads for no OS fails the build. The rerun on every build is gone. The build log prints the list's SHA-256. eng/test-located-types.sh has 7 checks and runs on Linux, Windows and macOS. release-checks now gets the patched CefGlue package from the cache. CI run 50526813423 green (Dec 19, 12:58 to 1:28 PM).",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Fixed: every build leg now writes the same complete list. All five build legs print the same hash, 19511491526FE8AD657F5384D24A32BFFA53D977C0321E1C5B26679C849FC4BF. In the first review's run, each leg was missing one OS's project.",
+          "where": "CI run 50526813423, jobs linux, windows, macos (osx-arm64), target-tests linux-x64, target-tests win-arm64",
+          "evidence": "Read from the job logs: target-tests linux-x64 1:02:04 PM, linux 1:02:42 PM, macos 1:02:34 PM, target-tests win-arm64 1:04:11 PM, windows 1:04:29 PM: 'Located types: .../eng/obj/located-types/located.tsv SHA-256 19511491526FE8AD657F5384D24A32BFFA53D977C0321E1C5B26679C849FC4BF'. No leg prints 'loaded for no target OS'.",
+          "fix": "None."
+        },
+        {
+          "what": "Fixed: the list is complete, and it matches what a working build writes. Five other worktrees on this Mac, built from other branches, hold a byte-identical list: 369 lines with the same hash. Their registration files and project files match this PR's. The list has 0 unresolved lines and covers 20 assemblies. Those are all the assemblies whose registration files hold registrations, including all three per-OS projects (MacOS 36 lines, Windows 38, Linux 38). The 22nd registration file, Denice.Composition/Registration.cs, is the class that holds a registration and registers nothing.",
+          "where": "~/code/macos/denice/denice-wt-{services-view,locator-interface,alloc-free,resource-rules,desktop-native}/eng/obj/located-types/located.tsv",
+          "evidence": "shasum -a 256 gives 19511491526fe8ad… with 369 lines in all five. git diff between those worktrees' HEADs and ad22f298 over Registration.cs, PlatformServices.cs and *.csproj is empty. git ls-tree finds 22 registration files, and every one is a document of a listed project (no Compile Remove touches any).",
+          "fix": "None."
+        },
+        {
+          "what": "One silent drop path remains. A cross-platform project that fails to load on one OS, but loads on another, passes with no error. The pass only fails a project that loads for no OS. It throws away the failed OS's facts because another OS answered them. It does the same when a project's registration files do not bind on one OS. Today this loses nothing: the cross-platform registration files have no #if, so each OS reads the same calls. But a per-OS registration added to a shared project, or a restore that breaks for one RID only, would drop registrations with the build green.",
+          "where": "eng/located-types/Program.cs: loaded = projects with a resolved load on any OS; the 'answered' filter drops the other OSes' unresolved facts",
+          "evidence": "Code read. git grep '^#if' over Registration.cs and PlatformServices.cs finds nothing.",
+          "fix": "Expect each project to load for every target OS it supports. A per-OS project loads only for its own OS. Every other project loads for all three. Only the RID-mismatch failure from eng/desktop-native.targets counts as an expected 'not this OS'. Any other failure, on any OS, exits 3."
+        },
+        {
+          "what": "Fixed: the pass no longer reruns on every build. It ran once per job; later builds in the same job found it up to date.",
+          "where": "eng/binary-categories.targets DeniceWriteLocatedTypes (Delete stamp before the pass, Touch after)",
+          "evidence": "Each build leg's log has exactly one 'Located types:' line. In the first review's run, the linux and windows jobs ran the pass 4 times each.",
+          "fix": "None."
+        },
+        {
+          "what": "release-checks runs the pass and passes now, but it prints no hash, so its list is not compared with the others. That it passed shows only that every project loaded (exit 0).",
+          "where": "CI run 50526813423, release-checks; eng/release-check/test-release-check.sh captures the build output",
+          "evidence": "On 7a640d21 (run 50521722079, before the restore), release-checks failed with 'LocatedTypes: 14 project(s) loaded for no target OS (Denice.Boundaries.csproj, …)'. On ad22f298 every check is 'ok'. The release-checks log has no 'Located types:' line.",
+          "fix": "None needed for this PR."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did all and only what was asked",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "It does what was decided: every per-OS project loads on every machine, and a project that loads for no OS fails the build. The extra parts follow from that: the binding check, the restore, Directory.Build.props, and the release-checks CefGlue cache step. Without the restore, release-checks failed on 7a640d21. Without the binding check, an unrestored project gave a partial list with exit 0. No unrelated change.",
+          "where": "7 files: ci.yml, Directory.Build.props, binary-categories.targets, desktop-native.targets, Program.cs, ProjectScan.cs, test-located-types.sh",
+          "evidence": "Full diff against working read.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks (suppressions, DRY, leaks)",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "DRY: the new test script copies the Windows check and the native() path helper from eng/test-build-slots.sh. That is the fourth native() in eng/*.sh. run-diagnostics.sh and check-release-runtime.sh already had copies.",
+          "where": "eng/test-located-types.sh:26-29; eng/test-build-slots.sh:28-31",
+          "evidence": "Both scripts have the same 'windows=false; case \"$(uname -s)\" in MINGW* | MSYS* | CYGWIN*) windows=true' block and native() helper. Only the cygpath flag differs (-m here, -w there).",
+          "fix": "Put the Windows check and native() in one shared shell file and source it from both test scripts, with the cygpath form as an argument. This is a new file (see decisions)."
+        },
+        {
+          "what": "Fixed from the first review: one Load constant. ProjectScan.Load is internal, and Program uses it through IsLoad.",
+          "where": "eng/located-types/ProjectScan.cs (internal const string Load); Program.cs IsLoad",
+          "evidence": "git grep '\"load\"' finds one declaration.",
+          "fix": "None."
+        },
+        {
+          "what": "No suppressions. No NoWarn, pragma, SuppressMessage or continue-on-error was added, and no test was weakened.",
+          "where": "Whole diff",
+          "evidence": "grep of the diff.",
+          "fix": "None."
+        },
+        {
+          "what": "The separate restore does not leak into normal builds. MSBuildProjectExtensionsPath is redirected to obj/located/<rid>/ only when DeniceSourceOnlyLoad=true. Normal builds never set it, so they keep obj/. The folder is under obj/, which the default item globs and the project scan (**/obj/**) already leave out. The CEF package is dropped only under the same condition.",
+          "where": "Directory.Build.props:14-16; eng/desktop-native.targets:32, 106, 108",
+          "evidence": "Code read. Every condition is on '$(DeniceSourceOnlyLoad)' == 'true'.",
+          "fix": "None."
+        },
+        {
+          "what": "The build slots are not affected. The restore's solution, eng/obj/located-types/projects.slnx, picks up Directory.Solution.targets and so the build slot. Because the outer build already holds a slot, the nested restore runs inside it, as build-slots.targets says ('a build's own Exec of dotnet build … runs inside that slot'). 'Build slots end to end' passed on all three devsetup legs.",
+          "where": "eng/build-slots/build-slots.targets; Directory.Solution.targets",
+          "evidence": "Code read; devsetup-checks logs.",
+          "fix": "None."
+        },
+        {
+          "what": "The properties of a source-only load are written in two places: ProjectScan's properties (DeniceSourceOnlyLoad, DenicePlatformRid) and the restore Exec's -p: arguments in binary-categories.targets. If they ever differ, the pass reads a different obj/located/<rid>/ than the one restored. That fails loudly (binding errors), not silently.",
+          "where": "eng/located-types/ProjectScan.cs:60-65; eng/binary-categories.targets restore Exec",
+          "evidence": "Code read.",
+          "fix": "Optional: let the pass run the restore with its own properties dictionary, so one place decides them."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "True: 'linux, windows, macos, target-tests linux-x64 and win-arm64 all print 19511491…'.",
+          "where": "PR #300 body, 'Same list everywhere'",
+          "evidence": "As in check 1.",
+          "fix": "None."
+        },
+        {
+          "what": "True: 'eng/test-located-types.sh: 7 checks passing on all three OSes'. All 7 'ok' lines appear on Linux, Windows and macOS. Cases 4 to 6 run the real DeniceWriteLocatedTypes target through eng/binary-categories.proj, so the stamp handling is now tested (a first-review finding).",
+          "where": "CI run 50526813423, devsetup-checks Linux (1:00:34 to 1:01:03 PM), macOS (1:00:42 to 1:01:07 PM), Windows (1:01:47 to 1:02:26 PM)",
+          "evidence": "Job logs.",
+          "fix": "None."
+        },
+        {
+          "what": "Not checked: 'each [check] failing on the code it replaces'. The PR lists which case fails on which earlier head. This review is read-only, so those runs were not repeated, and no log is attached.",
+          "where": "PR #300 body, 'Test'",
+          "evidence": "No output in the PR or its commits.",
+          "fix": "None required."
+        },
+        {
+          "what": "Doubtful: the reason there is no restore test, 'a fixture project outside the repository binds without a restore, even with a package reference'. On release-checks, the repository's unrestored projects did not bind (CS0234/CS0246 through ProjectReferences). The agent says it tried a package reference. A fixture whose Registration.cs uses a type from another fixture project through a ProjectReference is the case that failed in CI, and the PR does not say it was tried.",
+          "where": "PR #300 body, 'Not covered by the fixture test'",
+          "evidence": "release-checks log of run 50521722079: 'its registration files do not bind' for 14 repository projects.",
+          "fix": "See check 6."
+        },
+        {
+          "what": "True: case 1 runs a fixture that copies the payload check's condition, not eng/desktop-native.targets itself. The real targets file is still covered, because every CI build leg now fails if a per-OS project cannot load.",
+          "where": "eng/test-located-types.sh:50-52",
+          "evidence": "Code read; build legs green with the same hash.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "clean",
+      "findings": [
+        {
+          "what": "Run 50526813423 for ad22f298 passed every scheduled leg, including macOS and release-checks: plan, version, release-checks, backmerge-checks, requirements, devsetup-checks on Linux, Windows and macOS, linux-media x64 and arm64, macos osx-arm64, target-tests win-arm64 and linux-x64, windows, linux, gpu-linux, five coverage legs, gpu-proof-save and gate. Skipped: gpu-windows and windows-start/stop (not on the working stage), restore, rust-gate, and the release and probe jobs. Two more CI runs exist for the same head (50526825347, 50529950272), and both passed.",
+          "where": "CI run 50526813423 (pull_request), Dec 19 12:58 to 1:28 PM",
+          "evidence": "gh run list --commit ad22f298…: three runs, all success; gh run view 50526813423 --json jobs.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "No test is named for the restore. The fixture test written for it was dropped before commit. Only release-checks protects it, and only because that job happens to build one project on a fresh checkout. Removing the restore makes release-checks fail, as it did on 7a640d21. But if that job ever builds the whole solution, nothing will catch it.",
+          "where": "eng/test-located-types.sh (no restore case); .github/workflows/ci.yml release-checks",
+          "evidence": "git show ad22f298 does not touch the test script. Run 50521722079 release-checks failed with 14 unbound projects.",
+          "fix": "Add a step case with two fixture projects. B has a ProjectReference to A, and B's Registration.cs uses a type from A. Start with no obj folders and expect exit 0 and B's registration in the list. Without the restore it should fail with CS0246, as release-checks did."
+        },
+        {
+          "what": "The restore adds about 13 to 21 seconds to the pass on three CI legs, once per job. The pass still runs only when its inputs change. Time from the last restore line to the hash line: target-tests linux-x64 43 s before the restore (run 50518617579) and 56 s now; windows 60 s and 81 s; linux 59 s and 77 s; macos 96 s and 86 s (noise). That is less than the 30 to 40 s the old rerun cost on every build.",
+          "where": "CI runs 50518617579 (head 50e0ff93) and 50526813423 (head ad22f298)",
+          "evidence": "Job log timestamps.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "Decisions for Tim",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "May the two build test scripts share one new helper file for Windows paths?",
+      "background": "eng/test-located-types.sh (new in PR #300) and eng/test-build-slots.sh both contain the same few lines. They check whether the script runs under Git Bash on Windows, and they turn a path into the form Windows dotnet reads (cygpath). Two older scripts, run-diagnostics.sh and check-release-runtime.sh, have their own copies too. Removing the copy needs one shared shell file that both test scripts source. Your rule asks for a yes before a new file.",
+      "options": [
+        "Add one shared helper file in eng/ for the Windows check and the path conversion, and source it from both test scripts.",
+        "Same, and also move run-diagnostics.sh and check-release-runtime.sh onto it in this PR."
+      ],
+      "recommendation": "The first option for this PR. The older copies can move with the next change to those scripts."
+    }
+  ]
+}

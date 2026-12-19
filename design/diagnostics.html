@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Diagnostics</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+<link rel="stylesheet" href="diagnostics.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <h1>Diagnostics</h1>
+  <p class="pg-lede">The OS card, the CPU card and the diagnostics run, in Diagnostics' three views (Compact, Golden, Full), drawn in Denice's real window (<code>LayoutShell</code>, through <code>ProposedWindow.showDecided</code>) from the one component library. The new parts are proposed in <code>diagnostics.js</code> and <code>diagnostics.css</code>.</p>
+  <div class="pg-quote">"Okay we are doing 2 things setting the style and the first few displays.  The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</div>
+  <div class="pg-quote">"I want to have clear crips design for that and how it may look.  DO NOT add A BUNCH of fake detail that will BITE me in the ass later.  GIVE ME ONLY WHAT we can do now and keep it simple.  LESS junk the better.  BUT you should have enough to recomend the "cards" for the OS/CHIP/Etc.   NOTE.  I think showing the an ICON in denice style for each OS would be a cool example of how to highlight it."</div>
+  <div class="pg-quote">Tim: "Have this agent show give me options to swithc.  ALSO... please this time do what I have asked over and over again and remove ALL THE oterh NOISE you are shoiwing in tehre that I have not approved.  IF IT is not the CPU or OS in one of the 3 views ... I'll even let you keep those two panels in Full.  I want it removed as I have not approved it and this is how I get stale BULLSHIT specs from imagined stuff we have not agreed to."</div>
+
+  <h2 id="window">Diagnostics in Denice's window</h2>
+  <div class="pg-quote">Tim: "Okay I voted on the card, and I like what I see now.  Let me see the entire thing together."</div>
+  <div class="pg-tools" id="tools"></div>
+  <p class="pg-small"><span class="pg-sample">Sample</span>Real readings from three machines (where each came from is below). Golden plays the run: the display starts empty, the script shows the OS card, then the CPU card, then ends. The page waits 1 second between steps so the eye can follow; the stop of the recording is simulated (1 second). The run is in Golden only for now; Compact and Full show the two cards.</p>
+  <div class="dg-fit" id="frame"></div>
+  <p class="dg-where pg-soft" id="where"></p>
+  <div class="dg-run">
+    <div>
+      <h3>The script</h3>
+      <p class="pg-small pg-soft">Command names are placeholders; the language is being designed.</p>
+      <div class="pg-table-wrap"><table><thead><tr><th>#</th><th>Command</th><th>What it does</th><th>Stage while Running</th><th>State</th></tr></thead><tbody id="runSteps"></tbody></table></div>
+    </div>
+    <div>
+      <h3>The state model the run reads</h3>
+      <p class="pg-small">Every step, and the run itself, is in one of six states, and each running step has a stage: what it is doing right now. The run's half of the display reads only these.</p>
+      <p class="dg-states" id="runStates"></p>
+      <p class="pg-small pg-soft">This script uses only Waiting → Running → Passed. Not used here: Running → Failed (it went wrong, with the reason), Running → Stopped (the run was stopped), Waiting → Skipped (never started). Passed, Failed, Stopped and Skipped are final.</p>
+    </div>
+  </div>
+  <div class="pg-quote">Tim: "Okay let me see that ... We'll put it at the bottom.  Let me see it in Goldan Right first then We'll figure out how to compress it.  IT only needs to show what's going on right now DO NOT over complicate it and make it an animation so we can see it running."</div>
+  <div class="pg-quote">Tim: "THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
+  <div class="pg-quote">Tim: "NO THAT is NOT THE DESIGN.  THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution you had better ites for that.  May it goes back and forth between what is happening now and what is the script.  I don't know.  Give me ideas but it is not supper small this is the "main" diagnostics display."</div>
+
+  <section class="dg-spec" id="spec">
+    <h2>The spec</h2>
+    <h3 id="s1">1. The views</h3>
+    <ol>
+      <li><b>Compact:</b> Compacted Both's right bar (288 wide at a 1440 window). The cards at Compact density, one column.<span class="dg-cite">Tim: "The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</span></li>
+      <li><b>Golden:</b> Golden Right, Diagnostics in the display. The cards at Golden density, one column.<span class="dg-cite">Decided by Tim 2026-12-03: Diagnostics opens into Golden Right (<a href="style-guide.html#open-close">How displays open and close</a>).</span></li>
+      <li><b>Full:</b> Diagnostics expanded to the whole main display. The same Golden cards, side by side, at least 352 wide each.<span class="dg-cite">Tim: "I'll even let you keep those two panels in Full."</span></li>
+    </ol>
+    <h3 id="s2">2. The cards</h3>
+    <ol>
+      <li><b>The OS card.</b> First, above the CPU card; OS facts only, from the fact list's "1. Operating system". <b>Compact is D:</b> the maker's logo in colour, 40, at the left; line 1 the OS and major version with the release name as a subscript (macOS 26 <sub>Tahoe</sub>); line 2 the full version (Mac: version and build; Windows: 10.0.build, with .UBR when read; Linux: VERSION; the kernel in the tooltip). 80 tall (JARVIS's <code>.compact-tile</code> 76, on the grid), radius 16, padding 8, the two lines (24 and 20) centred beside the logo; the logo 40 and padding 8 (from 56 and 8 12) so every line fits the right bar at 256 in the 1280 × 800 window (Tim, 2026-12-04: "let's make it fit the size alloted"). A common distro shows its own logo, else Tux. <b>Golden is A, "D, larger":</b> the same card grown; the logo 80, gap 16, padding 16; line 1 at the larger size (32), line 2 the full version (24), line 3 the kernel (24, Darwin / NT / Linux and its release); 112 tall; nothing below it. Both are one component (HeadCard) at two densities; the CPU card (the decision at the top of this page) is the same component. <b>Decided by Tim, 2026-12-03.</b><span class="dg-cite">Tim: "Now I want to see 3 versions of that in Golden Right (which is the next view for Diag)." Tim: "I chose A." Tim: "Okay it's good have the agent give me 3 different designs for how we would show the OS pain in Compact view.  I want to see the logo of the OS.  It should probably be about the size of a Brain pain or agient pain." Tim: "I want as realistic and conssent as posible. I want larger icons, like C but without the disks and on the left side.  Make the Linux icons either the standar Linux pingquine or the one for the disto if it's one of the commen enough distros for us to have an ico for.  Make the icons in color and use the most recent icon from the manufacturor that has been published for such a purpose (there has to be one). First line like C.  but add in sub script the  OS name. Then give me the full version number of the OS on the next line.  Let me see that one.. Make that D." Tim: "why did it add a 3rd line and put back in stuff I've been trying to cut out because that's the process data not the OS?"</span></li>
+      <li><b>Logos.</b> The logo carries the maker's or the system's name, so no name is repeated beside it ("macOS 26" stays: it is the version). Every logo has a caption: its accessible name and its hover text; the card can't draw a logo without one. A screen reader reads the card as the caption, then the lines: "Intel, Core i9-9980HK, 8 cores, 16 threads". With no logo (the maker opted out) the plain display mark stands in and the name shows beside it.<span class="dg-cite">Tim, on the two points from his CPU card comment: "Okay".</span></li>
+      <li><b>The CPU card. Decided by Tim, 2026-12-03: right for Compact and Golden.</b> One CPU card: the OS card's own component with processor facts only, from the fact list's "2. Processor". <b>Compact</b> (as the OS card's D): the chip maker's logo, line 1 the chip (the logo carries the maker), line 2 cores and threads. <b>Golden</b> (as the OS card's A): the same, larger, and line 3 the architecture. Speed, how Denice runs, and performance and efficiency cores are not on the card: only facts read reliably on all three systems are (Tim, 2026-12-04: "We don't need all of this and if speed is not consistent it has no value.  DROP it and supply only the one we can get reliably.  CAN WE get any reliably?"). Cores and threads: <code>sysctl hw.physicalcpu</code> and <code>hw.logicalcpu</code> on macOS, <code>GetLogicalProcessorInformationEx</code> on Windows, <code>lscpu</code> or <code>/proc/cpuinfo</code> on Linux. A fact with no value reads "Unknown", its reason in the tooltip. Switch the view and the machine above to see it.<span class="dg-cite">Tim's vote, "Right for Compact and Golden", with his comment: "It's close.  I question if we should have the name of the chip maker after we have the logo also?  Also we need to be putting proper captions in the logos icons when we display it and the sysystem will need to be designed to account for that so accecability can work." Both are applied: no maker name beside the logo, and every logo has its caption (the Logos item below).</span></li>
+      <li>A fact with no value reads "Unknown" in its place ("Unknown cores"), with the reason in its tooltip and in the card's accessible name. A fact that doesn't apply isn't shown.<span class="dg-cite">machine-facts.html, "Decided by Tim, 2026-12-04: Unknown."</span></li>
+    </ol>
+    <h3 id="run">3. The diagnostics run</h3>
+    <ol>
+      <li><b>Decided by Tim, 2026-12-04: the script with a live cursor (A).</b> In Golden Right the run takes the bottom half of the Diagnostics display; the cards come in above it. A heading line, "Diagnostics run" and the run's state; then each command of the script with its state; the running one is lit (a 4 accent bar) and carries its stage under it. When no step runs, the run's stage line shows under the list ("The OS is shown"; at the end "Run ended; the recording stopped"). Compact comes later.<span class="dg-cite">Tim: "THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution"; his vote for A, 2026-12-04.</span></li>
+      <li><b>The script.</b> show OS, show Chip, end (placeholder names; the language is being designed). show OS and show Chip each show their card, which comes in from the right (fades only with reduced motion) and stays; the step is Passed when its entrance ends. end tells the recording to stop ("Stopping the recording"); then the run is Passed.<span class="dg-cite">Tim: "WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY."</span></li>
+      <li><b>The states.</b> Every step and the run: Waiting, Running, Passed, Failed, Stopped, Skipped. Waiting → Running or Skipped; Running → Passed, Failed or Stopped; the last four are final. Every running step has a stage.<span class="dg-cite">The six-state step model of the earlier draft (GitHub Actions status and conclusion, JUnit outcomes, statecharts' final states).</span></li>
+    </ol>
+    <h3 id="credits">4. Credits</h3>
+    <ol>
+      <li>A Credits button (IconButton, small, an "i" in a circle) sits at the bottom left of Denice's window, 8 from both edges, in every view. It opens a panel (Panel, soft) that slides up from the bottom edge over the window, at most half its height, scrolling past that; the button or Escape closes it. Reduced motion: it appears without sliding.<span class="dg-cite">Tim: "let's have the bottem of the screen provide a credits slide up".</span></li>
+      <li>The panel says, plainly: "Denice is open source. These logos identify the systems and hardware Denice reads on this machine. No maker endorses or supports Denice, and none is implied." Then one line per logo Denice can show: the logo, the maker, and the maker's trademark line in the form it publishes, or the artist's attribution (Tux). A maker on the opt-out list is left out.<span class="dg-cite">Tim: "WE are OSS.  We'll start with Attribution". The forms: Apple's credit notice; Microsoft's "are trademarks of the Microsoft group of companies"; Intel's "are trademarks of Intel Corporation or its subsidiaries"; AMD's "(trademark) is a trademark (or registered trademark) of (company name)"; Arm's notice; Canonical's footer line; Qualcomm's site footer (it publishes no notice form); the kernel's COPYING-logo for Tux.</span></li>
+    </ol>
+    <h3 id="data">5. Where the sample values come from</h3>
+    <div class="pg-table-wrap"><table><thead><tr><th>Machine</th><th>OS: read from</th><th>Processor: read from</th><th>Not in the reading</th></tr></thead><tbody id="sources"></tbody></table></div>
+    <h3 id="logos">6. Logos</h3>
+    <p class="pg-small"><b>Policy.</b> Each card shows the maker's real, current logo, taken only from the maker's own site, with the attribution and trademark line in the credits. A maker can ask not to be shown: it goes on the opt-out list (<code>optOut</code>), its card shows the plain display mark with the name instead, and its line leaves the credits.<span class="dg-cite">Tim: "Second let's have the bottem of the screen provide a credits slide up where we can give attribution and give the right rights statements for the logos.  WE are OSS.  We'll start with Attribution and let them chose to have their logo not indicated as being supported for our product."</span></p>
+    <div class="pg-table-wrap"><table><thead><tr><th>Logo</th><th>Maker</th><th>Source</th><th>Version or date</th><th>Usage terms</th></tr></thead><tbody>
+    <tr><td class="dg-logo-cell"><img src="icons/os/apple.svg" alt=""></td><td>Apple</td><td><a href="https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html">Apple's Guidelines for Using Apple Trademarks and Copyrights</a></td><td>apple.com, read Dec 3, 2026</td><td>"Only Apple and its authorized resellers and licensees may use the Apple Logo"; "You may not use the Apple Logo or any other Apple-owned graphic symbol, logo, or icon on or in connection with web sites"; "You may not use an image of a real apple or other variation of the Apple logo for any purpose." Third parties may use the word marks in phrases such as "runs on" or "for". The only published third-party art is the Apple Web Badges, for sites that use or were made with Apple products. The file here is the apple from apple.com’s own page header (its global navigation), its view cropped to the mark and filled #f5f5f7 as on Apple’s dark header; no drawing changed. Kept as <code>icons/os/apple.svg</code>; the Apple silicon CPU card uses the same file.</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/os/windows.svg" alt=""></td><td>Windows</td><td><a href="https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/mscle/documents/presentations/Windows_Trademark_Guidelines_2026.pdf">Windows trademark guidelines</a>, linked from <a href="https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks">microsoft.com/trademarks</a></td><td>February 2026</td><td>"A trademark use license is required to: Use any Windows logo, symbol or icon." The same document lets the symbol stand "in small-space executions, such as a list of tech specs ... provided the name "Windows" is in direct proximity to the symbol", but that is inside the licence. Microsoft's page: "Don't use Microsoft's logos, icons, or designs, in any manner" without "a written license or express permission". The file here is Microsoft’s own Windows logo on Microsoft Learn, <a href="https://learn.microsoft.com/media/logos/logo_windows.svg">learn.microsoft.com/media/logos/logo_windows.svg</a> (the four panes in #0078d4). Kept as <code>icons/os/windows.svg</code>, unchanged.</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/os/ubuntu-tag.svg" alt=""></td><td>Ubuntu (the 2022 tag: Circle of Friends on orange)</td><td><a href="https://assets.ubuntu.com/v1/ff6a9a38-ubuntu-logo-2022.svg">assets.ubuntu.com/v1/ff6a9a38-ubuntu-logo-2022.svg</a>, shown on <a href="https://design.ubuntu.com/brand/ubuntu-logo">design.ubuntu.com/brand/ubuntu-logo</a>. Kept as <code>icons/os/ubuntu.svg</code>; <code>ubuntu-tag.svg</code> is the same file with its view cropped to the tag (no drawing changed).</td><td>2022 (the file's name)</td><td>Canonical's Intellectual Property Policy (15 July 2015): "It is therefore preferable that the logos should only be used in their standard form"; use of the Trademarks otherwise "with Canonical's permission in writing"; you may "write articles, create websites, blogs or talk about Ubuntu". Canonical's brand files are in a Drive folder that "allows for public access and can be shared with clients, partners, and organizations" (design.ubuntu.com/resources).</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/os/tux.svg" alt=""></td><td>Tux (Larry Ewing's penguin)</td><td>The Linux kernel's own copy: <a href="https://github.com/torvalds/linux/blob/master/Documentation/images/logo.svg">torvalds/linux Documentation/images/logo.svg</a> (commit 6199e13). Kept as <code>icons/os/tux.svg</code>, with a viewBox added so it scales (no drawing changed).</td><td>2022-05-28 (last change to the file)</td><td>Documentation/images/COPYING-logo: "It was created by Larry Ewing, and is freely usable as long as you acknowledge Larry as the original artist." The SVG "was re-illustrated in vector by Garrett LeSage and refined and cleaned up by IFo Hancroft. It is also freely usable as long as you acknowledge Larry, Garrett and IFo as above."</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/cpu/intel.svg" alt=""></td><td>Intel</td><td><a href="https://www.intel.com/content/www/us/en/trademarks/trademarks.html">Intel's Trademark Usage Guidelines for Customers, Licensees, and Others</a></td><td>intel.com, read Dec 3, 2026</td><td>"Do not make unlicensed use of Intel's licensed logos, such as the Intel Inside® logo. Third-party use of Intel logos requires a license, or written permission from Intel." Without one: "You may refer to Intel products and services by their associated Intel trademarks and service marks, so long as such references (a) are truthful, fair, and not misleading". The file here is the logo in intel.com’s own page header (its parts in currentColor set to white for the dark panel; no drawing changed). Kept as <code>icons/cpu/intel.svg</code>.</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/cpu/amd.svg" alt=""></td><td>AMD</td><td><a href="https://www.amd.com/en/legal/trademarks.html">AMD Trademarks</a></td><td>© 2026 page</td><td>Lists "AMD Arrow logo" and "AMD EPYC™" among AMD's marks, with only the attribution format: "(trademark) is a trademark (or registered trademark) of (company name)." It grants no use of the logo. The file here is amd.com’s own header logo, <a href="https://www.amd.com/content/dam/code/images/header/amd-header-logo.svg">amd-header-logo.svg</a> (white). Kept as <code>icons/cpu/amd.svg</code>.</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/cpu/qualcomm.svg" alt=""></td><td>Qualcomm</td><td><a href="https://www.qualcomm.com/">qualcomm.com</a>, the logo in its own page header (fill as the page draws it, rgb(42, 42, 234)). Kept as <code>icons/cpu/qualcomm.svg</code>. Snapdragon chips show the Qualcomm logo; no Snapdragon file is on qualcomm.com’s pages.</td><td>qualcomm.com, read Dec 3, 2026</td><td>No logo-use policy page found (qualcomm.com/company/legal/trademarks is gone). Its <a href="https://www.qualcomm.com/site/terms-of-use">Terms of Use</a>: downloaded content is "for personal and not commercial use" and may not be used "in such a manner as to suggest any association with Qualcomm products, services, or trademarks".</td></tr>
+    <tr><td class="dg-logo-cell"><img src="icons/cpu/arm.svg" alt=""></td><td>Arm</td><td><a href="https://www.arm.com/-/media/global/logos/arm-logo-blue-rgb.svg">arm.com/-/media/global/logos/arm-logo-blue-rgb.svg</a> (the blue version of the logo in arm.com’s own header). Kept as <code>icons/cpu/arm.svg</code>.</td><td>arm.com, read Dec 3, 2026</td><td><a href="https://www.arm.com/company/policies/trademarks/guidelines-trademarks">Arm’s trademark use guidelines</a>: "You may not use any Arm logo or copyright material without written authorization from Arm." "Please contact our trademarks team if you want permission to use the Arm corporate logo or any Arm copyright material."</td></tr>
+  </tbody></table></div>
+  </section>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script src="diagnostics.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h, LayoutShell } = DeniceUI, { WindowFrame, Picker } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics;
+
+  // ── The switch: the view and the machine, one control row ──
+  const W = 1280, H = 800;
+  const VIEWS = {
+    compact: { name: 'Compact', mode: 'compactBoth', diagnostics: 'rightBar', where: 'rightBar' },
+    golden: { name: 'Golden', mode: 'goldenRight', diagnostics: true, where: 'display' },
+    full: { name: 'Full', mode: 'full', diagnostics: true, where: 'display' },
+  };
+  const MACHINES = [['macos', 'Tim\u2019s Mac'], ['windows', 'Windows GPU runner'], ['linux', 'Linux GPU runner']];
+  let view = 'golden', who = 'macos';
+  const SCRIPT = ['show OS', 'show Chip', 'end'];
+  const shown = [];   // the cards the run has shown so far (Golden); they never leave
+  const tools = document.getElementById('tools');
+  const playBtn = h('button', { type: 'button', class: 'pg-btn', text: 'Play' });
+  tools.append(playBtn);
+  Picker(tools, Object.keys(VIEWS).map((k) => [k, VIEWS[k].name]), view, (v) => { view = v; closed = false; draw(); }, 'View');
+  Picker(tools, MACHINES, who, (v) => { who = v; draw(); }, 'Machine');
+  // The policy, shown: one maker on the opt-out list (Tim: "let them chose to have their logo not indicated").
+  const optOut = [];
+  const outBox = h('input', { type: 'checkbox' });
+  outBox.addEventListener('change', () => { optOut.length = 0; if (outBox.checked) optOut.push('intel', 'amd'); draw(); });
+  const credBox = h('input', { type: 'checkbox' });
+  credBox.addEventListener('change', () => credits.set({ open: credBox.checked }));
+  tools.append(h('label', { class: 'pg-check' }, [outBox, h('span', { text: 'Example: the chip makers opted out' })]),
+    h('label', { class: 'pg-check' }, [credBox, h('span', { text: 'Credits open' })]));
+  const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
+  const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
+  const runner = D.RunnerPanel({});
+  const cv = D.CardsView({});
+  const caption = DeniceUI.SubmenuDisplay();
+  let closed = false;
+  function closeDiagnostics() { closed = true; win.s.set({ mode: 'none' }); win.s.parts.diagnostics.set({ pressed:false }); win.s.parts.diagnostics.el.focus(); }
+  win.s.set({ onDiagnostics: () => { if (closed) { closed=false; draw(); } else closeDiagnostics(); } });
+  win.s.el.addEventListener('keydown', e => { if (e.key === 'Escape' && !closed) { e.preventDefault(); closeDiagnostics(); } });
+  const credits = D.Credits({ onToggle: (o) => { credBox.checked = o; } });
+  const HEADS = { os: () => D.osHead(D.OS[who], optOut), cpu: () => D.cpuHead(D.CPU[who], optOut) };
+  // Golden plays the run, so it holds only the cards the run has shown; Compact and Full show both (the run is in Golden only for now)
+  const heads = () => (view === 'golden' ? shown : ['os', 'cpu']).map((k) => HEADS[k]());
+  const R = (r) => r.width + ' \u00d7 ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
+  function draw() {
+    const V = VIEWS[view];
+    const g = closed ? LayoutShell.compute(V.mode, W, H) : win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
+    if (V.where === 'display') {
+      caption.set({ name:'Diagnostics', child:'', onBack:null, onClose:closeDiagnostics, content:cv.el });
+      win.s.parts.display.empty.replaceChildren(caption.el);
+    } else { caption.el.remove(); D.place(win, cv, V.where); }
+    cv.set({ density: view, heads: heads(), footer: view === 'golden' ? runner.el : null, enter: view === 'golden' });
+    credits.set({ optOut });
+    frame.stage.querySelector('.dn-shell').append(credits.el);   // inside Denice's window: its tokens and its edges
+    playBtn.disabled = playing || view !== 'golden';
+    const mode = LayoutShell.MODES.find((m) => m.id === V.mode).name;
+    document.getElementById('where').textContent = V.name + ': ' + mode + ' at ' + W + ' \u00d7 ' + H + '. The cards are in the ' +
+      (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '.' : 'display, ' + R(g.display) + (view === 'golden' ? ', the run in its bottom half.' : '.'));
+  }
+
+  // ── The diagnostics run (Golden): the script, the page's view of the state model, and Play ──
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+  const stepRows = SCRIPT.map((cmd, i) => h('tr', {}, [h('td', { text: String(i + 1) }), h('td', {}, [h('code', { text: cmd })]),
+    h('td', { text: D.COMMANDS[cmd].does }), h('td', { text: D.COMMANDS[cmd].stage }), h('td', { text: 'Waiting' })]));
+  const runRow = h('tr', {}, [h('td', { text: '' }), h('td', { text: 'The run' }), h('td', { text: 'Runs the commands in order' }), h('td', { text: '' }), h('td', { text: 'Waiting' })]);
+  document.getElementById('runSteps').append(...stepRows, runRow);
+  const chips = D.STEP_STATES.map((st) => h('b', { text: st }));
+  document.getElementById('runStates').append(...chips);
+  function show(snap) {
+    const cur = snap.steps.find((x) => x.state === 'Running');
+    runner.set({ snap });
+    snap.steps.forEach((x, i) => { stepRows[i].dataset.live = x.state; stepRows[i].lastChild.textContent = x.state; });
+    runRow.dataset.live = snap.run.state; runRow.lastChild.textContent = snap.run.state;
+    chips.forEach((b) => (b.dataset.on = String(b.textContent === (cur ? cur.state : snap.run.state))));
+  }
+  let playing = false;
+  async function play() {
+    if (playing) return;
+    playing = true; shown.length = 0; draw();
+    await D.run(SCRIPT, {
+      show: (what) => new Promise((done) => {
+        shown.push(what);
+        if (view !== 'golden') { done(); return; }
+        cv.set({ heads: heads(), onShown: (i) => { if (i === shown.length - 1) done(); } });
+      }),
+      stopRecording: () => later(1000),
+      pause: () => later(1000),
+    }, show);
+    playing = false; playBtn.textContent = 'Replay'; draw();
+  }
+  playBtn.addEventListener('click', play);
+  show({ run: { state: 'Waiting', stage: 'Not started' }, steps: SCRIPT.map((command) => ({ command, state: 'Waiting' })) });
+  draw();
+  play();
+
+  // ── Where the sample values come from ──
+  document.getElementById('sources').innerHTML = [
+    ['Mac', D.OS.macos.source, D.CPU.macos.source, 'Release name: our own table (26 is Tahoe).'],
+    ['Windows', D.OS.windows.source, D.CPU.windows.source, 'Physical cores: not in the runner\u2019s record (dxdiag\u2019s "4 CPUs" counts threads). The UBR (the fourth part of the version) and the display version (such as 21H2): not in the runner\u2019s record. Brand: the runner is Windows Server, which the fact list\u2019s "10 or 11 from the build" rule doesn\u2019t cover, so the OS\u2019s own caption is used (edition: Datacenter Azure Edition).'],
+    ['Linux', D.OS.linux.source, D.CPU.linux.source, ''],
+  ].map((r) => '<tr>' + r.map((x) => '<td>' + DeniceUI.esc(x) + '</td>').join('') + '</tr>').join('');
+})();
+</script>
+</body>
+</html>

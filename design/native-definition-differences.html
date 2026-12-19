@@ -1,0 +1,334 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Native type: where the three definitions disagree</title>
+<style>
+body{font:20px/1.5 -apple-system,system-ui,sans-serif;margin:0;background:#f6f6f4;color:#1b1b1b}
+main{max-width:1180px;margin:0 auto;padding:28px 32px 60px}
+h1{font-size:32px;margin:0 0 10px}
+.intro{font-size:20px;margin:0 0 26px}
+.card{background:#fff;border:1px solid #ddd;border-radius:12px;padding:22px 26px;margin:0 0 22px}
+.card h2{font-size:24px;margin:0 0 12px;line-height:1.3}
+.n{display:inline-block;min-width:38px;text-align:center;background:#1b1b1b;color:#fff;border-radius:8px;margin-right:8px}
+.rec{background:#eef6ee;border-left:6px solid #3a7d44;padding:12px 16px;border-radius:6px}
+.says{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}
+.says div{background:#f2f2f2;border-radius:8px;padding:10px 14px}
+.says span{display:block;font-size:17px;color:#555}
+.says b{font-size:21px}
+code{font-size:18px;word-break:break-all}
+.vote{display:flex;gap:12px;align-items:flex-start;margin-top:16px;flex-wrap:wrap}
+.vote button{font:inherit;font-size:20px;padding:10px 20px;border-radius:10px;border:2px solid #888;background:#fff;cursor:pointer}
+.vote button.rec{border-color:#3a7d44}
+.vote button.on{background:#1b1b1b;color:#fff;border-color:#1b1b1b}
+.vote textarea{font:inherit;font-size:18px;flex:1 1 100%;min-height:70px;padding:10px;border-radius:8px;border:1px solid #bbb}
+.card.done{border:2px solid #3a7d44}
+.bar{position:sticky;top:0;background:#1b1b1b;color:#fff;padding:12px 32px;display:flex;gap:20px;align-items:center;z-index:2;font-size:20px}
+.bar button{font:inherit;font-size:18px;padding:8px 18px;border-radius:8px;border:0;cursor:pointer}
+.file{font-size:16px;color:#555;margin:10px 0 4px}
+pre.code{background:#1e1e1e;color:#e8e8e8;font:17px/1.45 ui-monospace,Menlo,monospace;padding:12px 14px;border-radius:8px;overflow-x:auto;margin:0}
+pre.code span{display:block;white-space:pre}
+pre.code i{display:inline-block;width:3.2em;color:#888;font-style:normal;user-select:none}
+pre.code .hit{background:#4a3f00}
+</style></head><body><div class="bar"><span id="progress"></span><button id="export">Export answers</button></div><main>
+<h1>Native type: where the three definitions disagree</h1>
+<p class="intro">Denice has three separate answers to "does this hold something native that has to be released?": the analyzers (DN0114, DN0115), the types scan's native fields, and the types scan's Resource rule. They disagree on the 15 cases below. Each is a decision for you. Once all are decided, there is one definition, and any new case needs your sign-off.</p>
+<section class="card" id="row1">
+<h2><span class="n">1</span> GCHandle A .NET handle that pins a managed object so native code can point at it.</h2>
+<p class="rec"><b>Recommendation:</b> Count it. A GCHandle has to be freed, or the object it pins leaks. That&#x27;s the same job as releasing a native handle.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, native fields</span><b>counts</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux.Native/PulseEngineStreamState.cs:16 ( _self ); 6 fields</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux.Native/PulseEngineStreamState.cs</div><pre class="code"><span><i>13</i>/// &lt;param name=&quot;context&quot;&gt;The engine&#x27;s context.&lt;/param&gt;</span>
+<span><i>14</i>internal sealed class PulseEngineStreamState(PulseEngineStream handle, nint context)</span>
+<span><i>15</i>{</span>
+<span class="hit"><i>16</i>    private GCHandle _self;</span>
+<span><i>17</i></span>
+<span><i>18</i>    /// &lt;summary&gt;Gets the stream&#x27;s handle.&lt;/summary&gt;</span>
+<span><i>19</i>    internal PulseEngineStream Handle { get; } = handle;</span>
+<span><i>20</i></span>
+<span><i>21</i>    /// &lt;summary&gt;Gets the engine&#x27;s &lt;c&gt;pa_stream*&lt;/c&gt;.&lt;/summary&gt;</span>
+<span><i>22</i>    internal nint Stream =&gt; Handle.Value;</span></pre>
+<p><b>Effect on the rules:</b> If counted (measured): 4 new DN0114 findings, and 1 existing one names one more field. PulseAudio and PulseEngineStreamState become Resources (each also &quot;not IDisposable&quot;), and GstRecordingGraph now lists _lifetime . DN0115: no change.</p>
+<p><b>Effect on the types scan:</b> Already listed as native on 6 fields (5 only because of this). Resource category if counted: +1 type (AlsaPcm).</p>
+</section><section class="card" id="row2">
+<h2><span class="n">2</span> Denice Handle (the opaque base type) What shared code holds when an OS hands it something it can&#x27;t look inside.</h2>
+<p class="rec"><b>Recommendation:</b> Count it. The class holding it can&#x27;t see what&#x27;s inside. Of Denice&#x27;s 55 Handle records, 32 wrap a bare nint and most of the rest wrap a class holding native values; only a few wrap a plain mixer or playback object (row 4). Treating it as native is the safe default.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count (read as data)</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux/Browser/LinuxAlsaOutput.cs:29 ( _pcm ); 58 fields</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux/Browser/LinuxAlsaOutput.cs</div><pre class="code"><span><i>26</i>    private readonly float[] _left = new float[Frames];</span>
+<span><i>27</i>    private readonly float[] _right = new float[Frames];</span>
+<span><i>28</i>    private readonly float[] _interleaved = new float[Frames * 2];</span>
+<span class="hit"><i>29</i>    private Handle? _pcm;</span>
+<span><i>30</i>    private Thread? _writer;</span>
+<span><i>31</i>    private volatile bool _stopping;</span>
+<span><i>32</i>    private long _cycles;</span>
+<span><i>33</i>    private long _errors;</span>
+<span><i>34</i>    private long _paced;</span>
+<span><i>35</i></span></pre>
+<p><b>Effect on the rules:</b> If not counted: up to 16 DN0114 and 28 DN0115 findings that name such a field go away.</p>
+<p><b>Effect on the types scan:</b> 58 fields read as plain data today. Resource category if counted: +33 types.</p>
+</section><section class="card" id="row3">
+<h2><span class="n">3</span> Handle around a native value A Handle record whose data is a nint or a class that holds native values.</h2>
+<p class="rec"><b>Recommendation:</b> Count it. It&#x27;s a native handle in a wrapper, and whoever keeps it has to release what&#x27;s inside.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count (a record, so data)</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux.Native/AlsaEnginePcm.cs:14 ( AlsaEnginePcm(nint) ), held at PulseEngineStreamState.cs:19 ; 4 fields</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux.Native/AlsaEnginePcm.cs</div><pre class="code"><span><i>11</i>/// hexadecimal, so the redirection&#x27;s traces name the pcm as before.</span>
+<span><i>12</i>/// &lt;/summary&gt;</span>
+<span><i>13</i>/// &lt;param name=&quot;Value&quot;&gt;The &lt;c&gt;snd_pcm_t*&lt;/c&gt;: DENICE&#x27;s own token for a playback pcm, the real one for a capture pcm.&lt;/param&gt;</span>
+<span class="hit"><i>14</i>internal sealed record AlsaEnginePcm(nint Value) : Handle&lt;nint&gt;(Value)</span>
+<span><i>15</i>{</span>
+<span><i>16</i>    /// &lt;inheritdoc /&gt;</span>
+<span><i>17</i>    public override string ToString() =&gt; string.Create(CultureInfo.InvariantCulture, $&quot;0x{Value:x}&quot;);</span>
+<span><i>18</i>}</span></pre>
+<p><b>Effect on the rules:</b> If not counted: up to 4 DN0114 and 2 DN0115 findings that name such a field go away.</p>
+<p><b>Effect on the types scan:</b> 4 fields read as data today. Resource category if counted: +7 types.</p>
+</section><section class="card" id="row4">
+<h2><span class="n">4</span> Handle around a managed object A Handle record whose data is an ordinary .NET object.</h2>
+<p class="rec"><b>Recommendation:</b> Don&#x27;t count it. Nothing native is inside. The mixer stream is unregistered when it&#x27;s done, not freed.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux/Browser/LinuxMixerStream.cs:12 , held at RedirectedStream.cs:18 ( MixerHandle ); 4 fields</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux/Browser/LinuxMixerStream.cs</div><pre class="code"><span><i>9</i>/// mixer.</span>
+<span><i>10</i>/// &lt;/summary&gt;</span>
+<span><i>11</i>/// &lt;param name=&quot;Value&quot;&gt;The stream.&lt;/param&gt;</span>
+<span class="hit"><i>12</i>internal sealed record LinuxMixerStream(RedirectedStream Value) : Handle&lt;RedirectedStream&gt;(Value);</span></pre>
+<p><b>Effect on the rules:</b> If not counted (measured): 6 DN0114 findings go away. RedirectedStream (Linux), RedirectedClientSource and WaveOutSource stop being Resources. DN0115: no change.</p>
+<p><b>Effect on the types scan:</b> Resource category if counted: +7 types.</p>
+</section><section class="card" id="row5">
+<h2><span class="n">5</span> A nint inside a collection Dictionary&lt;nint, …&gt; , nint[] , nint? .</h2>
+<p class="rec"><b>Recommendation:</b> Count it. A dictionary of handles holds those handles just as much as a single field does.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>counts</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count (only a bare nint field)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux.Native/AlsaEngineRedirection.cs:17 ( _originals ); 13 fields</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux.Native/AlsaEngineRedirection.cs</div><pre class="code"><span><i>14</i>{</span>
+<span><i>15</i>    private readonly Lock _gate = new();</span>
+<span><i>16</i>    private readonly Func&lt;int, int&gt; _physicalWidth;</span>
+<span class="hit"><i>17</i>    private readonly Dictionary&lt;string, nint&gt; _originals = new(StringComparer.Ordinal);</span>
+<span><i>18</i>    private readonly Dictionary&lt;nint, AlsaEnginePcmState&gt; _pcms = [];</span>
+<span><i>19</i></span>
+<span><i>20</i>    /// &lt;summary&gt;Initializes a new instance of the &lt;see cref=&quot;AlsaEngineRedirection&quot;/&gt; class.&lt;/summary&gt;</span>
+<span><i>21</i>    /// &lt;param name=&quot;target&quot;&gt;What answers the redirected calls.&lt;/param&gt;</span>
+<span><i>22</i>    /// &lt;param name=&quot;physicalWidth&quot;&gt;The bits one sample of an SND_PCM_FORMAT_* takes in memory, or a negative error.&lt;/param&gt;</span>
+<span><i>23</i>    internal AlsaEngineRedirection(IAlsaRedirectionTarget target, Func&lt;int, int&gt; physicalWidth)</span></pre>
+<p><b>Effect on the rules:</b> No change: 1 and 2 already count it. 9 DN0115 findings name such a field today.</p>
+<p><b>Effect on the types scan:</b> Listed as native on all 13 (9 only because of this). Resource category if counted: +4 types.</p>
+</section><section class="card" id="row6">
+<h2><span class="n">6</span> A Denice class derived from a library object Our CEF handlers, and our Vortice/SharpGen COM callback.</h2>
+<p class="rec"><b>Recommendation:</b> Count it. Each instance is backed by a native CEF or COM object the library creates for it.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>counts</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count (only checks the library&#x27;s own namespace)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264 ( Client : CefClient ), held at line 28; 8 fields</code></p>
+<div class="file">src/Denice.Desktop/Browser/CefChromiumRuntime.cs</div><pre class="code"><span><i>261</i>        }</span>
+<span><i>262</i>    }</span>
+<span><i>263</i></span>
+<span class="hit"><i>264</i>    private sealed class Client : CefClient</span>
+<span><i>265</i>    {</span>
+<span><i>266</i>        private readonly CefRenderHandler _renderer;</span>
+<span><i>267</i>        private readonly Lifetime _lifetime;</span>
+<span><i>268</i>        private readonly CefAudioHandler? _audio;</span>
+<span><i>269</i>        private readonly Loading _loading;</span>
+<span><i>270</i>        private readonly Display _display;</span></pre><div class="file">src/Denice.Desktop/Browser/CefChromiumRuntime.cs, where it is held</div><pre class="code"><span><i>26</i>    private readonly GraphicsPlacement _graphics = new();</span>
+<span><i>27</i>    private readonly Application _application;</span>
+<span class="hit"><i>28</i>    private Client? _client;</span>
+<span><i>29</i></span>
+<span><i>30</i>    /// &lt;summary&gt;</span></pre>
+<p><b>Effect on the rules:</b> No change: 1 and 2 already count it. 6 DN0114 and 1 DN0115 findings name such a field today.</p>
+<p><b>Effect on the types scan:</b> Listed as native on all 8. Resource category if counted: +1 type (CefChromiumRuntime+Application).</p>
+</section><section class="card" id="row7">
+<h2><span class="n">7</span> ComWrappers .NET&#x27;s bridge that creates COM objects.</h2>
+<p class="rec"><b>Recommendation:</b> Count it. It creates and holds COM objects for native code.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>counts</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:26 (static Wrappers ); 1 field</code></p>
+<div class="file">src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs</div><pre class="code"><span><i>23</i>    // E_POINTER.</span>
+<span><i>24</i>    private const int InvalidPointer = unchecked((int)0x80004003);</span>
+<span><i>25</i></span>
+<span class="hit"><i>26</i>    private static readonly StrategyBasedComWrappers Wrappers = new();</span>
+<span><i>27</i>    private static IComActivationTarget? activation;</span>
+<span><i>28</i>    private static IComActivationProbe? activationProbe;</span>
+<span><i>29</i>    private static nint realActivateAudioInterface;</span>
+<span><i>30</i></span>
+<span><i>31</i>    /// &lt;summary&gt;Initializes a new instance of the &lt;see cref=&quot;ComRuntime&quot;/&gt; class.&lt;/summary&gt;</span>
+<span><i>32</i>    internal ComRuntime()</span></pre>
+<p><b>Effect on the rules:</b> No change. The only field is static, and these reports skip static fields.</p>
+<p><b>Effect on the types scan:</b> Listed as native on 1 field. Resource category if counted: no change.</p>
+</section><section class="card" id="row8">
+<h2><span class="n">8</span> SharpGen COM callback CallbackBase : a .NET object handed to native code as a COM object.</h2>
+<p class="rec"><b>Recommendation:</b> Count it. Native code holds a reference to it, so its lifetime is native.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>counts</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count (SharpGen isn&#x27;t in its list)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Windows.Native/Hardware/Recording/NativeReleaseKeeper.cs:24 ( _kept ); 1 field</code></p>
+<div class="file">src/Denice.CrossPlatform.Windows.Native/Hardware/Recording/NativeReleaseKeeper.cs</div><pre class="code"><span><i>21</i>    private static readonly TimeSpan Period = TimeSpan.FromMilliseconds(100);</span>
+<span><i>22</i></span>
+<span><i>23</i>    private readonly Lock _gate = new();</span>
+<span class="hit"><i>24</i>    private readonly List&lt;CallbackBase&gt; _kept = [];</span>
+<span><i>25</i>    private ITimer? _timer;</span>
+<span><i>26</i>    private bool _shutDown;</span>
+<span><i>27</i></span>
+<span><i>28</i>    /// &lt;summary&gt;Initializes a new instance of the &lt;see cref=&quot;NativeReleaseKeeper&quot;/&gt; class.&lt;/summary&gt;</span>
+<span><i>29</i>    internal NativeReleaseKeeper()</span>
+<span><i>30</i>    {</span></pre>
+<p><b>Effect on the rules:</b> No change. 1 DN0114 finding names it today.</p>
+<p><b>Effect on the types scan:</b> Listed as native on 1 field. Resource category if counted: +1 type (NativeReleaseKeeper).</p>
+</section><section class="card" id="row9">
+<h2><span class="n">9</span> Library classes that aren&#x27;t native objects CefSettings, CefMainArgs, SharpGenException, and other plain classes in the CEF, SharpGen, Skia or Vortice namespaces.</h2>
+<p class="rec"><b>Recommendation:</b> Don&#x27;t count them. They&#x27;re settings and error objects. Nothing native to release.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts (anything in those namespaces)</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, Resource rule</span><b>counts for CEF, Skia, Vortice; no for SharpGen</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.Desktop/Browser/CefChromiumRuntime.cs:59 ( new CefSettings ); src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs:248 ( catch (SharpGenException …) ); no field holds one</code></p>
+<div class="file">src/Denice.Desktop/Browser/CefChromiumRuntime.cs</div><pre class="code"><span><i>56</i>        _graphics.Announce = graphicsAnnounce;</span>
+<span><i>57</i>        string cachePath = BrowserSettings.CachePath();</span>
+<span><i>58</i>        int debugPort = ServiceLookup.Get&lt;ISettings&gt;().Read(BrowserSettings.DebugPort);</span>
+<span class="hit"><i>59</i>        var settings = new CefSettings</span>
+<span><i>60</i>        {</span>
+<span><i>61</i>            RootCachePath = cachePath,</span>
+<span><i>62</i>            RemoteDebuggingPort = debugPort,</span>
+<span><i>63</i>            LogFile = Path.Combine(cachePath, &quot;chromium.log&quot;),</span>
+<span><i>64</i>            LogSeverity = debugPort &gt; 0 ? CefLogSeverity.Verbose : CefLogSeverity.Warning,</span>
+<span><i>65</i>            NoSandbox = true,</span></pre>
+<p><b>Effect on the rules:</b> No change today (measured: 0). No field holds one.</p>
+<p><b>Effect on the types scan:</b> No change today: no field holds one.</p>
+</section><section class="card" id="row10">
+<h2><span class="n">10</span> Library delegate types A delegate declared in the CEF, Skia or Vortice namespaces.</h2>
+<p class="rec"><b>Recommendation:</b> Don&#x27;t count them. A delegate is managed code. Only its target could be native, and that&#x27;s covered elsewhere.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts (namespace)</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, Resource rule</span><b>counts (namespace)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>none in Denice&#x27;s fields</code></p>
+<p><b>Effect on the rules:</b> No change today: 0 fields.</p>
+<p><b>Effect on the types scan:</b> No change today: 0 fields.</p>
+</section><section class="card" id="row11">
+<h2><span class="n">11</span> Any class in a Denice *.Native assembly The types scan&#x27;s extra rule: it reads a field by which assembly its class lives in.</h2>
+<p class="rec"><b>Recommendation:</b> Don&#x27;t count by assembly. Judge the class by what it holds. Then the answer doesn&#x27;t change when a class moves between assemblies.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>doesn&#x27;t count (only if that class is itself a Resource)</b></div>
+ <div><span>Types scan, native fields</span><b>counts (scan&#x27;s extra rule)</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count (only if that class is itself a Resource)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux/Desktop/LinuxOwnedTexture.cs:19 ( _texture , a GpuTexture); 49 fields</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux/Desktop/LinuxOwnedTexture.cs</div><pre class="code"><span><i>16</i>internal sealed class LinuxOwnedTexture : IDisposable</span>
+<span><i>17</i>{</span>
+<span><i>18</i>    private readonly LinuxGpuContext _graphics;</span>
+<span class="hit"><i>19</i>    private GpuTexture? _texture;</span>
+<span><i>20</i></span>
+<span><i>21</i>    private LinuxOwnedTexture(LinuxGpuContext graphics)</span>
+<span><i>22</i>    {</span>
+<span><i>23</i>        _graphics = graphics;</span>
+<span><i>24</i>    }</span>
+<span><i>25</i></span></pre>
+<p><b>Effect on the rules:</b> No change. 2 DN0114 and 21 DN0115 findings name such a field today, because those classes are Resources in their own right.</p>
+<p><b>Effect on the types scan:</b> Listed as native on 49 fields (46 only because of this rule). Resource category if counted directly: +10 types.</p>
+</section><section class="card" id="row12">
+<h2><span class="n">12</span> A struct that holds a native handle A copy of a native struct laid out for a call (X11Event, Overlapped…).</h2>
+<p class="rec"><b>Recommendation:</b> Don&#x27;t count it. A struct is a copy of data handed to a call. Whoever made the handle inside owns it.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>doesn&#x27;t count (a struct is a copy)</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count (except through row 11)</b></div>
+ <div><span>Types scan, Resource rule</span><b>counts: the struct itself becomes a Resource</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>src/Denice.CrossPlatform.Linux.Native/X11Event.cs:8 ; src/Denice.CrossPlatform.Windows.Native/Overlapped.cs:13 ; 28 such struct types, 4 fields hold one</code></p>
+<div class="file">src/Denice.CrossPlatform.Linux.Native/X11Event.cs</div><pre class="code"><span><i>5</i>namespace Denice.CrossPlatform.Linux.Native;</span>
+<span><i>6</i></span>
+<span><i>7</i>/// &lt;summary&gt;The LP64 Xlib Event layout used by Linux x64 and ARM64.&lt;/summary&gt;</span>
+<span class="hit"><i>8</i>[StructLayout(LayoutKind.Explicit, Size = 192)]</span>
+<span><i>9</i>internal struct X11Event</span>
+<span><i>10</i>{</span>
+<span><i>11</i>    /// &lt;summary&gt;The native Type field.&lt;/summary&gt;</span>
+<span><i>12</i>    [FieldOffset(0)]</span>
+<span><i>13</i>    internal int Type;</span>
+<span><i>14</i></span></pre>
+<p><b>Effect on the rules:</b> No change. 1 DN0115 finding names such a field, but for another reason.</p>
+<p><b>Effect on the types scan:</b> If not counted: −28 Resource types. 15 of them are among the 29 &quot;rule says Resource, the decision says something else&quot; conflicts in the types file&#x27;s report (most decided as External).</p>
+</section><section class="card" id="row13">
+<h2><span class="n">13</span> Pointers and function pointers byte* , delegate* unmanaged&lt;…&gt; .</h2>
+<p class="rec"><b>Recommendation:</b> Count it. A pointer is a raw native value, exactly like a nint.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>counts</b></div>
+ <div><span>Types scan, native fields</span><b>counts</b></div>
+ <div><span>Types scan, Resource rule</span><b>doesn&#x27;t count (only a bare nint)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>no production field (only generated COM code in the Windows proof project)</code></p>
+<p><b>Effect on the rules:</b> No change today: 0 fields.</p>
+<p><b>Effect on the types scan:</b> No change today: 0 fields.</p>
+</section><section class="card" id="row14">
+<h2><span class="n">14</span> MemoryManager&lt;T&gt; A .NET base class for custom memory blocks.</h2>
+<p class="rec"><b>Recommendation:</b> Count it only if it holds native memory. Its fields show that. A MemoryManager over a managed array has nothing native to release.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, Resource rule</span><b>counts (named in its written rule)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>no Denice type derives from it</code></p>
+<p><b>Effect on the rules:</b> No change today: 0 types.</p>
+<p><b>Effect on the types scan:</b> No change today: 0 types.</p>
+</section><section class="card" id="row15">
+<h2><span class="n">15</span> NativeRelease A release class named in the scan&#x27;s written rule.</h2>
+<p class="rec"><b>Recommendation:</b> Take it out until such a class exists. Matching on a name that no class has can&#x27;t be checked, and a future class could match by accident.</p>
+<div class="says">
+ <div><span>Analyzers (DN0114/DN0115)</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, native fields</span><b>doesn&#x27;t count</b></div>
+ <div><span>Types scan, Resource rule</span><b>counts (by name)</b></div>
+</div>
+<p><b>Example in Denice:</b> <code>no such class exists. NativeReleaseKeeper is a different class (row 8).</code></p>
+<p><b>Effect on the rules:</b> No change today: 0 types.</p>
+<p><b>Effect on the types scan:</b> No change today: 0 types.</p>
+</section>
+</main><script>
+const KEY="denice.native-definition.answers";
+const answers=JSON.parse(localStorage.getItem(KEY)??"{}");
+const cards=[...document.querySelectorAll(".card")];
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(answers));render();};
+function render(){
+  let done=0;
+  for(const c of cards){
+    const id=c.id, a=answers[id]??{};
+    c.classList.toggle("done",!!a.choice);
+    if(a.choice) done++;
+    for(const b of c.querySelectorAll(".vote button")) b.classList.toggle("on",b.dataset.v===a.choice);
+  }
+  document.getElementById("progress").textContent=`${done} of ${cards.length} decided`;
+}
+for(const c of cards){
+  const rec=(c.querySelector(".rec").textContent.match(/Recommendation:\s*(Count it|Don't count it)/i)||[])[1]||"";
+  const v=document.createElement("div"); v.className="vote";
+  for(const label of ["Count it","Don't count it","Something else"]){
+    const b=document.createElement("button"); b.textContent=label; b.dataset.v=label;
+    if(rec && label.toLowerCase()===rec.toLowerCase()) b.classList.add("rec");
+    b.onclick=()=>{const a=answers[c.id]??{}; a.choice=a.choice===label?undefined:label; answers[c.id]=a; save();};
+    v.append(b);
+  }
+  const t=document.createElement("textarea"); t.placeholder="Comments (optional)"; t.value=answers[c.id]?.note??"";
+  t.oninput=()=>{const a=answers[c.id]??{}; a.note=t.value; answers[c.id]=a; localStorage.setItem(KEY,JSON.stringify(answers));};
+  v.append(t); c.append(v);
+}
+document.getElementById("export").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(answers,null,1)],{type:"application/json"}));a.download="native-definition-answers.json";a.click();};
+render();
+</script></body></html>

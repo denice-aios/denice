@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice assemblies</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="types-view.css">
+<style>
+html,body{margin:0;height:100%;background:var(--dn-ground)}
+body{overflow-x:hidden;overflow-y:auto}
+#stage{position:relative;width:1344px;box-sizing:border-box;transform-origin:top left;display:flex;flex-direction:column;gap:var(--dn-layout-gap);padding:var(--dn-layout-margin)}
+header{display:flex;align-items:baseline;gap:var(--dn-space-4)}
+header h1{margin:0;font-size:var(--dn-text-xl);font-weight:600}
+header .src{color:var(--dn-muted);font-size:var(--dn-text-s)}
+#tests{--c:rgb(var(--dn-warn-rgb));display:flow-root;background:color-mix(in srgb,rgb(var(--dn-warn-rgb)) 6%,var(--dn-surface));border:1px solid color-mix(in srgb,rgb(var(--dn-warn-rgb)) 45%,transparent);border-radius:var(--dn-radius-m);padding:0 var(--dn-space-4) var(--dn-space-3) 0}
+#tests>.band,#tests>.cell{margin-left:var(--dn-space-4)}
+#tests>.band{margin-top:var(--dn-space-3)}
+#tests{position:relative}
+#analyzers{--c:#a33a55;position:absolute;right:var(--dn-space-3);bottom:var(--dn-space-3);width:320px;box-sizing:border-box;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--c);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+#map{--c:var(--dn-accent);float:left;width:960px;box-sizing:border-box;margin:-1px var(--dn-space-2) var(--dn-space-2) -1px;display:flex;flex-direction:column;background:var(--dn-surface);border:1px solid var(--dn-divider);border-radius:var(--dn-radius-m);padding:var(--dn-space-3) var(--dn-space-4)}
+.band{font-size:var(--dn-text-xs);font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--c);padding-bottom:var(--dn-space-1);border-bottom:2px solid var(--c)}
+.band span{color:var(--dn-muted);font-weight:400}
+.group{display:flex;flex-direction:column;gap:var(--dn-space-2);padding:var(--dn-space-2) var(--dn-space-3) var(--dn-space-3);border:1px dashed var(--dn-secondary);border-radius:var(--dn-radius-m)}
+.gname{color:var(--dn-secondary);font-size:var(--dn-text-xs)}
+.grow{display:flex;flex-wrap:wrap;gap:var(--dn-space-2)}
+.colname{color:var(--dn-secondary);font-size:var(--dn-text-s);padding:var(--dn-space-2) 0}
+.cell{display:flex;flex-wrap:wrap;gap:var(--dn-space-2) var(--dn-space-3);align-items:flex-start;align-content:flex-start;padding:var(--dn-space-2) 0;border-top:1px solid color-mix(in srgb,var(--dn-divider) 45%,transparent)}
+.rect{position:relative;z-index:1;background:var(--dn-raised);border:1px solid var(--c);border-radius:var(--dn-radius-s);padding:var(--dn-space-2) var(--dn-space-3);font-size:var(--dn-text-m);color:var(--dn-text);white-space:nowrap;cursor:default;transition:opacity .12s}
+.production{--c:var(--dn-accent)}
+.test{--c:rgb(var(--dn-warn-rgb))}
+.analyzer{--c:var(--dn-secure)}
+.group.rust .rect{--c:var(--dn-secure)}
+.group.rust{border-color:var(--dn-secure);margin-top:var(--dn-space-2)}
+.group.rust>.gname{color:var(--dn-secure)}
+.key .rust{color:var(--dn-secure)}
+#stage.focus .rect{opacity:.25}
+#stage.focus .rect.on,#stage.focus .rect.ref,#stage.focus .rect.user{opacity:1}
+.rect.on{box-shadow:0 0 0 2px var(--c)}
+#lines{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:visible}
+#lines path{fill:none;stroke-width:1.5}
+#grants{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:visible}
+#grants g path{fill:none;stroke:#e5484d;stroke-width:1.5;opacity:.85}
+#grant-head path{fill:#e5484d}
+#lines .ref{stroke:var(--dn-accent)}
+#lines .user{stroke:rgb(var(--dn-warn-rgb));stroke-dasharray:4 3}
+.key{color:var(--dn-muted);font-size:var(--dn-text-s)}
+.key b{font-weight:400;color:var(--dn-accent)}
+.key .grant{color:#e5484d}
+.key i{font-style:normal;color:rgb(var(--dn-warn-rgb))}
+#err{color:var(--dn-error);font-size:var(--dn-text-l)}
+header .jump{margin-left:auto;color:var(--dn-accent);font-size:var(--dn-text-s);text-decoration:none}
+#types{display:none}
+#types.on{display:flex}
+</style>
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="stage">
+  <header><h1>Denice assemblies</h1><span class="src" id="src"></span><a class="jump" id="jump" href="#types" hidden>Types ↓</a></header>
+  <div id="tests"><div id="map"></div><div id="analyzers"></div></div>
+  <div class="key">Each row is one dependency level: a binary sits above everything it references. A dashed box groups a binary with the binaries whose names it prefixes (the namespace tree), nested the same way; it sits in its highest member's row, with its members stacked by level inside. Point at a binary to see <b>what it references</b> (solid) and <i>what references it</i> (dashed). The <span class="rust">green</span> Kernel / Loader group holds production's Rust binaries (each binary's language comes from the file). A box takes its group's colour. <span class="grant">Red arrows</span> are InternalsVisibleTo grants between production binaries, pointing from the binary whose internals are opened to the binary they are opened to.</div>
+  <section id="types"></section>
+  <svg id="grants"><defs><marker id="grant-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs><g></g></svg>
+  <svg id="lines"></svg>
+</div>
+<script src="types-view.js"></script>
+<script>
+// Data: the build's own categorization (eng/obj/binary-categories.yaml, served here through design/build); ?source= names
+// another copy (design/build-preview is a worktree's eng/obj). The types come from eng/obj/types.yaml beside it, which
+// the build's types join writes (types-view.js), with the categories' names and colours from type-categories.json; the
+// Types section shows when that file is there.
+const SOURCE = new URLSearchParams(location.search).get("source") || "build/binary-categories.yaml";
+const TYPES = SOURCE.replace(/[^/]*$/, "types.yaml");
+
+function parse(yaml) {
+  const out = []; let cur = null;
+  for (const line of yaml.split("\n")) {
+    const n = line.match(/^\s*-\s*name:\s*(.+?)\s*$/), t = line.match(/^\s*type:\s*(.+?)\s*$/);
+    const r = line.match(/^\s*references:\s*\[(.*)\]\s*$/), g = line.match(/^\s*internalsVisibleTo:\s*\[(.*)\]\s*$/), l = line.match(/^\s*language:\s*(.+?)\s*$/);
+    if (n) out.push(cur = { name: n[1], references: [], grants: [] });
+    else if (t && cur) cur.type = t[1];
+    else if (l && cur) cur.language = l[1];
+    else if (r && cur) cur.references = r[1].split(",").map(x => x.trim()).filter(Boolean);
+    else if (g && cur) cur.grants = g[1].split(",").map(x => x.trim()).filter(Boolean);
+  }
+  return out;
+}
+
+// A binary's level is the longest chain of references below it, so everything it references is on a lower level.
+function levels(all) {
+  const byName = new Map(all.map(b => [b.name, b])), level = new Map();
+  const of = name => {
+    if (level.has(name)) return level.get(name);
+    level.set(name, 0);
+    const refs = byName.get(name)?.references ?? [];
+    const l = refs.length ? 1 + Math.max(...refs.map(of)) : 0;
+    level.set(name, l); return l;
+  };
+  all.forEach(b => of(b.name)); return level;
+}
+
+const label = n => n.replace(/^Denice\./, "");
+
+// Groups by the namespace tree: a binary whose name is a dotted prefix of other binaries' names (Denice.CrossPlatform of
+// Denice.CrossPlatform.Posix) forms a group with them, and groups nest the same way. Each binary belongs to the group of
+// the longest other binary name that prefixes it.
+function tree(list) {
+  const parentOf = b => list.filter(x => x !== b && b.name.startsWith(x.name + ".")).sort((x, y) => y.name.length - x.name.length)[0];
+  const node = b => ({ b, children: list.filter(x => parentOf(x) === b).map(node) });
+  return list.filter(b => !parentOf(b)).map(node);
+}
+
+const boxes = new Map();
+let all = [];
+
+function box(b) {
+  const d = document.createElement("div"); d.className = "rect"; d.title = b.name; d.textContent = label(b.name);
+  d.addEventListener("mouseenter", () => focus(b)); d.addEventListener("mouseleave", unfocus);
+  boxes.set(b.name, d); return d;
+}
+
+// Rows are dependency levels, highest on top. A binary sits in its level's row; a group sits, as one dashed box, in the
+// row of its highest member, and inside it the group's own binary and its children are laid out the same way.
+function rows(nodes, level, rowClass) {
+  const height = n => Math.max(level.get(n.b.name), ...n.children.map(height));
+  const levelsHere = [...new Set(nodes.map(height))].sort((a, b) => b - a);
+  return levelsHere.map(l => {
+    const row = document.createElement("div"); row.className = rowClass;
+    nodes.filter(n => height(n) === l).sort((a, b) => a.b.name.localeCompare(b.b.name)).forEach(n => {
+      if (!n.children.length) { row.append(box(n.b)); return; }
+      const g = document.createElement("div"); g.className = "group";
+      const name = document.createElement("div"); name.className = "gname"; name.textContent = label(n.b.name); g.append(name);
+      g.append(...rows([{ b: n.b, children: [] }, ...n.children], level, "grow"));
+      row.append(g);
+    });
+    return row;
+  });
+}
+
+// Production is a panel at the top left; the test binaries' panel wraps it on the right and below, as an L.
+function draw(list) {
+  all = list;
+  const level = levels(all);
+  for (const [type, title, id] of [["production", "Production", "map"], ["test", "Tests", "tests"], ["analyzer", "Analyzers", "analyzers"]]) {
+    const panel = document.getElementById(id), these = all.filter(b => b.type === type);
+    const h = document.createElement("div"); h.className = "band";
+    h.innerHTML = `${title} <span>${these.length}</span>`;
+    // Production's Rust binaries sit in their own group at the bottom of Production, stacked by dependency.
+    const native = type === "production" ? these.filter(b => b.language === "rust") : [];
+    panel.append(h, ...rows(tree(these.filter(b => !native.includes(b))), level, "cell"));
+    if (native.length) {
+      const g = document.createElement("div"); g.className = "group rust";
+      const name = document.createElement("div"); name.className = "gname"; name.textContent = "Kernel / Loader"; g.append(name);
+      g.append(...rows(native.map(b => ({ b, children: [] })), level, "grow"));
+      panel.append(g);
+    }
+  }
+  const count = type => all.filter(b => b.type === type).length;
+  document.getElementById("src").textContent = `${count("production")} production, ${count("test")} test and ${count("analyzer")} analyzer binaries · from the build's eng/obj/binary-categories.yaml`;
+}
+
+// Red arrows, always shown: each InternalsVisibleTo grant from one production binary to another, pointing from the
+// binary whose internals are opened to the binary they are opened to.
+function drawGrants() {
+  const layer = document.querySelector("#grants g"), stage = document.getElementById("stage");
+  layer.replaceChildren();
+  const s = stage.getBoundingClientRect(), k = s.width / stage.offsetWidth;
+  const box = n => { const r = boxes.get(n).getBoundingClientRect(); return { l: (r.left - s.left) / k, r: (r.right - s.left) / k, t: (r.top - s.top) / k, b: (r.bottom - s.top) / k }; };
+  const production = new Set(all.filter(b => b.type === "production").map(b => b.name));
+  for (const from of all.filter(b => production.has(b.name))) {
+    for (const to of from.grants.filter(n => production.has(n) && boxes.has(n))) {
+      const a = box(from.name), b = box(to), ax = (a.l + a.r) / 2, bx = (b.l + b.r) / 2;
+      let d;
+      if (b.t >= a.b) d = `M${ax},${a.b} C${ax},${(a.b + b.t) / 2} ${bx},${(a.b + b.t) / 2} ${bx},${b.t}`;
+      else if (b.b <= a.t) d = `M${ax},${a.t} C${ax},${(a.t + b.b) / 2} ${bx},${(a.t + b.b) / 2} ${bx},${b.b}`;
+      else { const y = (a.t + a.b) / 2, y2 = (b.t + b.b) / 2, x1 = bx > ax ? a.r : a.l, x2 = bx > ax ? b.l : b.r; d = `M${x1},${y} C${(x1 + x2) / 2},${y} ${(x1 + x2) / 2},${y2} ${x2},${y2}`; }
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d); p.setAttribute("marker-end", "url(#grant-head)"); layer.append(p);
+    }
+  }
+}
+
+// Lines from the binary under the pointer: down to each binary it references, and up from each binary that references it.
+function focus(b) {
+  const map = document.getElementById("stage"), svg = document.getElementById("lines"), stage = document.getElementById("stage");
+  const users = all.filter(x => x.references.includes(b.name)).map(x => x.name);
+  map.classList.add("focus");
+  boxes.get(b.name).classList.add("on");
+  b.references.forEach(n => boxes.get(n)?.classList.add("ref"));
+  users.forEach(n => boxes.get(n)?.classList.add("user"));
+  const s = stage.getBoundingClientRect(), k = s.width / stage.offsetWidth;
+  const at = (n, edge) => { const r = boxes.get(n).getBoundingClientRect(); return [(r.left + r.width / 2 - s.left) / k, ((edge === "top" ? r.top : r.bottom) - s.top) / k]; };
+  const path = (from, to, cls) => {
+    const [x1, y1] = from, [x2, y2] = to, m = (y1 + y2) / 2;
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M${x1},${y1} C${x1},${m} ${x2},${m} ${x2},${y2}`); p.setAttribute("class", cls); svg.append(p);
+  };
+  b.references.filter(n => boxes.has(n)).forEach(n => path(at(b.name, "bottom"), at(n, "top"), "ref"));
+  users.forEach(n => path(at(n, "bottom"), at(b.name, "top"), "user"));
+}
+function unfocus() {
+  document.getElementById("stage").classList.remove("focus");
+  document.querySelectorAll(".rect.on,.rect.ref,.rect.user").forEach(r => r.classList.remove("on", "ref", "user"));
+  document.getElementById("lines").replaceChildren();
+}
+
+// ---- Types: every type of production code by assembly (types-view.js), with the services marks and findings. ----
+const WORK_IO = ["native", "file", "network", "process", "thread"];
+const isRegistered = c => c.mark.startsWith("registered");
+// Uses the lookup, does I/O or native calls, or holds a native or I/O handle (the research's signals).
+const works = c => (c.lookups ?? 0) > 0 || WORK_IO.some(k => c.io?.[k]) || (c.fields?.native ?? 0) > 0 || (c.fields?.io ?? 0) > 0;
+const count = o => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
+const sum = (list, f) => list.reduce((a, c) => a + f(c), 0);
+const MARK_COLOURS = { "registered-by-contract": "var(--dn-accent)", "registered-by-class": "var(--dn-secure)", "made-by-maker": "rgb(var(--dn-warn-rgb))", "unregistered-service-work": "#e5484d" };
+
+// The services findings (the research's nine): each a count, and the types behind it.
+function findings(all) {
+  const reg = all.filter(isRegistered);
+  const unlocated = all.filter(c => c.mark === "unregistered-service-work" || (c.mark === "made-by-maker" && (c.made ?? []).some(m => m.includes(" maker ")) && works(c)));
+  const held = reg.filter(c => c.holds?.length), byClass = all.filter(c => c.mark === "registered-by-class");
+  const twice = reg.filter(c => (c.made ?? []).filter(m => m.includes(" new ")).length > 1);
+  const statics = all.filter(c => c.staticMutable?.length), added = reg.filter(c => (c.made ?? []).some(m => m.startsWith("Add ")));
+  const based = reg.filter(c => !count(c.fields) && c.baseFields), bare = reg.filter(c => !count(c.fields));
+  const maker = all.filter(c => c.mark === "made-by-maker");
+  return [
+    [maker, maker.length, "made by a maker: not located"],
+    [unlocated, unlocated.length, `unregistered with service work; ${unlocated.filter(c => c.newAt?.length).length} made with new outside Register`],
+    [held, sum(held, c => c.holds.length), `fields of ${held.length} registered classes hold those`],
+    [twice, twice.length, "registered under several contracts, one new each"],
+    [byClass, byClass.length, `registered by class; ${sum(all, c => c.getsByClass ?? 0)} Get sites ask by class`],
+    [bare, bare.length, `of ${reg.length} registered have no field; ${reg.length - bare.length} hold ${sum(reg, c => count(c.fields))}`],
+    [statics, statics.length, `with static mutable state (${sum(statics, c => c.staticMutable.length)} fields)`],
+    [added, added.length, "registered with Add, which the rules leave out"],
+    [based, based.length, "registered, state in an unregistered base"],
+  ];
+}
+
+function drawTypes(data, categories) {
+  if (!data) return;
+  const section = document.getElementById("types");
+  section.classList.add("on");
+  document.getElementById("jump").hidden = false;
+  const services = data.types.filter(t => t.mark);
+  TypesView.mount(section, {
+    data, categories, groupBy: "assembly", first: "Denice.Desktop",
+    extra: [
+      { title: "Service marks", tiles: Object.entries(TypesView.MARKS).map(([mark, text]) => ({ n: services.filter(t => t.mark === mark).length, text, colour: MARK_COLOURS[mark], types: services.filter(t => t.mark === mark) })) },
+      { title: "Service findings", tiles: findings(services).map(([types, n, text], i) => ({ n, text, title: `Finding ${i + 1}: ${text}`, colour: "var(--dn-muted)", types })) },
+    ],
+  });
+}
+
+function fit() {
+  // Fits the window's width; the page scrolls vertically when the stage is taller than the window.
+  const stage = document.getElementById("stage"), s = innerWidth / 1344;
+  stage.style.transform = `scale(${s})`;
+  document.body.style.height = `${stage.offsetHeight * s}px`;
+}
+addEventListener("resize", fit); fit();
+fetch(SOURCE, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(`${SOURCE}: HTTP ${r.status}`); return r.text(); })
+  .then(t => { draw(parse(t)); fit(); drawGrants(); })
+  .then(() => Promise.all([TypesView.load(TYPES), fetch("type-categories.json", { cache: "no-store" }).then(r => r.ok ? r.json() : { categories: [] })]))
+  .then(([data, json]) => { drawTypes(data, json.categories ?? []); fit(); drawGrants(); })
+  .catch(e => { const d = document.createElement("div"); d.id = "err"; d.textContent = `Could not read ${SOURCE} (${e.message}). Run dotnet build in ~/code/macos/denice/denice.`; document.getElementById("map").append(d); });
+</script>
+</body>
+</html>

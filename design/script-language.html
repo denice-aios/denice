@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Script language</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="diagnostics.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <h1>Script language</h1>
+  <p class="pg-lede">The diagnostics script language: a YAML language whose every construct is a .NET expression-tree node.</p>
+  <div class="pg-quote">Tim: "DRAW a langauge from ACTUAL expression capabliities and how it would need to work."</div>
+  <details class="pg-small"><summary>All of Tim's words this page answers</summary>
+    <div class="pg-quote">"Okay now we need to settle on the `language` for the diagnostics script."</div>
+    <div class="pg-quote">"if we created a yaml langauge aroudn expressions would we be able to build the tree and execute it on all of our platforms even futre locked latform like iOS?"</div>
+    <div class="pg-quote">"WHY THE FUCK wuld I do this I used YAML so the AST can BE in the yaml?"</div>
+    <div class="pg-quote">"RIGHT point BUT I don't want something guessed and hacked for an exmape.  DRAW a langauge from ACTUAL expression capabliities and how it would need to work.<br><br>NOTE this is not a FULL DUPLCITE expression language yere yet.  GIVE me bare minimum to get a base langauge that would be capable of our purposes without every edge case that expression can handle.<br><br>FIND me a balance and give me a suggestion.<br><br>IT is a YAML language.<br>IT must be able to handle any construc of a language without breaking yaml rulles (like the same keey twice or something).<br>It must ride on top of expression.<br>We only define what we need and enouigh to provide later scope.<br>We need a way to control parts of denice.<br>It must be capable of being validated as legal.<br><br>I want to focus the suggestions on the mane alanguage constructions (switches, loops etc.) and how it will call out "how will it show the CPU card)."</div>
+    <div class="pg-quote">"THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
+    <div class="pg-quote">"it must have a reportable stage and and be in one of n number of states in a state machine.  Give me something I can build an universal tool around."</div>
+    <div class="pg-quote">"NOTE also the septs will include some execution of code (we run code to do things... that's the easy one) or also some "user interaction" where an LLM provides a scripted interaction from the user (NOTE that it's an LLM is NOT noted AND NEVER will BE on the GUI), and other ones provide other activiets that could triger things (like a simulated incoming email, etc.)."</div>
+  </details>
+
+  <div class="pg-decided">
+    <b>Decided by Tim, 2026-12-04: the language as proposed.</b> Tim: "Approve the language as proposed: Yes, approve"
+  </div>
+  <h3 id="rules">Rules</h3>
+  <ol>
+    <li><b>All major Denice API calls MUST be available here.</b> <span class="pg-soft">Tim: "All major Denice API calls MUST be available here that has to be a rule."</span></li>
+    <li><b>A failed or stopped run always stops the recording (in a finally) and produces a diagnostics dump that shows and records what happened.</b> <span class="pg-soft">Tim: "A failed or stopped run: does the recording still stop?: Always (a finally around the run)" and "IT stops but it goes into a dignostics dump because it errord that shows (and recods) what happend."</span></li>
+  </ol>
+
+  <ol class="pg-toc">
+    <li><a href="#tree">Script and tree</a></li>
+    <li><a href="#flow">How it runs</a></li>
+    <li><a href="#constructs">Constructs</a></li>
+    <li><a href="#cpu">The CPU card, end to end</a></li>
+    <li><a href="#valid">Caught before it runs</a></li>
+    <li><a href="#choices">Decided</a></li>
+  </ol>
+
+  <h2 id="tree">1. The script is the tree</h2>
+  <p class="pg-small">Point at a line or a node: its partner lights. Every key in a mapping is different; repeats are list items.</p>
+  <div class="pg-tools sl-tabs" id="treeTabs"></div>
+  <div class="sl-pair" id="treePair"></div>
+
+  <h2 id="flow">2. How it runs</h2>
+  <p class="pg-small">Read, pass four gates, build the expression tree, run it interpreted on every system (the only form iOS has).</p>
+  <div class="sl-flow" id="flowBoxes"></div>
+  <h3>Every step, in the six states the runner reads</h3>
+  <div class="sl-states" id="states"></div>
+
+  <h2 id="constructs">3. The constructs</h2>
+  <p class="pg-small">Your script needs two (marked now); the rest are there for switches and loops. Each is one YAML key and one expression-tree node.</p>
+  <div class="sl-cards" id="cards"></div>
+  <p class="pg-small sl-gap-top">Later: left out until needed (each construct already exists as a node), and the diagnostics dump, not designed yet:</p>
+  <div class="sl-chips" id="later"></div>
+
+  <h2 id="cpu">4. The CPU card, end to end</h2>
+  <p class="pg-small">The YAML line, the C# call it becomes, and the real runner and card from <a href="diagnostics.html">Diagnostics</a>. <span class="pg-sample">Sample</span>Tim's Mac's readings; the runner still shows its placeholder command names.</p>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="play">Play</button></div>
+  <div class="sl-trace">
+    <div class="sl-trace-left">
+      <pre class="sl-code" id="traceYaml"></pre>
+      <div class="sl-csharp" id="traceCs"><span class="pg-small pg-soft">The call the running step became</span><br><code id="traceCall">—</code></div>
+    </div>
+    <div class="pg-demo dn-theme" data-dn-theme="dark"><div class="sl-stage" id="traceStage"></div></div>
+  </div>
+
+  <h2 id="valid">5. Caught before it runs</h2>
+  <p class="pg-small">Four gates, in order. A script that fails one never starts; the error names the line.</p>
+  <div class="sl-cards" id="bad"></div>
+
+  <h2 id="choices">6. Decided by Tim, 2026-12-04</h2>
+  <p class="pg-small">Each reading and question, with Tim's answer as he gave it.</p>
+  <div class="sl-cards" id="decided"></div>
+
+  <details class="pg-small sl-sources"><summary>Sources</summary>
+    <ul>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/">Expression Trees (C#)</a>: "Expression trees can't contain <code>await</code> expressions, or <code>async</code> lambda expressions."</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT</a>: "No runtime code generation"; "System.Linq.Expressions always use their interpreted form"; "Requires trimming"; iOS Arm64 supported (.NET 9+).</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.lambdaexpression.compile">LambdaExpression.Compile(Boolean)</a>: "compiled to an interpreted form, if it's available".</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.condition">Expression.Condition</a>: ArgumentException when "<code>test</code>.Type is not Boolean".</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.switch">Expression.Switch</a>: case types must match; "implicit break"; no match and no default: "no exception is thrown".</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.loop">Expression.Loop</a>: body and break target; its example leaves the loop with <code>Expression.Break</code>.</li>
+      <li><a href="https://yaml.org/spec/1.2.2/">YAML 1.2.2</a> §3.2.1.1: mapping keys unique, sequences ordered; §3.2.2.1: key order "is a serialization detail".</li>
+      <li><a href="https://jsonlogic.com/">JsonLogic</a>: "There is only one key per JsonLogic rule."</li>
+      <li><a href="https://json-schema.org/draft/2020-12/json-schema-validation">JSON Schema 2020-12</a> §6.5.1–6.5.2 <code>maxProperties</code>, <code>minProperties</code>.</li>
+      <li><a href="https://github.com/redhat-developer/yaml-language-server">yaml-language-server</a>: "uses JSON Schema to understand the shape of YAML files".</li>
+      <li>Denice <code>origin/working</code>: <code>Directory.Build.props</code> (<code>net10.0</code>); <code>src/Denice.Updates/SettingsYaml.cs</code> (refuses duplicates, anchors, aliases, tags, multiple documents). No expression trees or YAML library today.</li>
+      <li>This site: <code>diagnostics.js</code> (STEP_STATES, MOVES, COMMANDS, HeadCard, CardsView, RunnerPanel); <a href="machine-facts.html">Machine facts</a> ("Things that come in more than one … are lists").</li>
+      <li>Tim's rulings: the service locator ("Only ever call Get and then use it"); runner A; the orb's "expression" for a written state.</li>
+    </ul>
+  </details>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="diagnostics.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h } = DeniceUI, D = DeniceDiagnostics;
+  const $ = (id) => document.getElementById(id);
+
+  // ── One way to draw code and trees, used by every section ──
+  // A line: [text, id]; an id links a line to a tree node. A node: [label, expression node, id, kids].
+  const code = (lines, opts) => h('pre', { class: 'sl-code' }, lines.map(([t, id], i) =>
+    h('span', { class: 'sl-line' + (opts && opts.bad === i + 1 ? ' sl-bad' : ''), 'data-id': id || null, 'data-n': opts && opts.numbers ? String(i + 1) : null, text: t || ' ' })));
+  const node = ([label, x, id, kids]) => h('li', {}, [h('span', { class: 'sl-node', 'data-id': id || null }, [h('span', { text: label }), x ? h('small', { text: x }) : null]),
+    kids && kids.length ? h('ul', {}, kids.map(node)) : null]);
+  const tree = (root) => h('ul', { class: 'sl-tree' }, [node(root)]);
+  function linkHover(scope) {
+    const light = (id, on) => scope.querySelectorAll('[data-id="' + id + '"]').forEach((e) => e.classList.toggle('sl-lit', on));
+    scope.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-id]'); if (t) light(t.dataset.id, true); });
+    scope.addEventListener('mouseout', (e) => { const t = e.target.closest('[data-id]'); if (t) light(t.dataset.id, false); });
+  }
+
+  // ── 1. Script and tree ──
+  const SCRIPTS = {
+    yours: { name: 'Your script', lines: [
+      ['language: denice-script/1', 'root'], ['run:', 'run'],
+      ['  - call:', 'c1'], ['      action: diagnostics.show', 'c1a'], ['      with: { card: os }', 'c1w'],
+      ['  - call:', 'c2'], ['      action: diagnostics.show', 'c2a'], ['      with: { card: cpu }', 'c2w'],
+      ['  - end:', 'e']],
+      tree: ['script', 'Lambda', 'root', [['run', 'Block', 'run', [
+        ['call', 'Call', 'c1', [['diagnostics.show', 'MethodInfo', 'c1a'], ['card: os', 'Constant', 'c1w']]],
+        ['call', 'Call', 'c2', [['diagnostics.show', 'MethodInfo', 'c2a'], ['card: cpu', 'Constant', 'c2w']]],
+        ['end', 'Return → exit; finally: recording stop', 'e']]]]] },
+    sample: { name: 'Sample: switch and loop', sample: true, lines: [
+      ['language: denice-script/1', 'root'], ['run:', 'run'],
+      ['  - switch:', 'sw'], ['      on: { fact: os.type }', 'sw-on'], ['      cases:', 'sw'],
+      ['        - match: [macos]', 'k1'], ['          do:', 'k1'], ['            - call: { action: diagnostics.show, with: { card: os } }', 'k1c'],
+      ['        - match: [windows, linux]', 'k2'], ['          do:', 'k2'],
+      ['            - call: { action: diagnostics.show, with: { card: os } }', 'k2a'], ['            - call: { action: diagnostics.show, with: { card: cpu } }', 'k2b'],
+      ['      default:', 'def'], ['        - end:', 'def-e'],
+      ['  - for-each:', 'fe'], ['      in: { fact: gpus }', 'fe-in'], ['      as: gpu', 'fe-as'], ['      do:', 'fe'],
+      ['        - if:', 'if'], ['            test: { equal: [ { var: gpu.software }, true ] }', 'if-t'], ['            then:', 'if'],
+      ['              - call: { action: sample.note, with: { text: "Software drawing" } }', 'if-c'],
+      ['  - end:', 'e']],
+      tree: ['script', 'Lambda', 'root', [['run', 'Block', 'run', [
+        ['switch', 'Switch', 'sw', [['fact os.type', 'Call', 'sw-on'],
+          ['case macos', 'SwitchCase', 'k1', [['call diagnostics.show(os)', 'Call', 'k1c']]],
+          ['case windows, linux', 'SwitchCase', 'k2', [['call diagnostics.show(os)', 'Call', 'k2a'], ['call diagnostics.show(cpu)', 'Call', 'k2b']]],
+          ['default', 'Block', 'def', [['end', 'Return', 'def-e']]]]],
+        ['for-each', 'Loop + Break', 'fe', [['fact gpus', 'Call', 'fe-in'], ['gpu', 'Variable', 'fe-as'],
+          ['if', 'IfThen', 'if', [['equal', 'Equal', 'if-t', [['var gpu.software', 'Variable', 'if-t'], ['true', 'Constant', 'if-t']]], ['call sample.note', 'Call', 'if-c']]]]],
+        ['end', 'Return', 'e']]]]] },
+  };
+  const pair = $('treePair');
+  linkHover(pair);
+  function showScript(key) {
+    const s = SCRIPTS[key];
+    pair.replaceChildren(h('div', {}, [h('p', { class: 'pg-small pg-soft', text: s.sample ? 'Facts and sample.note are invented to show the shape.' : 'YAML' }), code(s.lines)]),
+      h('div', {}, [h('p', { class: 'pg-small pg-soft', text: 'The tree it becomes (expression-tree node in grey)' }), tree(s.tree)]));
+    tabs.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === key)));
+  }
+  const tabs = Object.keys(SCRIPTS).map((k) => h('button', { type: 'button', class: 'pg-btn', 'data-k': k, text: SCRIPTS[k].name, onclick: () => showScript(k) }));
+  $('treeTabs').append(...tabs);
+  showScript('yours');
+
+  // ── 2. The pipeline and the six states ──
+  const GATES = [['1', 'Reading'], ['2', 'Shape'], ['3', 'Meaning'], ['4', 'Rules']];
+  const gates = (on) => h('div', { class: 'sl-gates' }, GATES.map(([n, w]) => h('div', { class: 'sl-gate' + (on === n ? ' sl-on' : '') }, [h('b', { text: n }), w])));
+  const box = (title, line, extra) => h('div', { class: 'sl-box' }, [h('b', { text: title }), line ? h('span', { html: line }) : null, extra || null]);
+  const arrow = () => h('span', { class: 'sl-arrow', 'aria-hidden': 'true', text: '→' });
+  $('flowBoxes').append(
+    box('script.yaml', 'one YAML document'), arrow(),
+    box('Read', 'into our node classes; each keeps its line'), arrow(),
+    h('div', { class: 'sl-box sl-box-fixed' }, [h('b', { text: 'Check: 4 gates' }), gates(null)]), arrow(),
+    box('Expression tree', 'each node → its <code>Expression</code>; each step wrapped to report'), arrow(),
+    box('Interpreter', '<code>Compile(preferInterpretation: true)</code> on every system'), arrow(),
+    box('Denice actions', 'on the run’s own thread; each call waits until done'));
+  const st = (s) => h('span', { class: 'sl-st sl-st-' + s.toLowerCase(), text: s });
+  const why = (t) => h('span', { class: 'sl-why', text: t });
+  const to = () => h('span', { class: 'sl-to', text: '\u2192' });
+  const row = (indent, kids) => h('div', { class: 'sl-row', style: 'padding-left:' + indent + 'px' }, kids);
+  $('states').append(
+    row(0, [st('Waiting'), to(), st('Running'), to(), st('Passed'), why('the step returned')]),
+    row(0, [to(), st('Failed'), why('it threw; with the reason')]),
+    row(0, [to(), st('Stopped'), why('you pressed Stop')]),
+    row(0, [st('Waiting'), to(), st('Skipped'), why('never reached, or its branch not taken')]),
+    h('p', { class: 'sl-why', text: 'Failed or Stopped: the recording still stops, and a diagnostics dump shows and records what happened (rule 2).' }),
+    h('p', { class: 'sl-why', text: 'While Running: the stage is the action\u2019s words, and the runner\u2019s cursor is on the step\u2019s line.' }));
+  { // the Failed and Stopped arrows start where Running ends
+    const box = $('states'), run = box.querySelector('.sl-st-running');
+    const at = run.getBoundingClientRect().right - box.getBoundingClientRect().left + 8;
+    [1, 2].forEach((i) => { box.children[i].style.paddingLeft = at + 'px'; });
+  }
+  $('states').after(h('p', { class: 'pg-small pg-soft', text: 'A step inside a loop is a new step each turn (step 4, turn 2): finished states are final.' }));
+
+  // ── 3. Construct cards ──
+  const CONSTRUCTS = [
+    ['call', 'Expression.Call', true, ['- call:', '    action: diagnostics.show', '    with: { card: cpu }'],
+      ['call', 'Call', '', [['diagnostics.show', 'MethodInfo'], ['card: cpu', 'Constant']]], 'Runs one action from Denice’s closed list.'],
+    ['end', 'Expression.Return', true, ['- end:'],
+      ['end', 'Return → exit label', '', [['finally: recording stop', 'TryFinally']]], 'Last step of run; the recording always stops (rule 2).'],
+    ['if', 'Expression.IfThenElse', false, ['- if:', '    test: <value>', '    then: [ … ]', '    else: [ … ]'],
+      ['if', 'IfThenElse', '', [['test', 'Boolean'], ['then', 'Block'], ['else', 'Block']]], 'The branch not taken is Skipped.'],
+    ['switch', 'Expression.Switch', false, ['- switch:', '    on: <value>', '    cases:', '      - match: [ a, b ]', '        do: [ … ]', '    default: [ … ]'],
+      ['switch', 'Switch', '', [['on', 'value'], ['case a, b', 'SwitchCase', '', [['do', 'Block']]], ['default', 'Block']]], 'No fall-through; no match and no default runs nothing.'],
+    ['for-each', 'Expression.Loop + Break', false, ['- for-each:', '    in: <list>', '    as: item', '    do: [ … ]'],
+      ['for-each', 'Loop', '', [['in', 'list'], ['item', 'Variable'], ['do', 'Block'], ['Break', 'when the list is done']]], 'Once per item; always ends.'],
+    ['while', 'Expression.Loop + Break', false, ['- while:', '    test: <value>', '    do: [ … ]'],
+      ['while', 'Loop', '', [['IfThenElse', 'test', '', [['do', 'Block'], ['Break', 'when false']]]]], 'The general loop; your Stop ends it.'],
+    ['literal', 'Expression.Constant', false, ['cpu    4    true    "text"'], ['cpu', 'Constant'], 'Type checked against what the part expects.'],
+    ['fact', 'Expression.Call', false, ['{ fact: os.type }'], ['fact os.type', 'Call: machine facts'], 'A fact with no value fails its step, with its missing words.'],
+    ['var', 'Expression.Variable', false, ['{ var: gpu.software }'], ['var gpu', 'Variable', '', [['.software', 'its fact']]], 'Only for-each makes one.'],
+    ['equal · less · greater', 'Equal · LessThan · GreaterThan', false, ['{ equal: [ a, b ] }'], ['equal', 'Equal', '', [['a', ''], ['b', '']]], '“Not equal” is not + equal.'],
+    ['and · or · not', 'AndAlso · OrElse · Not', false, ['{ and: [ a, b ] }', '{ not: a }'], ['and', 'AndAlso', '', [['a', 'Boolean'], ['b', 'Boolean']]], 'Stops at the first answer that decides.'],
+  ];
+  $('cards').append(...CONSTRUCTS.map(([name, x, now, yaml, t, line]) => h('article', { class: 'pg-card sl-card' }, [
+    h('h3', {}, [h('code', { text: name }), h('span', { class: 'sl-tag', text: x }), now ? h('span', { class: 'sl-now', text: 'now' }) : null]),
+    code(yaml.map((l) => [l])), tree(t), h('p', { class: 'pg-soft', text: line })])));
+  $('later').append(...[['Set a variable', 'Assign'], ['Arithmetic', 'Add …'], ['Break, continue', 'Break, Continue'], ['Catch a failure', 'TryCatch'],
+    ['Own actions in a script', 'Lambda + Invoke'], ['Steps side by side', 'none: an action'], ['Diagnostics dump', 'rule 2; not designed']].map(([w, x]) => h('span', {}, [w + ' ', h('span', { class: 'sl-tag', text: x })])));
+
+  // ── 4. The CPU card, end to end: the real runner and cards from diagnostics.js ──
+  const TRACE = [['language: denice-script/1'], ['run:'], ['  - call:', 's0'], ['      action: diagnostics.show', 's0'], ['      with: { card: os }', 's0'],
+    ['  - call:', 's1'], ['      action: diagnostics.show', 's1'], ['      with: { card: cpu }', 's1'], ['  - end:', 's2']];
+  const CALLS = ['DiagnosticsActions.Show(Card.Os)', 'DiagnosticsActions.Show(Card.Cpu)', 'end → exit label → the recording is told to stop'];
+  const yamlPane = code(TRACE, { numbers: true });
+  $('traceYaml').replaceWith(yamlPane);
+  const runner = D.RunnerPanel({});
+  const cv = D.CardsView({ density: 'golden', footer: runner.el, enter: true });
+  $('traceStage').append(cv.el);
+  const HEADS = { os: () => D.osHead(D.OS.macos, []), cpu: () => D.cpuHead(D.CPU.macos, []) };
+  const SCRIPT = ['show OS', 'show Chip', 'end'];
+  const shown = [];
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+  function onChange(snap) {
+    runner.set({ snap });
+    const i = snap.steps.findIndex((x) => x.state === 'Running');
+    yamlPane.querySelectorAll('.sl-line').forEach((l) => l.classList.toggle('sl-lit', i >= 0 && l.dataset.id === 's' + i));
+    if (i >= 0) $('traceCall').textContent = CALLS[i];
+    else if (snap.run.state === 'Waiting') $('traceCall').textContent = '—';
+    $('traceCs').classList.toggle('sl-on', i >= 0);
+  }
+  let playing = false;
+  async function play() {
+    if (playing) return;
+    playing = true; $('play').disabled = true; shown.length = 0; cv.set({ heads: [] });
+    await D.run(SCRIPT, {
+      show: (what) => new Promise((done) => {
+        shown.push(what);
+        cv.set({ heads: shown.map((k) => HEADS[k]()), onShown: (i) => { if (i === shown.length - 1) done(); } });
+      }),
+      stopRecording: () => later(1000),
+      pause: () => later(1000),
+    }, onChange);
+    playing = false; $('play').disabled = false; $('play').textContent = 'Replay';
+  }
+  $('play').addEventListener('click', play);
+  onChange({ run: { state: 'Waiting', stage: 'Not started' }, steps: SCRIPT.map((command) => ({ command, state: 'Waiting' })) });
+
+  // ── 5. Caught before it runs: one broken script per gate ──
+  const BAD = [
+    ['1', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: os }', '      with: { card: cpu }', '  - end:'], 6, 'Line 6: “with” is already on line 5. A key appears once.'],
+    ['2', ['language: denice-script/1', 'run:', '  - if:', '      then:', '        - end:', '  - end:'], 3, 'Line 3: if needs test.'],
+    ['3', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: gpu }', '  - end:'], 5, 'Line 5: card is os or cpu, not gpu.'],
+    ['4', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: cpu }'], 5, 'Line 5: run must end with end.'],
+  ];
+  $('bad').append(...BAD.map(([g, lines, at, msg]) => h('article', { class: 'pg-card sl-card' }, [gates(g), code(lines.map((l) => [l]), { numbers: true, bad: at }), h('p', { class: 'sl-msg', text: msg })])));
+
+  // ── 6. Decided: each reading and open question, with Tim's answer ──
+  const decided = (title, pick, why, tim) => h('article', { class: 'pg-card sl-card' }, [h('h3', { text: title }),
+    h('div', { class: 'sl-opt sl-pick' }, [h('b', {}, [pick, h('span', { class: 'sl-pickmark', text: 'Decided' })]), h('span', { class: 'pg-soft', text: why })]),
+    ...tim.map((t) => h('p', { class: 'pg-soft', text: 'Tim: \u201c' + t + '\u201d' }))]);
+  $('decided').append(
+    decided('\u201cIt must ride on top of expression.\u201d', '.NET expression trees', 'Each construct is an expression-tree node; the tree runs interpreted on every system.', ['Agree']),
+    decided('\u201chandle any construc of a language\u201d', 'The format can carry any construct later', 'One rule writes every node; a new construct is a new key.', ['Agree']),
+    decided('\u201c2 "actions" one to show the OS and one for the Chip\u201d', 'One show action, called twice', 'Both cards are one component (HeadCard).', ['Agree']),
+    decided('\u201ca way to control parts of denice\u201d', 'A closed action list, written in C#', 'Rule 1: all major Denice API calls are on it.', ['Agree', 'All major Denice API calls MUST be available here that has to be a rule.']),
+    decided('A failed or stopped run: does the recording still stop?', 'Always (a finally around the run)', 'Rule 2: the recording stops, and a diagnostics dump shows and records what happened.',
+      ['A failed or stopped run: does the recording still stop?: Always (a finally around the run)', 'IT stops but it goes into a dignostics dump because it errord that shows (and recods) what happend.']),
+    decided('What reads the YAML?', 'Our own strict reader', 'As SettingsYaml.cs does; no new package; keeps every line.', ['What reads the YAML?: Our own strict reader']),
+    decided('Fact names in scripts', 'Wait for the fact list', 'Fact names come from the fact list once it is approved on Machine facts.', ['Fact names in scripts: Wait for the fact list']));
+})();
+</script>
+</body>
+</html>

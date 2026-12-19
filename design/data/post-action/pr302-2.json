@@ -1,0 +1,123 @@
+{
+ "id": "pr302-2",
+ "agent": "native-owners step 1 worker (PR #302 into working, branch native-step1-mixer, head 9bbe567a)",
+ "work": "Fixes for review pr302-1, in 13c8cf73 and 9bbe567a. ShapeBase builds its SKPath once in its constructor and releases it in Dispose; ShapeObject owns its base; OrbCoin and OrbCrustMap own their shapes; each OrbScene loads its own coin (the static OrbCoin.Aaie is gone) and disposes the coin, the crust map and the heart; the unused ShapeObject.With is removed. One MixerSource in Denice.Desktop.Audio holds the join, leave and Dispose code for every stream class; the Linux RedirectedStream base is deleted. PulseRedirection.Release and ALSA Close dispose the stream inside their error guards; wave-out Close disposes it inside its body. New test: a PulseAudio release whose mixer leave fails. The plan page's step 9 now lists the trace probe's Handle findings. CI run 50531446789 green (Dec 19, 1:44 PM to 2:29 PM).",
+ "verdict": "problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works in production end to end",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "When a wave-out stream fails to leave the mixer, the failure can still reach Chromium and end the process. Fix 2 asked for each close to dispose inside its error guard, and the commit says wave-out close does it 'the same way'. It does not. WaveOutRedirection.Close now has no try at all: it takes the source out of the table, then 'using (removed)' calls Leave and, at the end, Dispose (which calls Leave again). Nothing catches an exception. Close is called from WaveOutHooks.CloseCall, which is called from the [UnmanagedCallersOnly] Close hook. Neither has a catch. So an exception from IMixer.Unregister or AudioTrace.Note goes straight into Chromium's waveOutClose call. No other method of WaveOutRedirection has a guard either. This was already true before the PR; the PR said it fixed it. PulseAudio and ALSA are fixed: Release and Close dispose inside their try, and the catch records the failure with RedirectionFailures.Record.",
+     "where": "src/Denice.CrossPlatform.Windows/Browser/WaveOutRedirection.cs:93-112 (Close); src/Denice.CrossPlatform.Windows.Native/WaveOutHooks.cs:149-153 (CloseCall), 181 (Close hook)",
+     "evidence": "Read at 9bbe567a. git grep 'catch' in WaveOutRedirection.cs and WaveOutHooks.cs: none. Before the PR (00af2670^) Close also had no catch; at 00af2670 it had try/finally with no catch.",
+     "fix": "Wrap the body of WaveOutRedirection.Close (and the stream's dispose) in try with 'catch (Exception error) when (RedirectionFailures.Record(error))' returning Ok, as ALSA Close does. Add a Windows test like the PulseAudio one: a mixer whose Unregister throws, a close through the hook, the failure recorded and nothing thrown."
+    },
+    {
+     "what": "Fix 1 is done and safe. ShapeBase makes its SKPath once in its constructor, from the tracing, and DrawCurves draws that kept path with no allocation. Dispose releases it. A point or a string has no path, and its Dispose does nothing. ShapeObject takes its base as [Owned] and disposes it. OrbCoin.Load and OrbCrustMap.Create dispose the shapes already made if a later one fails. OrbScene's constructor calls OrbCoin.Load(), and OrbScene.Dispose disposes the coin, the map and the heart once. The only places a scene is made: DesktopFrames.BeginDrawing, once per drawing session; EndDrawing disposes it and sets it to null. OrbScene.Create disposes the new scene if its warm-up draw fails. Nothing else holds a coin, map or base: OrbCoin.Aaie is gone, and its one other user (OrbTakeTests) now loads and disposes its own coin. ShapeObject.With had no callers, so removing it is safe. It was the one place two objects could have shared one base.",
+     "where": "src/Denice.Desktop/Frames/{ShapeBase,ShapeObject,ShapeData,OrbCoin,OrbCrustMap,OrbScene}.cs; src/Denice.Desktop/Frames/DesktopFrames.cs:214-256",
+     "evidence": "git grep at 9bbe567a for OrbCoin.Load/Aaie, OrbCrustMap.Create, new ShapeObject(, ShapeBase factories, OrbScene.Create, .With(: every result is listed above. git grep '.With(' at 00af2670: no caller.",
+     "fix": "None."
+    },
+    {
+     "what": "Fix 3 is in place. Every stream class extends MixerSource, and Join, Leave and Dispose are written only there: ALSA, PulseAudio, the proof's PulseSpeechCapture, Windows RedirectedClientSource and WaveOutSource, and the macOS RedirectedStream. The macOS stream overrides Join and Leave only to set its State, and Dispose(bool) only to release its converter. Removing the Linux RedirectedStream base is safe. Its three subclasses now extend MixerSource, and nothing else names it. The macOS stream still leaves the mixer and then disposes its converter. AudioOutputRedirection no longer sets State to Disposed itself, because the stream's own Dispose does that.",
+     "where": "src/Denice.Desktop/Audio/MixerSource.cs; src/Denice.CrossPlatform.Linux/Browser/{AlsaPlaybackStream,PulsePlaybackStream}.cs; src/Denice.CrossPlatform.Linux.Proof/PulseSpeechCapture.cs; src/Denice.CrossPlatform.Windows/Browser/{RedirectedClientSource,WaveOutSource}.cs; src/Denice.CrossPlatform.MacOS/Browser/RedirectedStream.cs",
+     "evidence": "Diff 00af2670..9bbe567a. git grep 'RedirectedStream' in the Linux projects at 9bbe567a: no hit.",
+     "fix": "None."
+    },
+    {
+     "what": "MixerSource.Leave is no longer atomic. The old Linux and Windows Leave cleared the claim with Interlocked.Exchange first and then unregistered. The new one checks the claim, unregisters, and only then sets it to null. Suppose a Join on the same stream runs on another thread between those two steps. Then the stream is in the mixer but its claim is null. Its later Leave or Dispose skips Unregister, and the render thread keeps mixing a disposed stream. With the old order the worst case was an extra Unregister, which does nothing. No caller found today joins and leaves one stream from two threads at once. Each OS's start, stop and close calls for a stream come one after another from Chromium. So this is a latent risk, not a failure seen.",
+     "where": "src/Denice.Desktop/Audio/MixerSource.cs:29-38",
+     "evidence": "Read at 9bbe567a; the old code is the deleted src/Denice.CrossPlatform.Linux/Browser/RedirectedStream.cs:33-39 and the removed Leave in RedirectedClientSource and WaveOutSource.",
+     "fix": "Swap the claim out first: 'if (Interlocked.Exchange(ref _claim, null) is not null) ServiceLookup.Get<IMixer>().Unregister(this);'. A leave that fails stays recorded by the callers' guards."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did what was asked, all of it, and only that",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "Fixes 1 and 3 are done in full. Fix 2 is done for PulseAudio and ALSA but not for wave-out (check 1). Fix 4 is on the plan page, but as written it cannot be built (check 3). The diff since the first review touches only the files these fixes need.",
+     "where": "git diff 00af2670 9bbe567a (22 files); design-site 07b9a5fe",
+     "evidence": "Diff read in full.",
+     "fix": "See checks 1 and 3."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "The new step 9 text on the plan page breaks the project's dependency direction. It says 'AudioTrace.Call (both overloads) and AudioTrace.OwnHandle, IRedirectionProbe.RecordCall/OwnHandle, NoRedirectionProbe and the macOS NoCoreAudioProbe take the stand-in (RedirectedAlsaPcm / RedirectedPulseStream) instead of a Handle.' AudioTrace, IRedirectionProbe and NoRedirectionProbe are in Denice.Desktop. Denice.Desktop references only Abstractions, CrossPlatform and Desktop.Native. The stand-ins will be Linux classes. So the Desktop interface cannot take them, and a macOS class cannot take a Linux type at all. The first review's fix offered 'the stand-in (or its managed id)'; the page dropped the second option. MacRedirectionProof (macOS proof) also implements IRedirectionProbe with Handle and is not on the list.",
+     "where": "design/data/native-owners.json plan order 9 'removes'; src/Denice.Desktop/Audio/{AudioTrace,IRedirectionProbe,NoRedirectionProbe}.cs; src/Denice.CrossPlatform.MacOS/Browser/NoCoreAudioProbe.cs; src/Denice.CrossPlatform.MacOS.Proof/MacRedirectionProof.cs:60,63; src/Denice.Desktop/Denice.Desktop.csproj:26-28",
+     "evidence": "design-site commit 07b9a5fe; git grep at 9bbe567a.",
+     "fix": "Reword step 9 so the trace takes a type Denice.Desktop can name. Either a managed stream id, or a small interface in Denice.Desktop.Audio that RedirectedAlsaPcm and RedirectedPulseStream implement. Add MacRedirectionProof to the classes that change."
+    },
+    {
+     "what": "DRY: the join, leave and Dispose code now exists once, in MixerSource. No suppressions or weakened tests. The diff adds no pragma, SuppressMessage, NoWarn, Skip or Unstable. The shape test no longer has the 'keeps no Skia object' reflection check, because the base now has to keep its path. The test now checks the opposite: the same path is kept across draws and released by Dispose.",
+     "where": "git diff 00af2670 9bbe567a",
+     "evidence": "grep of the added lines: none of those words. tests/Denice.CrossPlatform.Tests/ShapeTests.cs:52-97.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "'Pixel-identical' still holds and is still tested. EachBase_DrawsItsCurvesExactlyAsThePathItWasMadeFrom_FromOnePathMadeInItsConstructorAndReleasedInDispose keeps all six cases (circle, rectangle, polygon, cubic curve, arcs as conics plus a quad, even-odd symbol with a hole). Each case still has 0 differing pixels against the path made directly, and the same point count. The test also checks that drawing makes no new path and that Dispose frees the kept one (Handle 0). It passed on osx-arm64 and osx-x64.",
+     "where": "tests/Denice.CrossPlatform.Tests/ShapeTests.cs:52-97",
+     "evidence": "Run 50528990032 (13c8cf73), macOS legs: 'Passed Denice.CrossPlatform.Tests.ShapeTests.EachBase_DrawsItsCurves...' on both. Run 50531446789 reused those results because the macOS build output was identical (9bbe567a changed only a Linux-only test file).",
+     "fix": "None."
+    },
+    {
+     "what": "The new PulseAudio test checks the real path. Release_RecordsAFailureLeavingTheMixer_AndNeverThrowsIntoChromium puts in a mixer whose Unregister throws. It connects a stream so the stream joins, then releases it through the engine redirection, the path the pa_stream_unref hook uses. It checks that the stream is gone and that the failure was recorded. It failed in run 50528990032, because it faked the wrong mixer. 9bbe567a fixed that, and the test passes in 50531446789 on linux-x64 and linux-arm64 (CrossPlatform 885 = 884 + 1).",
+     "where": "tests/Denice.CrossPlatform.Tests/PulseRedirectionTests.Linux.cs:45-60, 364-397",
+     "evidence": "Job logs: target-tests linux-x64 and linux (linux-arm64), 'Passed! - Failed: 0, Passed: 885'.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "Run 50531446789 is for 9bbe567a (attempt 1). It passed every leg that ran: plan, version, requirements, release-checks, backmerge-checks, the three devsetup-checks, macos osx-arm64 and osx-x64, windows, both linux-media legs, target-tests linux-x64 and win-arm64, linux (arm64), gpu-linux, gpu-windows, all six coverage legs, gpu-proof-save and gate. rust-gate, restore, release and the probe and release-proof jobs were skipped, as expected on a PR. Linux and Windows ran their tests fresh: CrossPlatform 885 on Linux, 906 on Windows x64 and win-arm64. The two macOS legs reused their CrossPlatform, Runtime and Denice.Tests results from run 50528990032 (13c8cf73), whose macOS legs passed. The macOS build output is the same because 9bbe567a changed only a Linux-only test file. That run's gate failed only because of the PulseAudio test fixed in 9bbe567a.",
+     "where": "runs 50531446789, 50528990032",
+     "evidence": "gh run view 50531446789: conclusion success, headSha 9bbe567a19ab. The macOS reuse step printed 'always' for Denice.Tests only, and the leg's dotnet test ran only Denice.Analyzers.Tests (1492). Run 50528990032 macOS logs list the new and changed tests as passed.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers and side effects",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "The coin is no longer a process-wide static, so its paths no longer leak for the life of the process. Each orb now reads the coin when it is made, but there is one orb per drawing session. Nothing static is left that holds a Skia object in these files.",
+     "where": "src/Denice.Desktop/Frames/OrbScene.cs:165,240-249",
+     "evidence": "Read at 9bbe567a.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "clean",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}

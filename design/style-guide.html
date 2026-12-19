@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Style Guide</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+<link rel="stylesheet" href="diagnostics.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <div class="pg-doc">
+  <aside class="pg-doc-side" id="sg-side" aria-label="Pages of this guide"></aside>
+  <main class="pg-doc-main">
+  <h1>Denice style guide</h1>
+
+  <!-- ═══════════════════════════ The opening: what this is, for someone new ═══════════════════════════ -->
+  <div class="pg-split">
+  <div>
+  <div class="pg-intro">
+    <div class="pg-intro-text">
+      <p><b>Denice</b> is a desktop assistant you talk to. On screen she is an orb; what she says and what you say show as text beside it, and a display can open next to her for a web page, the full conversation, or Diagnostics.</p>
+      <p><b>This guide</b> is the one visual system every Denice screen is drawn from, so the same thing always looks and behaves the same way. Tim decides from it, and the app is built to it.</p>
+      <p><b>How to read it.</b> Each part has its own page: pick one from the list on the left or from the part cards, and go through them in order with Previous and Next at the bottom (or the arrow keys). Green boxes are Tim's decisions, in his words. <span class="pg-sample">Sample</span> marks invented words. What is still undecided is in <a href="#open">Open for Tim</a>.</p>
+    </div>
+    <div class="pg-quote">Tim: "We need this design you are writing to be the begining of our style guide."</div>
+  </div>
+  <p class="pg-lede">Denice's visual system: the tokens, the rules, how the screen is built, the components, and Tim's rulings. Every value in the tables below is read live from the stylesheets Denice is drawn with (<code>components.css</code>, <code>conversation/conversation.css</code>, <code>diagnostics.css</code>), so this page and the code can't disagree. Where a page and anything else disagree, the page wins.</p>
+  </div>
+  <ol class="pg-map" id="sg-map" aria-label="The parts of this guide"></ol>
+  </div>
+
+  <!-- ═══════════════════════════ 1. Foundations ═══════════════════════════ -->
+  <section class="pg-sec" id="foundations" data-summary="The building blocks every value comes from: colour, type, spacing, radii, borders, glow, control sizes and motion.">
+  <h2>1. Foundations</h2>
+  <p class="pg-small pg-soft">Each table lists every token of its kind found in the stylesheets. A token with no "Used for" line is still listed, so nothing hides; a "Used for" line whose token no longer exists is shown in red.</p>
+
+  <section class="pg-sec" id="colour" data-summary="Dark is what Denice ships; light is kept for Later.">
+  <h3>Colour</h3>
+  <p class="pg-small">Dark is JARVIS classic and is what Denice ships. Light is on the Later list (<a href="#later">Later</a>); its tokens are kept for it.</p>
+  <div class="sg-swatches" id="sw-colour"></div>
+  <details class="pg-data"><summary>Show all colour tokens, dark and light</summary><div class="pg-table-wrap"><table class="sg-tokens" id="t-colour"></table></div></details>
+  </section>
+
+  <section class="pg-sec" id="type" data-summary="The system font stack; line heights on the 4 baseline.">
+  <h3>Type</h3>
+  <p class="pg-small">The system font stack, as JARVIS. Line heights sit on the 4 baseline (rule G4).</p>
+  <div class="sg-type-samples" id="sw-type"></div>
+  <details class="pg-data"><summary>Show all type tokens</summary><div class="pg-table-wrap"><table class="sg-tokens" id="t-type"></table></div></details>
+  </section>
+
+  <section class="pg-sec" id="spacing" data-summary="The 8-point grid, 4 the half step; 2 and 6 only to line an icon up.">
+  <h3>Spacing</h3>
+  <div class="pg-split">
+    <div>
+      <p class="pg-small">The 8-point grid, with 4 as the half step. 2 and 6 (hatched) are used only to line an icon or glyph up with the 4 grid (rule G2).</p>
+      <div class="sg-scale" id="scale"></div>
+      <details class="pg-data"><summary>Show all spacing tokens</summary><div class="pg-table-wrap"><table class="sg-tokens" id="t-space"></table></div></details>
+    </div>
+    <div>
+      <details class="pg-data"><summary>Layout tokens (read by <code>LayoutShell</code>)</summary><div class="pg-table-wrap"><table class="sg-tokens" id="t-layout"></table></div></details>
+    </div>
+  </div>
+  </section>
+
+  <section class="pg-sec" id="radii" data-summary="Small, medium and pill.">
+  <h3>Radii</h3>
+  <div class="sg-swatches" id="sw-radius"></div>
+  <details class="pg-data"><summary>Show all radius tokens</summary><div class="pg-table-wrap"><table class="sg-tokens" id="t-radius"></table></div></details>
+  </section>
+
+  <section class="pg-sec" id="borders" data-summary="Every frame is 1pt; the three region frames are the one Panel.">
+  <h3>Borders and dividers</h3>
+  <div class="pg-split">
+    <p class="pg-small">Every frame is 1pt. The three region frames are the one <code>Panel</code> component, drawn here by it:</p>
+    <div class="pg-demo dn-theme sg-panels" data-dn-theme="dark" id="panels"></div>
+  </div>
+  </section>
+
+  <section class="pg-sec" id="glow" data-summary="No elevation scale: light comes from glow, in the accent colour.">
+  <h3>Elevation and glow</h3>
+  <div class="pg-split">
+    <p class="pg-small">Denice has no elevation scale: the only part on a shadow is the Jump to latest pill (0 4 16 at 35%). Light comes from glow, in the accent colour, at the strength of <code>--dn-glow-strength</code>. The glows and shadows are written in the component rules, not as tokens (see <a href="#open">Open for Tim</a>, item 1).</p>
+    <div class="pg-table-wrap"><table class="sg-tokens" id="t-glow"></table></div>
+  </div>
+  </section>
+
+  <section class="pg-sec" id="icons" data-summary="Three control sizes and no others, each drawn by IconButton.">
+  <h3>Control and icon sizes</h3>
+  <div class="pg-split">
+    <div>
+      <p class="pg-small">Three control sizes and no others; each is drawn here by <code>IconButton</code>. All meet the 24 × 24 minimum target.</p>
+      <div class="pg-demo dn-theme sg-sizes" data-dn-theme="dark" id="sizes"></div>
+    </div>
+    <details class="pg-data"><summary>Show all size tokens</summary><div class="pg-table-wrap"><table class="sg-tokens" id="t-size"></table></div></details>
+  </div>
+  </section>
+
+  <section class="pg-sec" id="motion" data-summary="Each move's duration and curve (press a row to play it); reduced motion stops movement.">
+  <h3>Motion</h3>
+  <p class="pg-small">Press a row to play it with its own duration and curve.</p>
+  <div class="pg-table-wrap"><table class="sg-tokens" id="t-motion"></table></div>
+  <ul>
+    <li>Window resizing never animates: regions follow the size at once.</li>
+    <li><b id="reduced-motion">Reduced motion</b> (the system setting): nothing slides or moves; regions, the orb and the display jump; the listening pulse stops. Colour changes (the spoken word, hover) stay. A card coming into Diagnostics only fades. One rule in <code>components.css</code> section 12 does it for every component.</li>
+  </ul>
+  </section>
+  </section>
+
+  <!-- ═══════════════════════════ 2. Rules ═══════════════════════════ -->
+  <section class="pg-sec" id="rules" data-summary="How every Denice screen is put together: construction, fit, spacing, border labels, alignment, reserved space and accessibility.">
+  <h2>2. Rules</h2>
+
+  <section class="pg-sec" id="construction" data-summary="One component per concept, made once and moved; views do not style.">
+  <h3>Construction</h3>
+  <ol>
+    <li><b>One component per concept.</b> Every control on screen is created by a factory in <code>components.js</code>. No view, page or mode writes its own markup, CSS or icon for a concept that has a component. A new concept needs a new component, approved first.</li>
+    <li><b>Components are made once and moved, never copied.</b> <code>LayoutShell</code> creates the orb, the speech region, the Diagnostics button, the display and the right bar once and moves them between modes. A mode never adds a kind of element.</li>
+    <li><b>Views do not style.</b> All styling is in the component stylesheets and every value is a token. Views set props only.</li>
+    <li><b>One CSS pixel = one window point.</b> The page is the window's content size in points and is laid out again on every resize. Nothing scales with the window: a 36pt button is 36pt in every mode at every size.</li>
+    <li><b>The layout is one pure function.</b> <code>LayoutShell.compute(mode, width, height, options)</code> returns every rect (<a href="layouts.html#spec-3">mode formulas</a>).</li>
+    <li><b>Sample text is labelled.</b> The design pages mark all invented words and pages <span class="pg-sample">Sample</span>. The app shows no invented content.</li>
+    <li><b>Everything a user can change is in Settings.</b> Rule 7: "Settings must replace .env configuration. Nothing ships in this project unless it can be fixed in Settings."</li>
+  </ol>
+
+  </section>
+
+  <section class="pg-sec" id="fit" data-summary="Decided: content fits the space the layout gives it, at every supported size.">
+  <h3>Content fits its space</h3>
+  <p class="pg-decided"><b>Decided by Tim, 2026-12-04.</b> Content is designed to fit the space the layout gives it, at every supported size. A design is checked at each supported size with real content; it fits with the component's own spacing, columns and type steps, never by dropping a fact. Truncation with an ellipsis is a last resort for user-supplied text, never for our own facts. Tim: "WE must be designed to fit all reasonable content in the sizes we support.  SO SINCE we can't MAKE pixels on a sceen that does not exist let's make it fit the size alloted."</p>
+
+  </section>
+
+  <section class="pg-sec" id="grid" data-summary="Decided: the 8-point grid, and a box's padding is never larger than the gap outside it.">
+  <h3>Spacing: the 8-point grid and internal ≤ external</h3>
+  <div class="pg-split">
+  <div>
+  <p class="pg-decided"><b>Decided by Tim, 2026-12-03.</b> The 8-point grid: multiples of 8, with 4 as the half step; 2, 6 and 10 only to line an icon or glyph up (STYLE-GUIDE.md G1 and G2). The toolbar's padding 6 and the address field's side padding 10 stay as grid exceptions on the Later list (section 10.2).</p>
+  <ul>
+    <li><b>G1.</b> Sizes and spacing are multiples of 8; 4 is the half step for small things. Denice uses the "soft grid": 8-point steps between elements, not a visible grid (<a href="https://spec.fm/specifics/8-pt-grid">spec.fm, 8-Point Grid</a>; <a href="https://m1.material.io/layout/metrics-keylines.html">Material</a>; <a href="https://developer.android.com/design/ui/mobile/guides/layout-and-content/grids-and-units">Android</a>).</li>
+    <li><b>G2.</b> 2, 6 and 10 are used only to line an icon or glyph up with the 4 grid (<a href="https://fluent2.microsoft.design/layout">Fluent 2</a>: "The values 2, 6, and 10 account for extra padding in the Fluent icons and help to align the icons to the four pixel grid.").</li>
+    <li><b>G3. Internal ≤ external.</b> A container's inner padding is never larger than the space between it and its neighbours, per axis (<a href="https://romasheva.com/en/2023/the-rule-of-internal-and-external.html">Romasheva</a>: "The outer margin of the element must be equal to or greater than the inner margin."). It is Gestalt proximity: if a box's padding is larger than the gap outside it, its contents look closer to the neighbour than to each other. Denice uses no exceptions.</li>
+    <li><b>G4.</b> Line heights sit on the 4pt baseline: 12, 16, 20, 24, 32.</li>
+  </ul>
+  <details class="pg-data"><summary>How to check a value</summary><p class="pg-small"><b>Checking a value:</b> a multiple of 8? Good. A multiple of 4 inside a small component? Good. 2, 6 or 10? Only beside an icon or glyph. Padding inside a box larger than the gap outside it on the same axis? Too big. A line height not a multiple of 4? Wrong. Not a token? Not allowed. The values that still break these rules are listed once, as the <a href="conversation/conversation.html#conv-8-2">grid exceptions</a> (Later).</p></details>
+  </div>
+  <div class="sg-ruled" id="ruled"></div>
+  </div>
+
+  </section>
+
+  <section class="pg-sec" id="padding" data-summary="Padding and gaps measured live from the components, at each density.">
+  <h3>Padding and spacing, as built</h3>
+  <p class="pg-small">Measured live from the components' own styles, at each density. Every row meets G1 and G3.</p>
+  <ul>
+    <li><b>Inside cards and tiles:</b> a card's padding at Compact is the half-step pair (8 top and bottom, 12 at the sides); at Golden it is 16 all round. Bubbles follow the same halving: compact is half of comfortable.</li>
+    <li><b>Between tiles:</b> 8 at Compact, 16 at Golden and Full, and never less than the tiles' own padding (G3).</li>
+    <li><b>Section gaps:</b> 16 at the window's edge, 12 between regions, 8 inside the display's frame.</li>
+    <li><b>Logo and badge columns:</b> a fixed square column, the logo centred in it: 56 at Compact with an 8 gap to the text, 80 at Golden with a 16 gap. Text lines beside it sit on the 4 baseline (24 / 20 at Compact, 32 / 24 / 24 at Golden).</li>
+    <li><b>Minimum hit target:</b> 24 × 24 (WCAG 2.5.8). The smallest control is 24 (voice row); toolbar 30; system controls 36.</li>
+    <li><b>Text truncation:</b> a card line is one line; what doesn't fit ends in an ellipsis and the whole text is in its tooltip and its accessible name. Conversation text wraps and is never cut. (As built on the Diagnostics cards and in the speech control; the general rule is <a href="#open">Open for Tim</a>, item 4.)</li>
+  </ul>
+  <details class="pg-data"><summary>Show the measured values, at each density</summary><div class="pg-table-wrap"><table id="t-pad"><thead><tr><th>Where</th><th>What</th><th>Compact</th><th>Golden / open</th><th>Component</th></tr></thead><tbody></tbody></table></div></details>
+
+  </section>
+
+  <section class="pg-sec" id="border-labels" data-summary="A part that belongs to a box sits on that box's border, in one pill look.">
+  <h3>Border labels (integrated)</h3>
+  <p>Tim: "Integrated to me means we put it in the border area so that it takes up less space but visually is tied to what it is connected to.  We have some good examples of that in Jarvis."</p>
+  <p><b>The rule.</b> A part that belongs to a box (its label, its controls, its record) sits <b>on that box's border</b>, centred on the border line, never in a row of its own beside the box. It takes no extra row, and its place says what it belongs to. <b>The one look:</b> a pill with the ground colour as its fill (it hides the border line behind it), a 1pt accent frame at 30%, pill radius, 16 tall for a label, inset 12 from the box's corner. Every integrated part uses this look; none has its own.</p>
+  <div class="pg-table-wrap"><table><thead><tr><th>What</th><th>Box</th><th>Border</th><th>Tim</th></tr></thead><tbody>
+    <tr><td>Status label</td><td>the conversation</td><td>top, left</td><td>"A status label on the border"</td></tr>
+    <tr><td>Voice row: conversation button, Stop, VoiceControls</td><td>the conversation</td><td>bottom, right (closed and open)</td><td>"The Voice controls should go with the conversation bar.  It should be "integrated" (from the bottom) into it and that's the way it always displays."</td></tr>
+    <tr><td>Name and time (open conversation only)</td><td>each run's first bubble</td><td>top, on the speaker's side</td><td>"The names and date shoudl be "integrated" into the bubles (from the top)"</td></tr>
+    <tr><td>Border-pill record: Denice's actions</td><td>her reply's bubble</td><td>bottom</td><td>"In her reply's border"</td></tr>
+    <tr><td>Border-pill record: your dictation</td><td>your next You bubble (until you speak again, a slim You bubble)</td><td>bottom</td><td>"On your next turn"</td></tr>
+  </tbody></table></div>
+
+  </section>
+
+  <section class="pg-sec" id="alignment" data-summary="Rounded to the 4 grid; what is centred, what is left-aligned, and whose side is whose.">
+  <h3>Alignment</h3>
+  <ul>
+    <li>Region sizes are rounded down to the 4 grid (<code>floor4</code>); nothing sits on a fraction of a point.</li>
+    <li>The orb is centred in its area. Speech is centred in its column and bottom-anchored, 16 above the window's bottom edge. Wider columns centre the 560pt speech region rather than lengthen lines.</li>
+    <li>In a card, the logo and the text block are centred on each other vertically; text is left-aligned.</li>
+    <li>In the conversation, Denice is on the left (the orb's side) and you are on the right.</li>
+    <li>System buttons start at the top right (the Diagnostics button) and go leftward with 8 gaps.</li>
+  </ul>
+
+  </section>
+
+  <section class="pg-sec" id="reserved" data-summary="Decided: a part that comes and goes keeps its place, so nothing jumps.">
+  <h3>Reserved space: nothing jumps</h3>
+  <p class="pg-decided"><b>Decided by Tim, 2026-12-03.</b> The voice row, from the left: the conversation button, Stop, then the health dot, meter, mute, all audio, speaker. The health dot's slot is always reserved, so nothing shifts when it appears or disappears. Tim: "BUT the space for the "error" must be reserved when not displayed.  WE do not want a jerky screen from it coming on and off." The focus order is CONVERSATION.md 4.4's, in SPEC.md 8.</p>
+  <ul>
+    <li>A part that comes and goes keeps its place while it is gone (the health dot), or sits where its coming and going moves nothing (Stop, left of the parts that never move).</li>
+    <li>States never change a region's height: the status label and the voice row sit on borders, not in rows of their own.</li>
+    <li>A card that has been shown stays; a card coming in takes a place that was already its own.</li>
+  </ul>
+
+  </section>
+
+  <section class="pg-sec" id="a11y" data-summary="Captions on logos, screen-reader names, one focus ring, keyboard, contrast and targets.">
+  <h3>Accessibility</h3>
+  <ol class="pg-cols">
+    <li><b>Captions on logos.</b> Every logo has a caption: its accessible name and its hover text. A card can't draw a logo without one. Tim: "Also we need to be putting proper captions in the logos icons when we display it and the sysystem will need to be designed to account for that so accecability can work."</li>
+    <li><b>Screen-reader names.</b> Every <code>IconButton</code> has a <code>label</code> (its accessible name and tooltip). The orb is not focusable (<code>role=img</code>, named "Denice"). The transcript is <code>role=log</code> with <code>aria-live=off</code>; one polite <code>role=status</code> announces each final user turn and each dictation record. Interim words are never announced. A display that is away is <code>inert</code>.</li>
+    <li><b>Focus.</b> One focus ring for every control: 2pt in the accent colour, 2pt outside the control. Focus order = DOM order: Diagnostics → display toolbar (Back, Forward, Reload, Address, Move away) → the tab's page → transcript → Jump to latest (when shown) → message box (open only) → conversation button → Stop (when shown) → health dot (when shown) → Mute → All audio → Speaker.</li>
+    <li><b>Keyboard.</b> Tab / Shift-Tab; Enter or Space presses buttons; Enter submits the address. In web pages in the display, each system's usual browser keys. Tim: "Each system's usual browser keys" + "NOTE Web pages are NOT THE ONLY displays.  ONLY WEB pages have this WEB page is as the current web page design which we comissioned designed it." Escape stops Denice, unless you are typing (Tim: "Stops Denice, unless you are typing").</li>
+    <li><b>Contrast:</b> 4.5:1 for text (WCAG 1.4.3), measured on the ground colour and in the worst case (dark: a white scene behind the 90% scrim; light: a black scene behind the 92% scrim). Text over the scene always sits on a <code>Panel</code> (soft) for its scrim.
+      <details class="pg-data"><summary>Show the contrast measurements</summary><div class="pg-table-wrap"><table><thead><tr><th>Text</th><th>Dark on ground</th><th>Dark worst case</th><th>Light on ground</th><th>Light worst case</th></tr></thead><tbody><tr><td>Denice (accent)</td><td>10.55</td><td>8.32</td><td>6.77</td><td>5.66</td></tr><tr><td>User final (secondary)</td><td>9.34</td><td>7.37</td><td>8.66</td><td>7.24</td></tr><tr><td>Interim / echo (muted)</td><td>5.98</td><td>4.72</td><td>5.76</td><td>4.82</td></tr><tr><td>Body text</td><td>16.47</td><td>12.99</td><td>16.34</td><td>13.67</td></tr></tbody></table></div></details></li>
+    <li><b>Targets</b> ≥ 24 × 24 (WCAG 2.5.8). <b>Colour alone</b> never carries meaning: speaker identity is side and colour plus a hidden "Denice:" / "You:"; open, each run also shows the name and time (Tim: "Names and times when open"); an error is a red label with words, plus the dot (Tim: "Red label with words, plus the dot").</li>
+    <li><b>Captions for speech:</b> speech is shown as text in every mode.</li>
+  </ol>
+
+  </section>
+  </section>
+
+  <!-- ═══════════════════════════ 3. Structure ═══════════════════════════ -->
+  <section class="pg-sec" id="structure" data-summary="Every screen is the same six levels, placed by one of six layout modes.">
+  <h2>3. How the screen is built</h2>
+
+  <section class="pg-sec" id="levels" data-summary="Window, layout mode, regions, panels, cards, content; and each mode drawn.">
+  <h3>The six levels and the six modes</h3>
+  <div class="pg-split">
+  <div>
+  <p>Every screen is the same six levels, each inside the one before. Nothing is placed any other way.</p>
+  <div class="sg-nest" role="list" aria-label="The six levels, each inside the one before">
+    <div class="sg-nest-box" role="listitem"><p><b>1. Window</b> The whole content area, any size from 800 × 600; the screen always adapts to all of it.</p>
+      <div class="sg-nest-box" role="listitem"><p><b>2. Layout mode</b> One of six: None, Golden Right, Golden Left, Compacted Left, Compacted Both, Full. The mode decides which regions exist and their rects.</p>
+        <div class="sg-nest-box" role="listitem"><p><b>3. Regions</b> Controls row, orb (in the left column), display (the main screen), right bar, speech region, and the edge tab while the display is away.</p>
+          <div class="sg-nest-box" role="listitem"><p><b>4. Panels</b> The one frame a region shows: <code>Panel</code> strong (the display), soft (the conversation, the right bar, pop-ups) or none (the orb's column).</p>
+            <div class="sg-nest-box" role="listitem"><p><b>5. Cards and tiles</b> The components inside a panel: the OS and CPU cards, the run panel, the bubbles. One component per concept, drawn at the panel's density.</p>
+              <div class="sg-nest-box" role="listitem"><p><b>6. Content</b> Text, logos, values. Real only; sample text is labelled on these pages.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  </div>
+  <div>
+  <div class="sg-diagram" id="diagram"></div>
+  <p class="pg-small pg-soft">Drawn from <code>LayoutShell.compute</code> with the decided speech region, conversation closed, at 1280 × 800. The display is shown in every mode that has one.</p>
+  </div>
+  </div>
+  <details class="pg-data"><summary>Show all six modes, at 1280 × 800</summary><div class="sg-modes" id="modes"></div></details>
+  </section>
+
+  <section class="pg-sec" id="densities" data-summary="Compact, Golden and Full: the same component; only its density changes.">
+  <h3>One component, three densities</h3>
+  <div class="pg-split">
+  <div>
+  <p>Tim: "MAKE THIS force reusable controls for the same concepts in different "view modes" so THERE is ZERO opportunity for page construction errors."</p>
+  <p>Tim: "Okay we are doing 2 things setting the style and the first few displays.  The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</p>
+  </div>
+  <div class="pg-table-wrap"><table><thead><tr><th>Density</th><th>Where it shows</th><th>What changes</th></tr></thead><tbody>
+    <tr><td><b>Compact</b></td><td>A compact bar (Compacted Left or Both), the right bar, the closed live window</td><td>Half-step padding (8 / 12 on cards, 4 / 8 on bubbles), the smaller logo (56), two lines</td></tr>
+    <tr><td><b>Golden</b></td><td>The display in Golden Right or Golden Left; the open conversation</td><td>Padding 16 (8 / 12 on bubbles), logo 80, a third line, names and times</td></tr>
+    <tr><td><b>Full</b></td><td>The display in Full, the whole main screen</td><td>The Golden cards, side by side, at least 352 wide each</td></tr>
+  </tbody></table></div>
+  </div>
+  <p class="pg-small">The component is the same element at every density; only its <code>density</code> prop changes. The speech control calls its two densities compact and comfortable (<a href="#open">Open for Tim</a>, item 2).</p>
+
+  </section>
+
+  <section class="pg-sec" id="what-where" data-summary="Each element, its component, its region, and the modes it is in.">
+  <h3>What lives where</h3>
+  <div class="pg-table-wrap"><table><thead><tr><th>Element</th><th>Component</th><th>Region</th><th>Present in</th></tr></thead><tbody>
+    <tr><td>Diagnostics button</td><td><code>IconButton</code> (control, accent, toggle)</td><td>Controls row, top right</td><td>all modes</td></tr>
+    <tr><td>The orb</td><td><code>Orb</code> (slot; the host draws the GPU orb)</td><td>Orb slot</td><td>all modes ("THE orb NEVER goes away")</td></tr>
+    <tr><td>The speech control (live window, voice row, status label, Stop, conversation button)</td><td><code>SpeechRegion</code> = <code>Transcript</code> + <code>VoiceControls</code> + the <a href="conversation/conversation.html#conv-5">speech control parts</a></td><td>Speech (closed); the display (open)</td><td>all modes</td></tr>
+    <tr><td>The display (browser)</td><td><code>BrowserDisplay</code></td><td>Display</td><td>all modes but None</td></tr>
+    <tr><td>The Diagnostics display</td><td><code>BrowserDisplay</code> with <code>content: 'empty'</code>, filled by the <a href="diagnostics.html">Diagnostics</a> cards and run</td><td>Display</td><td>when Diagnostics is on. Tim: "I only want the diagnostics and and an empty display for diagnostics when opened as the options right now."</td></tr>
+    <tr><td>Right bar</td><td><code>Panel</code> (soft), empty</td><td>Right bar</td><td>Compacted Both only; what goes in each pane is <a href="#direction">Direction</a></td></tr>
+    <tr><td>Edge tab</td><td><code>EdgeTab</code> (24 × 96, "Bring the display back")</td><td>the window's right edge, centred top to bottom</td><td>while the display has moved away. Tim: "A tab at the right edge"</td></tr>
+    <tr><td>Credits button</td><td><code>IconButton</code> (small), opening <code>Credits</code></td><td>the window's bottom left, 8 from both edges</td><td>every view (<a href="diagnostics.html#credits">Credits</a>)</td></tr>
+    <tr><td>Left column</td><td>none (no visible box, as JARVIS)</td><td>the orb's column</td><td>all modes but None</td></tr>
+  </tbody></table></div>
+  <p class="pg-small">DOM order, which is also reading and focus order: Controls row, Orb, Display, Right bar, Speech, Edge tab.</p>
+
+  </section>
+
+  <section class="pg-sec" id="open-close" data-summary="Diagnostics opens into Golden Right, the conversation into Golden Left; displays enter from the right.">
+  <h3 id="submenu-caption">Submenu identity: border caption</h3>
+  <p class="pg-decided"><b>Approved by Tim, 2026-12-04.</b> Settings and Diagnostics use the border caption. The shared <code>DeniceUI.SubmenuDisplay</code> reserves a 36 px title row above a separate positioned content slot. The menu name remains visible on child screens; Add Brain is a subordinate label. Cards and other content own scrolling inside the content slot. Back returns to the parent screen. Close, Escape and the selected menu button restore the previous main view and focus to the opening button.</p>
+  <p><a href="golden-right-options.html">Settings, Diagnostics and browser login demonstration</a>. Brain login uses the browser display in Golden Left; returning restores Settings in Golden Right.</p>
+  <h3>How displays open and close</h3>
+  <ul>
+    <li><b>Diagnostics opens into Golden Right.</b> Pressing the Diagnostics button from None moves the screen to Golden Right with the Diagnostics display entering from the right; pressing it again returns to None, the display leaving to the right. Tim (2026-12-02 ~11:45 PM): "BUT we'll have it first only be in None (just orb) then ... Golden Right for an empty diagnostics display if the diagnostics button is presssed." Tim (golden right): "I think we have orb in the center with a golden right also."</li>
+    <li><b>From None, the display opens into Golden Left.</b> Tim: "Golden Left". This is the rule for pages and the conversation.</li>
+    <li><b>Opening the conversation</b> (its button, or saying it) moves the screen to <b>Golden Left with the conversation as the main display</b>, from every mode. Tim: "I want it Denice Orb placed in a Golden Left with the conversation as the main display on the right." The page is suspended while the conversation is in the display; closing returns to the mode the user was in.</li>
+    <li><b>The conversation never crowds the main screen.</b> Tim: "ALSO the conversation can never croud the main screen that is a rule when we are in main." Nothing about the conversation may shorten, narrow, cover or overlay the display.</li>
+    <li><b>Bringing the display back after Move away:</b> the edge tab at the window's right edge. It shows only while the display is away; pressing it brings the display back in from the right.</li>
+    <li><b>Motion:</b> a display always enters from and leaves to the right (Tim: "Have the display enter and enter from the right of the screen and we are good."); regions move between modes with <code>--dn-motion-region</code>, the orb with <code>--dn-motion-orb</code>.</li>
+    <li><b>What switches layouts</b> is not designed yet (<a href="#direction">Direction</a>). Nothing invents a mode-switch control.</li>
+  </ul>
+
+  </section>
+  </section>
+
+  <!-- ═══════════════════════════ 4. Components ═══════════════════════════ -->
+  <section class="pg-sec" id="components" data-summary="Every component: its sizes or densities, its page, and its do and don't.">
+  <h2>4. Components</h2>
+  <p class="pg-small">APIs and every state: <a href="components.html">Components</a>. Do / don't only where a rule needs it.</p>
+  <ol class="sg-comps">
+    <li class="sg-comp"><h4><code>IconButton</code></h4><p class="pg-soft">control 36, toolbar 30, small 24</p><p><a href="components.html">Components</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Give every one a <code>label</code>. Accent tone on Denice chrome, plain on page colours.</p><p><b>Don't:</b> Draw an icon-only button any other way; add a fourth size; use a button without a label.</p></details></li>
+    <li class="sg-comp"><h4><code>Panel</code></h4><p class="pg-soft">strong, soft, none</p><p><a href="components.html">Components</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Use <code>soft</code> behind any text over the scene (its scrim keeps 4.5:1); <code>strong</code> only for the display; <code>none</code> for a region with no visible box.</p><p><b>Don't:</b> Put text straight on the scene; invent another frame style.</p></details></li>
+    <li class="sg-comp"><h4><code>Orb</code></h4><p class="pg-soft">None and Golden: as large as fits, at most 36% of the window height; Compacted: 160 to 320; Full: 96</p><p><a href="components.html">Components</a>, <a href="orb-startup.html">Orb startup</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Let <code>LayoutShell</code> size and place it.</p><p><b>Don't:</b> Cover it, hide it, or move it right ("It never goes right.").</p></details></li>
+    <li class="sg-comp"><h4><code>Transcript</code></h4><p class="pg-soft">compact (closed), comfortable (open)</p><p><a href="conversation/conversation.html">Speech control</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Use the one Transcript for the live window and the full conversation (moved, not copied).</p><p><b>Don't:</b> Build a second log, copy turns into another element, or announce interim words.</p></details></li>
+    <li class="sg-comp"><h4><code>VoiceControls</code></h4><p class="pg-soft">one size (small)</p><p><a href="conversation/conversation.html">Speech control</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Keep its order and the health dot's slot.</p><p><b>Don't:</b> Reorder or drop parts per mode; give the voice row a row of its own under the conversation.</p></details></li>
+    <li class="sg-comp"><h4><code>StatusChip</code> (status label)</h4><p class="pg-soft">one</p><p><a href="conversation/conversation.html">Speech control</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Put it on the conversation's top border; it names what Denice is doing, or the error in red with its words.</p><p><b>Don't:</b> Add a line to the log for a state (no thinking bubble).</p></details></li>
+    <li class="sg-comp"><h4>Border-pill record</h4><p class="pg-soft">closed, opened</p><p><a href="conversation/conversation.html#conv-5-1">Speech control</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Record anything that happened outside speech as the one pill in a bubble's border, opening inside the bubble.</p><p><b>Don't:</b> Add grey lines, gutter marks or a second record look.</p></details></li>
+    <li class="sg-comp"><h4><code>SpeechRegion</code></h4><p class="pg-soft">closed 136 tall; open 0 (the conversation is in the display)</p><p><a href="conversation/conversation.html">Speech control</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Place it only through <code>LayoutShell</code>; pass state, never layout.</p><p><b>Don't:</b> Give a mode its own speech layout.</p></details></li>
+    <li class="sg-comp"><h4><code>TextField</code></h4><p class="pg-soft">standard 36, address 30</p><p><a href="components.html">Components</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Use it for every text input.</p><p><b>Don't:</b> Make another input.</p></details></li>
+    <li class="sg-comp"><h4><code>SecurityIndicator</code>, <code>ProgressLine</code></h4><p class="pg-soft">one</p><p><a href="display.html">Display</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Only inside the display's toolbar and view.</p><p><b>Don't:</b> Use them elsewhere.</p></details></li>
+    <li class="sg-comp"><h4><code>BrowserDisplay</code></h4><p class="pg-soft">content: browser, empty (Diagnostics), conversation</p><p><a href="display.html">Display</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Change what it shows through <code>content</code>.</p><p><b>Don't:</b> Shrink, cover or overlay it for anything else.</p></details></li>
+    <li class="sg-comp"><h4><code>SubmenuDisplay</code></h4><p class="pg-soft">Border caption: 36 px title, separate content slot</p><p><a href="golden-right-options.html">Settings and Diagnostics</a></p><p><code>DeniceUI.SubmenuDisplay({ name, child, content, onBack, backLabel, onClose })</code> returns <code>el</code>, <code>body</code> and <code>set(props)</code>. The menu supplies its name and content node; an optional child label and Back action sit beside the name. <code>backLabel</code> defaults to Back. Mount <code>el</code> in <code>BrowserDisplay.empty</code>; the content node owns scrolling within <code>body</code>. The caller handles navigation and focus.</p></li>
+    <li class="sg-comp"><h4><code>EdgeTab</code></h4><p class="pg-soft">one (24 × 96)</p><p><a href="layouts.html">Layouts</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Show it only while the display is away.</p><p><b>Don't:</b> Use another control to bring the display back.</p></details></li>
+    <li class="sg-comp"><h4><code>HeadCard</code> (the OS card, the CPU card)</h4><p class="pg-soft">Compact, Golden, Full</p><p><a href="diagnostics.html">Diagnostics</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Give every logo its caption.</p><p><b>Don't:</b> Repeat the maker's name beside its logo.</p></details></li>
+    <li class="sg-comp"><h4><code>CardsView</code></h4><p class="pg-soft">Compact, Golden, Full</p><p><a href="diagnostics.html">Diagnostics</a></p><p>Places the cards at the density the view gives; a shown card stays.</p></li>
+    <li class="sg-comp"><h4><code>RunnerPanel</code> (the diagnostics run)</h4><p class="pg-soft">Golden</p><p><a href="diagnostics.html#run">Diagnostics</a></p><p>The bottom half of the Diagnostics display; the script with a live cursor.</p></li>
+    <li class="sg-comp"><h4><code>Credits</code></h4><p class="pg-soft">one</p><p><a href="diagnostics.html#credits">Diagnostics</a></p><p>Slides up from the bottom edge; attribution for every logo Denice can show.</p></li>
+    <li class="sg-comp"><h4><code>LayoutShell</code></h4><p class="pg-soft">six modes</p><p><a href="layouts.html">Layouts</a></p><details class="pg-data"><summary>Do and don't</summary><p><b>Do:</b> Compute every rect with <code>compute</code>; move regions between modes.</p><p><b>Don't:</b> Position a region from a view or a page.</p></details></li>
+  </ol>
+
+  </section>
+
+  <!-- ═══════════════════════════ 5. Rulings ═══════════════════════════ -->
+  <section class="pg-sec" id="rulings" data-summary="Each ruling Tim has made, by day, with the date and his words.">
+  <h2>5. Tim's rulings</h2>
+  <p class="pg-small pg-soft">Each ruling, with the date and Tim's words. The page each one is drawn on carries it too. The 25 answers on the speech control are in its <a href="conversation/conversation.html#conv-7">decisions table</a>.</p>
+  <section class="pg-sec" id="rulings-2026-12-01" data-summary="10 rulings.">
+  <h3>December 1, 2026</h3>
+  <ol class="sg-rulings-list">
+    <li><details class="pg-data"><summary>The display enters from the right.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "Have the display enter and enter from the right of the screen and we are good." / "Okay that's good.  Give that to the agent."</p></details></li>
+    <li><details class="pg-data"><summary>Six layout modes.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "We will support this (look at Jarvis Screen for general guidance -- It's compacted left right or full)  Golden Ratio Right / Golden Ratio Left / Compacted Left (smaller left bar) / Compacted Both (both bars, left/right, smaller) / Full / None (we are showing the orb only)."</p></details></li>
+    <li><details class="pg-data"><summary>The orb never goes away.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "THIS nees to allow Denice to support workign with the user in a varioty of different formants and as with jarvis.  THE orb NEVER goes away."</p></details></li>
+    <li><details class="pg-data"><summary>The orb is in the middle or on the left, never right.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "Sorry, the orb either is the main or it moves from center to left.  It never goes right." / "I think we have orb in the center with a golden right also."</p></details></li>
+    <li><details class="pg-data"><summary>Every thing has one place.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "we need to work out how speach controsl work for each and we need to make sure EVERY thign has a place BECUASSE right now we are creating HOW to display things every thime with randomly crating new concepts."</p></details></li>
+    <li><details class="pg-data"><summary>The screen adapts to the whole window.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "we currently only use the center of the screen (like the videos we are making now).  BUT we must always addapt to the entire screen that is present when the screen resizes."</p></details></li>
+    <li><details class="pg-data"><summary>Reusable controls for the same concept in every view.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "MAKE THIS force reusable controls for the same concepts in different "view modes" so THERE is ZERO opportunity for page construction errors."</p></details></li>
+    <li><details class="pg-data"><summary>Designs are real.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "Okay but our DESIGNS need to be real.  BECUASE that is what the agents will follow."</p></details></li>
+    <li><details class="pg-data"><summary>Spacing follows the 8 and padding theory.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "THIS is much better.  BUT we need the `conversation` to be back and forth, bubles work for that and the proper spacing needs to be considered ... there is something about 8 and padding theory.  Find it."</p></details></li>
+    <li><details class="pg-data"><summary>The conversation never crowds the main screen.</summary><p><span class="pg-soft">2026-12-01 · Tim:</span> "ALSO the conversation can never croud the main screen that is a rule when we are in main.  We can consider spliting it or doing somethign with the left or allowing it to expand back.  BUT whatever it must be a consistent visual and physical (USE THE SAME CODE and DO NOT DUPLICATE) process."</p></details></li>
+  </ol>
+  </section>
+  <section class="pg-sec" id="rulings-2026-12-02" data-summary="5 rulings.">
+  <h3>December 2, 2026</h3>
+  <ol class="sg-rulings-list">
+    <li><details class="pg-data"><summary>The orb is at most 36% of the window height.</summary><p><span class="pg-soft">2026-12-02 · Tim:</span> "I think it went a little crazy on the size of the orb did we not say it shoudl be as I woudl expect it to be.  I don't think anythign sould have it that large."</p></details></li>
+    <li><details class="pg-data"><summary>Integrated means on the border.</summary><p><span class="pg-soft">2026-12-02 · Tim:</span> "Integrated to me means we put it in the border area so that it takes up less space but visually is tied to what it is connected to.  We have some good examples of that in Jarvis."</p></details></li>
+    <li><details class="pg-data"><summary>Choosing an option is viewing it.</summary><p><span class="pg-soft">2026-12-02 · Tim:</span> "YEAH two controls systems one to view and one to vote is a SHIT DESIGN.  DOn't do it again that way next time."</p></details></li>
+    <li><details class="pg-data"><summary>Dictating is a sub-state of listening.</summary><p><span class="pg-soft">2026-12-02 · Tim:</span> "There is no user dictates orb state.  That should be the same as user speaking (and dication is a sub state - and we discused maybe needing this... this is it.  The orb on recognizes "listening" state ... regardless of the reason)."</p></details></li>
+    <li><details class="pg-data"><summary>The app shows only None and, from the Diagnostics button, Golden Right with Diagnostics; nothing fake.</summary><p><span class="pg-soft">2026-12-02 · Tim:</span> "We are only ready for #1 now.  I want the full design (the layout modes exist and we could switch to them if we had a way to switch which we don't).  BUT we'll have it first only be in None (just orb) then ... Golden Right for an empty diagnostics display if the diagnostics button is presssed.  Let's get that built and remove all the other crap that is fack stuff the last build put in to make it look like there was something there,  I want us back to only waht I have said and what is real (and a blank diagnostics screen is real)."</p></details></li>
+  </ol>
+  </section>
+  <section class="pg-sec" id="rulings-2026-12-03" data-summary="14 rulings.">
+  <h3>December 3, 2026</h3>
+  <ol class="sg-rulings-list">
+    <li><details class="pg-data"><summary>The pages are the guide; no .md files.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> "let's move it into a design folder in the project.  BUT only the parts I see.  THE .mds must be in the .html that's guide.  I"m not reading the .md so it is just noise dressed up as authoritive."</p></details></li>
+    <li><details class="pg-data"><summary>Diagnostics opens into Golden Right.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>The 256pt minimum speech width stays on the Later list.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>"Speaking · hearing you" shows speaking until her audio stops, then listening.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>The 8-point grid, 4 the half step (toolbar 40/32/4, address 32/12).</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>Voice row as on the page, health dot first, its space reserved.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> "BUT the space for the "error" must be reserved when not displayed.  WE do not want a jerky screen from it coming on and off."</p></details></li>
+    <li><details class="pg-data"><summary>The "Dictated into" pill appears after the final words.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>The closed live window: a 124 box in a 136 region.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the page as it is.</p></details></li>
+    <li><details class="pg-data"><summary>A bubble with a name: top padding 12, gap above 24.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the page as it is.</p></details></li>
+    <li><details class="pg-data"><summary>The message box shows in the open conversation.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>The orb keeps its place when the conversation opens.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted for the written rule.</p></details></li>
+    <li><details class="pg-data"><summary>Diagnostics has three views: Compact, Golden and Full.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> "Okay we are doing 2 things setting the style and the first few displays.  The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)." / "DO NOT add A BUNCH of fake detail that will BITE me in the ass later.  GIVE ME ONLY WHAT we can do now and keep it simple."</p></details></li>
+    <li><details class="pg-data"><summary>The OS card: D for Compact, A (D, larger) for Golden.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> Voted D with no comment; then "I chose A.  Now record that clean it up make sure the .html stays authoritive and let's move on to CPUs"</p></details></li>
+    <li><details class="pg-data"><summary>The CPU card: "right" for Compact and Golden; no maker's name beside its logo; captions on every logo.</summary><p><span class="pg-soft">2026-12-03 · Tim:</span> "It's close.  I question if we should have the name of the chip maker after we have the logo also?  Also we need to be putting proper captions in the logos icons when we display it and the sysystem will need to be designed to account for that so accecability can work."</p></details></li>
+  </ol>
+  </section>
+  <section class="pg-sec" id="rulings-2026-12-04" data-summary="5 rulings.">
+  <h3>December 4, 2026</h3>
+  <ol class="sg-rulings-list">
+    <li><details class="pg-data"><summary>A Windows logo; credits slide up from the bottom; makers can opt out.</summary><p><span class="pg-soft">2026-12-04 · Tim:</span> "Okay first why no WIndows logo file, we'll need that." / "Second let's have the bottem of the screen provide a credits slide up where we can give attribution and give the right rights statements for the logos.  WE are OSS.  We'll start with Attribution and let them chose to have their logo not indicated as being supported for our product."</p></details></li>
+    <li><details class="pg-data"><summary>The orb: always a sphere, a core with core modes, filaments as its material.</summary><p><span class="pg-soft">2026-12-04 · Tim:</span> "THERE is always a spehre (always) and it may be ligher or heavior there may be activty going on inside of it (the core) and there is the core filiments reaching out going in direcitons powering it.  THE filments is the gass for the orb it's it's material."</p></details></li>
+    <li><details class="pg-data"><summary>The startup follows real readiness; the logo holds for a minimum time.</summary><p><span class="pg-soft">2026-12-04 · Tim:</span> "I would agree but I would say some parts of it (liek the Adaptive AI enterprise logo) should be held for min time.  IT is set to hold until we are ready but on a fast system that could be too fast to see it."</p></details></li>
+    <li><details class="pg-data"><summary>The startup animation is approved as it plays.</summary><p><span class="pg-soft">2026-12-04 · Tim:</span> "Okay however the animation as it plays now is good."</p></details></li>
+    <li><details class="pg-data"><summary>The diagnostics run takes the bottom half of the display: the script with a live cursor (A).</summary><p><span class="pg-soft">2026-12-04 · Tim:</span> "NO THAT is NOT THE DESIGN.  THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution you had better ites for that.  May it goes back and forth between what is happening now and what is the script.  I don't know.  Give me ideas but it is not supper small this is the "main" diagnostics display."</p></details></li>
+  </ol>
+  </section>
+
+  </section>
+
+  <!-- ═══════════════════════════ 6. Open ═══════════════════════════ -->
+  <section class="pg-sec" id="open" data-summary="Not decided yet: seven questions, each with a suggestion; then Later and Direction.">
+  <h2>6. Open for Tim</h2>
+  <p class="pg-small pg-soft">Not decided. Each has a suggestion; none is used as a rule until Tim says so.</p>
+  <ol class="sg-open pg-cards">
+    <li><details class="pg-data"><summary><b>Elevation and glow tokens.</b></summary>The Jump to latest pill's shadow (0 4 16 at 35%) and the glows (6, 8 and 10 blur: the health dot, the listening field, the lit frame) are written in each component's rule. <i>Suggestion:</i> a <code>--dn-shadow-pop</code> token and a glow scale (<code>--dn-glow-s</code> 6, <code>-m</code> 8, <code>-l</code> 10), same values, so the look doesn't change.</details></li>
+    <li><details class="pg-data"><summary><b>One name for the densities.</b></summary>Diagnostics says Compact, Golden, Full; the speech control says compact and comfortable. <i>Suggestion:</i> Compact, Golden, Full everywhere; the open conversation is Golden.</details></li>
+    <li><details class="pg-data"><summary><b>A large radius token.</b></summary>Cards and the run panel use radius 16 and bubbles 12 and 16, written as numbers. <i>Suggestion:</i> <code>--dn-radius-l: 16px</code> (and the bubbles read it), same values.</details></li>
+    <li><details class="pg-data"><summary><b>Text truncation as a rule.</b></summary><i>Suggestion:</i> labels and card lines are one line and end in an ellipsis, with the whole text in the tooltip and the accessible name; reading text (the conversation, the run's stage) wraps and is never cut.</details></li>
+    <li><details class="pg-data"><summary><b>The name and time pill's line height</b></summary>is 14, off the 4 baseline (G4). <i>Suggestion:</i> 16, the pill's own height.</details></li>
+    <li><details class="pg-data"><summary><b>Orb states with no Denice state.</b></summary>Error / health is a written state with no JARVIS orb state (the orb stays the plain sphere for it); idle and compacting are JARVIS orb states with no Denice written state. Under Tim's rule ("States as written may be a proper set or posibly a superset of the orb states") each needs a written state, or is left out. <i>Suggestion:</i> none yet; it needs your call.</details></li>
+    <li><details class="pg-data"><summary><b>Dictation into the address bar:</b></summary>whether it navigates on the final result as well as on Enter. <i>Suggestion:</i> Enter only, so a mis-heard address never loads.</details></li>
+  </ol>
+
+  <section class="pg-sec" id="later" data-summary="Moved off the pages and not designed: grid exceptions, narrowest speech width, compact orb size, light mode.">
+  <h3>Later (moved off the pages; not designed)</h3>
+  <ul>
+    <li><b>Grid exceptions</b>: the approved and JARVIS values that break the 8-point grid (<a href="conversation/conversation.html#conv-8-2">the list</a>).</li>
+    <li><b>The narrowest speech width</b> (the 256 floor against the 288 every mode gives).</li>
+    <li><b>The compact orb's size</b> (20% of window width, 160 to 320pt).</li>
+    <li><b>Light mode</b> for Denice's own chrome.</li>
+  </ul>
+
+  </section>
+
+  <section class="pg-sec" id="direction" data-summary="Tim's words on where Denice goes next; nothing is designed from them yet.">
+  <h3>Direction (Tim's words; nothing is designed from them yet)</h3>
+  <ul>
+    <li><b>What goes in each pane.</b> Tim: "WE ARE BUILDING A SYSTEM.  WE have not created THE ENTIRE list of things that could go into the right and the left that will be selected from the main screen (the orbs).  Look at how Jarvis has multiple Left and right side content areas.  WE are making Denice more flexible giving views to allow the user to have the space they need.  It's premature to be wored about what is going into each pain when we are still working out what the pains re for."</li>
+    <li><b>Context switching.</b> Tim: "THE user manges what view the screen is in by slecting thigns and entering views.  We'll need to have views to work on how we navigate them but probably some UI and audio commands." Also: "We actually need to design how context switching is managed.  BUT Both will be driven by the user.  NOT automatically.  THE user only authorizes scope chagnes." and "We need a context aware system but right now it will be driven by the limited options and the system will not invent things I don't ask for so I can see what I need to work through."</li>
+    <li><b>Readable controls.</b> Tim: "This is a longer conersation we need to create a system of what Denice can "highlight read" and MOST of waht denice says shoudl be "highlight readable" and most of the display should support Denice reading to you or summarizing." Also: "We need the concept of readable controls.  THere are a lot of places where Jarvis has to read now, Denice will need the same and I do NOT want the DUPLICATIONS we are doing with Jarvis. It needs to be more natual.  THIS IS not closed.  We'll talk about it further in chat."</li>
+    <li><b>Recording everything in one conversation.</b> Tim: "We need to discuss how this is recorded in the conversation and visualized.  RIGHT now server.py takes too much away from the brian so it has no history on thigns that happened.  DENCIE can not have that ALL must go through one conversatn and be recoreded (even if minimized).  SOME may show visually some may just be a light grey expandable highlight (filled in web page actions), etc." Decided so far: actions and dictation are recorded with the <a href="conversation/conversation.html#conv-5-1">border pill</a>.</li>
+    <li><b>The interest queue.</b> Tim: "NOTE it would be okay for the conversation to move to primary and the prior work to move into the "interest queue" (we'll cover this later)."</li>
+  </ul>
+  </section>
+  </section>
+  </main>
+  </div>
+</div>
+
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script src="diagnostics.js"></script>
+<script>
+(function () {
+  'use strict';
+  const UI = DeniceUI, { h } = UI;
+
+  // ── Read every --dn- token from the stylesheets, for dark and for light. Values are never typed on this page. ──
+  const probe = (cls, attrs) => {
+    const el = h('div', Object.assign({ class: cls, style: 'position:absolute;left:-9999px;top:0;width:400px' }, attrs || {}));
+    document.body.append(el); return el;
+  };
+  function readTokens(el) {
+    const cs = getComputedStyle(el), out = {};
+    for (let i = 0; i < cs.length; i++) if (cs[i].startsWith('--dn-')) out[cs[i]] = cs.getPropertyValue(cs[i]).trim();
+    return out;
+  }
+  const darkEl = probe('dn-theme', { 'data-dn-theme': 'dark' }), lightEl = probe('dn-theme', { 'data-dn-theme': 'light' });
+  const DARK = readTokens(darkEl), LIGHT = readTokens(lightEl);
+
+  // What each token is for (words only; the values come from the CSS).
+  const USE = {
+    '--dn-ground': 'the window behind everything', '--dn-surface': 'a surface on the ground', '--dn-raised': 'a raised surface; meter segments off',
+    '--dn-text': 'body text; the lit spoken word', '--dn-secondary': 'your words; second lines', '--dn-muted': 'interim words, times, quiet labels',
+    '--dn-accent': 'Denice: her words, frames, focus, glow', '--dn-edge': 'control and browser borders', '--dn-divider': 'dividers; card frames',
+    '--dn-error': 'error words', '--dn-danger': 'alert buttons; the health dot when words were lost', '--dn-secure': 'secure connection; Passed',
+    '--dn-insecure': 'not secure', '--dn-progress': 'the page progress line; address focus', '--dn-meter-off': 'meter segments off',
+    '--dn-meter-faint': 'meter: faint', '--dn-meter-low': 'meter: low', '--dn-meter-mid': 'meter: mid', '--dn-meter-high': 'meter: high',
+    '--dn-scrim': 'behind any text over the scene (keeps 4.5:1)', '--dn-glow-strength': 'the lit frame and its glow',
+    '--dn-font': 'every Denice word', '--dn-text-xs': 'uppercase micro labels', '--dn-text-s': 'small labels, pills, sub-lines',
+    '--dn-text-m': 'address bar, card second lines', '--dn-text-l': 'conversation, fields, card first line (Compact)',
+    '--dn-text-xl': 'headings in the display, card first line (Golden)', '--dn-line-transcript': 'conversation line height', '--dn-transcript-lines': 'lines in the closed live window',
+    '--dn-space-half': 'icon alignment only (G2)', '--dn-space-1': 'half step: inside small components', '--dn-space-1h': 'icon alignment only (G2)',
+    '--dn-space-2': 'the base: gaps between controls, the display frame', '--dn-space-3': 'between 8 and 16: field and card side padding',
+    '--dn-space-4': 'window margin; Golden card padding and gaps', '--dn-space-6': 'larger blocks', '--dn-space-8': 'larger blocks',
+    '--dn-layout-margin': 'the window edge', '--dn-layout-gap': 'between regions', '--dn-layout-golden': 'golden-ratio minor share',
+    '--dn-layout-compact-ratio': 'compact bar share of the width', '--dn-layout-compact-min': 'compact bar, narrowest', '--dn-layout-compact-max': 'compact bar, widest',
+    '--dn-layout-rail': 'Full mode’s orb strip', '--dn-layout-orb-height': 'the orb, at most this share of the window height',
+    '--dn-layout-display-min': 'the display, narrowest', '--dn-speech-min': 'speech, narrowest (about 32 characters; Later)',
+    '--dn-speech-max': 'speech, widest (about 75 characters)', '--dn-speech-gap': 'transcript to voice row',
+    '--dn-radius-s': 'small button, browser box', '--dn-radius-m': 'control button, panels', '--dn-radius-pill': 'address field, border labels',
+    '--dn-size-control': 'system controls (Diagnostics)', '--dn-size-toolbar': 'the display’s toolbar', '--dn-size-small': 'the voice row; the smallest target',
+    '--dn-icon-control': 'icon in a control button', '--dn-icon-toolbar': 'icon in a toolbar button', '--dn-icon-small': 'icon in a small button',
+    '--dn-health-dot': 'the health dot (its slot is always kept)',
+    '--dn-motion-meter': 'meter segments', '--dn-motion-control': 'control hover and press', '--dn-motion-word': 'the spoken word’s glow',
+    '--dn-motion-region': 'regions moving between modes; credits sliding up', '--dn-motion-page': 'a page in the display (forward from the right, back from the left, reload fades)',
+    '--dn-motion-orb': 'the orb moving between modes', '--dn-motion-display': 'the display leaving and entering from the right; a card coming in',
+    '--dn-motion-progress': 'the progress line growing', '--dn-ease-standard': 'the display and pages', '--dn-ease-region': 'regions and the orb',
+  };
+  const GROUPS = {
+    colour: (n) => !/-rgb$/.test(n) && /^--dn-(ground|surface|raised|text|secondary|muted|accent|edge|divider|error|danger|secure|insecure|progress|meter-)/.test(n) && !/^--dn-text-/.test(n),
+    glow: (n) => /^--dn-(glow-strength|scrim)$/.test(n),
+    type: (n) => /^--dn-(font|text-(xs|s|m|l|xl)|line-|transcript-lines)/.test(n),
+    space: (n) => /^--dn-space-/.test(n),
+    layout: (n) => /^--dn-(layout-|speech-)/.test(n),
+    radius: (n) => /^--dn-radius-/.test(n),
+    size: (n) => /^--dn-(size-|icon-|health-dot)/.test(n),
+    motion: (n) => /^--dn-(motion-|ease-)/.test(n),
+  };
+  const ORDER = (a, b) => (parseFloat(DARK[a]) || 0) - (parseFloat(DARK[b]) || 0) || a.localeCompare(b);
+  const names = (g) => Object.keys(DARK).filter(GROUPS[g]).sort(g === 'colour' ? undefined : ORDER);
+  const head = (cells) => h('thead', {}, [h('tr', {}, cells.map((c) => h('th', { text: c })))]);
+  const missing = Object.keys(USE).filter((n) => !(n in DARK));
+  function table(id, g, cols, row) {
+    const t = document.getElementById(id);
+    const list = names(g);
+    t.append(head(cols), h('tbody', {}, list.map(row).concat(missing.filter(GROUPS[g]).map((n) =>
+      h('tr', { class: 'sg-gone' }, [h('td', {}, [h('code', { text: n })]), h('td', { colspan: cols.length - 1, text: 'No such token in the stylesheets: ' + USE[n] })])))));
+  }
+  const name = (n) => h('td', {}, [h('code', { text: n })]);
+  const use = (n) => h('td', { text: USE[n] || '' });
+  const val = (v) => h('td', {}, [h('code', { text: v })]);
+
+  table('t-colour', 'colour', ['Token', 'Dark', 'Light (Later)', 'Used for'], (n) => h('tr', {}, [name(n),
+    h('td', {}, [h('span', { class: 'sg-swatch', style: 'background:' + DARK[n] }), h('code', { text: DARK[n] })]),
+    h('td', {}, [h('span', { class: 'sg-swatch', style: 'background:' + LIGHT[n] }), h('code', { text: LIGHT[n] })]), use(n)]));
+  table('t-type', 'type', ['Token', 'Value', 'Sample', 'Used for'], (n) => h('tr', {}, [name(n), val(DARK[n]),
+    h('td', {}, /^--dn-text-/.test(n) ? [h('span', { class: 'sg-type', style: 'font-size:' + DARK[n] + ';font-family:var(--dn-font)', text: 'Denice is listening' })] : []), use(n)]));
+  table('t-space', 'space', ['Token', 'Value', 'Used for'], (n) => h('tr', {}, [name(n), val(DARK[n]), use(n)]));
+  table('t-layout', 'layout', ['Token', 'Value', 'Used for'], (n) => h('tr', {}, [name(n), val(DARK[n]), use(n)]));
+  table('t-radius', 'radius', ['Token', 'Value', 'Shape', 'Used for'], (n) => h('tr', {}, [name(n), val(DARK[n]),
+    h('td', {}, [h('span', { class: 'sg-radius', style: 'border-radius:' + DARK[n] })]), use(n)]));
+  table('t-size', 'size', ['Token', 'Value', 'Used for'], (n) => h('tr', {}, [name(n), val(DARK[n]), use(n)]));
+  table('t-glow', 'glow', ['Token', 'Dark', 'Light (Later)', 'Used for'], (n) => h('tr', {}, [name(n), val(DARK[n]), val(LIGHT[n]), use(n)]));
+  table('t-motion', 'motion', ['Token', 'Value', 'Used for', ''], (n) => {
+    const dot = h('i', { class: 'sg-dot' });
+    const tr = h('tr', { class: 'sg-play', tabindex: '0', title: 'Play' }, [name(n), val(DARK[n]), use(n), h('td', {}, [h('span', { class: 'sg-track' }, [dot])])]);
+    const play = () => {
+      const isEase = /^--dn-ease-/.test(n);
+      dot.style.transition = 'none'; dot.style.transform = 'none';
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        dot.style.transition = 'transform ' + (isEase ? 'var(--dn-motion-display)' : 'var(' + n + ')') + ' ' + (isEase ? 'var(' + n + ')' : 'var(--dn-ease-standard)');
+        dot.style.transform = 'translateX(112px)';
+      }));
+    };
+    tr.addEventListener('click', play); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(); } });
+    return tr;
+  });
+
+  // The key tokens, shown: colour swatches, type samples and radius shapes (values read live, as the tables)
+  const short = (n) => n.replace(/^--dn-/, '');
+  document.getElementById('sw-colour').append(...names('colour').map((n) => h('div', { class: 'sg-sw', title: n + ': ' + DARK[n] }, [
+    h('span', { class: 'sg-sw-chip', style: 'background:' + DARK[n] }), h('b', { text: short(n) }), h('span', { class: 'pg-soft', text: USE[n] || '' })])));
+  document.getElementById('sw-type').append(...names('type').filter((n) => /^--dn-text-/.test(n)).map((n) => h('div', { class: 'sg-type-row' }, [
+    h('code', { text: short(n) + ' · ' + DARK[n] }), h('span', { class: 'sg-type', style: 'font-size:' + DARK[n] + ';font-family:var(--dn-font)', text: 'Denice is listening' }),
+    h('span', { class: 'pg-soft', text: USE[n] || '' })])));
+  document.getElementById('sw-radius').append(...names('radius').map((n) => h('div', { class: 'sg-sw' }, [
+    h('span', { class: 'sg-radius', style: 'border-radius:' + DARK[n] }), h('b', { text: short(n) + ' · ' + DARK[n] }), h('span', { class: 'pg-soft', text: USE[n] || '' })])));
+
+  // Spacing bars
+  const scale = document.getElementById('scale');
+  names('space').forEach((n) => {
+    const v = parseFloat(DARK[n]), icon = /half|1h/.test(n);
+    scale.append(h('div', { class: 'sg-step' + (icon ? ' sg-icon-only' : '') }, [h('div', { class: 'sg-bar', style: 'width:' + v + 'px' }),
+      h('span', { text: v + (icon ? ' · icons only' : v % 8 ? ' · half step' : '') })]));
+  });
+
+  // Internal <= external, shown with the real space tokens
+  const ruled = document.getElementById('ruled');
+  for (const [p, g, ok] of [['--dn-space-2', '--dn-space-4', true], ['--dn-space-2', '--dn-space-2', true], ['--dn-space-4', '--dn-space-2', false]]) {
+    const box = () => h('div', { class: 'sg-box', style: 'padding:var(' + p + ')' }, [h('i'), h('i'), h('i')]);
+    ruled.append(h('div', { class: 'sg-demo' }, [h('div', { class: 'sg-row', style: 'gap:var(' + g + ')' }, [box(), box()]),
+      h('p', { class: 'pg-small', html: '<b class="' + (ok ? 'sg-ok' : 'sg-bad') + '">' + (ok ? 'Holds' : 'Breaks') + '</b>: padding ' + parseFloat(DARK[p]) + ', gap between boxes ' + parseFloat(DARK[g]) })]));
+  }
+
+  // Panels and control sizes, drawn by the components themselves
+  const panels = document.getElementById('panels');
+  ['strong', 'soft', 'none'].forEach((e) => { const p = UI.Panel({ emphasis: e }); p.el.classList.add('sg-panel'); p.el.append(h('span', { text: e })); panels.append(p.el); });
+  const sizes = document.getElementById('sizes');
+  ['control', 'toolbar', 'small'].forEach((s) => sizes.append(h('div', { class: 'sg-size' }, [UI.IconButton({ size: s, icon: UI.Icons.reload(), label: 'Example: ' + s }).el,
+    h('span', { text: s + ' ' + parseFloat(DARK['--dn-size-' + s]) })])));
+
+  // ── Padding and spacing, measured from the components' own styles ──
+  const host = probe('dn-theme', { 'data-dn-theme': 'dark' });
+  const at = (cls, attrs, prop) => { const el = h('div', Object.assign({ class: cls }, attrs || {})); host.append(el); const v = getComputedStyle(el).getPropertyValue(prop).trim(); el.remove(); return v; };
+  const px = (v) => v.split(' ').map((x) => parseFloat(x)).filter((x) => !isNaN(x)).join(' / ');
+  const pad = (cls, d) => px(at(cls, d ? { 'data-density': d } : {}, 'padding'));
+  const gap = (cls, d) => px(at(cls, d ? { 'data-density': d } : {}, 'row-gap'));
+  const tok = (n, cls) => px(at(cls || '', {}, n));
+  const comfy = (n) => px(at('dn-transcript', { 'data-density': 'comfortable' }, n));
+  const cols = (d) => px(at('dn-dg-head', { 'data-density': d }, 'grid-template-columns').split(' ')[0]) + ', gap ' + px(at('dn-dg-head', { 'data-density': d }, 'column-gap'));
+  const ROWS = [
+    ['Inside', 'Card (OS, CPU)', pad('dn-dg-head', 'compact'), pad('dn-dg-head', 'golden'), 'HeadCard'],
+    ['Inside', 'Run panel', '—', pad('dn-dg-runner'), 'RunnerPanel'],
+    ['Inside', 'Bubble (top-bottom / sides)', tok('--dn-p-pad-y') + ' / ' + tok('--dn-p-pad-x'), comfy('--dn-p-pad-y') + ' / ' + comfy('--dn-p-pad-x'), 'Transcript'],
+    ['Inside', 'Conversation log', tok('--dn-p-log-pad-y') + ' / ' + tok('--dn-p-log-pad-x'), comfy('--dn-p-log-pad-y') + ' / ' + comfy('--dn-p-log-pad-x'), 'Transcript'],
+    ['Inside', 'Display frame', '—', pad('dn-display'), 'BrowserDisplay'],
+    ['Between', 'Cards', gap('dn-dg-view', 'compact'), gap('dn-dg-view', 'golden'), 'CardsView'],
+    ['Between', 'Bubbles of one speaker / between speakers', tok('--dn-p-run-gap') + ' / ' + tok('--dn-p-turn-gap'), comfy('--dn-p-run-gap') + ' / ' + comfy('--dn-p-turn-gap'), 'Transcript'],
+    ['Between', 'System controls', gap('dn-controls'), gap('dn-controls'), 'LayoutShell'],
+    ['Between', 'Regions / window edge', tok('--dn-layout-gap') + ' / ' + tok('--dn-layout-margin'), tok('--dn-layout-gap') + ' / ' + tok('--dn-layout-margin'), 'LayoutShell'],
+    ['Border label', 'Label height', tok('--dn-p-chip-height'), tok('--dn-p-chip-height'), 'StatusChip, name pill'],
+    ['Logo column', 'Logo, gap to text', cols('compact'), cols('golden'), 'HeadCard'],
+    ['Hit target', 'Smallest control', tok('--dn-size-small'), tok('--dn-size-small'), 'IconButton'],
+  ];
+  document.querySelector('#t-pad tbody').append(...ROWS.map((r) => h('tr', {}, r.map((c, i) => h('td', {}, [i === 4 ? h('code', { text: c }) : c])))));
+  host.remove(); darkEl.remove(); lightEl.remove();
+
+  // ── Structure: the six modes, drawn from LayoutShell.compute with the decided speech region ──
+  const P = DeniceProposed, W = 1280, H = 800;
+  function drawMode(id, s, labels) {
+    const g = P.conversationGeometry(id, W, H, false, P.DECIDED);
+    const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('width', W * s); svg.setAttribute('height', H * s);
+    svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', UI.LayoutShell.MODES.find((m) => m.id === id).name + ' at 1280 by 800');
+    const add = (tag, a, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text) e.textContent = text; svg.append(e); return e; };
+    add('rect', { x: 0, y: 0, width: W, height: H, rx: 16, class: 'sg-d-window' });
+    const box = (r, cls, label) => { if (!r) return; add('rect', { x: r.x, y: r.y, width: r.width, height: r.height, rx: 8, class: cls });
+      if (labels && label) add('text', { x: r.x + 16, y: r.y + 40, class: 'sg-d-label' }, label); };
+    box(g.display, 'sg-d-display', 'Display (main screen): Panel strong');
+    box(g.rightBar, 'sg-d-bar', 'Right bar');
+    box(g.speech, 'sg-d-speech', 'Speech region');
+    box(g.controls, 'sg-d-control', '');
+    add('circle', { cx: g.orb.x + g.orb.size / 2, cy: g.orb.y + g.orb.size / 2, r: g.orb.size / 2, class: 'sg-d-orb' });
+    if (labels) {
+      add('text', { x: g.orb.x + g.orb.size / 2, y: g.orb.y + g.orb.size / 2 + 12, 'text-anchor': 'middle', class: 'sg-d-label' }, 'Orb');
+      add('text', { x: g.controls.x - 16, y: g.controls.y + 28, 'text-anchor': 'end', class: 'sg-d-label' }, 'Controls row');
+    }
+    return svg;
+  }
+  const diagram = document.getElementById('diagram');
+  diagram.append(h('figure', {}, [drawMode('goldenRight', .5, true), h('figcaption', { class: 'pg-small pg-soft', text: 'Golden Right (Diagnostics opens into it), 1280 × 800, drawn at half size.' })]));
+  const modes = document.getElementById('modes');
+  UI.LayoutShell.MODES.forEach((m) => modes.append(h('figure', {}, [drawMode(m.id, .18, false), h('figcaption', { class: 'pg-small', text: m.name })])));
+
+  // ── One view at a time: the list on the left, the map on the home view, Previous / Next and the arrow keys ──
+  DesignPages.Views(document.querySelector('.pg-doc-main'), { side: document.getElementById('sg-side'), map: document.getElementById('sg-map') });
+})();
+</script>
+</body>
+</html>

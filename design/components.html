@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Components</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <h1>Components and their states</h1>
+  <p class="pg-lede">Every control in Denice is one of these. Each section shows the states side by side in Denice dark (JARVIS classic) and Denice light (light mode is on the <a href="style-guide.html#later">Later</a> list). The last sections are the decided speech control parts from <code>conversation/conversation.js</code>. Hover, focus and pressed are shown frozen here; in the app they come from the pointer and keyboard. 1:1. Words are <span class="pg-sample">Sample</span>.</p>
+  <div id="g"></div>
+
+  <section class="pg-guide"><h2 id="spec-4">Components and APIs</h2><p>Every factory returns <code>{ el, set(partialProps), props }</code>; callbacks are props named <code>on…</code>. States every component carries: hover, <code>:focus-visible</code> (one 2pt accent ring), pressed (<code>:active</code>), disabled (35% opacity), light and dark (tokens), reduced motion (<a href="style-guide.html#reduced-motion">Reduced motion</a>).</p><div class="pg-table-wrap"><table><thead><tr><th>Component</th><th>Props</th><th>Notes</th></tr></thead><tbody><tr><td><code>IconButton</code></td><td><code>icon, label, size: control(36)|toolbar(30)|small(24), tone: accent|plain, look: normal|quiet|active|alert, pressed: true|false|null, disabled, onClick</code></td><td>accent = JARVIS <code>.control-button</code>; plain = the mock-up's toolbar button on page colours; small looks = JARVIS voice buttons (quiet grey, active blue, alert solid red). <code>label</code> is required (aria-label and title).</td></tr><tr><td><code>Panel</code></td><td><code>emphasis: strong|soft|none, label</code></td><td>strong = JARVIS lit frame (display); soft = JARVIS caption-box frame on a 90% scrim (transcript, right bar); none = no visible box.</td></tr><tr><td><code>Orb</code></td><td><code>size, onRect({x, y, size}), state, level, draw</code></td><td>Square slot. The host draws the orb inside it. <code>draw: false</code> reports the slot without drawing (the app, where the host draws the GPU orb). <code>state</code> null (every layout window): a plain shaded sphere (radial gradient #e4f5ff → #73c8fa → #2a6f9e → #173f5e, lit from the upper left), no motion. <code>state</code> set (a window showing a specific state): JARVIS's particle orb in that state (<a href="#spec-4-1">Orb states</a>); <code>level</code> (0..1) is her voice's level while speaking. Size per the <a href="layouts.html#spec-3">mode formulas</a>, at most 36% of the window height.</td></tr><tr><td><code>Transcript</code></td><td><code>turns[{id, who: denice|user|echo|status, text, final, field}], spoken {turn, word}|null, highlight: glow|background|underline, lines: 4|2|1, align: start|center, faded, speakerMuted</code></td><td>Four 20px lines at 14px (JARVIS). Newest at the bottom, scrolls itself; in 1–2 line forms keeps the spoken word's line in view. Records of what happened outside speech (her actions, your dictation) are turns shown as the border pill (<a href="conversation/conversation.html#conv-5-1">The border-pill record</a>), not echo lines.</td></tr><tr><td><code>VoiceControls</code></td><td><code>level (RMS 0..1), hearing: listening|starting|not-listening|muted|off, saying: silent|speaking|stopped|muted, health {text, bad}|null, onMute, onAllAudio, onSpeaker, onHealth</code></td><td>JARVIS MicControl: health dot slot (10pt, kept even when empty), 16-segment meter (−50 to −12 dB), mute, all audio (headset glyph), speaker. "Muted"/"Mic off" in red replace the meter.</td></tr><tr><td><code>SpeechRegion</code></td><td><code>transcript (Transcript props), voice (VoiceControls props)</code>, plus the decided props in <a href="conversation/conversation.html#conv-5">Who owns what</a></td><td>The 124pt live window with the voice row [conversation button, Stop, VoiceControls] integrated in its bottom border and the status label on its top border. 136pt tall closed.</td></tr><tr><td><code>TextField</code></td><td><code>label, value, placeholder, variant: standard|address, leading, dictation: idle|listening, interim, selectOnFocus, onSubmit, onInput, onFocus, onBlur</code></td><td>The one text input. standard = Denice chrome (36pt, edge border); address = the mock-up pill (30pt). Listening mark + ring; interim words inline in the one interim look.</td></tr><tr><td><code>SecurityIndicator</code></td><td><code>secure</code></td><td>Green lock / red warning, 13pt, named "Secure connection" / "Not secure".</td></tr><tr><td><code>ProgressLine</code></td><td><code>loading, progress</code></td><td>2pt line at the top of the view.</td></tr><tr><td><code>BrowserDisplay</code></td><td><code>content: browser|empty|conversation, url, draft, canGoBack, canGoForward, loading, progress, away, awayDistance, pageTheme: system|light|dark, dictation, interim, onBack, onForward, onReload, onNavigate, onMoveAway, onViewRect</code></td><td>Panel(strong) › browser box › toolbar [Back, Forward, Reload, TextField(address, leading SecurityIndicator), Move away] + ProgressLine + view slot. <code>url</code> decides security; <code>draft</code> is unsubmitted address text.</td></tr><tr><td><code>EdgeTab</code></td><td><code>shown, onClick</code></td><td>The tab at the window's right edge that brings the display back (24 × 96, accent, "Bring the display back").</td></tr><tr><td><code>LayoutShell</code></td><td><code>compute(mode, W, H, options)</code>; <code>mount(host, {mode, width, height, display, speech, displayOpen, labels, onDiagnostics, hostDrawn})</code> → <code>{el, set, geometry, parts}</code></td><td>Places the regions; animates mode changes; not resizes. <code>speech: false</code> leaves the speech region out (the app's first slice); <code>hostDrawn: true</code> makes the shell transparent with no scene canvas, the host drawing the scene and orb under the page.</td></tr><tr><td><code>applyTheme</code></td><td><code>(el, dark|light|system)</code></td><td>Sets <code>data-dn-theme</code>; system follows the OS live.</td></tr></tbody></table></div><h2 id="spec-4-1">Orb states</h2><p>Tim: "Okay I think now we can provide examples of the orb states in the design document.  We can probably pull that from the Jarvis design." The rule they follow (Tim, on the status question): "AND the orb shows it.  NOTE: States as written may be a proper set or posibly a superset of the orb states (so the orb always has an expression for a writen state).  NOTE this also does not mean go out and force that to be the case this is a posiblity if needed bring them to me if they are needed."</p><p><b>JARVIS's orb</b> (<code>jarvis/frontend/src/orb.ts</code>): 2000 particles (<code>orb.ts:292</code>) in a sphere, joined by lines between particles nearer than 8 (<code>orb.ts:458</code>, <code>:648</code>), with a core always lit at the centre (radius 1.2, #d8f3ff, halo 2.2× at 25%: <code>orb.ts:390-412</code>), drawn with additive blending. It has five states (<code>orb.ts:34</code>). Each sets six targets (<code>orb.ts:480-500</code>) that the orb eases toward by 2% a frame (<code>orb.ts:502-507</code>); the colour eases by 1.5% a frame, 3% into compacting (<code>orb.ts:732-736</code>); every change of state starts a tumble that dies away (<code>orb.ts:510-516</code>). Drawn on <a href="components.html">components.html</a>, "Orb states", from these numbers (<code>components.js</code> <code>ORB_STATES</code>).</p><div class="pg-table-wrap"><table><thead><tr><th>JARVIS state</th><th>When JARVIS shows it</th><th>Colour</th><th>Radius</th><th>Speed</th><th>Brightness</th><th>Dot</th><th>Lines</th><th>Motion</th><th>Source</th></tr></thead><tbody><tr><td>listening</td><td>the microphone is open and he is not thinking or speaking: the page starts in it (<code>jarvis.ts:552</code>) and returns to it when a reply ends, is stopped or the server says idle (<code>jarvis.ts:295, 440, 517, 525</code>)</td><td>#4ca8e8 (the idle colour: <code>orb.ts:736</code>)</td><td>22</td><td>0.3</td><td>0.65</td><td>0.4</td><td>0.4</td><td>depth breathes ±8 over about 52 s (<code>orb.ts:548</code>)</td><td><code>orb.ts:486-488</code></td></tr><tr><td>thinking</td><td>the brain's turn is open (<code>jarvis.ts:82-84, 522</code>)</td><td>#6ec4ff</td><td>16</td><td>1.6</td><td>0.7</td><td>0.3</td><td>1.0</td><td>keeps turning (0.012 rad a frame, with a sway: <code>orb.ts:451, 532-535</code>); depth swings ±15 and ±6 (<code>orb.ts:550</code>); electrons: a bright dot every second along a line, at most 3, 2 to 4 s each (<code>orb.ts:684-697</code>)</td><td><code>orb.ts:489-491</code></td></tr><tr><td>speaking</td><td>from the first audio of a reply until it ends or is stopped (<code>jarvis.ts:339, 458</code>)</td><td>#5ab8f0</td><td>18</td><td>0.2</td><td>0.7</td><td>0.4</td><td>0.8</td><td>moves with her voice: the low band swells the cloud, brightens and enlarges the dots and pushes it back (<code>orb.ts:551, 595-599, 728-729</code>); the middle band pulses it about 1.3 times a second (<code>sin(t * 8)</code>: <code>orb.ts:600-604</code>)</td><td><code>orb.ts:492-494</code></td></tr><tr><td>idle</td><td>the voice state is idle or thinking but no brain is working (<code>jarvis.ts:82-83</code>)</td><td>#4ca8e8</td><td>28</td><td>0.05</td><td>0.5</td><td>0.35</td><td>0.15</td><td>barely drifts; depth breathes ±2 (<code>orb.ts:549</code>)</td><td><code>orb.ts:483-485</code></td></tr><tr><td>compacting</td><td>the brain is being swapped for a fresh one and answers nothing for a few seconds (<code>orb.ts:29-33</code>, <code>jarvis.ts:524</code>)</td><td>#3a5f8a</td><td>12</td><td>0.08</td><td>0.28</td><td>0.28</td><td>0</td><td>drawn inward: depth −20, ±3 (<code>orb.ts:552</code>)</td><td><code>orb.ts:495-499</code></td></tr></tbody></table></div><p><b>Denice's written states, as sub-states of the orb state they show.</b> The general rule, Tim: "There is no user dictates orb state.  That should be the same as user speaking (and dication is a sub state - and we discused maybe needing this... this is it.  The orb on recognizes "listening" state ... regardless of the reason)." Each written state (the status label states, <a href="conversation/conversation.html#conv-3-2">What each state shows</a>) is a sub-state of one orb state, and the orb shows only the orb state, whatever the reason. One table in code: <code>speechView</code>, <code>conversation/conversation.js</code>.</p><div class="pg-table-wrap"><table><thead><tr><th>Orb state</th><th>Written sub-states (status label)</th><th>Why (JARVIS)</th></tr></thead><tbody><tr><td><b>listening</b></td><td>Idle, mic open ("Listening")</td><td>JARVIS's resting conversation state (<code>jarvis.ts:525, 552</code>)</td></tr><tr><td></td><td>User speaking ("Hearing you")</td><td>JARVIS's orb does not change while he speaks; only its four states do (<code>jarvis.ts:68-85</code>)</td></tr><tr><td></td><td>Dictating into a field ("Dictating into …")</td><td>Tim: the same as user speaking, "regardless of the reason"</td></tr><tr><td></td><td>User interrupts ("Speaking · hearing you"), once she has stopped</td><td>talking over him stops the reply, then listening (<code>jarvis.ts:514-517</code>)</td></tr><tr><td><b>thinking</b></td><td>Denice thinking ("Thinking")</td><td><code>jarvis.ts:522</code></td></tr><tr><td><b>speaking</b></td><td>Denice speaking ("Speaking")</td><td><code>jarvis.ts:339, 458</code></td></tr><tr><td></td><td>User interrupts ("Speaking · hearing you"), until she stops</td><td><code>jarvis.ts:514-517</code></td></tr><tr><td><b>idle</b></td><td>none (<a href="style-guide.html#open">Open for Tim</a>)</td><td></td></tr><tr><td><b>compacting</b></td><td>none (<a href="style-guide.html#open">Open for Tim</a>)</td><td></td></tr></tbody></table></div><p>States that never change the orb: Muted and All audio off ("Mute and mic off only stop the microphone; they have no say in the orb's state.", <code>jarvis.ts:89-90</code>), and Typing, Denice acted, conversation open and scrolled back (the status label is "as the activity is"): the orb shows the state of what Denice is doing. Error / health (red label) has no orb state yet (<a href="style-guide.html#open">Open for Tim</a>); the orb stays the plain sphere for it.</p><p>Every layout window keeps the plain sphere; a window that shows a specific state (the Speech control page's "Try it" window) shows that state's orb.</p><p>Icons: one set in <code>components.js</code> (<code>Icons</code>): Diagnostics, mute mic, speaker and headset are JARVIS's; back, forward, reload, move away, lock and warning are the approved mock-up's.</p><p class="pg-decided"><b>Decided by Tim, 2026-12-03.</b> The user interrupting ("Speaking · hearing you") is speaking until her audio stops, then listening.</p></section>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script>
+(function () {
+  'use strict';
+  const U = DeniceUI, { h, Icons } = U;
+  const host = document.getElementById('g');
+  const cell = (cap, node) => h('div', { class: 'g-cell' }, [node.el || node, h('span', { class: 'g-cap', text: cap })]);
+  const force = (c, cls) => { c.el.classList.add(cls); return c; };
+
+  function section(title, api, build) {
+    const themes = ['dark', 'light'].map((t) => h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': t }, [h('div', { class: 'g-row' }, build(t))]));
+    host.append(h('h2', { text: title }), h('p', { class: 'pg-small', html: api }), h('div', { class: 'g-themes' }, themes));
+  }
+
+  section('IconButton', '<code>IconButton({ icon, label, size: control|toolbar|small, tone: accent|plain, look: normal|quiet|active|alert, pressed, disabled, onClick })</code>. Sizes 36 / 30 / 24. One focus ring for all.', () => {
+    const d = () => U.IconButton({ icon: Icons.diagnostics(), label: 'Diagnostics', pressed: false });
+    const tb = (lbl, ic) => U.IconButton({ size: 'toolbar', tone: 'plain', icon: ic, label: lbl });
+    const page = h('div', { class: 'g-page' }, [tb('Back', Icons.back()).el, force(tb('Forward', Icons.forward()), 'dn-force-hover').el,
+      U.IconButton({ size: 'toolbar', tone: 'plain', icon: Icons.reload(), label: 'Reload', disabled: true }).el, force(tb('Move the display away', Icons.moveAway()), 'dn-force-focus').el]);
+    return [cell('control', d()), cell('hover', force(d(), 'dn-force-hover')), cell('focus', force(d(), 'dn-force-focus')), cell('pressed', force(d(), 'dn-force-active')),
+      cell('on (aria-pressed)', U.IconButton({ icon: Icons.diagnostics(), label: 'Diagnostics', pressed: true })),
+      cell('disabled', U.IconButton({ icon: Icons.diagnostics(), label: 'Diagnostics', disabled: true })),
+      cell('small quiet', U.IconButton({ size: 'small', look: 'quiet', icon: Icons.speaker('silent'), label: 'Mute Denice’s voice' })),
+      cell('small active', U.IconButton({ size: 'small', look: 'active', icon: Icons.speaker('speaking'), label: 'Mute Denice’s voice' })),
+      cell('small alert', U.IconButton({ size: 'small', look: 'alert', icon: Icons.mic(true), label: 'Mute', pressed: true })),
+      cell('toolbar (page colours): normal, hover, disabled, focus', page)];
+  });
+
+  section('Panel', '<code>Panel({ emphasis: strong|soft|none, label })</code>. strong = the display frame; soft = transcript and right bar (on a scrim); none = a region with no visible box.', () =>
+    ['strong', 'soft', 'none'].map((e) => { const p = U.Panel({ emphasis: e }); p.el.style.width = '150px'; p.el.style.height = '72px'; return cell(e, p); }));
+
+  section('Orb', '<code>Orb({ size, onRect })</code>. <code>state</code> null: a square slot with the plain shaded sphere, the orb in every layout window. Size: at most 36% of the window height. The states are drawn in the Orb states section below.', () =>
+    [cell('96 (Full rail)', U.Orb({ size: 96 })), cell('160 (compact at 800 wide)', U.Orb({ size: 160 }))]);
+
+  // ── Orb states: JARVIS's orb in each of its states, from JARVIS's own numbers (Orb states, below) ──
+  {
+    const ST = U.ORB_STATES;
+    const CARDS = [
+      ['listening', 'JARVIS: whenever the microphone is open and he is not thinking or speaking; the state the page starts in (jarvis.ts:552) and returns to when a reply ends (jarvis.ts:440, 525).', 'Listening; Hearing you; Dictating into a field (any reason the user is talking); Speaking \u00b7 hearing you, once her audio has stopped; Muted and All audio off (they do not change the orb, jarvis.ts:89-90)'],
+      ['thinking', 'JARVIS: while the brain\u2019s turn is open (jarvis.ts:82-84, 522).', 'Thinking'],
+      ['speaking', 'JARVIS: from the first audio of a reply until it ends, is stopped or is talked over (jarvis.ts:339, 458, 514-517).', 'Speaking; Speaking \u00b7 hearing you, until her audio stops'],
+      ['idle', 'JARVIS: the voice state is idle or thinking but no brain is working (jarvis.ts:82-83).', 'No written state (open for Tim)'],
+      ['compacting', 'JARVIS: the brain is being swapped for a fresh one; he answers nothing for a few seconds (orb.ts:29-33, jarvis.ts:524).', 'No written state (open for Tim)'],
+    ];
+    const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+    host.append(h('h2', { text: 'Orb states' }), h('p', { class: 'pg-small', html: '<code>Orb({ size, state, level })</code>. <code>state</code> null is the plain sphere (every layout window). A state draws JARVIS\u2019s particle orb in that state, from its own numbers (<code>jarvis/frontend/src/orb.ts</code>: 2000 particles, the same camera, easing, lines, electrons and core). The speaking orb moves with a sample voice level. Mapping and values: <a href="#spec-4-1">Orb states</a>.' }));
+    const grid = h('div', { class: 'g-row', style: 'align-items:flex-start' });
+    for (const [id, when, denice] of CARDS) {
+      const v = ST[id];
+      grid.append(h('div', { class: 'g-cell', style: 'width:220px' }, [
+        U.Orb({ size: 200, state: id, level: id === 'speaking' ? DesignPages.sampleSpeechLevel : 0 }).el,
+        h('b', { text: id, style: 'color:#e8f4ff' }),
+        h('span', { class: 'g-cap', text: when }),
+        h('span', { class: 'g-cap', html: 'Colour ' + hex(v.colour) + ' · radius ' + v.radius + ' · speed ' + v.speed + ' · brightness ' + v.bright + ' · dot ' + v.size + ' · lines ' + v.lines + (v.electrons ? ' · electrons' : '') }),
+        h('span', { class: 'g-cap', html: '<b>Denice:</b> ' + denice }),
+      ]));
+    }
+    host.append(h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [grid]));
+  }
+
+  section('Transcript', '<code>Transcript({ turns, spoken, highlight: glow|background|underline, lines: 4|2|1, align, faded, speakerMuted })</code>. 4 lines of 20px at 14px; role=log plus a polite status announcer.', () => {
+    const t = U.Transcript({ turns: [
+      { id: 1, who: 'user', text: 'Sample final words from the user.', final: true },
+      { id: 2, who: 'denice', text: 'Sample words Denice is saying now.', final: true },
+      { id: 4, who: 'user', text: 'Sample interim words still being heard', final: false }], spoken: { turn: 2, word: 4 } });
+    t.el.classList.add('g-w');
+    return [cell('user final · Denice with the lit word (the glow, as JARVIS) · user interim (grey, dotted)', t)];
+  });
+
+  section('VoiceControls', '<code>VoiceControls({ level, hearing: listening|starting|not-listening|muted|off, saying: silent|speaking|stopped|muted, health, on* })</code>. JARVIS order and looks: health dot, meter, mute, all audio (headset), speaker. The health dot\u2019s slot (10pt) is always kept, shown or not, so nothing in the row shifts when the dot comes and goes. Tim (2026-12-03): "BUT the space for the "error" must be reserved when not displayed.  WE do not want a jerky screen from it coming on and off." The dotted outline marks the slot.', () => [
+    (() => { const v = U.VoiceControls({ level: .08, hearing: 'listening', saying: 'silent' }); v.el.classList.add('pg-show-slot'); return cell('no dot: the slot is kept', v); })(),
+    (() => { const v = U.VoiceControls({ level: .08, hearing: 'listening', saying: 'silent', health: { text: 'Sample: interrupted', bad: true } }); v.el.classList.add('pg-show-slot'); return cell('dot shown: the same slot, nothing moves', v); })(),
+    cell('listening', U.VoiceControls({ level: .08, hearing: 'listening', saying: 'silent' })),
+    cell('Denice speaking', U.VoiceControls({ level: .004, hearing: 'listening', saying: 'speaking' })),
+    cell('muted', U.VoiceControls({ hearing: 'muted', saying: 'silent' })),
+    cell('all audio off', U.VoiceControls({ hearing: 'off', saying: 'muted' })),
+    cell('health: waiting (amber)', U.VoiceControls({ level: .02, hearing: 'starting', health: { text: 'Sample: loading the recogniser', bad: false } })),
+    cell('health: words lost (red)', U.VoiceControls({ level: 0, hearing: 'not-listening', health: { text: 'Sample: interrupted', bad: true } })),
+  ]);
+
+  section('TextField', '<code>TextField({ label, value, placeholder, variant: standard|address, leading, dictation: idle|listening, interim, onSubmit })</code>. The one text input. standard = Denice chrome (for future fields; none exists today); address = the display’s address bar.', () => {
+    const w = (c) => { c.el.style.width = '300px'; return c; };
+    const addr = (props) => { const s = U.SecurityIndicator({ secure: true }); const f = U.TextField(Object.assign({ variant: 'address', label: 'Address', leading: s }, props));
+      return h('div', { class: 'g-page', style: 'width:320px' }, [f.el]); };
+    return [
+      cell('standard, empty', w(U.TextField({ label: 'Sample field', placeholder: 'Sample placeholder' }))),
+      cell('standard, focus', w(force(U.TextField({ label: 'Sample field', value: 'Sample text' }), 'dn-force-focus'))),
+      cell('standard, dictating', w(U.TextField({ label: 'Sample field', value: 'Sample text', dictation: 'listening', interim: 'interim words' }))),
+      cell('address, idle', addr({ value: 'https://example.com/' })),
+      cell('address, dictating', addr({ value: '', dictation: 'listening', interim: 'example dot com' })),
+    ];
+  });
+
+  section('SecurityIndicator and ProgressLine', '<code>SecurityIndicator({ secure })</code>, <code>ProgressLine({ loading, progress })</code>.', () => {
+    const line = h('div', { style: 'position:relative;width:200px;height:6px;background:rgba(127,127,127,.2)' }, [U.ProgressLine({ loading: true, progress: .6 }).el]);
+    return [cell('secure', h('div', { class: 'g-page' }, [U.SecurityIndicator({ secure: true }).el])), cell('not secure', h('div', { class: 'g-page' }, [U.SecurityIndicator({ secure: false }).el])), cell('progress 60%', line)];
+  });
+
+  section('BrowserDisplay', '<code>BrowserDisplay({ content, url, draft, canGoBack, canGoForward, loading, progress, away, awayDistance, pageTheme, dictation, interim, on* })</code>. Every state: <a href="display.html">display.html</a>.', () => {
+    const box = h('div', { class: 'g-disp' }); const b = U.BrowserDisplay({ url: 'https://example.com/', canGoBack: true }); box.append(b.el);
+    DesignPages.samplePage(b.view, { title: 'Sample page', body: 'Sample text.' }, 'f');
+    return [box];
+  });
+
+  // ── Decided speech control parts (conversation/conversation.js), drawn with the decided props (DeniceProposed.DECIDED) ──
+  const P = DeniceProposed;
+  const CLOSED_H = P.conversationGeometry(P.DECIDED.mode, 1280, 800, false, P.DECIDED).speech.height;   // the decided closed height
+  const region = (stateId, w, extra) => {
+    const st = typeof stateId === 'string' ? P.STATES.find((x) => x.id === stateId) : stateId;
+    const r = P.SpeechRegion(Object.assign({ integrated: true }, P.DECIDED.region));
+    const box = h('div', { style: 'width:' + w + 'px;height:' + CLOSED_H + 'px' }, [r.el]);
+    requestAnimationFrame(() => { r.set(Object.assign(P.stateProps(st, { open: false }), extra || {})); P.settleScroll(r, st); });
+    return box;
+  };
+  section('Speech region (decided)', '<code>SpeechRegion({ integrated: true, box: 124, names: \'open\', actions: \'border\' })</code>. The closed live window: the 124pt box (4 + 104 + 16: the 104pt log is 16 points taller than the old 96pt box\u2019s, and the voice row\u2019s upper half sits below it) with the voice row [conversation button, Stop, VoiceControls] integrated in its bottom border and the status label on its top border. ' + CLOSED_H + 'pt tall.', () => [
+    cell('Denice speaking: status label "Speaking", Stop shown', region('speaking', 472)),
+    cell('Error: red label with words, plus the dot', region('error', 472)),
+  ]);
+  section('Border-pill record', 'One part records what happened outside speech: <code>actions: \'border\'</code> on the region. Denice\u2019s actions sit as a pill in the bottom border of her reply; your dictation sits as a pill in the border of your next You bubble (until you speak again it waits in a slim You bubble). The pill opens inside the bubble (<code>Expander</code>).', () => [
+    cell('Actions on her reply, closed', region('acted', 472)),
+    cell('Actions on her reply, opened', region('acted', 472, { expanded: true })),
+    cell('While dictating: the conversation is unchanged', region('dictating', 472)),
+    cell('After the final words: the pill waits in a slim You bubble', region('dictated', 472)),
+    cell('Dictation on your next You bubble, after you spoke again', region(P.st('idle', P.STATES[0].turns.concat(
+      P.A(30, 'Dictated into Email body', '"meeting moved to Thursday"', 32, { attach: 31 }), P.U(31, 'and send it to the team.', 33))), 472, { expanded: true })),
+    cell('Actions with an error: the count says it in red', region(P.st('idle', P.STATES[0].turns.concat(P.U(40, 'fill in the contact form on example.com.', 30),
+      P.D(41, 'The page says the date is not valid.', 31), P.A(42, 'Typed your name into Name', 'Name: Sample name', 31),
+      P.A(43, 'Pressed Submit', 'Button: Submit', 31), P.A(44, 'The page said: Date is not valid', 'The Date field', 31, { error: true }))), 472)),
+  ]);
+  section('EdgeTab', '<code>EdgeTab({ shown, onClick })</code>. After the display moves away, a tab at the window\u2019s right edge brings it back. 24 × 96, named "Bring the display back".', () => {
+    const box = h('div', { style: 'position:relative;width:160px;height:120px' }); box.append(P.EdgeTab({ shown: true }).el);
+    return [cell('shown', box)];
+  });
+})();
+</script>
+</body>
+</html>

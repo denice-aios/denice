@@ -1,0 +1,141 @@
+{
+  "id": "pr266-1",
+  "agent": "static-lookups-to-services worker (PR #266, branch static-lookups-to-services, head 9833374d)",
+  "work": "The 12 static classes that called ServiceLookup.Get are now registered services with interfaces: IRedirectionFailures (one class for Linux and Windows, in Denice.Desktop), ISystemFiles, IBrowserGraphicsCheck, IBrowserGpuCopyTermination, IComShapes (ComNative's lookup calls), IMfNative, IAudioTrace, IBrowserCachePath, IDiagnosticsActions, IPauseActions, IWebEngineGraphicsActions and ISharedHandle. DN0044 is unchanged. New rule DN0111: every type asked of the lookup is registered on every OS the asking assembly ships on. The rule's first finding, ISpeechEngine missing on Linux, was 'fixed' by registering NoSpeechEngine. The CI-host OverloadResolutionFailure was traced to a cause: design-time builds failed in DeniceValidateDesktopNativeAssets, so projects loaded with no references. That check and the browser-helper build now skip design-time builds. Option D: DeniceRestoreReferencesOnly in eng/desktop-native.targets, plus ReferenceRestore/LocatedRestore, which restore any project that has no restore output, references only. Tests are in LocatedRestoreTests.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "NoSpeechEngine fixes nothing in production. It only quiets DN0111. On Linux, page speech is built only when LinuxSpeechEngines.Installed is true, and that is hard-coded to false. Production therefore gets NoPageSpeech and never asks the lookup for ISpeechEngine, so no Linux user could hit the 'missing' registration. The new class is dead code in production. It also blinds DN0111 for the day an engine ships: if Installed is turned on and the real engine's registration is forgotten, the rule stays silent and each page utterance fails at run time with 'No speech engine is installed'. DN0111 cannot know about a gate decided at run time, and nothing else ties NoSpeechEngine to Installed being false.",
+          "where": "src/Denice.CrossPlatform.Linux/Browser/Speech/NoSpeechEngine.cs (new); src/Denice.CrossPlatform.Linux/Registration.cs:45-46; src/Denice.CrossPlatform.Linux/Browser/Speech/LinuxSpeechEngines.cs:14",
+          "evidence": "Registration.cs:45 r.Shared<IPageSpeech>(l => LinuxSpeechEngines.Installed ? new PageSpeech() : l.Get<NoPageSpeech>()); LinuxSpeechEngines.cs:14 internal static bool Installed => false; the only ISpeechEngine lookups are in PageSpeech.cs:44 and SpeechBridge.cs (102, 167, 202, 263, 324, 329), and both are reached only through PageSpeech.",
+          "fix": "Tim decides (see decisions). At the least, add a test that fails when Installed is true while NoSpeechEngine is still the registered engine, so turning speech on forces the registration to be replaced."
+        },
+        {
+          "what": "Option D restores on a cold host, but CI proves it only indirectly. A successful restore writes nothing to the log. The evidence is that the Linux and Windows GPU fixture publishes, which restore only the fixture's own graph, logged no 'Denice located types: ... could not be resolved' line, so the macOS and Windows projects (on Linux) and the Linux and macOS projects (on Windows) were read. Only the 'cefglue' cache was restored on those hosts, so NuGet was mostly cold.",
+          "where": "Run 50399988706: jobs gpu-linux / linux-fixtures 155500968157, gpu-windows / windows-fixtures 155510694927; eng/located-types/ReferenceRestore.cs",
+          "evidence": "linux-fixtures: the publish restored only Linux-side projects (log 22:20:17-22:20:27). About 80 s later 'Denice binary categories written' appears, with 0 'could not be resolved' lines. windows-fixtures also has 0.",
+          "fix": "Optional: log one line per project the pass restores (name and time), so CI shows that the restore ran and is not just implied."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "Leftover that silences rules. eng/release-check/check.sh now builds the release-check tool with -p:DeniceBuildsBeforeBinaryCategories=true, so Denice.Updates and everything it references compile with no binary categories file. Every rule that reads that file (DN0107, DN0108, DN0111, DN0113, DN0116 and others) goes silent for that build. The comment justifies this by saying that build 'restores only Denice.Updates ... so the located-types pass could not read the other projects' registrations'. Option D removed exactly that problem: the pass now restores unrestored projects itself. The flag came in commit a0fd1d52, before option D (785b0fce), and was never revisited.",
+          "where": "eng/release-check/check.sh:43-46",
+          "evidence": "git log origin/working..HEAD -- eng/release-check/check.sh shows only a0fd1d52. In run 50395717914 the release-checks job (155485289972) has 0 'binary categories written' lines, so it ran without the file.",
+          "fix": "Remove -p:DeniceBuildsBeforeBinaryCategories=true and its comment. Let the pass restore what the release-check build lacks, and confirm the release-checks job is green with the file written."
+        },
+        {
+          "what": "All 12 conversions are done and checked one by one. Each old static class is now a sealed class behind an interface, registered in its assembly's Registration or PlatformServices. Behaviour is kept: the merged RedirectionFailures has the same Record, Report and RecordOwner bodies as the old Linux and Windows copies (Windows' Refuse became Report), and the lazy trace formatting (TraceText) still formats nothing while the probe is off. Engine.Registration:43 is left as it was, with a stated reason (it runs in the maker, after Start). Nothing outside the brief was changed: the run-clock change was reverted in 93f41070, and its net diff is zero.",
+          "where": "PR #266 diff against origin/working (110 files)",
+          "evidence": "grep for static classes calling ServiceLookup.Get in src finds only Engine/Registration.cs:43. Many static factory and helper methods still call the lookup (for example ElfJumpSlots.Find and GstHardwareEncoder.Create), but those were not among the 12.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The release-check flag above is the only rule-silencing change. Nothing else breaks a standing rule: the diff adds no pragma, SuppressMessage, NoWarn or WarningsNotAsErrors, no Skip and no test deletion. The new interfaces that carry nint (IComShapes, ISharedHandle) are internal and live in Denice.CrossPlatform.Windows.Native. Tests were adapted to the services and not weakened; the 'no IEnvironment is refused by name' test of BrowserGpuCopyTermination survives, now going through the service.",
+          "where": "Whole diff; tests/Denice.CrossPlatform.Tests/DesktopBehaviorTests.Windows.cs",
+          "evidence": "grep of added lines for pragma|SuppressMessage|NoWarn|WarningsNotAsErrors|Skip finds no hits.",
+          "fix": "See the release-check finding."
+        },
+        {
+          "what": "DN0111 has blind spots it does not report. (1) A lookup whose T is a type parameter is not checked. The three new script-action services are fetched only that way (ScriptAction.Lookup<TService>() => ServiceLookup.Get<TService>()), so DN0111 never checks that IDiagnosticsActions, IPauseActions and IWebEngineGraphicsActions are registered. (2) A registration counts as soon as its binary ships on the OS, even if nothing calls that binary's Register.",
+          "where": "analyzers/Denice.Analyzers/LookupRegisteredOnEveryOsAnalyzer.cs (Inspect: NameOf(asked) returns null for a type parameter); src/Denice.Scripting/Actions/ScriptAction.cs (Lookup<TService>)",
+          "evidence": "Test ALookupOfATypeParameter_IsNotChecked; the analyzer's summary says 'A T that is a type parameter ... is not checked'.",
+          "fix": "None needed now: the three action services are registered in Denice.Scripting/Registration.cs, and ScriptRunnerTests runs them through the lookup. Recorded as a limit of the rule."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "'Run 50399988706 on 9833374d passed every job, including both GPU legs and the fixture builds' is true only with reused proofs. In that run, macos, linux, target-tests, release-checks, devsetup-checks, requirements, backmerge-checks and rust-gate were skipped. They count as passed because of proofs from run 50395717914 (on 34bb41f1). That run failed overall (Windows ScreenChannelTests, and a checkout failure in gpu-linux / prepare), but its macos, linux, target-tests and release-checks jobs passed. The reuse is valid: the only change from 34bb41f1 to 9833374d is xunit 2.7.0 to 2.9.3, which comes from working, so CI's pull/266/merge tree is the same.",
+          "where": "Run 50399988706 (plan job 155499668793 'proven' list); run 50395717914",
+          "evidence": "git diff 34bb41f1 9833374d: Directory.Packages.props only (xunit). The plan's units show a hit on run_id 50395717914 for macos/osx-arm64, linux and linux-media.",
+          "fix": "Report it as 'passed, with macOS and Linux proven by 50395717914', not 'every job ran'."
+        },
+        {
+          "what": "'1481 analyzer tests' is confirmed: Denice.Analyzers.Tests passed 1481 of 1481 on win-x64 (run 50399988706) and on linux and osx-arm64 (run 50395717914).",
+          "where": "windows job 155500264075; linux 155485670554; macos 155485493011",
+          "evidence": "'Passed! - Failed: 0, Passed: 1481, Skipped: 0, Total: 1481 - Denice.Analyzers.Tests.dll'",
+          "fix": "None."
+        },
+        {
+          "what": "'Every binary locatedComplete' holds by inference, not by direct record. The categories file is never printed or uploaded. Zero 'could not be resolved' lines in the Windows, Linux and macOS builds and in both fixture builds means no binary was marked incomplete, because the writer sets locatedComplete: false only from those unresolved lines.",
+          "where": "eng/binary-categories.targets (incomplete set built only from 'unresolved' lines)",
+          "evidence": "grep -c 'could not be resolved' = 0 in jobs 155500264075, 155500968157, 155510694927, 155485670554 and 155485493011.",
+          "fix": "Optional: print the locatedComplete: false count with the 'binary categories written' line."
+        },
+        {
+          "what": "Two claims are unproven. (1) Option D 'covers label-only workflows': audio-redirection-proof and rosetta-startup-diagnostic were not run on this branch. (2) The PR body's 'about 330 MB and under a minute, against about 1.7 GB, and the pass's output is identical to a full one' has no artifact or log behind it.",
+          "where": ".github/workflows/audio-redirection-proof.yml, rosetta-startup-diagnostic.yml; PR #266 body",
+          "evidence": "gh run list for the branch shows only CI runs.",
+          "fix": "Run one label workflow on the branch before calling it covered, or say it is untested."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for head 9833374d",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "One CI run exists for the head SHA, 50399988706, and it succeeded: windows, linux-media, gpu-linux (prepare, linux-fixtures, linux), gpu-windows (prepare, windows-fixtures, windows), coverage win-x64 and gate all passed. The PR is MERGEABLE and CLEAN against working 12d3983f.",
+          "where": "gh run list --commit 9833374dd3117779c5f05ecf043d481b9fc2c32a",
+          "evidence": "Run 50399988706 conclusion success; mergeStateStatus CLEAN.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "A flaky test was left without follow-up. Denice.Tests.ScreenChannelTests.TheErrorCodesAreTheSameOnBothSides failed on win-x64 in run 50395717914 with RegexMatchTimeoutException; FaultsBlock has a 1000 ms timeout. This PR does not touch the file, so the PR did not cause it. The test passed in the head run, but it was neither rerun nor filed.",
+          "where": "tests/Denice.Tests/ScreenChannelTests.cs:370-375, 426-427",
+          "evidence": "Run 50395717914, windows job 155485493031: 'System.Text.RegularExpressions.RegexMatchTimeoutException ... at ScreenChannelTests.TheErrorCodesAreTheSameOnBothSides() line 374'",
+          "fix": "File it apart from this PR. A loaded Windows runner can exceed a 1 s match on a lazy Singleline pattern."
+        },
+        {
+          "what": "The new shared code has no direct test. Nothing tests RedirectionFailures (Record, Report, RecordOwner going to IMixer.RecordFailure at CallbackSites.Redirection), MixerCore.RecordFailure or ISharedHandle on its own. The static versions had no direct tests either, so this is not a regression, but RedirectionFailures is now one class serving two OSes.",
+          "where": "src/Denice.Desktop/Audio/RedirectionFailures.cs; src/Denice.Desktop/Audio/MixerCore.cs; src/Denice.CrossPlatform.Windows.Native/Hardware/Desktop/SharedHandle.cs",
+          "evidence": "git grep in tests finds 0 files naming IRedirectionFailures, RecordFailure or ISharedHandle.",
+          "fix": "Add a Denice.CrossPlatform.Tests case: RecordOwner wraps a non-RedirectionException and records it at CallbackSites.Redirection on the registered mixer."
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "question": "What to do about NoSpeechEngine, the do-nothing Linux speech engine added so DN0111 passes?",
+      "background": "DN0111 found that Linux code asks the lookup for ISpeechEngine (the voice synthesiser behind page speech) and that Linux registers none. In production that code never runs: page speech on Linux is built only when a speech engine is installed, and DENICE ships none (LinuxSpeechEngines.Installed is hard-coded false), so users get the existing NoPageSpeech. Only tests supply an engine. The agent registered NoSpeechEngine, which offers no voices and fails any utterance with 'No speech engine is installed'. No user can reach it today. The risk is later: once an engine ships, DN0111 will see an ISpeechEngine registered and cannot warn if the real one is forgotten.",
+      "options": [
+        "A: Keep NoSpeechEngine and add a test that fails while Installed is true and NoSpeechEngine is still the registered engine, so turning speech on forces the swap.",
+        "B: Keep NoSpeechEngine as is.",
+        "C: Remove NoSpeechEngine and give DN0111 a way to accept a lookup that sits only behind a registration gate (a new marker the rule reads). This is a new concept in the rule.",
+        "D: Move Linux page-speech production code (PageSpeech, SpeechBridge) out of the shipped assembly until an engine ships, so nothing asks for ISpeechEngine."
+      ],
+      "recommendation": "A. It keeps DN0111 strict with no new rule concept. NoSpeechEngine hides no feature from users, because NoPageSpeech already shows Linux has no speech. The pin test closes the one real risk: an engine shipping while the stub is still registered."
+    }
+  ]
+}

@@ -1,0 +1,129 @@
+{
+  "id": "pr276-2",
+  "agent": "unstable-test-rerun worker (PR #276 into working, branch unstable-test-rerun, head 1688e441), second review after the fixes",
+  "work": "Fixes from the first review: b6954bfa drops the #250 Unstable flag, keeps the glide check's cause-naming failure, holds a jump's causes beside the screen states (not in them), matches a signature only in the failure's TRX ErrorInfo/Message, writes one 'accepted' list that the Linux and Windows GPU result checks read, gives a dotnet-test rerun a 15-minute limit, and builds the test traces' marks as 'I' events. fb1834e0 merges working (Denice.slnx, #292); 1688e441 reads a .slnx solution's test projects. #250 got the trace evidence comment. Windows GPU rerun proven live on throwaway PR #295 (run 50463087445), now closed.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The Windows GPU rerun has now run for real, on the PR's head code. In run 50463087445 (throwaway head c7cae092, whose parent chain sits on 1688e441), the flagged GpuHardware proof test failed with its signature in its own message, was rerun alone by vstest with a FullyQualifiedName filter, passed in 1.4 s, and the gpu-windows / windows job passed. unstable-reruns.json in the desktop-hosted-windows-windows-1 artifact has passed: true and accepted: [the proof test], with unstable-reruns/1/rerun.trx and console.txt beside it. The same proof also reran and passed on gpu-linux / linux.",
+          "where": "Run 50463087445: job 155726742668 (gpu-windows / windows), job 155712724231 (gpu-linux / linux); artifact 17302847396",
+          "evidence": "Job 155726742668 log lines 295-303: the 'Unstable-test reruns: Hardware fixtures' table, '**Passed** 1 result(s) passed | 1.4 s', 'Passes: every one of the 1 failure(s)…', and the ::warning. Artifact unstable-reruns.json: matched.signature 'PROOF-SIGNATURE: the first attempt of the rerun proof (gpu)', rerun.argv 'dotnet.exe vstest … --TestCaseFilter:FullyQualifiedName=Denice.CrossPlatform.Tests.UnstableRerunProofTests.FailsWithItsSignatureFirstAndPassesWhenRerunOnTheGpu', accepted [that test]. Job 155712724231 line 547: 'Passes: every one of the 1 failure(s)…'.",
+          "fix": "None."
+        },
+        {
+          "what": "The live Linux CEF flags still work under message-only matching. All five flagged tests fail through FixtureChildProcess.RunToSuccessAsync, whose Assert message is 'The fixture child for <scenario> exited <code>: <child stderr>'. glibc's 'free(): invalid pointer' abort lands on that stderr, so the signature sits in the failing check's own message.",
+          "where": "tests/Denice.CrossPlatform.Tests/FixtureChildProcess.cs RunToSuccessAsync (line 67) and RunChildAsync (ChildExit Error = stderr); DesktopGpuTests.Linux.cs, .Screen.Linux.cs, .SpeechRecovery.Linux.cs",
+          "evidence": "Code read at origin/unstable-test-rerun. Not shown live for the real CEF abort: the live proofs used a synthetic Assert.Fail signature.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "(1) The #250 [Unstable] flag and its cause constant are gone from NativeDesktopCompletesWithRenderedContent. The glide check still fails with the cause it finds ('Column N jumped … : <cause>'). #250 has the evidence comment (Dec 19, 12:28 AM local). It covers both CI failures, says neither was the GPU stall, and explains why no flag is added.",
+          "where": "DesktopExecutionTests.MacOS.cs; ScreenSlice.cs Between; issue #250 comment 7862365475",
+          "evidence": "git show b6954bfa. The comment's quotes ('+272 217 ms', '+281 204 ms', '+283 270 ms', '[291,517.2', '[510,405.5') each appear in job 155586627963's log.",
+          "fix": "None."
+        },
+        {
+          "what": "(2) A signature counts only in the failure's own message. read_trx no longer keeps the whole result text ('output' removed); signature_line scans only ErrorInfo/Message. A jump's causes are returned from ExplainJumps and held in a list beside the states, so the layout checks that print state JSON can't carry them. Tests: test_a_signature_only_in_the_tests_other_output_is_not_its_failures (signature in StdOut only → not rerun, accepted empty) and TraceSummaryTests asserting the state JSON does not contain GpuProcessStalled.",
+          "where": "eng/rerun-unstable-tests.py signature_line, read_trx; eng/test-rerun-unstable-tests.py; ScreenSlice.cs ExplainJumps, AssertSlice, AssertGlideTogether; TraceSummaryTests.cs",
+          "evidence": "git show b6954bfa.",
+          "fix": "None."
+        },
+        {
+          "what": "(4) One acceptance rule: the script writes 'accepted' (every failure, only when every rerun passed; empty otherwise). run-linux-desktop-smoke.sh rerun_passed and read-sandbox-result.ps1 Get-DeniceRerunPassed now only read that list; their self-tests were rewritten to the list and keep the three cases (empty rejected, wrong test rejected, right test accepted). dotnet-test mode passes --timeout 900. The test traces' marks are 'ph': 'I'. The only Unstable issue arguments left are the CEF issue URL.",
+          "where": "eng/rerun-unstable-tests.py decide, dotnet_test; eng/run-linux-desktop-smoke.sh; eng/windows/read-sandbox-result.ps1, test-sandbox-result.ps1; TraceSummaryTests.cs MoveTrace",
+          "evidence": "git show b6954bfa; git grep '[Unstable(' shows five flags, all CefXFreeIssue (https://github.com/chromiumembedded/cef/issues/4384).",
+          "fix": "None."
+        },
+        {
+          "what": ".slnx support: solution_projects parses Denice.slnx as XML (Project Path, any depth) and dotnet-test mode passes --solution for .slnx/.slnf. The real Denice.slnx has no XML namespace, so iter('Project') finds them. The unit test was moved to a .slnx with a test and a non-test project. Nothing beyond the brief: the other changed files since the first review come from merging working (#292).",
+          "where": "eng/rerun-unstable-tests.py solution_projects; eng/test-rerun-unstable-tests.py; merge fb1834e0",
+          "evidence": "git show 1688e441; git show origin/unstable-test-rerun:Denice.slnx starts '<Solution>'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The contract still says 'output' where the rule is now 'message'. UnstableAttribute's docs tell a flag author the signature is text 'the failed test's own output carries', and that a failure 'whose output carries no signature' is never rerun. A signature picked from the test's log would now never match. The same stale wording is in the report's ineligible reason ('its output matches none of its causes'), the CefXFreeAbort doc, the five workflow/script comments, and PR #276's body (line 5: 'the cause's signature is in the failure's output'), which contradicts its own 'Signature scope' paragraph.",
+          "where": "tests/Denice.TestHelpers/UnstableAttribute.cs lines 10, 12, 19-20, 32; eng/rerun-unstable-tests.py line 317; DesktopGpuTests.Linux.cs line 44; .github/actions/ci-test-reuse/action.yml 98; .github/workflows/ci.yml 415, 882, 1430, 1618; eng/run-linux-desktop-smoke.sh 395; eng/windows/run-desktop-smoke.ps1 34; PR #276 body",
+          "evidence": "git grep -i 'output carries\\|output matches' origin/unstable-test-rerun.",
+          "fix": "Say 'the failure's message' (TRX ErrorInfo/Message) in each place, starting with the attribute's docs and the PR body."
+        },
+        {
+          "what": "No suppressions, pragma, NoWarn, WarningsNotAsErrors change, Skip, noqa or shellcheck disable added across the PR. No test was weakened: the changed self-tests keep every case, and two assertions were added (accepted == [CEF], state JSON free of the cause).",
+          "where": "git diff origin/working...origin/unstable-test-rerun",
+          "evidence": "grep of added lines: only a Python variable named 'skip' in dotnet_test's option filter.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Throwaway PR #295 is closed (never merged) and branch unstable-rerun-proof-windows is gone from origin. Its two THROWAWAY commits sit on 1688e441 and add only the proof test plus name-count allowances.",
+          "where": "PR #295",
+          "evidence": "gh pr view 295: CLOSED; git ls-remote origin 'unstable-rerun-proof*': empty; compare 1688e441...c7cae092: 3 files, all proof-only.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "CI for head 1688e441 is green on every leg: run 50463081871, attempt 1, success, including macos osx-arm64 and osx-x64, windows, linux, target-tests, all six coverage legs, gpu-linux (prepare, linux-fixtures, linux) and gpu-windows (prepare, windows-fixtures, windows). Run 50470962760 is a gate-only reuse run (success). PR checks: 27 pass, 29 skipping, none failing; merge state CLEAN.",
+          "where": "Runs 50463081871, 50470962760",
+          "evidence": "gh run list --commit 1688e441; gh pr checks 276.",
+          "fix": "None."
+        },
+        {
+          "what": "The 'ci-mirror tools' run on the head (50463081747) was cancelled with no jobs. That workflow shares one repo-wide concurrency group, so a pending run is replaced when another queues. It is not a PR check, and the pins it guards have not changed since b6954bfa, whose run (50454528945) succeeded.",
+          "where": ".github/workflows/ci-mirror-tools.yml concurrency group ci-mirror-tools",
+          "evidence": "gh api runs/50463081747/jobs: 0 jobs; gh run list --workflow 'ci-mirror tools'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Every first-review item is closed: #250 flag and evidence, signature leak, Windows GPU live proof, DRY acceptance rule, dotnet-test timeout, 'I' marks, issue URL. The only thing left is the stale 'output' wording in check 3.",
+          "where": "pr276-1 checks 1-6",
+          "evidence": "As above.",
+          "fix": "See check 3."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}

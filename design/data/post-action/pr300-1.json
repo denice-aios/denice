@@ -1,0 +1,158 @@
+{
+  "id": "pr300-1",
+  "agent": "located-types worker (PR #300 into working, branch located-types-load-failures, head f0e506a4)",
+  "work": "The located-types build step no longer marks a partial list as current. A per-OS project that fails to load (its CEF payload not restored) now counts as not loaded. If a project loads for no OS, the pass exits 3, the build deletes the stamp, and the pass runs again on the next build. The list file is written to a temporary file and moved into place. New CI test eng/test-located-types.sh (Linux ran it; the macOS leg was not scheduled; turned off for Windows). CI run 50510360284 green (Dec 19, 10:20 to 11:04 AM).",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works end to end",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "The Linux build neither fails nor warns. It reruns the pass on every build and stays green, and the list is still missing registrations. Every CI leg in this run is missing one OS's project for good: target-tests linux-x64 and the Windows leg miss Denice.CrossPlatform.MacOS, and the linux leg misses Denice.CrossPlatform.Windows. Those runners never restore that OS's CEF payload, so 'it runs again on the next build' never brings the registrations back. The only sign is a normal build message (the job log says '0 Warning(s)'). The missing registrations are no longer silent in the log, but nothing stops or flags the build, so on CI they are still hidden. The brief's defect (MacOS registrations dropped on every Linux CI build) is still there.",
+          "where": "eng/binary-categories.targets DeniceWriteLocatedTypes (the exit-3 Message and Delete); CI run 50510360284",
+          "evidence": "target-tests linux-x64 log, 4:23:33 PM and 4:26:32 PM UTC (10:23 and 10:26 AM): 'LocatedTypes: 1 project(s) loaded for no target OS (Denice.CrossPlatform.MacOS.csproj); their registrations are missing from .../located.tsv, and the pass runs again on the next build.' The Windows leg prints the same 4 times. The linux leg prints it for Denice.CrossPlatform.Windows 4 times, after the reason 'The pinned CEF native payload for win-x64 is missing at /home/runner/.nuget/packages/cef.runtime.win-x64/...'. That leg also prints 'Denice.CrossPlatform.Windows.Proof could not be resolved: ... IWindowsRedirectionProbe does not resolve'.",
+          "fix": "Make every per-OS project load on every machine, so the list is the same everywhere, as the target's own comment says ('so every machine, local or CI, writes the same list'). See the decision under check 7. After that, a project that loads for no OS is a real break, and exit 3 should fail the build instead of printing a message."
+        },
+        {
+          "what": "Rerunning on every build costs about 30 to 40 seconds per build on every CI leg. The legs build several times per job (4 runs of the pass in the linux job, 4 in the Windows job).",
+          "where": "CI run 50510360284, jobs target-tests (linux-x64), windows, linux",
+          "evidence": "target-tests linux-x64, second build: Denice.Analyzers built at 4:26:00 PM UTC, the pass finished at 4:26:32 PM UTC (32 s). Windows leg: last restore at 4:24:23 PM UTC, the pass finished at 4:25:06 PM UTC (43 s).",
+          "fix": "Goes away with the fix above."
+        },
+        {
+          "what": "The fresh-worktree case on Tim's Mac is fixed in principle. A first build before the payload is restored now leaves no stamp, and a later build reruns the pass. This Mac has every OS's CEF payload (osx-arm64, osx-x64, linux-x64, linux-arm64, win-x64, win-arm64 under ~/.nuget/packages/cef.runtime.*), so local builds will load every project and stamp as before.",
+          "where": "eng/located-types/ProjectScan.cs, Program.cs; eng/binary-categories.targets",
+          "evidence": "Code read. The rerun across builds is shown in CI: the message appears in every build of the same job, so the stamp was deleted each time. No macOS run of this head exists.",
+          "fix": "None for the local case."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did all and only what was asked",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "All three parts were done (a failed load counts as not loaded, exit 3 deletes the stamp, the file is written whole), and nothing else was changed. But the job was to stop the pass dropping registrations. On CI it still drops them on every leg (check 1). The PR's own note calls this something 'to watch in CI' ('a runner that never restores some OS's payload will now rerun the pass on every build'). In fact it is the normal state of every leg in this run.",
+          "where": "PR #300 body, 'To watch in CI'",
+          "evidence": "CI run 50510360284: all three build legs print the exit-3 message on every build.",
+          "fix": "As in check 1."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks (suppressions, weakened tests, DRY)",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "DRY: the kind name 'load' is now a second private constant. ProjectScan already has the same one.",
+          "where": "eng/located-types/Program.cs:27 and eng/located-types/ProjectScan.cs:31, both `private const string Load = \"load\";`",
+          "evidence": "git grep '\"load\"' on the head finds both declarations.",
+          "fix": "Keep one shared constant (for example `internal const string Load` on Fact or ProjectScan) and use it in both files."
+        },
+        {
+          "what": "The test is turned off on Windows with no reason given, though the pass runs in every Windows build. The same job already runs eng/test-build-slots.sh on Windows under Git Bash with the pinned dotnet installed, so the tools are there. On Windows the pass moves its temporary file over the list with File.Move(overwrite: true), which behaves differently there (it fails if another process has the file open). That is the one platform-specific part of the new code, and it is untested. The likely blocker is path form: the script writes /tmp-style paths into the project list file, and Windows dotnet cannot read those.",
+          "where": ".github/workflows/ci.yml, step 'Located-types pass reports a project that loads for no OS', `if: runner.os != 'Windows'`; eng/test-located-types.sh",
+          "evidence": "In the same devsetup-checks job, 'Build slots end to end (eng/test-build-slots.sh)' has no OS condition and runs with `shell: bash`.",
+          "fix": "Run the test on Windows too. Write Windows paths into the list file there (for example with `cygpath -m`) and drop the OS condition."
+        },
+        {
+          "what": "No warning suppressions were added, and no existing test was weakened.",
+          "where": "Whole diff",
+          "evidence": "The diff touches 5 files: ci.yml, binary-categories.targets, Program.cs, ProjectScan.cs and the new test script. It has no pragma, NoWarn or SuppressMessage.",
+          "fix": "None."
+        },
+        {
+          "what": "The test leaves the build-side behaviour untested: stamp deleted on exit 3, stamp touched on exit 0, build failed on any other exit code. It also cannot tell the new write from the old one. 'An earlier file is replaced whole' held before too, since WriteAllText overwrites. And 'no .tmp left' only shows the temporary file was removed, not that a reader never sees a partial file.",
+          "where": "eng/test-located-types.sh",
+          "evidence": "The script runs LocatedTypes.dll directly. It never runs the DeniceWriteLocatedTypes target and never looks at located.stamp. It does test the real change: on the old code the broken-project case exits 0, so the script would fail.",
+          "fix": "Add a case that runs the target (or a fixture copy of it) and checks the stamp: missing after exit 3, present after exit 0, and the build fails on another exit code."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "'run in CI's devsetup-checks on macOS and Linux' did not happen for this PR. Only the Linux leg ran it. The macOS devsetup leg was not scheduled.",
+          "where": "PR #300 body, 'Test'",
+          "evidence": "Plan output for run 50510360284: matrices.devsetup-checks lists only Linux and Windows. The Linux job log shows 'test-located-types.sh: ok  every project loads...' and 'ok  a project loads for no OS...'.",
+          "fix": "Say so in the PR, or add the macOS leg to this PR's run with a `CI: +osx-arm64` line."
+        },
+        {
+          "what": "The brief's claim checks out: before this fix, Denice.CrossPlatform.MacOS failed to load on Linux CI and was counted as loaded. In this run the MacOS project fails on target-tests linux-x64 and is now reported. The linux leg misses Windows instead (its MacOS payload is present there).",
+          "where": "CI run 50510360284, target-tests (linux-x64) and linux logs",
+          "evidence": "As quoted in check 1.",
+          "fix": "None."
+        },
+        {
+          "what": "'Passed locally' and 'Reproduced on a fresh worktree of working: the old pass exits 0 with a partial list' could not be checked. This review is read-only, and no log of either run is attached.",
+          "where": "PR #300 body",
+          "evidence": "No local output in the PR or its commit.",
+          "fix": "None needed if the Windows/macOS CI runs above are added."
+        },
+        {
+          "what": "The comment on DeniceWriteLocatedTypes still says 'every machine, local or CI, writes the same list'. This run shows that is false: the Linux-x64 test leg writes a list without MacOS, the linux leg one without Windows. The PR leaves the comment in place.",
+          "where": "eng/binary-categories.targets, comment above DeniceWriteLocatedTypes",
+          "evidence": "The exit-3 messages in check 1 name different projects on different legs.",
+          "fix": "Becomes true again with the fix in check 1."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "clean",
+      "findings": [
+        {
+          "what": "One run exists for f0e506a4 and it passed. Every scheduled leg succeeded: plan, version, devsetup-checks Linux and Windows, release-checks, backmerge-checks, requirements, linux-media x64 and arm64, target-tests win-arm64 and linux-x64, windows, linux, gpu-linux, four coverage legs, gpu-proof-save and gate. The skipped jobs are the macOS legs and gpu-windows (not on the working stage), rust-gate (reused from run 50472690240), restore, and the release and probe jobs.",
+          "where": "CI run 50510360284 (pull_request), Dec 19 10:20 to 11:04 AM",
+          "evidence": "gh run list --commit f0e506a4: one run, conclusion success; gh run view 50510360284 --json jobs.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Why macOS skipped; should Windows run the test",
+      "status": "problem",
+      "findings": [
+        {
+          "what": "The macOS job was skipped by your stage rule, not by a fault. PRs into working run Windows and Linux only. The macOS legs, the macOS devsetup checks and gpu-windows join from fast (your words of Dec 9: 'It means I don't get Mac vides unless I do a specail run but I suppose that is okay.'). A PR can add a system to its own run with a `CI: +name` line, and this PR has none. So this head has no macOS proof, although the defect was first seen on the Mac.",
+          "where": ".github/ci-units.yml (devsetup-checks/macOS and macos/* have `stages: [fast, dev, main]`); .github/actions/ci-proof-plan/plan.py:77",
+          "evidence": "Plan job log: stage 'working', matrices.macos is [], matrices.devsetup-checks has Linux and Windows only.",
+          "fix": "None required. The fast promotion will run it."
+        },
+        {
+          "what": "Yes, Windows should run the test (see check 3).",
+          "where": ".github/workflows/ci.yml devsetup-checks",
+          "evidence": "As in check 3.",
+          "fix": "As in check 3."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "Decisions for Tim",
+      "status": "unverifiable",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "How should every per-OS project load on every machine, so the located-types list is complete everywhere?",
+      "background": "The located-types build step reads every .NET project once per OS (macOS, Windows, Linux) to list the types each project's registration files register. The three per-OS projects (Denice.CrossPlatform.MacOS, .Windows, .Linux) refuse to load unless that OS's Chromium (CEF) files are already downloaded on the machine. That check is in eng/desktop-native.targets, and it runs before the build starts. Your Mac has all six OS downloads, so it is fine. Each CI runner only downloads its own. In this PR's CI run, every build leg was missing one project: the Linux test leg and the Windows leg miss MacOS, and the linux leg misses Windows. Their registrations are missing from that runner's list, and the build stays green. PR #300 makes this visible as a log message and reruns the step on every build (about 30 to 40 s each), but it never fixes it on CI.",
+      "options": [
+        "The located-types step skips the Chromium-files check. The step already evaluates projects in a configuration of its own (DeniceLocated), and it only reads source code. So it needs no download, and every project loads on every machine. After that, a project that still cannot load fails the build.",
+        "Every CI leg downloads all six OS's Chromium files before building, so the check passes everywhere. This adds the download time and space to every leg.",
+        "Keep PR #300 as it is: on CI each leg reruns the step on every build and lives with a list missing one OS."
+      ],
+      "recommendation": "The first option. It needs no downloads, it makes the list the same on every machine as the build file already says it is, and it lets a real load failure fail the build."
+    }
+  ]
+}

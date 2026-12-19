@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Denice — code map</title>
+<style>
+  :root {
+    --bg: #0f1218; --panel: #161b24; --panel2: #1c2330; --line: #2a3342; --text: #e6e9ef; --dim: #9aa4b2; --faint: #6b7585;
+    --contracts: #5b9cf5; --engine: #f0a64a; --desktop: #b07cf0; --os: #3fc1b0; --runtime: #6fcf6f; --scripting: #e07ab8;
+    --updates: #e6d35a; --tests: #9aa4b2; --rust: #e0703a; --bad: #ff6b6b; --good: #5fd68a; --warn: #f5c04a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  header { height: 46px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-bottom: 1px solid var(--line); background: #121721; }
+  header h1 { font-size: 15px; margin: 0 16px 0 0; font-weight: 600; color: var(--dim); white-space: nowrap; }
+  header button { background: none; border: 1px solid transparent; color: var(--dim); font: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+  header button:hover { color: var(--text); background: var(--panel2); }
+  header button.on { color: var(--text); background: var(--panel2); border-color: var(--line); }
+  header .num { display: inline-block; width: 19px; height: 19px; line-height: 19px; text-align: center; border-radius: 50%; background: #2c3546; font-size: 11.5px; margin-right: 6px; }
+  header button.on .num { background: #4a6fae; }
+  main { height: calc(100% - 46px); }
+  section { display: none; height: 100%; }
+  section.on { display: grid; grid-template-columns: 1fr 340px; }
+  .stage { position: relative; padding: 8px 6px 6px 10px; min-width: 0; }
+  .stage svg { width: 100%; height: 100%; display: block; }
+  aside { overflow-x: hidden; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 14px; overflow-y: auto; font-size: 13.5px; }
+  aside h2 { font-size: 15px; margin: 0 0 6px; }
+  aside h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); margin: 14px 0 5px; }
+  aside p { margin: 0 0 8px; color: #cfd5de; }
+  aside code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  .path { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: #8fb6ff; word-break: break-all; }
+  .hint { color: var(--faint); font-size: 12.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 4px 0 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: #cfd5de; }
+  .legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  ul.plain { list-style: none; padding: 0; margin: 0; }
+  ul.plain li { padding: 2px 0; }
+  details { border: 1px solid var(--line); border-radius: 7px; margin: 0 0 5px; background: var(--panel2); }
+  details summary { cursor: pointer; padding: 5px 9px; font-size: 13px; display: flex; justify-content: space-between; gap: 6px; }
+  details summary b { font-weight: 600; }
+  details summary em { font-style: normal; color: var(--faint); font-size: 12px; white-space: nowrap; }
+  details table { width: 100%; border-collapse: collapse; font-size: 11.8px; }
+  details td { padding: 2px 8px; border-top: 1px solid #263042; vertical-align: top; }
+  details td.t { font-family: ui-monospace, Menlo, monospace; color: #e6e9ef; }
+  details td.l { color: #8fb6ff; font-family: ui-monospace, Menlo, monospace; white-space: nowrap; text-align: right; }
+  .chip { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11.5px; font-weight: 600; }
+  .chip.false { background: #4a1f24; color: #ff9a9a; } .chip.true { background: #173a26; color: #7fe3a5; } .chip.missing { background: #3a3a3a; color: #d0d0d0; }
+  .call { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; margin-bottom: 6px; background: var(--panel2); font-size: 12.3px; }
+  .call .k { color: var(--faint); }
+  .call div { word-break: break-word; }
+  svg text { font-family: -apple-system, "Segoe UI", system-ui, sans-serif; fill: var(--text); }
+  .box { cursor: pointer; }
+  .box rect.b { stroke-width: 1.4; }
+  .box:hover rect.b, .box.sel rect.b { stroke-width: 2.6; filter: brightness(1.25); }
+  .edge { fill: none; stroke-width: 1.3; opacity: .32; transition: opacity .12s; }
+  .edge.hot { opacity: 1; stroke-width: 2.2; }
+  .edge.cold { opacity: .06; }
+  .edge.test { stroke-dasharray: 5 4; }
+  .edge.cond { stroke-dasharray: 2 3; }
+  .fix-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 18px 22px; height: 100%; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; overflow: hidden; }
+  .card h2 { margin: 0 0 10px; font-size: 19px; }
+  .card.bad h2 { color: var(--bad); } .card.good h2 { color: var(--good); }
+  .card ol { margin: 0; padding-left: 22px; } .card li { margin: 0 0 12px; font-size: 15px; } .card li b { display: block; font-size: 16px; margin-bottom: 2px; }
+  .card li span { color: #c3cad5; }
+  .card .ref { color: #8fb6ff; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  #s4 { grid-template-columns: 1fr; }
+  aside pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.3px; line-height: 1.35; background: #10151d; border: 1px solid var(--line); border-radius: 7px; padding: 7px 8px; margin: 0 0 8px; white-space: pre-wrap; color: #dbe2ec; }
+  aside ul { margin: 0 0 8px; padding-left: 18px; } aside li { margin: 0 0 4px; color: #cfd5de; }
+  .open { border: 1px solid #5a4a1c; background: #2a2414; border-radius: 7px; padding: 6px 9px; margin: 0 0 6px; color: #f3dc9a; font-size: 12.8px; }
+  .toggle { position: absolute; left: 14px; bottom: 10px; display: flex; gap: 8px; }
+  .toggle label { font-size: 12.5px; color: var(--dim); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Denice code map</h1>
+  <button data-s="s1" class="on"><span class="num">1</span>Big picture</button>
+  <button data-s="s2"><span class="num">2</span>Services (DI)</button>
+  <button data-s="s3"><span class="num">3</span>Start path vs tests</button>
+  <button data-s="s4"><span class="num">4</span>What's wrong / the fix</button>
+  <button data-s="s5"><span class="num">5</span>Settings spec</button>
+  <span style="margin-left:auto" class="hint">Click any box for its files and line numbers</span>
+</header>
+<main>
+  <section id="s1" class="on">
+    <div class="stage"><svg id="svg1" viewBox="0 0 1000 690" preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="toggle"><label><input type="checkbox" id="showTests" checked> show test arrows</label></div></div>
+    <aside id="side1"></aside>
+  </section>
+  <section id="s2">
+    <div class="stage"><svg id="svg2" viewBox="0 0 1000 690" preserveAspectRatio="xMidYMid meet"></svg></div>
+    <aside id="side2"></aside>
+  </section>
+  <section id="s3">
+    <div class="stage"><svg id="svg3" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid meet"></svg></div>
+    <aside id="side3"></aside>
+  </section>
+  <section id="s4">
+    <div class="fix-grid" id="fix"></div>
+  </section>
+  <section id="s5">
+    <div class="stage"><svg id="svg5" viewBox="0 0 1000 690" preserveAspectRatio="xMidYMid meet"></svg></div>
+    <aside id="side5"></aside>
+  </section>
+</main>
+<script>
+const DATA = {"regs": {"Denice.CrossPlatform.Windows.Hardware": [{"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 24, "kind": "Shared", "type": "IGraphicsAdapters", "make": "_ => new GraphicsAdapters());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 25, "kind": "Shared", "type": "IGpuDevice", "make": "_ => new GpuDevice());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 26, "kind": "Shared", "type": "IGpuTexture", "make": "_ => new GpuTexture());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 27, "kind": "Shared", "type": "IGpuFence", "make": "_ => new GpuFence());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 28, "kind": "Shared", "type": "IGpuSharedFence", "make": "_ => new GpuSharedFence());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 29, "kind": "Shared", "type": "IAngle", "make": "_ => new Angle());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 30, "kind": "Shared", "type": "ISkiaGpu", "make": "_ => new SkiaGpu());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 31, "kind": "Shared", "type": "IVideoProcessor", "make": "_ => new VideoProcessor());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 32, "kind": "Shared", "type": "ISinkWriter", "make": "_ => new SinkWriter());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs", "line": 33, "kind": "Shared", "type": "IMediaReader", "make": "_ => new MediaReader());|||"}], "Denice.CrossPlatform.Windows.Proof": [{"file": "src/Denice.CrossPlatform.Windows.Proof/Registration.cs", "line": 23, "kind": "Shared", "type": "IWindowsRedirectionProbe", "make": "_ => new WindowsRedirectionProof());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Proof/Registration.cs", "line": 24, "kind": "Shared", "type": "IComActivationProbe", "make": "_ => new ActivationDiagnostics());|||"}], "Denice.Engine": [{"file": "src/Denice.Engine/Registration.cs", "line": 32, "kind": "Shared", "type": "TimeProvider", "make": "_ => TimeProvider.System);|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 33, "kind": "Shared", "type": "IMachineFacts", "make": "_ => new MachineFacts());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 34, "kind": "Shared", "type": "IRunControl", "make": "_ => new RunControl());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 35, "kind": "Shared", "type": "RunClock", "make": "_ => new RunClock());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 36, "kind": "Shared", "type": "IRunClock", "make": "l => l.Get<RunClock>());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 37, "kind": "Shared", "type": "PartStatus", "make": "_ => new PartStatus());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 38, "kind": "Shared", "type": "IStatus", "make": "l => l.Get<PartStatus>());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 41, "kind": "Shared", "type": "StartupTimelineMaker", "make": "_ => (zero, write, showFinished) =>|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 46, "kind": "Shared", "type": "ApplicationSessionMaker", "make": "_ => (ready, note) => new ApplicationSupervisor(ready, note));|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 47, "kind": "Shared", "type": "IApplicationHost", "make": "_ => new ApplicationServer.Host());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 48, "kind": "Shared", "type": "RunningApplicationMaker", "make": "_ => application => new ApplicationServer(application));|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 49, "kind": "Shared", "type": "ApplicationConnectionMaker", "make": "_ => socket => new WebSocketApplicationConnection(socket));|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 50, "kind": "Shared", "type": "DiagnosticsDisplay", "make": "_ => new DiagnosticsDisplay());|||"}, {"file": "src/Denice.Engine/Registration.cs", "line": 51, "kind": "Shared", "type": "IDiagnosticsDisplay", "make": "l => l.Get<DiagnosticsDisplay>());|||"}], "Denice.CrossPlatform.Linux.Proof": [{"file": "src/Denice.CrossPlatform.Linux.Proof/Registration.cs", "line": 21, "kind": "Shared", "type": "PulseSpeechCapture", "make": "_ => new PulseSpeechCapture());|||"}], "Denice.CrossPlatform.MacOS.Native": [{"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 20, "kind": "Shared", "type": "IObjectiveCRuntime", "make": "_ => new ObjectiveCRuntime());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 21, "kind": "Shared", "type": "ICoreFoundation", "make": "_ => new CoreFoundation());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 22, "kind": "Shared", "type": "ICoreMedia", "make": "_ => new CoreMedia());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 23, "kind": "Shared", "type": "INativeMemory", "make": "_ => new NativeMemoryCopier());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 24, "kind": "Shared", "type": "IAudioToolbox", "make": "_ => new AudioToolbox());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 25, "kind": "Shared", "type": "IImagePatcher", "make": "_ => new MacImagePatcher());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 26, "kind": "Shared", "type": "ISpeechSynthesizerHook", "make": "_ => new SpeechSynthesizerHook());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 27, "kind": "Shared", "type": "IAppKitApplication", "make": "_ => new AppKitApplication());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Native/Registration.cs", "line": 28, "kind": "Shared", "type": "IAccessibilityDisplay", "make": "_ => new AccessibilityDisplay());|||"}], "Denice.CrossPlatform.Posix": [{"file": "src/Denice.CrossPlatform.Posix/Registration.cs", "line": 19, "kind": "Shared", "type": "IPlatformFileSystem", "make": "_ => new PosixFileSystem());|||"}], "Denice.CrossPlatform.Linux.Native": [{"file": "src/Denice.CrossPlatform.Linux.Native/Registration.cs", "line": 20, "kind": "Shared", "type": "IX11Display", "make": "_ => new X11Display());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Native/Registration.cs", "line": 21, "kind": "Shared", "type": "IPulseAudio", "make": "_ => new PulseAudio());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Native/Registration.cs", "line": 22, "kind": "Shared", "type": "IPulseRedirectionHost", "make": "_ => new PulseAudio());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Native/Registration.cs", "line": 23, "kind": "Shared", "type": "IAlsaPcm", "make": "_ => new AlsaPcm());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Native/Registration.cs", "line": 24, "kind": "Shared", "type": "IAlsaRedirectionHost", "make": "_ => new AlsaPcm());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Native/Registration.cs", "line": 25, "kind": "Shared", "type": "IImagePatcher", "make": "_ => new LinuxImagePatcher());|||"}], "Denice.CrossPlatform.MacOS": [{"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 34, "kind": "Shared", "type": "IPosixVariant", "make": "_ => new MacPosixVariant());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 36, "kind": "Shared", "type": "IPlatformSystem", "make": "_ => new PosixSystem());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 42, "kind": "Shared", "type": "IDesktopWindow", "make": "_ => new MacGpuWindow());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 43, "kind": "Shared", "type": "IVideoEncoder", "make": "_ => new MacVideoEncoder());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 44, "kind": "Shared", "type": "RecordedAudioMaker", "make": "_ => state => new RecordedAudio(state));|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 47, "kind": "Shared", "type": "IChromiumHost", "make": "_ => new MacChromiumHost());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 48, "kind": "Shared", "type": "IProcessExits", "make": "_ => new MacProcessExits());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 49, "kind": "Shared", "type": "IPageSpeech", "make": "l => l.Get<NoPageSpeech>());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 52, "kind": "Shared", "type": "IReduceMotionSetting", "make": "_ => new MacReduceMotion());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 57, "kind": "Shared", "type": "ICoreAudioProbe", "make": "_ => new NoCoreAudioProbe());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 58, "kind": "Shared", "type": "CoreAudioCycle", "make": "_ => new CoreAudioCycle());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 59, "kind": "Shared", "type": "AudioOutputRedirection", "make": "_ => new AudioOutputRedirection());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 60, "kind": "Shared", "type": "SpeechRedirection", "make": "_ => new SpeechRedirection());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 61, "kind": "Shared", "type": "IBrowserAudioRedirection", "make": "_ => new MacAudioRedirection());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 62, "kind": "Shared", "type": "IMixerOutput", "make": "_ => new MacMixerOutput());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 63, "kind": "Shared", "type": "IRedirectedSource", "make": "_ => new RedirectedStreamSource());|||"}, {"file": "src/Denice.CrossPlatform.MacOS/PlatformServices.cs", "line": 64, "kind": "Shared", "type": "ConverterInputMaker", "make": "_ => converter => new ConverterInput(converter));|||"}], "Denice.CrossPlatform": [{"file": "src/Denice.CrossPlatform/Registration.cs", "line": 23, "kind": "Shared", "type": "IFileReader", "make": "_ => new FileReaderAdapter());|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 24, "kind": "Shared", "type": "IDirectoryEnumerator", "make": "_ => new DirectoryEnumeratorAdapter());|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 25, "kind": "Shared", "type": "IFileWriter", "make": "_ => new FileWriterAdapter());|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 26, "kind": "Shared", "type": "IDirectoryWriter", "make": "_ => new DirectoryWriterAdapter());|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 27, "kind": "Shared", "type": "FileInfoMaker", "make": "_ => path => new AbstractedFileInfo(path));|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 28, "kind": "Shared", "type": "DirectoryInfoMaker", "make": "_ => path => new AbstractedDirectoryInfo(path));|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 29, "kind": "Shared", "type": "FileSystemInfoMaker", "make": "_ => entry => new AbstractedFileSystemInfo(entry));|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 30, "kind": "Shared", "type": "IEnvironment", "make": "_ => new EnvironmentAdapter());|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 31, "kind": "Shared", "type": "IRandomGenerator", "make": "_ => new RandomGeneratorAdapter());|||"}, {"file": "src/Denice.CrossPlatform/Registration.cs", "line": 32, "kind": "Shared", "type": "ICallbackFailures", "make": "_ => new CallbackFailureRecorder());|||"}], "Denice.Runtime": [{"file": "src/Denice.Runtime/Registration.cs", "line": 25, "kind": "Shared", "type": "RunRecording", "make": "_ => new RunRecording());|||"}, {"file": "src/Denice.Runtime/Registration.cs", "line": 26, "kind": "Shared", "type": "IRunRecorder", "make": "l => l.Get<RunRecording>());|||"}], "Denice.CrossPlatform.Linux.Hardware": [{"file": "src/Denice.CrossPlatform.Linux.Hardware/Registration.cs", "line": 22, "kind": "Shared", "type": "IEglGraphics", "make": "_ => new EglGraphics());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Hardware/Registration.cs", "line": 23, "kind": "Shared", "type": "IGstMedia", "make": "_ => new GstMedia());|||"}, {"file": "src/Denice.CrossPlatform.Linux.Hardware/Registration.cs", "line": 24, "kind": "Shared", "type": "ICudaDriver", "make": "_ => new CudaDriver());|||"}], "Denice.Boundaries": [{"file": "src/Denice.Boundaries/Registration.cs", "line": 21, "kind": "Shared", "type": "IConsole", "make": "_ => new ConsoleAdapter());|||"}, {"file": "src/Denice.Boundaries/Registration.cs", "line": 22, "kind": "Shared", "type": "IBuildInfo", "make": "_ => new BuildInfoReader());|||"}], "Denice.CrossPlatform.MacOS.Hardware": [{"file": "src/Denice.CrossPlatform.MacOS.Hardware/Registration.cs", "line": 22, "kind": "Shared", "type": "IMetalWindow", "make": "_ => new MetalWindow());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Hardware/Registration.cs", "line": 23, "kind": "Shared", "type": "IMetalRendererProbe", "make": "_ => new MetalRendererProbe());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Hardware/Registration.cs", "line": 24, "kind": "Shared", "type": "IVideoWriter", "make": "_ => new VideoWriter());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Hardware/Registration.cs", "line": 25, "kind": "Shared", "type": "IPixelBuffer", "make": "_ => new PixelBuffer());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Hardware/Registration.cs", "line": 26, "kind": "Shared", "type": "IAudioInput", "make": "_ => new AudioInput());|||"}], "Denice.Desktop": [{"file": "src/Denice.Desktop/Registration.cs", "line": 31, "kind": "Shared", "type": "DesktopRun", "make": "_ => new DesktopRun());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 32, "kind": "Shared", "type": "IPlatformDesktop", "make": "l => l.Get<DesktopRun>());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 33, "kind": "Shared", "type": "IPlatformBrowserFrameSink", "make": "l => l.Get<DesktopRun>());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 34, "kind": "Shared", "type": "IPlatformBrowserAudioSink", "make": "l => l.Get<DesktopRun>());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 35, "kind": "Shared", "type": "IFrameRunner", "make": "_ => new FrameThread());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 36, "kind": "Shared", "type": "MixerCore", "make": "_ => new MixerCore());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 37, "kind": "Shared", "type": "BrowserMixer", "make": "_ => new BrowserMixer());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 38, "kind": "Shared", "type": "IPlatformBrowser", "make": "_ => new CefPlatformBrowser());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 39, "kind": "Shared", "type": "IChromiumRuntime", "make": "_ => new CefChromiumRuntime());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 40, "kind": "Shared", "type": "IBrowserView", "make": "_ => new CefBrowserView());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 41, "kind": "Shared", "type": "GraphicsCrashRequests", "make": "_ => new GraphicsCrashRequests());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 42, "kind": "Shared", "type": "GraphicsLosses", "make": "_ => new GraphicsLosses());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 43, "kind": "Shared", "type": "IGraphicsCrashTrigger", "make": "_ => new GraphicsCrashTrigger());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 44, "kind": "Shared", "type": "GraphicsAnnouncements", "make": "_ => new GraphicsAnnouncements());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 45, "kind": "Shared", "type": "GraphicsProcessReporter", "make": "_ => new GraphicsProcessReporter());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 46, "kind": "Shared", "type": "ContainedAudioSinkMaker", "make": "_ => state => new ContainedAudioSink(state));|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 47, "kind": "Shared", "type": "ICefRuntimeLoader", "make": "_ => new CefRuntimeLoader());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 48, "kind": "Shared", "type": "NoPageSpeech", "make": "_ => new NoPageSpeech());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 49, "kind": "Shared", "type": "MotionPreference", "make": "_ => new MotionPreference());|||"}, {"file": "src/Denice.Desktop/Registration.cs", "line": 50, "kind": "Shared", "type": "IRedirectionProbe", "make": "_ => new NoRedirectionProbe());|||"}], "Denice.CrossPlatform.Windows.Native": [{"file": "src/Denice.CrossPlatform.Windows.Native/Registration.cs", "line": 20, "kind": "Shared", "type": "IComRuntime", "make": "_ => new ComRuntime());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Native/Registration.cs", "line": 21, "kind": "Shared", "type": "IWaveOutHooks", "make": "_ => new WaveOutHooks());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Native/Registration.cs", "line": 22, "kind": "Shared", "type": "IWin32Window", "make": "_ => new Win32Window());|||"}, {"file": "src/Denice.CrossPlatform.Windows.Native/Registration.cs", "line": 23, "kind": "Shared", "type": "IImagePatcher", "make": "_ => new WindowsImagePatcher());|||"}], "Denice.CrossPlatform.MacOS.Diagnostics": [{"file": "src/Denice.CrossPlatform.MacOS.Diagnostics/Registration.cs", "line": 22, "kind": "Shared", "type": "ICoreAudioProbe", "make": "_ => new CoreAudioDiagnostics());|||"}, {"file": "src/Denice.CrossPlatform.MacOS.Diagnostics/Registration.cs", "line": 23, "kind": "Shared", "type": "IRedirectionProbe", "make": "l => l.Get<ICoreAudioProbe>());|||"}], "Denice.Scripting": [{"file": "src/Denice.Scripting/Registration.cs", "line": 17, "kind": "Shared", "type": "IScriptFacts", "make": "_ => new StatusFacts());|||"}], "Denice.CrossPlatform.Windows": [{"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 38, "kind": "Shared", "type": "IPlatformFileSystem", "make": "_ => new WindowsFileSystem());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 39, "kind": "Shared", "type": "IPlatformSystem", "make": "_ => new WindowsSystem());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 43, "kind": "Shared", "type": "IComActivationTarget", "make": "_ => new RedirectionActivation());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 44, "kind": "Shared", "type": "IWaveOutTarget", "make": "_ => new WaveOutRedirection());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 45, "kind": "Shared", "type": "IWindowsRedirectionProbe", "make": "_ => new WindowsRedirectionProbe());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 46, "kind": "Shared", "type": "RedirectedClientMaker", "make": "_ => device => new WasapiRedirectedClient(device));|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 47, "kind": "Shared", "type": "WaveOutSourceMaker", "make": "_ => (channels, bits, completion) => new WaveOutSource(channels, bits, completion));|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 48, "kind": "Shared", "type": "IRedirectedSource", "make": "_ => new WindowsRedirectedMixing());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 49, "kind": "Shared", "type": "DeviceEnumeratorMaker", "make": "_ => WasapiMixerOutput.CreateSystemEnumerator);|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 50, "kind": "Shared", "type": "IMixerOutput", "make": "_ => new WasapiMixerOutput());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 51, "kind": "Shared", "type": "IBrowserAudioRedirection", "make": "_ => new WindowsBrowserAudioRedirection());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 54, "kind": "Shared", "type": "IChromiumHost", "make": "_ => new WindowsChromiumHost());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 55, "kind": "Shared", "type": "IProcessExits", "make": "_ => new WindowsProcessExits());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 56, "kind": "Shared", "type": "WindowsReduceMotion", "make": "_ => new WindowsReduceMotion());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 57, "kind": "Shared", "type": "IReduceMotionSetting", "make": "l => l.Get<WindowsReduceMotion>());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 58, "kind": "Shared", "type": "IPageSpeech", "make": "l => l.Get<NoPageSpeech>());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 61, "kind": "Shared", "type": "WindowProcedure", "make": "_ => new WindowProcedure());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 62, "kind": "Shared", "type": "IDesktopWindow", "make": "_ => new WindowsDesktopWindow());|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 63, "kind": "Shared", "type": "MediaSessionMaker", "make": "_ => MfNative.OpenSession);|||"}, {"file": "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs", "line": 64, "kind": "Shared", "type": "IVideoEncoder", "make": "_ => new WindowsVideoEncoder());|||"}], "Denice.CrossPlatform.Linux": [{"file": "src/Denice.CrossPlatform.Linux/PlatformServices.cs", "line": 28, "kind": "Shared", "type": "IPosixVariant", "make": "_ => new LinuxPosixVariant());|||"}, {"file": "src/Denice.CrossPlatform.Linux/PlatformServices.cs", "line": 30, "kind": "Shared", "type": "IPlatformSystem", "make": "_ => new LinuxSystem());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 32, "kind": "Shared", "type": "IDesktopWindow", "make": "_ => new LinuxDesktopWindow());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 33, "kind": "Shared", "type": "IX11StartupErrors", "make": "_ => new X11StartupErrors());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 34, "kind": "Shared", "type": "IVideoEncoder", "make": "_ => new LinuxVideoEncoder());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 35, "kind": "Shared", "type": "AudioInputMaker", "make": "_ => source => new GstAudioInput(source));|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 36, "kind": "Shared", "type": "RecordingFileMaker", "make": "_ => LinuxPosixVariant.CreateRecordingFile);|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 37, "kind": "Shared", "type": "IMixerOutput", "make": "_ => new LinuxMixerOutput());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 38, "kind": "Shared", "type": "IRedirectedSource", "make": "_ => new LinuxRedirectedSource());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 39, "kind": "Shared", "type": "IChromiumHost", "make": "_ => new LinuxChromiumHost());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 40, "kind": "Shared", "type": "IProcessExits", "make": "_ => new LinuxProcessExits());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 41, "kind": "Shared", "type": "IReduceMotionSetting", "make": "_ => new LinuxReduceMotion());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 42, "kind": "Shared", "type": "IBrowserAudioRedirection", "make": "_ => new LinuxBrowserAudioRedirection());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 43, "kind": "Shared", "type": "IPulseRedirection", "make": "_ => new PulseRedirection());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 44, "kind": "Shared", "type": "IAlsaRedirection", "make": "_ => new AlsaRedirection());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 45, "kind": "Shared", "type": "IPageSpeech", "make": "l => LinuxSpeechEngines.Installed ? new PageSpeech() : l.Get<NoPageSpeech>());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 46, "kind": "Shared", "type": "ISpeechBridgeObserver", "make": "_ => new NoSpeechBridgeObserver());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 47, "kind": "Shared", "type": "IPlatformHelperProcesses", "make": "_ => new LinuxHelperProcesses());|||"}, {"file": "src/Denice.CrossPlatform.Linux/Registration.cs", "line": 48, "kind": "Shared", "type": "HelperProcessMaker", "make": "_ => (path, arguments) => new LinuxHelperProcess(LinuxHelperProcess.Launch(path, arguments"}]}, "calls": [{"file": "tests/Denice.CrossPlatform.Tests/AudioProof/AudioProofDriver.cs", "line": 87, "kind": "Start", "gpu": "missing", "vals": {"cache": "cache", "port": "port", "size": "400 x 200"}}, {"file": "tests/Denice.CrossPlatform.Tests/BrowserAudioFixture.MacOS.cs", "line": 49, "kind": "Start", "gpu": "false", "vals": {"cache": "cache", "port": "0", "size": "400 x 200"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.Graphics.cs", "line": 151, "kind": "Start", "gpu": "true", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 46, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "9222", "size": "640 x 360"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 68, "kind": "Start", "gpu": "true", "vals": {"cache": "\"/cache\"", "port": "0", "size": "640 x 360"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 98, "kind": "Start", "gpu": "true", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 118, "kind": "Start", "gpu": "true", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 155, "kind": "Start", "gpu": "true", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 177, "kind": "Start", "gpu": "true", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 200, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 215, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 217, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 229, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 245, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 258, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "9222", "size": "640 x 360"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 286, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 305, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 328, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 343, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 361, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 384, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/CefPlatformBrowserTests.cs", "line": 409, "kind": "Start", "gpu": "false", "vals": {"cache": "\"/cache\"", "port": "0", "size": "10 x 10"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopBehaviorTests.Windows.cs", "line": 113, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "clock", "cache": "Path.Combine(directory, \"cache\")", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopExecutionTests.MacOS.cs", "line": 292, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "clock", "cache": "cache", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopExecutionTests.MacOS.cs", "line": 311, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "clock", "cache": "cache", "port": "ScreenSlice.DebugPort", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "ScreenSlice.RecordingSize"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopExecutionTests.MacOS.cs", "line": 341, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "clock", "cache": "cache", "port": "tone ? RecoveryAudioDebugPort : 0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopExecutionTests.MacOS.cs", "line": 535, "kind": "Start", "gpu": "false", "vals": {"cache": "cache", "port": "0", "size": "MacGpuWindow.Width x MacGpuWindow.Height"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.AudioWarmup.Linux.cs", "line": 124, "kind": "Run", "gpu": "false", "vals": {"control": "control", "clock": "clock", "cache": "Path.Combine(output, \"browser-cache\")", "port": "RecordingDebugPort", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Browser.Windows.cs", "line": 113, "kind": "Start", "gpu": "false", "vals": {"cache": "Path.Combine(output, \"browser-audio-cache\")", "port": "0", "size": "400 x 200"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Linux.cs", "line": 304, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "ServiceLookup.Get<TimeProvider>()", "cache": "Path.Combine(output, \"desktop-recording-refused-cache\")", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Linux.cs", "line": 447, "kind": "Start", "gpu": "false", "vals": {"cache": "Path.Combine(output, \"cef-import-cache\")", "port": "0", "size": "OrbScene.Width x OrbScene.Height"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Linux.cs", "line": 494, "kind": "Start", "gpu": "false", "vals": {"cache": "Path.Combine(output, \"browser-audio-cache\")", "port": "0", "size": "400 x 200"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Linux.cs", "line": 542, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "ServiceLookup.Get<TimeProvider>()", "cache": "Path.Combine(output, \"desktop-recording-cache\")", "port": "RecordingDebugPort", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Screen.Linux.cs", "line": 60, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "ServiceLookup.Get<TimeProvider>()", "cache": "cache", "port": "ScreenSlice.DebugPort", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "ScreenSlice.RecordingSize"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.Screen.Windows.cs", "line": 59, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "clock", "cache": "cache", "port": "ScreenSlice.DebugPort", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "ScreenSlice.RecordingSize"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopGpuTests.SpeechRecovery.Linux.cs", "line": 97, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "ServiceLookup.Get<TimeProvider>()", "cache": "Path.Combine(output, \"speech-recovery-cache\")", "port": "SpeechRecoveryDebugPort", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopRunEndTests.cs", "line": 75, "kind": "Run", "gpu": "false", "vals": {"control": "ServiceLookup.Get<IRunControl>()", "clock": "_clock", "cache": "\"cache\"", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopRunTests.cs", "line": 78, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "_clock", "cache": "\"cache\"", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopRunTests.cs", "line": 84, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "_clock", "cache": "\"cache\"", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopRunTests.cs", "line": 99, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "_clock", "cache": "\"cache\"", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize: null"}}, {"file": "tests/Denice.CrossPlatform.Tests/DesktopRunTests.cs", "line": 762, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "_clock", "cache": "\"cache\"", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "recordingSize"}}, {"file": "tests/Denice.CrossPlatform.Tests/MotionPreferenceTests.cs", "line": 89, "kind": "Run", "gpu": "false", "vals": {"control": "new RunControl()", "clock": "_clock", "cache": "\"cache\"", "port": "0", "gpuCopyTimeout": "TimeSpan.FromSeconds(10)", "recordingSize": "null"}}, {"file": "tests/Denice.CrossPlatform.Tests/SecondBrowserScenario.cs", "line": 70, "kind": "Start", "gpu": "false", "vals": {"cache": "cache", "port": "0", "size": "400 x 200"}}], "gets": [["Denice.Abstractions", 0], ["Denice.Boundaries", 0], ["Denice.Composition", 0], ["Denice.CrossPlatform", 23], ["Denice.CrossPlatform.Linux", 203], ["Denice.CrossPlatform.Linux.Hardware", 1], ["Denice.CrossPlatform.Linux.Native", 0], ["Denice.CrossPlatform.Linux.Proof", 19], ["Denice.CrossPlatform.MacOS", 95], ["Denice.CrossPlatform.MacOS.Diagnostics", 5], ["Denice.CrossPlatform.MacOS.Hardware", 42], ["Denice.CrossPlatform.MacOS.Native", 21], ["Denice.CrossPlatform.Posix", 6], ["Denice.CrossPlatform.Windows", 144], ["Denice.CrossPlatform.Windows.Hardware", 2], ["Denice.CrossPlatform.Windows.Native", 0], ["Denice.CrossPlatform.Windows.Proof", 9], ["Denice.Desktop", 167], ["Denice.Engine", 25], ["Denice.Runtime", 59], ["Denice.Scripting", 11], ["Denice.Updates", 42], ["Denice.Yaml", 0]], "begins": [278, 117]};
+const REPO = "src/ and tests/ paths are relative to the repo root (branch diagnostics/graphics-crash-degraded-orb-startup-sound, PR #215)";
+const NS = "http://www.w3.org/2000/svg";
+const C = n => getComputedStyle(document.documentElement).getPropertyValue("--" + n).trim();
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function defs(svg) {
+  const d = el("defs", {}, svg);
+  for (const [id, col] of [["ar", "#7d8aa0"], ["arHot", "#ffffff"], ["arBad", "#ff6b6b"], ["arGood", "#5fd68a"], ["arRust", "#e0703a"], ["arTest", "#9aa4b2"]]) {
+    const m = el("marker", { id: svg.id + id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, d);
+    el("path", { d: "M0,0 L10,5 L0,10 z", fill: col }, m);
+  }
+}
+function box(svg, x, y, w, h, color, lines, opts = {}) {
+  const g = el("g", { class: "box" }, svg);
+  el("rect", { class: "b", x, y, width: w, height: h, rx: opts.rx ?? 7, fill: opts.fill ?? "#1a2130", stroke: color }, g);
+  if (opts.band !== false) el("rect", { x, y, width: 5, height: h, rx: 2, fill: color }, g);
+  const fs = opts.fs ?? 12;
+  const total = lines.length * (fs + 3);
+  lines.forEach((t, i) => {
+    const tx = el("text", { x: x + (opts.left ? 12 : w / 2 + 2), y: y + h / 2 - total / 2 + (i + 1) * (fs + 3) - 3, "font-size": i === 0 ? fs : fs - 1, "text-anchor": opts.left ? "start" : "middle", "font-weight": i === 0 ? 600 : 400 }, g, t);
+    if (i > 0) tx.setAttribute("fill", opts.subFill ?? "#b9c2cf");
+  });
+  return g;
+}
+function label(svg, x, y, t, o = {}) { return el("text", Object.assign({ x, y, "font-size": 12, fill: "#9aa4b2" }, o), svg, t); }
+function selectBox(svg, g) { svg.querySelectorAll(".box.sel").forEach(b => b.classList.remove("sel")); g.classList.add("sel"); }
+
+/* ---------- tabs ---------- */
+document.querySelectorAll("header button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("header button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === b.dataset.s));
+});
+
+/* ================= 1. BIG PICTURE ================= */
+const G = {
+  contracts: ["contracts", "Contracts & basics: interfaces, the DI, YAML"],
+  engine: ["engine", "Engine: the core logic, and its .NET wrappers"],
+  desktop: ["desktop", "Desktop: window, frames, sound, recording, browser"],
+  os: ["os", "Per-OS: macOS / Windows / Linux code"],
+  runtime: ["runtime", "Runtime: the .NET entry program"],
+  scripting: ["scripting", "Scripting: diagnostics scripts"],
+  updates: ["updates", "Updates: updates and the settings file"],
+  tests: ["tests", "Tests"],
+};
+const col = i => 14 + i * 140, row = r => 110 + (r - 1) * 70, BW = 126, BH = 42;
+const P = [
+  ["Denice.Runtime", "runtime", 1, 3, "The .NET program the Rust host starts. Main starts the DI once, then runs the command (gui, settings, update, version).", [], "src/Denice.Runtime/Program.cs:124 (ServiceLookup.Start), Program.cs:142 (RunDesktop)"],
+  ["Denice.Updates", "updates", 2, 1, "Checks for and installs updates. Also holds SettingsFile, the reader for settings.yaml.", [], "src/Denice.Updates/SettingsFile.cs:32"],
+  ["Denice.Scripting", "scripting", 2, 2, "Loads, checks and runs diagnostics scripts on the Diagnostics screen.", [], "src/Denice.Scripting/Registration.cs"],
+  ["Denice.Engine", "engine", 2, 3, "The core: supervises the app's web server, the run control, clocks, status, startup timeline and the Diagnostics display. Picks exactly one per-OS project at build time (PlatformImplementation.targets).", [], "src/Denice.Engine/Registration.cs:27"],
+  ["Denice.CrossPlatform.MacOS.Diagnostics", "os", 2, 4, "Extra Core Audio checks, used only by the macOS tests.", [], "src/Denice.CrossPlatform.MacOS.Diagnostics/Registration.cs"],
+  ["Denice.CrossPlatform.Windows.Proof", "os", 2, 5, "Audio-redirection proof code, used only by the Windows proof tests.", [], "src/Denice.CrossPlatform.Windows.Proof/Registration.cs"],
+  ["Denice.CrossPlatform.Linux.Proof", "os", 2, 6, "Audio-redirection proof code (speech capture), used only by the Linux proof tests.", [], "src/Denice.CrossPlatform.Linux.Proof/Registration.cs"],
+  ["Denice.Yaml", "contracts", 3, 1, "Reads and writes YAML, for the settings file and diagnostics scripts.", [], "src/Denice.Yaml/"],
+  ["Denice.Boundaries", "engine", 3, 2, "Thin wrappers over .NET itself (the console, the build info), so the engine never calls them directly.", [], "src/Denice.Boundaries/Registration.cs:21"],
+  ["Denice.CrossPlatform.MacOS", "os", 3, 4, "What the desktop needs from macOS: the window, video encoder, audio redirection, Chromium host. Its PlatformServices.Register registers the whole macOS set.", [], "src/Denice.CrossPlatform.MacOS/PlatformServices.cs:25"],
+  ["Denice.CrossPlatform.Windows", "os", 3, 5, "What the desktop needs from Windows: the window, video encoder, audio redirection, Chromium host.", [], "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs:26"],
+  ["Denice.CrossPlatform.Linux", "os", 3, 6, "What the desktop needs from Linux: the window, video encoder, audio redirection, Chromium host, page speech.", [], "src/Denice.CrossPlatform.Linux/PlatformServices.cs:19"],
+  ["Denice.Desktop", "desktop", 4, 3, "The OS-neutral desktop: DesktopRun (the run loop), frames thread, mixer, recording, and the browser engine (CEF).", [], "src/Denice.Desktop/DesktopRun.cs:33"],
+  ["Denice.CrossPlatform.MacOS.Hardware", "os", 4, 4, "macOS hardware calls: Metal window, video writer, pixel buffers, audio input.", [], "src/Denice.CrossPlatform.MacOS.Hardware/Registration.cs"],
+  ["Denice.CrossPlatform.Windows.Hardware", "os", 4, 5, "Windows hardware calls: GPU device, textures, fences, ANGLE, Skia, video processor, sink writer.", [], "src/Denice.CrossPlatform.Windows.Hardware/Registration.cs"],
+  ["Denice.CrossPlatform.Linux.Hardware", "os", 4, 6, "Linux hardware calls: EGL graphics, GStreamer media, CUDA driver.", [], "src/Denice.CrossPlatform.Linux.Hardware/Registration.cs"],
+  ["Denice.CrossPlatform.Posix", "os", 5, 3, "Shared by macOS and Linux: the POSIX file system.", [], "src/Denice.CrossPlatform.Posix/Registration.cs:19"],
+  ["Denice.CrossPlatform.MacOS.Native", "os", 5, 4, "Raw macOS library calls: Objective-C runtime, CoreFoundation, CoreMedia, AudioToolbox, AppKit.", [], "src/Denice.CrossPlatform.MacOS.Native/Registration.cs"],
+  ["Denice.CrossPlatform.Windows.Native", "os", 5, 5, "Raw Windows library calls: COM, waveOut hooks, Win32 window.", [], "src/Denice.CrossPlatform.Windows.Native/Registration.cs"],
+  ["Denice.CrossPlatform.Linux.Native", "os", 5, 6, "Raw Linux library calls: X11, PulseAudio, ALSA.", [], "src/Denice.CrossPlatform.Linux.Native/Registration.cs"],
+  ["Denice.CrossPlatform", "os", 6, 3, "The OS-neutral part of the OS layer: file, folder, environment and random-number adapters. Every OS project builds on it.", [], "src/Denice.CrossPlatform/Registration.cs:23"],
+  ["Denice.Abstractions", "contracts", 7, 3, "The interfaces (contracts) the projects talk through, e.g. IPlatformDesktop, IRunControl, IConsole.", [], "src/Denice.Abstractions/Contracts/IPlatformDesktop.cs:42"],
+  ["Denice.Composition", "contracts", 8, 3, "The DI itself: Registrar, layers, ServiceLookup.Start and ServiceLookup.Get<T>().", [], "src/Denice.Composition/ServiceLookup.cs:30"],
+  ["Denice.Tests", "tests", 5, 0, "Unit tests for the engine, updates, scripting and the DI.", [], "tests/Denice.Tests/Denice.Tests.csproj"],
+  ["Denice.Runtime.Tests", "tests", 5, 1, "Drives the real Program.Run inside a test layer, with a fake desktop swapped in.", [], "tests/Denice.Runtime.Tests/Denice.Runtime.Tests.csproj"],
+  ["Denice.CrossPlatform.Tests", "tests", 6, 0, "Desktop, browser, GPU, audio and per-OS tests. Most tests in section 3 live here.", [], "tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj"],
+  ["Denice.TestHelpers", "tests", 7, 1, "Shared fakes and TestLookup / TestLayer (how a test swaps services).", [], "tests/Denice.TestHelpers/TestLookup.cs:24"],
+];
+// Project references, read from each .csproj (ProjectReference). "cond" = added by a build condition.
+const E = [
+  ["Denice.Abstractions", "Denice.Composition"], ["Denice.Boundaries", "Denice.Abstractions"],
+  ["Denice.CrossPlatform.Linux.Hardware", "Denice.Composition"], ["Denice.CrossPlatform.Linux.Native", "Denice.Composition"],
+  ["Denice.CrossPlatform.Linux.Proof", "Denice.CrossPlatform.Linux"],
+  ["Denice.CrossPlatform.Linux", "Denice.Abstractions"], ["Denice.CrossPlatform.Linux", "Denice.CrossPlatform"], ["Denice.CrossPlatform.Linux", "Denice.Desktop"], ["Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Hardware"], ["Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Native"], ["Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Posix"],
+  ["Denice.CrossPlatform.MacOS.Diagnostics", "Denice.CrossPlatform.MacOS"],
+  ["Denice.CrossPlatform.MacOS.Hardware", "Denice.CrossPlatform.MacOS.Native"], ["Denice.CrossPlatform.MacOS.Native", "Denice.Composition"],
+  ["Denice.CrossPlatform.MacOS", "Denice.Abstractions"], ["Denice.CrossPlatform.MacOS", "Denice.CrossPlatform"], ["Denice.CrossPlatform.MacOS", "Denice.Desktop"], ["Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Hardware"], ["Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.Posix"],
+  ["Denice.CrossPlatform.Posix", "Denice.Abstractions"], ["Denice.CrossPlatform.Posix", "Denice.CrossPlatform"],
+  ["Denice.CrossPlatform.Windows.Hardware", "Denice.Composition"], ["Denice.CrossPlatform.Windows.Native", "Denice.Composition"],
+  ["Denice.CrossPlatform.Windows.Proof", "Denice.CrossPlatform.Windows"],
+  ["Denice.CrossPlatform.Windows", "Denice.Abstractions"], ["Denice.CrossPlatform.Windows", "Denice.CrossPlatform"], ["Denice.CrossPlatform.Windows", "Denice.Desktop"], ["Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Hardware"], ["Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Native"],
+  ["Denice.CrossPlatform", "Denice.Abstractions"],
+  ["Denice.Desktop", "Denice.Abstractions"], ["Denice.Desktop", "Denice.CrossPlatform"],
+  ["Denice.Engine", "Denice.Abstractions"], ["Denice.Engine", "Denice.Boundaries"],
+  ["Denice.Engine", "Denice.CrossPlatform", "cond"], ["Denice.Engine", "Denice.CrossPlatform.MacOS", "cond"], ["Denice.Engine", "Denice.CrossPlatform.Windows", "cond"], ["Denice.Engine", "Denice.CrossPlatform.Linux", "cond"],
+  ["Denice.Runtime", "Denice.Updates"], ["Denice.Runtime", "Denice.Scripting"], ["Denice.Runtime", "Denice.Engine"],
+  ["Denice.Scripting", "Denice.Abstractions"], ["Denice.Scripting", "Denice.Yaml"],
+  ["Denice.Updates", "Denice.Abstractions"], ["Denice.Updates", "Denice.Yaml"],
+  ["Denice.CrossPlatform.Tests", "Denice.TestHelpers", "test"], ["Denice.CrossPlatform.Tests", "Denice.CrossPlatform.Linux.Proof", "test"], ["Denice.CrossPlatform.Tests", "Denice.CrossPlatform.MacOS.Diagnostics", "test"], ["Denice.CrossPlatform.Tests", "Denice.CrossPlatform.Windows.Proof", "test"],
+  ["Denice.Runtime.Tests", "Denice.Runtime", "test"], ["Denice.Runtime.Tests", "Denice.TestHelpers", "test"],
+  ["Denice.TestHelpers", "Denice.Runtime", "test"],
+  ["Denice.Tests", "Denice.Composition", "test"], ["Denice.Tests", "Denice.Engine", "test"], ["Denice.Tests", "Denice.Updates", "test"], ["Denice.Tests", "Denice.Scripting", "test"], ["Denice.Tests", "Denice.TestHelpers", "test"],
+];
+const CONDNOTE = {
+  "Denice.Engine>Denice.CrossPlatform": "Added by src/Denice.CrossPlatform/PlatformImplementation.targets:29 (imported by Denice.Engine.csproj).",
+  "Denice.Engine>Denice.CrossPlatform.MacOS": "Only on a macOS build: PlatformImplementation.targets:43-45 picks exactly one OS project by the build's runtime ID.",
+  "Denice.Engine>Denice.CrossPlatform.Windows": "Only on a Windows build: PlatformImplementation.targets:33-35.",
+  "Denice.Engine>Denice.CrossPlatform.Linux": "Only on a Linux build: PlatformImplementation.targets:38-40.",
+  "Denice.CrossPlatform.Tests>Denice.CrossPlatform.Linux.Proof": "Only on Linux with the audio-proof switch on (Denice.CrossPlatform.Tests.csproj:62-63).",
+  "Denice.CrossPlatform.Tests>Denice.CrossPlatform.MacOS.Diagnostics": "Only on macOS (Denice.CrossPlatform.Tests.csproj:67-68).",
+  "Denice.CrossPlatform.Tests>Denice.CrossPlatform.Windows.Proof": "Only on Windows with the audio-proof switch on (Denice.CrossPlatform.Tests.csproj:72-73).",
+};
+const PM = Object.fromEntries(P.map(p => [p[0], { name: p[0], group: p[1], r: p[2], c: p[3], desc: p[4], where: p[6], x: col(p[3]), y: row(p[2]) }]));
+function shortLines(n) {
+  const s = n.replace(/^Denice\./, "");
+  if (s.startsWith("CrossPlatform.")) return ["CrossPlatform", s.slice("CrossPlatform".length)];
+  return [s];
+}
+const RUST = {
+  loader: { t: ["denice", "the loader (Rust)"], x: 14, desc: "Starts the highest installed version, restarts into newer ones, falls back from broken ones, and hands over to a replaced loader.", where: ["rust/crates/denice-loader/src/main.rs:12", "rust/crates/denice-loader/src/launcher.rs:15 (starts the entry as a child process)", "rust/crates/denice-loader/Cargo.toml:3 (its description)"] },
+  entry: { t: ["denice-entry", "the host (Rust)"], x: 214, desc: "The versioned entry (denice-v<version>-<rid>): replaces an older loader, then hosts .NET and runs Denice Runtime.", where: ["rust/crates/denice-entry/src/main.rs:12", "rust/crates/denice-entry/src/hosting.rs:98 (run)", "rust/crates/denice-entry/src/hosting.rs:123 (loads hostfxr)"] },
+  fxr: { t: ["hostfxr", ".NET's own starter"], x: 414, desc: ".NET's host resolver, shipped beside Denice in the version folder. The host calls hostfxr_main_startupinfo exactly as .NET's own apphost does.", where: ["rust/crates/denice-entry/src/hosting.rs:3-4", "rust/crates/denice-entry/src/hosting.rs:89 (hostfxr_path)"] },
+  dll: { t: ["Denice.Runtime.dll", "the .NET runtime loads it"], x: 614, desc: "The DLL the host asks .NET to run. Its Main is in Denice.Runtime/Program.cs.", where: ["rust/crates/denice-core/src/protocol.rs:42 (RUNTIME_ASSEMBLY)", "src/Denice.Runtime/Denice.Runtime.csproj (ships as a DLL; the .NET apphost is deleted)"] },
+  helper: { t: ["denice-browser-helper", "started by the browser"], x: 836, desc: "The one program the browser engine (CEF) starts for each of its own processes (graphics, renderer…). No .NET loads in it.", where: ["rust/crates/denice-browser-helper/src/main.rs:18", "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:58 (BrowserSubprocessPath points CEF at it)"] },
+  core: { t: ["denice-core", "shared Rust code"], x: 214, desc: "Shared Rust library used by the loader, entry and browser helper: install layout, platform names, the loader protocol, swapping, versions.", where: ["rust/crates/denice-core/src/lib.rs", "rust/Cargo.toml (workspace members)"] },
+};
+function side1Project(p) {
+  const out = E.filter(e => e[0] === p.name), inn = E.filter(e => e[1] === p.name);
+  const regs = DATA.regs[p.name] || [];
+  const g = G[p.group];
+  let h = `<h2>${esc(p.name)}</h2><p><span class="chip" style="background:${C(g[0])}33;color:${C(g[0])}">${esc(g[1].split(":")[0])}</span></p><p>${esc(p.desc)}</p>`;
+  h += `<h3>Where</h3><div class="path">${esc(p.where)}</div>`;
+  h += `<h3>References (${out.length})</h3><ul class="plain">${out.map(e => `<li>→ ${esc(e[1])}${e[2] === "cond" || CONDNOTE[e[0] + ">" + e[1]] ? ` <span class="hint">— ${esc(CONDNOTE[e[0] + ">" + e[1]] || "")}</span>` : ""}</li>`).join("") || '<li class="hint">nothing</li>'}</ul>`;
+  h += `<h3>Referenced by (${inn.length})</h3><ul class="plain">${inn.map(e => `<li>← ${esc(e[0])}</li>`).join("") || '<li class="hint">nothing</li>'}</ul>`;
+  if (p.group !== "tests") h += `<h3>Services it registers</h3><p>${regs.length ? `${regs.length} — listed in tab 2` : "none (it has no Register method)"}</p>`;
+  document.getElementById("side1").innerHTML = h;
+}
+function side1Rust(r) {
+  document.getElementById("side1").innerHTML = `<h2>${esc(r.t[0])}</h2><p class="hint">${esc(r.t[1])}</p><p>${esc(r.desc)}</p><h3>Where</h3>${r.where.map(w => `<div class="path">${esc(w)}</div>`).join("")}`;
+}
+function side1Intro() {
+  document.getElementById("side1").innerHTML = `<h2>The big picture</h2>
+  <p><b>Top strip:</b> how Denice starts. The Rust loader starts the Rust host, the host loads .NET, and .NET runs Denice.Runtime.dll.</p>
+  <p><b>Below:</b> every .NET project as a box. An arrow means "this project uses that one" (a project reference in its .csproj). Names drop the leading <code>Denice.</code></p>
+  <h3>Colours</h3><div class="legend">${Object.values(G).map(g => `<span><i style="background:${C(g[0])}"></i>${esc(g[1])}</span>`).join("")}<span><i style="background:var(--rust)"></i>Rust programs</span></div>
+  <h3>Arrow styles</h3><ul class="plain"><li>solid — always referenced</li><li>dotted — picked at build time: Engine gets exactly one OS project, the one for the OS being built</li><li>dashed grey — a test project's reference</li></ul>
+  <p class="hint">Hover a box to light up its arrows. Click it for paths. ${esc(REPO)}.</p>`;
+}
+function drawBig() {
+  const svg = document.getElementById("svg1"); svg.innerHTML = ""; defs(svg);
+  // Rust strip
+  el("rect", { x: 4, y: 4, width: 992, height: 84, rx: 10, fill: "#1a1410", stroke: "#4a2c1c" }, svg);
+  label(svg, 14, 20, "HOW IT STARTS  (Rust)", { "font-size": 11, "font-weight": 700, fill: "#e0703a" });
+  const rb = {};
+  for (const k of ["loader", "entry", "fxr", "dll", "helper"]) {
+    const r = RUST[k];
+    const g = box(svg, r.x, 28, k === "helper" ? 150 : 150, 40, C("rust"), r.t, { fill: "#24180f" });
+    g.onclick = () => { selectBox(svg, g); side1Rust(r); };
+    rb[k] = r;
+  }
+  const arrowR = (x1, x2, t) => { el("path", { d: `M${x1},48 L${x2},48`, stroke: "#e0703a", "stroke-width": 1.6, fill: "none", "marker-end": `url(#svg1arRust)` }, svg); label(svg, (x1 + x2) / 2, 42, t, { "text-anchor": "middle", "font-size": 10, fill: "#d9a07f" }); };
+  arrowR(166, 212, "starts"); arrowR(366, 412, "loads"); arrowR(566, 612, "runs");
+  const coreG = el("g", { class: "box" }, svg); el("rect", { class: "b", x: 14, y: 71, width: 560, height: 15, rx: 4, fill: "#1a1410", stroke: "#1a1410" }, coreG); label(coreG, 18, 82, "loader, host and browser helper all build on denice-core (shared Rust code) — click", { "font-size": 10.5, fill: "#d9a07f" }); coreG.onclick = () => { selectBox(svg, coreG); side1Rust(RUST.core); };
+  const cg = box(svg, 380 + 0, 92 - 20, 0, 0, C("rust"), [""]); cg.remove();
+  // .NET frame
+  el("rect", { x: 4, y: 94, width: 992, height: 592, rx: 10, fill: "#121722", stroke: "#283244" }, svg);
+  label(svg, 14, 110, ".NET PROJECTS  (arrow = uses)", { "font-size": 11, "font-weight": 700, fill: "#7f8ba0" });
+  // dll -> Runtime
+  el("path", { d: `M${689},68 C 689,90 ${col(3) + BW / 2},88 ${col(3) + BW / 2},${row(1) - 2}`, stroke: "#e0703a", "stroke-width": 1.6, fill: "none", "marker-end": "url(#svg1arRust)" }, svg);
+  // tests frame
+  el("rect", { x: 8, y: row(5) - 22, width: 284, height: 3 * 70 + 30, rx: 9, fill: "#151a22", stroke: "#3a4150", "stroke-dasharray": "6 4" }, svg);
+  label(svg, 16, row(5) - 8, "TESTS (kept apart from the product)", { "font-size": 10.5, "font-weight": 700, fill: "#9aa4b2" });
+  // OS frames
+  [["macOS", 4], ["Windows", 5], ["Linux", 6]].forEach(([n, c]) => {
+    el("rect", { x: col(c) - 5, y: row(2) - 18, width: BW + 10, height: 4 * 70 + 26, rx: 9, fill: "none", stroke: "#24423d", "stroke-dasharray": "3 3" }, svg);
+    label(svg, col(c) + BW / 2, row(2) - 6, n, { "text-anchor": "middle", "font-size": 10.5, "font-weight": 700, fill: "#3fc1b0" });
+  });
+  // edges
+  const edgeEls = [];
+  const eg = el("g", {}, svg);
+  for (const e of E) {
+    const a = PM[e[0]], b = PM[e[1]];
+    let d;
+    const ax = a.x + BW / 2, bx = b.x + BW / 2;
+    if (b.r > a.r) { const y1 = a.y + BH, y2 = b.y; d = `M${ax},${y1} C ${ax},${y1 + 30} ${bx},${y2 - 30} ${bx},${y2 - 1}`; }
+    else if (b.r < a.r) { const y1 = a.y, y2 = b.y + BH; d = `M${ax},${y1} C ${ax},${y1 - 30} ${bx},${y2 + 30} ${bx},${y2 + 1}`; }
+    else { const right = b.c > a.c; const x1 = right ? a.x + BW : a.x, x2 = right ? b.x : b.x + BW; d = `M${x1},${a.y + BH / 2} L${x2 + (right ? -1 : 1)},${b.y + BH / 2}`; }
+    const stroke = e[2] === "test" ? "#9aa4b2" : C(a.group);
+    const p = el("path", { d, class: "edge" + (e[2] === "test" ? " test" : "") + (e[2] === "cond" ? " cond" : ""), stroke, "marker-end": `url(#svg1${e[2] === "test" ? "arTest" : "ar"})` }, eg);
+    p.dataset.from = e[0]; p.dataset.to = e[1]; p.dataset.test = e[2] === "test" ? 1 : 0;
+    edgeEls.push(p);
+  }
+  // boxes
+  for (const p of Object.values(PM)) {
+    const g = box(svg, p.x, p.y, BW, BH, C(G[p.group][0]), shortLines(p.name), { fs: 12 });
+    const hot = on => edgeEls.forEach(x => { const mine = x.dataset.from === p.name || x.dataset.to === p.name; x.classList.toggle("hot", on && mine); x.classList.toggle("cold", on && !mine); });
+    g.onmouseenter = () => hot(true); g.onmouseleave = () => hot(false);
+    g.onclick = () => { selectBox(svg, g); side1Project(p); };
+  }
+  label(svg, col(3) + BW / 2 - 6, row(2) + BH + 16, "picks one OS ⋯", { "text-anchor": "end", "font-size": 10.5, fill: "#3fc1b0" });
+  document.getElementById("showTests").onchange = ev => edgeEls.forEach(x => { if (x.dataset.test === "1") x.style.display = ev.target.checked ? "" : "none"; });
+  side1Intro();
+}
+
+/* ================= 2. DI ================= */
+const OWN = n => (DATA.regs[n] || []).length;
+function regTable(name) {
+  const rs = DATA.regs[name] || [];
+  return `<table>${rs.map(r => `<tr><td class="t">${esc(r.type)}</td><td class="l" title="${esc(r.file)}">${esc(r.file.split("/").pop())}:${r.line}</td></tr>`).join("")}</table>`;
+}
+function side2List(open) {
+  const names = P.map(p => p[0]).filter(n => DATA.regs[n]);
+  const total = names.reduce((s, n) => s + OWN(n), 0);
+  let h = `<h2>Who registers what</h2><p>${total} registrations in ${names.length} projects. Every one is <code>Shared</code> (made once, then reused); <code>Each</code> (new every time) is not used anywhere in src/.</p><p class="hint">A build only contains one OS's projects, so a Mac build registers only the macOS rows below. Click a row's file to see its path in the tooltip.</p>`;
+  for (const n of names) {
+    const file = DATA.regs[n][0].file;
+    h += `<details ${n === open ? "open" : ""} id="d-${n}"><summary><b>${esc(n.replace(/^Denice\./, ""))}</b><em>${OWN(n)}</em></summary><div class="path" style="padding:2px 9px 4px">${esc(file)}</div>${regTable(n)}</details>`;
+  }
+  h += `<h3>Not registered anywhere</h3><p><b>SettingsFile</b> (Denice.Updates) — made with <code>new SettingsFile()</code> where it is needed: <span class="path">src/Denice.Runtime/Program.cs:210, :424; src/Denice.Updates/UpdateSettings.cs:30</span></p>`;
+  const side = document.getElementById("side2"); side.innerHTML = h;
+  if (open) { const d = document.getElementById("d-" + open); if (d) d.scrollIntoView({ block: "start" }); }
+}
+function drawDI() {
+  const svg = document.getElementById("svg2"); svg.innerHTML = ""; defs(svg);
+  const hdr = (x, y, n, t) => { el("circle", { cx: x + 10, cy: y - 5, r: 10, fill: "#2c3546" }, svg); label(svg, x + 10, y - 1, n, { "text-anchor": "middle", "font-size": 11.5, "font-weight": 700, fill: "#fff" }); label(svg, x + 26, y, t, { "font-size": 13.5, "font-weight": 700, fill: "#e6e9ef" }); };
+  // --- 1. Register tree
+  hdr(8, 22, "1", "Register: each project adds its services");
+  const node = (x, y, w, name, extra, color, key) => {
+    const g = box(svg, x, y, w, 34, color, [name.replace(/^Denice\./, "") + (extra ? "" : ""), extra || ""].filter(Boolean), { fs: 11.5, left: true });
+    g.onclick = () => { selectBox(svg, g); side2List(key || name); };
+    return g;
+  };
+  const line = (x1, y1, x2, y2) => el("path", { d: `M${x1},${y1} L${x1},${y2} L${x2},${y2}`, stroke: "#55627a", fill: "none", "stroke-width": 1.3 }, svg);
+  const mg = box(svg, 10, 34, 326, 36, C("runtime"), ["Program.Main", "ServiceLookup.Start(Registration.Register) · Program.cs:124"], { fs: 12, left: true });
+  mg.onclick = () => { selectBox(svg, mg); document.getElementById("side2").innerHTML = `<h2>Program.Main</h2><p>The only place production starts the DI. It passes Runtime's Register method; once that returns, the production layer is locked and nothing more can be registered.</p><div class="path">src/Denice.Runtime/Program.cs:124</div><div class="path">src/Denice.Composition/ServiceLookup.cs:30 (Start)</div><div class="path">src/Denice.Composition/Layer.cs:249 ("production is locked")</div>`; };
+  let y = 80;
+  const T = [
+    [0, "Denice.Runtime", "runtime"], [1, "Denice.Engine", "engine"], [2, "Denice.Boundaries", "engine"], [2, "Denice.CrossPlatform", "os"],
+    [2, "PlatformServices.Register — one per OS", "os", "pick"],
+    [1, "Denice.Scripting", "scripting"],
+  ];
+  const X = d => 22 + d * 26;
+  const pos = {};
+  for (const [d, n, g, special] of T) {
+    const w = 300 - d * 26;
+    const extra = special ? "macOS · Windows · Linux, chosen at build time" : `${OWN(n)} own services · Registration.cs`;
+    const gg = node(X(d), y, w, n, extra, C(g), special ? "Denice.CrossPlatform.MacOS" : n);
+    pos[n] = y; if (d > 0) line(X(d) - 13, y - 22, X(d), y + 17);
+    y += 42;
+  }
+  // per-OS fan
+  const os = [
+    ["macOS", "Denice.CrossPlatform.MacOS", ["Denice.CrossPlatform.Posix", "Denice.CrossPlatform.MacOS.Native", "Denice.CrossPlatform.MacOS.Hardware", "Denice.Desktop"]],
+    ["Windows", "Denice.CrossPlatform.Windows", ["Denice.CrossPlatform.Windows.Native", "Denice.CrossPlatform.Windows.Hardware", "Denice.Desktop"]],
+    ["Linux", "Denice.CrossPlatform.Linux", ["Denice.CrossPlatform.Posix", "Denice.Desktop", "Denice.CrossPlatform.Linux.Native", "Denice.CrossPlatform.Linux.Hardware"]],
+  ];
+  const py = pos["PlatformServices.Register — one per OS"] + 17;
+  let oy = y + 4;
+  el("path", { d: `M${X(2) + 150},${py + 17} L${X(2) + 150},${oy - 4}`, stroke: "#3fc1b0", "stroke-dasharray": "3 3", fill: "none" }, svg);
+  os.forEach(([osn, proj, calls], i) => {
+    const x = 10 + i * 104, w = 100;
+    const g = box(svg, x, oy, w, 30, C("os"), [osn, `${OWN(proj)} own`], { fs: 11.5 });
+    g.onclick = () => { selectBox(svg, g); side2List(proj); };
+    calls.forEach((c, j) => {
+      const cg = box(svg, x, oy + 36 + j * 26, w, 22, c === "Denice.Desktop" ? C("desktop") : C("os"), [c.replace(/^Denice\.(CrossPlatform\.)?/, "").replace(/^(MacOS|Windows|Linux)\./, "") + ` (${OWN(c)})`], { fs: 10.5 });
+      cg.onclick = () => { selectBox(svg, cg); side2List(c); };
+    });
+  });
+  label(svg, 10, oy + 36 + 4 * 26 + 12, "(n) = services that project registers. Click any box for the list.", { "font-size": 10.5 });
+
+  // --- 2. Fetch
+  const fx = 345;
+  hdr(fx, 22, "2", "Fetch: asked for where it is used");
+  const fg = box(svg, fx, 34, 300, 54, C("contracts"), ["ServiceLookup.Get<T>()", "ServiceLookup.cs:43 — called anywhere, no constructor", "parameters. Shared services are built once, then kept."], { fs: 12, left: true });
+  fg.onclick = () => { selectBox(svg, fg); document.getElementById("side2").innerHTML = `<h2>ServiceLookup.Get&lt;T&gt;()</h2><p>How code gets a service: it asks the lookup at the point of use. The lookup starts at the top layer and walks down until a layer registers T. A Shared service is built the first time and kept.</p><div class="path">src/Denice.Composition/ServiceLookup.cs:43</div><div class="path">src/Denice.Composition/Layer.cs:154 (Find: walks down the layers)</div><div class="path">src/Denice.Composition/Registrar.cs:26 (Shared), :38 (Each)</div>`; };
+  // bar chart of Get uses
+  const GETS = DATA.gets.filter(g => g[1] > 0).sort((a, b) => b[1] - a[1]);
+  const max = GETS[0][1];
+  label(svg, fx, 108, "ServiceLookup.Get<…> calls per project (src/)", { "font-size": 11, "font-weight": 600, fill: "#c3cad5" });
+  GETS.forEach(([n, v], i) => {
+    const yy = 116 + i * 15.5;
+    label(svg, fx + 168, yy + 10, n.replace(/^Denice\./, ""), { "text-anchor": "end", "font-size": 10.5, fill: "#b9c2cf" });
+    el("rect", { x: fx + 174, y: yy + 1, width: Math.max(2, 116 * v / max), height: 11, rx: 2, fill: C(PM[n] ? G[PM[n].group][0] : "contracts"), opacity: .85 }, svg);
+    label(svg, fx + 178 + 116 * v / max, yy + 10, v, { "font-size": 10, fill: "#9aa4b2" });
+  });
+
+  // --- 3. Tests swap via layers
+  const tx = 675;
+  hdr(tx, 22, "3", "Tests: put a layer on top");
+  const L = (y, h, title, sub, color, fill) => { const g = el("g", { class: "box" }, svg); el("rect", { class: "b", x: tx, y, width: 315, height: h, rx: 8, fill, stroke: color }, g); label(g, tx + 12, y + 19, title, { "font-size": 12.5, "font-weight": 700, fill: "#e6e9ef" }); sub.forEach((s, i) => label(g, tx + 12, y + 37 + i * 15, s, { "font-size": 11, fill: "#c3cad5" })); return g; };
+  const tl = L(36, 118, "Test layer — asked first", ["TestLookup.Begin(Unfaked.Fail | Production)", "t.Use(fake)       swap in an object", "t.Shared / t.Each  register a test-only maker", "t.Wrap<T>(real => …)  wrap the real one", "t.Register(…)      add a whole project's set"], C("tests"), "#1d222b");
+  tl.onclick = () => { selectBox(svg, tl); document.getElementById("side2").innerHTML = `<h2>Test layer</h2><p>A test begins a layer on top of production. Anything it registers wins; anything it doesn't is either production's (<code>Unfaked.Production</code>) or a failure naming the service (<code>Unfaked.Fail</code>). The test must choose.</p><p>Disposing the layer ends it and disposes what it built.</p><div class="path">tests/Denice.TestHelpers/TestLookup.cs:24 (Begin), :38 (BeginForProcess)</div><div class="path">tests/Denice.TestHelpers/TestLayer.cs:30 Use, :43 Shared, :56 Each, :69 Wrap, :84 Register</div><div class="path">tests/Denice.TestHelpers/Unfaked.cs</div><div class="path">src/Denice.Composition/Layer.cs (the layer itself)</div><h3>How much it is used</h3><p>${DATA.begins[0]} TestLookup.Begin calls in ${DATA.begins[1]} test files (pushed branch).</p>`; };
+  el("path", { d: `M${tx + 157},156 L${tx + 157},196`, stroke: "#9aa4b2", "stroke-width": 1.6, "stroke-dasharray": "5 3", fill: "none", "marker-end": "url(#svg2arTest)" }, svg);
+  label(svg, tx + 166, 172, "not registered here?", { "font-size": 10.5 });
+  label(svg, tx + 166, 186, "Production: use the real one", { "font-size": 10.5 });
+  label(svg, tx + 166, 199, "Fail: error naming it", { "font-size": 10.5 });
+  const pl = L(206, 62, "Production layer — locked", ["exactly what the app registers (tab 1 tree)", "TestLookup starts it once per test process"], C("runtime"), "#172117");
+  pl.onclick = () => { selectBox(svg, pl); document.getElementById("side2").innerHTML = `<h2>Production layer</h2><p>The bottom layer: the same registrations the app runs, started once by TestLookup in a test process (or by Program.Main in the app), then locked.</p><div class="path">src/Denice.Composition/Lookup.cs:55 (Start), :74 (StartForTests)</div><div class="path">src/Denice.Composition/Layer.cs:103 (Lock)</div>`; };
+  // example
+  label(svg, tx, 290, "Good pattern: real path, one thing swapped", { "font-size": 12, "font-weight": 700, fill: "#5fd68a" });
+  const ex = box(svg, tx, 298, 315, 92, C("good"), ["DiagnosticsCliTests.cs:145", "t.Use(FakeDesktop.Create(…))", "→ then runs the real Program.Run: settings are", "read and RunDesktop fetches the fake desktop", "from the DI, exactly as the app does."], { fs: 12, left: true, fill: "#13211a" });
+  ex.onclick = () => { selectBox(svg, ex); document.getElementById("side2").innerHTML = `<h2>One swap, real path</h2><p>Runtime tests swap only the desktop (a fake IPlatformDesktop) and then run the real command. Everything above the desktop — settings, RunDesktop, the DI fetches — is the shipped code.</p><div class="path">tests/Denice.Runtime.Tests/DiagnosticsCliTests.cs:145</div><div class="path">tests/Denice.Runtime.Tests/DesktopCliTests.cs:33</div><div class="path">tests/Denice.TestHelpers/FakeDesktop.cs:10</div>`; };
+  label(svg, tx, 418, "Another one — wrap the real service:", { "font-size": 12, "font-weight": 700, fill: "#c3cad5" });
+  const ex2 = box(svg, tx, 426, 315, 52, C("tests"), ["DesktopExecutionTests.MacOS.cs:641", "layer.Wrap<IChromiumHost>(real => new …(real))"], { fs: 11.5, left: true });
+  ex2.onclick = () => { selectBox(svg, ex2); document.getElementById("side2").innerHTML = `<h2>Wrap</h2><p>A test can keep the real service and wrap it, changing one behaviour.</p><div class="path">tests/Denice.CrossPlatform.Tests/DesktopExecutionTests.MacOS.cs:641</div><div class="path">tests/Denice.CrossPlatform.Tests/AudioRedirectionProofTests.Linux.cs:114</div><div class="path">src/Denice.Composition/Layer.cs:117 (Wrap)</div>`; };
+  label(svg, tx, 510, "Words used here", { "font-size": 12, "font-weight": 700, fill: "#c3cad5" });
+  ["DI — \"dependency injection\": one central place", "that builds services and hands them out.", "Service — an object other code needs, asked", "for by its type (e.g. IRunControl).", "Layer — one set of registrations; a test's", "layer sits on top of production's."].forEach((s, i) => label(svg, tx, 528 + i * 15, s, { "font-size": 11, fill: "#9aa4b2" }));
+  side2List(null);
+}
+
+/* ================= 3. START PATH ================= */
+const PARAMS = [
+  ["application", "IApplicationSession", "made by ApplicationSessionMaker (from the DI)", "made"],
+  ["startup", "IStartupTimeline", "made by StartupTimelineMaker (from the DI)", "made"],
+  ["recordingPath", "string?", "command line --record", "cli"],
+  ["durationSeconds", "double?", "command line --duration", "cli"],
+  ["control", "IRunControl", "ServiceLookup.Get<IRunControl>()", "di"],
+  ["clock", "TimeProvider", "ServiceLookup.Get<TimeProvider>()", "di"],
+  ["browserCachePath", "string", "settings.ReadBrowserCachePath()", "set"],
+  ["browserDebugPort", "int", "settings.ReadBrowserDebugPort()", "set"],
+  ["browserGpuCopyTimeout", "TimeSpan", "settings.ReadBrowserGpuCopyTimeout()", "set"],
+  ["webEngineGpuOwnProcess", "bool", "settings.ReadWebEngineGpuOwnProcess()  → true by default", "set"],
+  ["recordingSize", "Size?", "settings.ReadRecordingSize()", "set"],
+];
+const SRC = { di: ["from the DI", "#5b9cf5"], set: ["from settings", "#e6d35a"], cli: ["command line", "#9aa4b2"], made: ["made in RunGui", "#b07cf0"] };
+function side3Call(file, calls) {
+  let h = `<h2>${esc(file.split("/").pop())}</h2><div class="path">${esc(file)}</div><p class="hint" style="margin-top:6px">Read from the pushed branch (origin/diagnostics/graphics-crash-degraded-orb-startup-sound).</p>`;
+  for (const c of calls) {
+    h += `<div class="call"><div><b>line ${c.line}</b> · ${c.kind === "Run" ? "IPlatformDesktop.Run" : "IPlatformBrowser.Start"} · gpu <span class="chip ${c.gpu}">${c.gpu}</span></div>`;
+    for (const k in c.vals) h += `<div><span class="k">${esc(k)}:</span> <span class="mono">${esc(c.vals[k])}</span></div>`;
+    h += `</div>`;
+  }
+  document.getElementById("side3").innerHTML = h;
+}
+function side3Intro() {
+  const runs = DATA.calls.filter(c => c.kind === "Run"), starts = DATA.calls.filter(c => c.kind === "Start");
+  const cnt = (a, v) => a.filter(c => c.gpu === v).length;
+  document.getElementById("side3").innerHTML = `<h2>Why this page exists</h2>
+  <p><b>Left:</b> the path the shipped app takes from the settings file to the browser starting.</p>
+  <p><b>Right:</b> every test that skips that path and calls the desktop or the browser directly, typing in its own values.</p>
+  <h3>The setting that drifted</h3>
+  <p><code>webengine.gpuProcess</code> — whether the browser's graphics run as their own process. The app reads it from settings; by default it is <span class="chip true">true</span> (own process, so a graphics crash can't take Denice down).</p>
+  <ul class="plain"><li>Run calls: <span class="chip false">false ×${cnt(runs, "false")}</span> <span class="chip true">true ×${cnt(runs, "true")}</span></li>
+  <li style="margin-top:4px">Start calls: <span class="chip false">false ×${cnt(starts, "false")}</span> <span class="chip true">true ×${cnt(starts, "true")}</span> <span class="chip missing">missing ×${cnt(starts, "missing")}</span></li></ul>
+  <p style="margin-top:8px">So no test that runs the whole desktop runs it the way it ships.</p>
+  <h3>"Missing"</h3><p>AudioProofDriver.cs:87 passes 5 values to a Start that takes 6. It only compiles in the Windows/Linux audio-proof build (Denice.CrossPlatform.Tests.csproj:126-127), so the normal build never notices.</p>
+  <p class="hint">Counts: ${DATA.calls.length} direct calls in ${new Set(DATA.calls.map(c => c.file)).size} test files. Click a test box for each call's line and values.</p>`;
+}
+function drawStart() {
+  const svg = document.getElementById("svg3"); svg.innerHTML = ""; defs(svg);
+  const PX = 44, PW = 420;
+  const info = (g, title, body, paths) => g.onclick = () => { selectBox(svg, g); document.getElementById("side3").innerHTML = `<h2>${title}</h2><p>${body}</p>${paths.map(p => `<div class="path">${esc(p)}</div>`).join("")}`; };
+  label(svg, PX, 16, "THE SHIPPED PATH", { "font-size": 12, "font-weight": 700, fill: "#5fd68a" });
+  // 1 settings
+  const s1 = box(svg, PX, 24, 200, 44, C("updates"), ["settings.yaml", "the user's settings file"], { fs: 12.5 });
+  info(s1, "settings.yaml", "The per-user settings file (macOS: ~/Library/Application Support/Denice/). A missing file means every default.", ["src/Denice.Updates/SettingsFile.cs:16-18 (where it lives)"]);
+  el("path", { d: `M220,46 L244,46`, stroke: "#e6d35a", "stroke-width": 1.6, "marker-end": "url(#svg3ar)" }, svg);
+  const s2 = box(svg, 246, 24, 204, 44, C("updates"), ["SettingsFile", "new SettingsFile() · Program.cs:210"], { fs: 12.5 });
+  info(s2, "SettingsFile", "Reads settings.yaml. It is <b>not a registered service</b>: Program.RunGui makes one with <code>new SettingsFile()</code> and hands it to RunDesktop as a parameter. A test can't swap it through a layer.", ["src/Denice.Updates/SettingsFile.cs:32 (class)", "src/Denice.Runtime/Program.cs:210 (new SettingsFile())", "src/Denice.Updates/SettingsFile.cs:75, 86, 96, 109, 121 (the five Read… methods)"]);
+  // not-in-DI badge
+  el("rect", { x: 300, y: 72, width: 150, height: 18, rx: 9, fill: "#4a1f24" }, svg);
+  label(svg, 375, 85, "✕ not in the DI", { "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#ff9a9a" });
+  el("path", { d: `M348,68 L348,72 M348,90 L348,104`, stroke: "#e6d35a", "stroke-width": 1.6, fill: "none" }, svg);
+  el("path", { d: `M348,90 L348,104`, stroke: "#e6d35a", "stroke-width": 1.6, fill: "none", "marker-end": "url(#svg3ar)" }, svg);
+  // 2 RunDesktop
+  const s3 = box(svg, PX, 106, PW, 44, C("runtime"), ["Program.RunDesktop(application, startup, settings, recordingPath, seconds)", "Program.cs:142 — one line, :147, builds all 11 values"], { fs: 12, left: true });
+  info(s3, "Program.RunDesktop", "Fetches the desktop, IRunControl and TimeProvider from the DI, reads five values from the SettingsFile it was handed, and passes all eleven to IPlatformDesktop.Run.", ["src/Denice.Runtime/Program.cs:142 (RunDesktop)", "src/Denice.Runtime/Program.cs:147 (the Run call)", "src/Denice.Runtime/Program.cs:219 (called from RunGui)"]);
+  // DI cylinder
+  const dx = PX + PW - 140, dy = 158;
+  const dg = el("g", { class: "box" }, svg);
+  el("rect", { class: "b", x: dx, y: dy, width: 140, height: 62, rx: 8, fill: "#152238", stroke: "#5b9cf5" }, dg);
+  label(dg, dx + 70, dy + 15, "the DI hands out", { "text-anchor": "middle", "font-size": 10.5, fill: "#8fb6ff" });
+  ["IPlatformDesktop", "IRunControl", "TimeProvider"].forEach((t, i) => label(dg, dx + 70, dy + 30 + i * 13, `Get<${t}>()`, { "text-anchor": "middle", "font-size": 11, "font-family": "ui-monospace,Menlo,monospace", fill: "#e6e9ef" }));
+  info(dg, "Fetched from the DI in RunDesktop", "RunDesktop asks the DI for these, then passes IRunControl and TimeProvider on as plain parameters. The desktop could have fetched them itself.", ["src/Denice.Engine/Registration.cs:34 (IRunControl registered)", "src/Denice.Engine/Registration.cs:32 (TimeProvider registered)", "src/Denice.Desktop/Registration.cs:32 (IPlatformDesktop → DesktopRun)"]);
+  el("path", { d: `M${dx + 70},150 L${dx + 70},157`, stroke: "#5b9cf5", "stroke-width": 1.4, fill: "none" }, svg);
+  // 3 Run(11)
+  const ry = 228, rh = 262;
+  const rg = el("g", { class: "box" }, svg);
+  el("rect", { class: "b", x: PX, y: ry, width: PW, height: rh, rx: 8, fill: "#1a2130", stroke: "#5b9cf5" }, rg);
+  label(rg, PX + 12, ry + 19, "IPlatformDesktop.Run( 11 values )", { "font-size": 13, "font-weight": 700 });
+  label(rg, PX + PW - 10, ry + 19, "IPlatformDesktop.cs:42", { "font-size": 10.5, "text-anchor": "end", fill: "#8fb6ff" });
+  PARAMS.forEach(([n, t, from, k], i) => {
+    const yy = ry + 30 + i * 20.5;
+    el("rect", { x: PX + 8, y: yy, width: PW - 16, height: 18, rx: 4, fill: n === "webEngineGpuOwnProcess" ? "#173a26" : "#202838" }, rg);
+    label(rg, PX + 14, yy + 13, `${i + 1}`, { "font-size": 10.5, fill: "#6b7585" });
+    label(rg, PX + 30, yy + 13, n, { "font-size": 11.5, "font-weight": 600, "font-family": "ui-monospace,Menlo,monospace" });
+    el("rect", { x: PX + 196, y: yy + 3, width: 7, height: 12, rx: 2, fill: SRC[k][1] }, rg);
+    label(rg, PX + 208, yy + 13, from.length > 35 ? from.slice(0, 34) + "…" : from, { "font-size": 10.5, fill: "#b9c2cf" });
+  });
+  info(rg, "IPlatformDesktop.Run — 11 parameters", "<table style='font-size:12px'>" + PARAMS.map(([n, t, f, k], i) => `<tr><td>${i + 1}</td><td><code>${n}</code><br><span class="hint">${esc(t)}</span></td><td><span style="color:${SRC[k][1]}">${SRC[k][0]}</span><br>${esc(f)}</td></tr>`).join("") + "</table>", ["src/Denice.Abstractions/Contracts/IPlatformDesktop.cs:42", "src/Denice.Desktop/DesktopRun.cs:64 (the implementation)"]);
+  ["all 11", "typed in"].forEach((t, i) => label(svg, PX + PW + 6, ry + 222 + i * 13, t, { "font-size": 10.5, fill: "#ff9a9a" }));
+  [4, 5].forEach(i => { const yy = ry + 39 + i * 20.5; el("path", { d: `M${dx + 140},${dy + 40} C ${PX + PW + 34},${dy + 40} ${PX + PW + 34},${yy} ${PX + PW + 1},${yy}`, stroke: "#5b9cf5", "stroke-width": 1.6, fill: "none", "marker-end": "url(#svg3ar)" }, svg); });
+  label(svg, PX + PW + 6, ry + 120, "passed", { "font-size": 10.5, fill: "#8fb6ff" });
+  label(svg, PX + PW + 6, ry + 133, "on as", { "font-size": 10.5, fill: "#8fb6ff" });
+  // legend for sources
+  Object.values(SRC).forEach(([t, c], i) => { el("rect", { x: PX + 8 + i * 106, y: ry + rh + 6, width: 9, height: 9, rx: 2, fill: c }, svg); label(svg, PX + 21 + i * 106, ry + rh + 15, t, { "font-size": 10.5 }); });
+  el("path", { d: `M${PX + 200},${ry + rh} L${PX + 200},${ry + rh + 30}`, stroke: "#7d8aa0", "stroke-width": 1.6, fill: "none", "marker-end": "url(#svg3ar)" }, svg);
+  // 4 DesktopRun
+  const s5 = box(svg, PX, 522, PW, 40, C("desktop"), ["DesktopRun.Run — the run loop", "DesktopRun.cs:64"], { fs: 12.5, left: true });
+  info(s5, "DesktopRun.Run", "The real desktop: opens the window, starts the mixer, page speech and the browser, then runs frames until the window closes.", ["src/Denice.Desktop/DesktopRun.cs:64", "src/Denice.Desktop/DesktopRun.cs:100 (starts the browser)"]);
+  el("path", { d: `M${PX + 200},562 L${PX + 200},588`, stroke: "#7d8aa0", "stroke-width": 1.6, fill: "none", "marker-end": "url(#svg3ar)" }, svg);
+  const s6 = box(svg, PX, 590, PW, 52, C("desktop"), ["IPlatformBrowser.Start(url, width, height,", "cachePath, debugPort, gpuOwnProcess)", "DesktopRun.cs:100 → CefPlatformBrowser.cs:81"], { fs: 12, left: true });
+  info(s6, "IPlatformBrowser.Start", "Starts the browser engine (CEF). gpuOwnProcess is webEngineGpuOwnProcess passed straight through from Run.", ["src/Denice.Desktop/Browser/IPlatformBrowser.cs:34", "src/Denice.Desktop/DesktopRun.cs:100", "src/Denice.Desktop/Browser/CefPlatformBrowser.cs:81"]);
+  el("rect", { x: PX, y: 652, width: PW, height: 22, rx: 6, fill: "#173a26" }, svg);
+  label(svg, PX + 10, 667, "Shipped value: gpuOwnProcess = true  (settings default \"own-process\")", { "font-size": 11.5, "font-weight": 700, fill: "#7fe3a5" });
+
+  // ---- tests
+  const byFile = {};
+  for (const c of DATA.calls) (byFile[c.file] ||= []).push(c);
+  const files = Object.keys(byFile);
+  const runFiles = files.filter(f => byFile[f].some(c => c.kind === "Run"));
+  const startFiles = files.filter(f => !byFile[f].some(c => c.kind === "Run"));
+  const TX = 534, TW = 462, CW = 227;
+  const group = (y, title, sub, list) => {
+    const rows = Math.ceil(list.length / 2), h = 30 + rows * 50 + 6;
+    el("rect", { x: TX, y, width: TW, height: h, rx: 10, fill: "#1d1416", stroke: "#6b2b31", "stroke-dasharray": "6 4" }, svg);
+    label(svg, TX + 10, y + 16, title, { "font-size": 12.5, "font-weight": 700, fill: "#ff9a9a" });
+    label(svg, TX + 10, y + 28, sub, { "font-size": 10.5, fill: "#c9a0a3" });
+    list.forEach((f, i) => {
+      const x = TX + 4 + (i % 2) * (CW + 4), yy = y + 36 + Math.floor(i / 2) * 50;
+      const calls = byFile[f];
+      const g = el("g", { class: "box" }, svg);
+      el("rect", { class: "b", x, y: yy, width: CW, height: 44, rx: 7, fill: "#241a1d", stroke: "#8a3a42" }, g);
+      const name = f.split("/").pop().replace(/\.cs$/, "");
+      label(g, x + 8, yy + 16, name.length > 34 ? name.replace("DesktopGpuTests.", "…GpuTests.") : name, { "font-size": 11.2, "font-weight": 600, fill: "#e6e9ef" });
+      let cx = x + 8;
+      for (const kind of ["Run", "Start"]) for (const v of ["false", "true", "missing"]) {
+        const n = calls.filter(c => c.kind === kind && c.gpu === v).length;
+        if (!n) continue;
+        const t = `${kind}: ${v} ×${n}`;
+        const w = t.length * 5.6 + 10;
+        el("rect", { x: cx, y: yy + 23, width: w, height: 15, rx: 7.5, fill: v === "false" ? "#4a1f24" : v === "true" ? "#173a26" : "#3a3a3a" }, g);
+        label(g, cx + w / 2, yy + 34, t, { "text-anchor": "middle", "font-size": 10, "font-weight": 600, fill: v === "false" ? "#ff9a9a" : v === "true" ? "#7fe3a5" : "#d0d0d0" });
+        cx += w + 4;
+      }
+      g.onclick = () => { selectBox(svg, g); side3Call(f, calls); };
+    });
+    return h;
+  };
+  const nRun = DATA.calls.filter(c => c.kind === "Run").length, nStart = DATA.calls.filter(c => c.kind === "Start").length;
+  label(svg, TX, 16, "TESTS THAT CALL IN DIRECTLY — each hand-types its own values", { "font-size": 12, "font-weight": 700, fill: "#ff6b6b" });
+  const h1 = group(24, `Call IPlatformDesktop.Run themselves — ${nRun} calls in ${runFiles.length} files`, "skip settings.yaml, SettingsFile and RunDesktop entirely", runFiles);
+  const y2 = 24 + h1 + 14;
+  const h2 = group(y2, `Call IPlatformBrowser.Start themselves — ${nStart} calls in ${startFiles.length + 2} files`, "skip everything above the browser (2 files above also do this: chips marked Start)", startFiles);
+  // arrows into product path
+  el("path", { d: `M${TX},${24 + h1 / 2} C ${TX - 40},${24 + h1 / 2} ${PX + PW + 40},${ry + 14} ${PX + PW + 2},${ry + 14}`, stroke: "#ff6b6b", "stroke-width": 2, fill: "none", "stroke-dasharray": "6 4", "marker-end": "url(#svg3arBad)" }, svg);
+  label(svg, PX + PW + 6, ry + 146, "values", { "font-size": 10.5, fill: "#8fb6ff" });
+  label(svg, PX + PW + 6, ry + 196, "tests", { "font-size": 10.5, fill: "#ff9a9a" });
+  label(svg, PX + PW + 6, ry + 209, "enter here", { "font-size": 10.5, fill: "#ff9a9a" });
+  el("path", { d: `M${TX},${y2 + h2 / 2} C ${TX - 40},${y2 + h2 / 2} ${PX + PW + 40},616 ${PX + PW + 2},616`, stroke: "#ff6b6b", "stroke-width": 2, fill: "none", "stroke-dasharray": "6 4", "marker-end": "url(#svg3arBad)" }, svg);
+  // bypass bracket
+  el("path", { d: `M${PX - 8},26 L${PX - 14},26 L${PX - 14},224 L${PX - 8},224`, stroke: "#ff6b6b", "stroke-width": 1.6, fill: "none" }, svg);
+  label(svg, PX - 17, 125, "skipped by every test on the right", { "font-size": 10, fill: "#ff9a9a", transform: `rotate(-90 ${PX - 17} 125)`, "text-anchor": "middle" });
+  // bottom summary
+  const sy = y2 + h2 + 14;
+  el("rect", { x: TX, y: sy, width: TW, height: 56, rx: 8, fill: "#1a2130", stroke: "#3a4458" }, svg);
+  label(svg, TX + 12, sy + 20, "At a glance", { "font-size": 12, "font-weight": 700 });
+  label(svg, TX + 12, sy + 38, `Shipped: true.   Run calls: false in ${DATA.calls.filter(c => c.kind === "Run" && c.gpu === "false").length} of ${nRun}.`, { "font-size": 11.5, fill: "#c3cad5" });
+  label(svg, TX + 12, sy + 52, `Start calls: false ${DATA.calls.filter(c => c.kind === "Start" && c.gpu === "false").length}, true ${DATA.calls.filter(c => c.kind === "Start" && c.gpu === "true").length}, missing ${DATA.calls.filter(c => c.kind === "Start" && c.gpu === "missing").length}.`, { "font-size": 11.5, fill: "#c3cad5" });
+  side3Intro();
+}
+
+/* ================= 4. FIX ================= */
+document.getElementById("fix").innerHTML = `
+<div class="card bad"><h2>What's wrong</h2><ol>
+<li><b>Settings are not in the DI.</b><span>The app makes its settings reader with <code>new SettingsFile()</code> and passes it along by hand. Nothing can fetch it, and a test can't swap one setting.</span><div class="ref">Program.cs:210 · SettingsFile.cs:32</div></li>
+<li><b>Run takes eleven loose values.</b><span>RunDesktop fetches IRunControl and TimeProvider from the DI, reads five settings, and pushes all eleven into Run. Whoever calls Run has to supply every one of them.</span><div class="ref">Program.cs:147 · IPlatformDesktop.cs:42</div></li>
+<li><b>Tests skip the shipped path.</b><span>${new Set(DATA.calls.map(c => c.file)).size} test files call Run or the browser's Start directly and type their own values. All ${DATA.calls.filter(c => c.kind === "Run").length} Run calls say the browser's graphics run <i>inside</i> Denice (false); the app ships with them in their <i>own process</i> (true). One call doesn't even pass the value.</span><div class="ref">see tab 3</div></li>
+</ol></div>
+<div class="card good"><h2>What fixes it</h2><p class="hint" style="margin:-4px 0 10px">Superseded by tab 5, Settings spec.</p><ol>
+<li><b>Register settings as a service.</b><span>One settings service in the DI, read from settings.yaml, like every other service.</span></li>
+<li><b>Run fetches what it needs.</b><span>The desktop asks the DI for the run control, the clock and the settings itself, so Run takes only what is truly per-run (the app session, the timeline, the recording path and duration).</span></li>
+<li><b>Tests change one thing through a layer.</b><span>A test begins a layer and overrides only what it cares about — e.g. the one setting <code>webengine.gpuProcess</code> — and everything else is exactly what ships. The runtime tests already work this way with the desktop.</span><div class="ref">DiagnosticsCliTests.cs:145 · TestLayer.cs:30</div></li>
+</ol>
+<svg viewBox="0 0 560 120" style="width:100%;margin-top:6px">
+  <rect x="4" y="8" width="160" height="40" rx="8" fill="#1d222b" stroke="#9aa4b2"/><text x="84" y="25" font-size="12.5" text-anchor="middle" font-weight="700">Test layer</text><text x="84" y="40" font-size="11" text-anchor="middle" fill="#c3cad5">overrides 1 setting</text>
+  <rect x="4" y="66" width="160" height="40" rx="8" fill="#172117" stroke="#6fcf6f"/><text x="84" y="83" font-size="12.5" text-anchor="middle" font-weight="700">Production</text><text x="84" y="98" font-size="11" text-anchor="middle" fill="#c3cad5">settings service + rest</text>
+  <path d="M164,58 L230,58" stroke="#5fd68a" stroke-width="2" marker-end="url(#fixar)"/>
+  <defs><marker id="fixar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5fd68a"/></marker></defs>
+  <rect x="232" y="30" width="150" height="56" rx="8" fill="#1a2130" stroke="#6fcf6f"/><text x="307" y="52" font-size="12.5" text-anchor="middle" font-weight="700">the shipped path</text><text x="307" y="70" font-size="11" text-anchor="middle" fill="#c3cad5">RunDesktop → Run → Start</text>
+  <path d="M382,58 L440,58" stroke="#5fd68a" stroke-width="2" marker-end="url(#fixar)"/>
+  <rect x="442" y="30" width="112" height="56" rx="8" fill="#173a26" stroke="#5fd68a"/><text x="498" y="52" font-size="12.5" text-anchor="middle" font-weight="700">same as</text><text x="498" y="70" font-size="11" text-anchor="middle" fill="#c3cad5">the app, but 1 swap</text>
+</svg></div>`;
+
+
+/* ================= 5. SETTINGS SPEC ================= */
+const SPEC = {
+  intro: `<h2>Settings spec</h2>
+<p>How settings enter Denice. Every source is a <b>provider</b> with one shape. The providers form one ordered list; a provider higher in the list wins. Code reads and writes a setting only through <code>ISettings</code>, fetched with <code>ServiceLookup.Get&lt;ISettings&gt;()</code> at the moment it needs the value.</p>
+<h3>Decided (DECISIONS.md, Dec 9)</h3>
+<ul>
+<li>A spec comes before the refactor; the refactor is built against it.</li>
+<li>Fixed sources in a fixed order.</li>
+<li>Dynamic: new providers of the same shape can be added, now or later (server-stored settings).</li>
+<li>No enum and no priority numbers: the order is the list, placed with <code>Add</code>, <code>AddBefore</code>, <code>AddAfter</code>.</li>
+<li>Production providers are registered in one place. Test providers are a separate category.</li>
+<li>Tests use a test provider on top, never a mock: each setting is overridden, halted, or passed through.</li>
+<li>Every test layer starts with one empty test provider; tests only give instructions through <code>t.Settings</code>, never build a provider or call <code>Wrap</code>.</li>
+<li>The command-line provider, <code>TakesEffect</code> and <code>Changed</code> are part of the first build. Command-line overrides enter only through the command-line provider: one system, no second path. Not every setting must accept a command-line override; at least one must.</li>
+<li>Settings change while Denice runs (from the UI, later) and take effect: code that reads at use sees the new value on its next <code>Get</code>; code that holds something built from a setting listens to <code>Changed</code>; a <code>NextStart</code> setting is shown as waiting for a restart.</li>
+<li>Restart settings: each <code>Setting&lt;T&gt;</code> declares <code>TakesEffect</code> (<code>Immediately</code> or <code>NextStart</code>). Only shipped, settings.yaml, the command line and the test provider may supply restart settings (each provider's <code>Holds</code> rule). A server provider never does; it is constructed at start but may not be connected. A NextStart setting is read once per run; a later change shows in <code>Describe</code> as pending until restart. NextStart today: browser.profile, browser.debugPort, webengine.gpuProcess.</li>
+<li><b>settings-guards</b>: the compiler guards (settings code <code>internal</code> to Denice.Settings, only Runtime references it, TestSettingsProvider in TestHelpers) plus one analyzer rule, <b>setting-read-at-use</b>: <code>ISettings.Get</code> results are never stored in a field or property. Exact types, one failing and one passing test, no exemptions; a new or wider rule needs Tim.</li>
+<li><b>run-inputs-are-settings</b>: <code>run.record</code>, <code>run.duration</code>, <code>run.diagnosticsScript</code> are settings, not saved, from the command line and tests only. <code>IPlatformDesktop.Run</code> becomes <code>Run(IApplicationSession application, IStartupTimeline startup)</code>.</li>
+<li><b>settings-registered-like-services</b>: each assembly registers its settings in its own <code>Registration.Register</code> with <code>r.Add&lt;ISetting&gt;(...)</code>. The container gains <code>Registrar.Add&lt;T&gt;</code> (many per type, while registering only) and <code>Resolver.All&lt;T&gt;</code> (registration order); test layers have no <code>Add</code>. Desktop registers browser.*, webengine.gpuProcess, recording.size; Runtime registers run.*; Updates gets its first <code>Registration.Register</code> for updates.*. Duplicate names stop the start; an unregistered setting fails when read.</li>
+<li>Command-line options are <code>--</code> plus the setting's name: <code>--run.record</code>, <code>--run.duration</code>, <code>--run.diagnosticsScript</code>, <code>--webengine.gpuProcess</code>. Scripts, workflows and tests that use <code>--record</code>, <code>--duration</code>, <code>--diagnostics-script</code> change with the refactor.</li>
+<li><b>duplication-fixes</b> (all six): a setting states facts about itself (<code>TakesEffect</code>, <code>Saved</code>, <code>CommandLine</code>) and each provider has one <code>Holds</code> rule; <code>ISettings.Set</code> checks values once (settings.yaml also checks on load with the same <code>Problem</code>); one <code>Parse</code> and one <code>Format</code> per setting; one command-line option per setting, built from the catalog; every write through <code>ISettings.Set</code>/<code>Reset</code>; <code>SettingValue</code> replaces <code>SettingState</code>.</li>
+<li>A restore raises <code>Changed</code> for each restored setting whose read value changes. None when a higher provider overrides it (<code>Describe</code> shows it under <code>WritesTo</code>, overridden) or when it is a restart setting (pending until restart).</li>
+<li><b>history-from-providers</b>: Tim's rolling list of good settings to revert back to (pkg-d4e90c3ce176) is a capability a provider may have: settings.yaml has it, the command line and test provider do not, a server could. Such a provider implements <code>IVersionedSettingsProvider</code> (internal to Denice.Settings). <code>ISettings</code> gains <code>Versioned</code>, <code>Versions(provider)</code>, <code>Restore(provider, number)</code>; a restore follows the restore rule above.</li>
+<li>A provider's <code>Changed</code> sends setting names as text. Each provider's normal tests cover them. <code>ISettings</code> throws <code>InvalidSettingException</code> naming the provider and the name when a reported name is not a setting.</li>
+<li><code>updates.channel</code> defaults to <code>stable</code>, the main line, for anyone who has not changed it. <code>UpdateChannel.PreReleaseUntilStable</code> and its rule are removed.</li>
+<li>New assembly <b>Denice.Settings</b> owns the settings code; the shapes code reads against live in Denice.Abstractions; only Runtime references Denice.Settings.</li>
+</ul>
+<ul><li>Hand edits of settings.yaml are not watched: changes through <code>ISettings</code> are live; a hand edit takes effect at the next start. A file watcher may come later.</li>
+<li><code>Setting</code> has one <code>Description</code>: display text for command-line help and the settings UI.</li></ul>
+<h3>Decided Dec 9, evening</h3><ul><li><b>locator-rule-conflict</b>: the provider list object and <code>SettingValue</code> both keep providers in fields, which DN0044 ("never store a service") refuses. Proposed: providers are registered in the container with <code>r.Add&lt;ISettingsProvider&gt;(...)</code> in Denice.Settings' one registration method; their order is the order of those lines; <code>ISettings</code> fetches <code>All&lt;ISettingsProvider&gt;()</code> at each read. <code>SettingValue</code> holds a <code>SettingsSource</code> record (provider name, writable) instead of the provider. <code>AddBefore</code>/<code>AddAfter</code> go away: a new provider is placed by where its line goes in that one method.</li><li><b>test-layers-add</b>: the approved "test layers have no Add" breaks <code>TestLayer.Register</code>, which runs real Register methods on a test layer (PartStatusTests). Proposed: test layers can <code>Add</code>; <code>All&lt;T&gt;()</code> returns production's items, then each layer's on top; the same object added twice counts once. This is also how the test provider goes on top.</li><li><b>user-data-folder</b>: one service, <code>IUserDataFolder</code>, contract in Abstractions, one implementation in CrossPlatform. It finds the per-user data folder (what <code>SettingsFile.ResolveFolder</code> does today) and writes files there the way <code>AtomicTextFile</code> does today: a temporary sibling, then a replace. No lock.<pre>public interface IUserDataFolder
+{
+    string Path { get; }
+    void WriteTextAtomically(string relativePath, string text);
+}</pre></li></ul>
+<h3>Worked out from the decisions (verification pass, Dec 9)</h3>
+<table style="width:100%;font-size:11.8px;border-collapse:collapse;margin:0 0 8px">
+<tr><th align="left">setting</th><th align="left">T</th><th>takes effect</th><th>saved</th><th>cmd line</th><th align="left">registered in</th></tr>
+<tr><td>browser.profile</td><td>string</td><td>NextStart</td><td>yes</td><td>no</td><td>Desktop</td></tr>
+<tr><td>browser.debugPort</td><td>int (0 = off)</td><td>NextStart</td><td>yes</td><td>no</td><td>Desktop</td></tr>
+<tr><td>browser.gpuCopyTimeoutSeconds</td><td>TimeSpan</td><td>Immediately</td><td>yes</td><td>no</td><td>Desktop</td></tr>
+<tr><td>webengine.gpuProcess</td><td>GpuProcess (new enum)</td><td>NextStart</td><td>yes</td><td>yes</td><td>Desktop</td></tr>
+<tr><td>recording.size</td><td>Size? (null = window)</td><td>NextStart</td><td>yes</td><td>yes</td><td>Desktop</td></tr>
+<tr><td>updates.enabled</td><td>bool</td><td>Immediately</td><td>yes</td><td>no</td><td>Updates</td></tr>
+<tr><td>updates.channel</td><td>UpdateChannel (default stable)</td><td>Immediately</td><td>yes</td><td>no</td><td>Updates</td></tr>
+<tr><td>updates.checkIntervalHours</td><td>TimeSpan</td><td>Immediately</td><td>yes</td><td>no</td><td>Updates</td></tr>
+<tr><td>run.record, run.diagnosticsScript</td><td>string? (default none)</td><td>NextStart</td><td>no</td><td>yes</td><td>Runtime</td></tr>
+<tr><td>run.duration</td><td>TimeSpan? (default none)</td><td>NextStart</td><td>no</td><td>yes</td><td>Runtime</td></tr>
+</table>
+<ul>
+<li><b>Shape that fits the existing analyzer rules:</b> <code>Setting</code> is an abstract record and <code>Setting&lt;T&gt;</code> a sealed record, with no interface, so they are data, not services (DN0045, DN0024, DN0006 do not apply). Public constructor takes name, default, parse, format, takes effect, saved, command line. <code>Parse</code> and <code>Format</code> are public. The catalog holds <code>Setting</code>.</li>
+<li><b>Setting values are never parameters, all the way down:</b> besides <code>Run</code> and <code>Start</code>, <code>IChromiumRuntime.Initialize</code>, <code>IDesktopWindow.Open</code>, <code>DesktopFrames.Create</code> and the per-OS windows drop their setting parameters and fields and read <code>ISettings</code> at use (the gpu copy timeout is read at each copy).</li>
+<li><b>Run(application, startup):</b> <code>IRunControl</code> and <code>TimeProvider</code> come from the lookup at use, like every other service; tests swap them on their layer.</li>
+<li><b>Changed in the first build:</b> the update loop listens for <code>updates.checkIntervalHours</code> and <code>updates.enabled</code> and restarts its wait. Everything else reads at use.</li>
+<li><b>settings.yaml cannot be read</b> (folder unresolvable, IO error): the provider passes through, so shipped values apply, and one line on standard error says why. <code>Set</code> into it fails with the reason. Broken-file recovery is unchanged.</li>
+<li><b>A name settings.yaml does not hold</b> (unknown, or a run.* setting) makes the file broken, as unknown names do today.</li>
+<li><b>Refusals are results, not exceptions:</b> <code>Set</code>/<code>Reset</code>/<code>Restore</code> return the problem; no exception type is needed in Abstractions. A halted setting or a provider reporting an unknown name throws <code>InvalidOperationException</code> naming the setting and provider.</li>
+<li><b>denice settings</b> lists every setting, run.* included: <code>name: value (default: x; from: provider)</code>, plus <code>overridden by</code> and <code>pending until restart</code> when they apply. <code>denice settings sources</code> lists the providers in order. <code>history</code> and <code>restore &lt;number&gt;</code> work on the provider that keeps history, and name it when more than one does.</li>
+<li><b>History types:</b> <code>SettingsVersion(int Number, DateTimeOffset? Saved, IReadOnlyDictionary&lt;string, string&gt; Values)</code> moves to Abstractions.</li>
+<li><b>Tests:</b> production's registrations are used unchanged. The only thing a test adds is the one test provider, on its own layer, which <code>t.Settings</code> configures. <code>ISettings</code> keeps no state of its own: the restart rule lives in the settings.yaml provider (it answers a NextStart setting with the value it loaded at start, and a saved change shows as pending), and that provider loads the file again when the file's path changes, as it does between tests with different fake homes. No provider touches disk until first read. When a test process starts, its process-wide test layer uses the existing file-system fake, <code>SimulateFileSystem().SimulateUserDataFolder(...)</code>, pointing the user data folder at a folder that exists only in memory, so no test reads or writes the real user folder. A test that fakes its own file system keeps its own. <code>ShippedSettings</code> is deleted. Tests that passed a cache folder set the fake home and <code>browser.profile</code>; asserted paths become the computed path.</li>
+<li><b>Command line:</b> setting options sit on the command that runs the desktop (as <code>--record</code> does today). <code>ICommandLineSettings.Apply</code> runs before the background update check starts. The command-line provider is the registered one; in tests each layer has its own.</li>
+<li><b>Removing PreReleaseUntilStable</b> also changes eng/release-check/release-check.cs, ReleaseCandidate.cs and eng/install/test-release-channel.sh (which reads channel names from SettingDefinition.cs). The Rust host test's <code>--record</code> becomes <code>--run.record</code>. eng/run-diagnostics.sh keeps writing its two settings in its throwaway home.</li>
+</ul>
+<h3>Where the code lives</h3>
+<ul>
+<li><b>Denice.Abstractions</b>: <code>Setting&lt;T&gt;</code>, <code>ISetting</code>, <code>SettingTakesEffect</code>, <code>ISettings</code>, <code>SettingValue</code>, <code>ISettingsCatalog</code>, <code>ISettingsProvider</code>, <code>SettingAnswer</code>. Every feature already references it.</li>
+<li><b>Each feature</b> (desktop, browser, recording, Updates): declares its own <code>Setting&lt;T&gt;</code> values and reads them through <code>ISettings</code>.</li>
+<li><b>Denice.Settings</b> (new): the <code>ISettings</code> implementation, the catalog, the <code>ISettingsProviders</code> list, <code>IWritableSettingsProvider</code> (internal), the production providers, the settings.yaml code moved from Denice.Updates (file, 20-version history, restore, broken-file recovery), and its <code>Registration.Register</code>.</li>
+<li><b>Denice.Runtime</b>: the only assembly that references Denice.Settings; <code>Runtime.Registration.Register</code> calls its registration.</li>
+<li><b>Denice.TestHelpers</b>: <code>TestSettingsProvider</code> and <code>t.Settings</code>.</li>
+</ul>
+<h3>Waiting on Tim</h3>
+<p>Click the yellow "Waiting on Tim" box for every open proposal in full.</p>
+<p class="hint">Click any box for its interface and rules.</p>`,
+  catalog: `<h2>ISettingsCatalog</h2><p>Every registered setting, by name. Each assembly registers its own settings in its own <code>Registration.Register</code>: <code>r.Add&lt;ISetting&gt;(WebEngineSettings.GpuProcess);</code>. The catalog is <code>l.All&lt;ISetting&gt;()</code> (the container's one new feature, like <code>IEnumerable&lt;T&gt;</code> in Microsoft's DI). Two settings with the same name stop the start, naming both.</p>
+<pre>public interface ISettingsCatalog
+{
+    IReadOnlyList&lt;ISetting&gt; All { get; }
+    ISetting? Find(string name);
+}</pre>
+<p>Used by: <code>denice settings</code> and the UI (list every setting), the command-line parser (builds its options), and every name-based write or load (find the setting, then its <code>Problem</code>).</p>`,
+  waiting: `<h2>Waiting on Tim</h2>
+<p>Nothing. Every item is decided.</p>
+<p class="hint">Later: several Denice processes writing settings at the same moment (accepted risk for now). Server-placement, decided when that provider is built.</p>`,
+
+  setting: `<h2>Setting&lt;T&gt;</h2><p>One typed setting, declared by the feature that owns it. It states <b>facts about itself only</b>, never about providers. Parsing lives in one method; the default text, the check and the typed read all come from it.</p>
+<pre>public sealed class Setting&lt;T&gt; : ISetting
+{
+    public string Name { get; }               // "webengine.gpuProcess"
+    public string Description { get; }        // for --help and the settings UI
+    public T Default { get; }
+    public SettingTakesEffect TakesEffect { get; } // Immediately | NextStart
+    public bool Saved { get; }                // false for run.record, run.duration, run.diagnosticsScript
+    public bool CommandLine { get; }          // accepted as --&lt;Name&gt;, e.g. --webengine.gpuProcess
+
+    internal SettingParse&lt;T&gt; Parse(string text);   // the value, or why the text is refused
+    internal string Format(T value);
+}
+
+public interface ISetting
+{
+    string Name { get; }
+    string DefaultText { get; }               // Format(Default)
+    SettingTakesEffect TakesEffect { get; }
+    bool Saved { get; }
+    bool CommandLine { get; }
+    string? Problem(string text);             // Parse(text)'s reason, or null
+}</pre>
+<p>Example: <code>WebEngineSettings.GpuProcess</code>: default <code>OwnProcess</code>, <code>NextStart</code>, saved, command line <code>--webengine.gpuProcess</code>.</p>`,
+  provider: `<h2>ISettingsProvider</h2><p>Every source has this shape. A provider is a plain store of names and text. It decides which settings it may hold with one rule, <code>Holds</code>, written once in the provider from the setting's own facts. Settings never name providers, so a new provider needs no change to any setting.</p>
+<pre>public interface ISettingsProvider
+{
+    string Name { get; }                      // "shipped", "settings.yaml", "command-line", "test"
+    bool Holds(ISetting setting);
+    SettingAnswer Get(ISetting setting);      // only asked for settings it holds
+    event Action&lt;IReadOnlyCollection&lt;string&gt;&gt;? Changed;
+}
+
+public interface IWritableSettingsProvider : ISettingsProvider
+{
+    void Set(ISetting setting, string text);  // already checked by ISettings
+    void Reset(ISetting setting);
+}
+
+public readonly record struct SettingAnswer
+{
+    public static SettingAnswer PassThrough { get; }
+    public static SettingAnswer Halt { get; }
+    public static SettingAnswer Value(string text);
+}</pre>
+<h3>Each provider's Holds</h3>
+<ul><li><b>shipped</b>: every setting.</li><li><b>settings.yaml</b>: <code>Saved</code>.</li><li><b>command-line</b>: <code>CommandLine</code> is true.</li><li><b>test</b>: every setting.</li><li><b>server (later)</b>: <code>Saved</code> and <code>Immediately</code> (never a restart setting; decided).</li></ul>`,
+  list: `<h2>ISettingsProviders</h2><p>The ordered list. The first is lowest; the reader asks from the top down. Each method returns a new list, so a test can add to it without touching production's. The order is fixed once the registry locks at start.</p>
+<pre>public interface ISettingsProviders
+{
+    IReadOnlyList&lt;ISettingsProvider&gt; InOrder { get; }
+    ISettingsProviders Add(ISettingsProvider provider);
+    ISettingsProviders AddBefore(string name, ISettingsProvider provider);
+    ISettingsProviders AddAfter(string name, ISettingsProvider provider);
+}</pre>
+<p>A name that is unknown or already taken stops Denice at start with an error naming both providers. <code>denice settings sources</code> lists the order.</p>`,
+  registration: `<h2>Production registration</h2><p>The only place the production list is built: <code>Denice.Settings</code>'s <code>Registration.Register</code>, called from <code>Runtime.Registration.Register</code>. Runtime is the right caller because both Engine and Updates read settings and Runtime sits above both.</p>
+<pre>internal static void Register(Registrar r)
+{
+    r.Shared&lt;ISettingsProviders&gt;(_ =&gt; SettingsProviders.Empty
+        .Add(new ShippedSettingsProvider())
+        .Add(new UserFileSettingsProvider())
+        .Add(new CommandLineSettingsProvider()));
+    r.Shared&lt;ISettings&gt;(_ =&gt; new Settings());
+}</pre>
+<p>Adding a provider later is one line here, placed by name:</p>
+<pre>.AddBefore(UserFileSettingsProvider.ProviderName,
+           new ServerSettingsProvider(connection))</pre>`,
+  shipped: `<h2>shipped</h2><p>Answers every setting with its <code>Setting&lt;T&gt;.Default</code>. It is a provider like the others, so nothing outside <code>Setting&lt;T&gt;</code> repeats a default. Always at the bottom.</p>`,
+  user: `<h2>settings.yaml</h2><p>The per-user file Denice owns, changed through <code>denice settings set/reset</code>. Writable. Keeps today's behaviour: history of the last 20 loads, restore by version, a broken file kept as <code>settings.yaml.broken</code> and replaced by the last known good.</p><p>Fixes the current code reading the file five times per start: it loads once. Hand edits are not watched; they take effect at the next start.</p>`,
+  cli: `<h2>command-line</h2><p>Values given at launch, for this run only, never saved. The only way a command-line value reaches a setting: one system, no second path. Highest production provider. This is how values get into a run.</p>
+<p>The parser's settings options are built from the catalog: one option per setting whose <code>CommandLine</code> is true, named <code>--</code> plus the setting's name (<code>--run.record</code>, <code>--webengine.gpuProcess</code>), with its help taken from the setting. No option is written by hand, so an option and its setting cannot drift apart. A refused value stops the launch with the setting's <code>Problem</code>.</p>
+<pre>// Program, before the command runs
+IReadOnlyList&lt;string&gt; problems =
+    ServiceLookup.Get&lt;ICommandLineSettings&gt;().Apply(values);   // values: the parsed settings options
+
+// Denice.Settings, registered in the container
+public interface ICommandLineSettings
+{
+    IReadOnlyList&lt;string&gt; Apply(IReadOnlyDictionary&lt;ISetting, string&gt; values); // problems; empty when all accepted
+}</pre>`,
+  server: `<h2>server (later)</h2><p>Not built now. Shows that a new source is one class plus one line in the registration. Writable, and raises <code>Changed</code> when the server pushes a change. Constructed at start but may not be connected yet; never supplies restart (NextStart) settings.</p><div class="open"><b>server-placement</b>: below settings.yaml (server supplies defaults the user can change) or above it (server enforces values). Decided when it is added.</div>`,
+  test: `<h2>test (test layers only)</h2><p><code>TestSettingsProvider</code> lives in Denice.TestHelpers. It is not a production provider and is never in the production registration. Every test layer starts with it on top of the production list; every setting a test does not name passes through to what ships.</p>
+<pre>// the one helper tests call
+t.Settings(s =&gt; s.Override(WebEngineSettings.GpuProcess, GpuProcess.InProcess)
+                 .Halt(RecordingSettings.Size));</pre>
+<p>Tests never build their own provider. A test only gives override instructions through <code>t.Settings</code>; the helper owns the one <code>TestSettingsProvider</code> for that layer.</p>
+<p>No mocks of settings: tests read through the real <code>ISettings</code>, so a changed default reaches every test.</p>
+<p>Every test layer starts with one empty test provider (everything passes through): <code>TestLookup.Begin</code> and <code>BeginForProcess</code> put it there. <code>t.Settings</code> only adds instructions; no test calls <code>Wrap</code> for settings.</p>`,
+  reader: `<h2>ISettings</h2><p>The one door for reading and writing. Code, <code>denice settings set</code>, the command line and the UI all go through it; nothing writes to a provider directly.</p>
+<pre>public interface ISettings
+{
+    T Get&lt;T&gt;(Setting&lt;T&gt; setting);
+    SettingValue Describe(ISetting setting);
+    SettingValue Set(ISetting setting, string text);   // checks Problem, then writes
+    SettingValue Reset(ISetting setting);
+    event Action&lt;ISetting&gt;? Changed;                   // only when the value code reads changes
+}
+
+public sealed record SettingValue(
+    ISetting Setting,
+    string Text,                          // for display; code reads typed values with Get&lt;T&gt;
+    ISettingsProvider From,               // the provider the value came from
+    ISettingsProvider? WritesTo,          // where Set will save; null when nothing can
+    ISettingsProvider? OverriddenBy,      // a higher provider that wins over WritesTo
+    string? PendingText);                 // a NextStart value saved but not yet in effect</pre>
+<p>Providers are object references, not names, so the compiler checks them. <code>WritesTo</code> is typed as the read-only <code>ISettingsProvider</code>, and <code>IWritableSettingsProvider</code> is <code>internal</code> to Denice.Settings, so nothing outside can write to a provider directly. <code>Get</code> and <code>Describe</code> both use one internal resolution, so they cannot disagree.</p>
+<h3>Reading</h3><p>Asks the providers that hold the setting, from the top down; the first answer that is not pass through decides. A <code>NextStart</code> setting is read once per run.</p>
+<h3>Which provider a write goes to</h3><p>The highest writable provider that holds the setting. Today that is settings.yaml for every saved setting. A run setting has no writable provider, so <code>Set</code> refuses it, naming why.</p>
+<h3>What the UI does</h3><p>Lists <code>ISettingsCatalog.All</code>, shows each <code>Describe</code>, and calls <code>Set</code>. <code>Describe</code> tells it where the change will be saved, whether a higher provider (the command line for this run) overrides it, and whether it waits for a restart. The UI never picks a provider.</p>
+<p><code>SettingValue</code> replaces today's <code>SettingState</code>.</p>`,
+  code: `<h2>Code that reads a setting</h2><p>Fetches the reader at the moment of use and never stores it or the value it read (Tim's locator rule). Setting values are never method parameters: <code>IPlatformDesktop.Run</code> becomes <code>Run(application, startup)</code> and <code>IPlatformBrowser.Start</code> drops its setting parameters; both read them here.</p>
+<pre>bool ownProcess = ServiceLookup.Get&lt;ISettings&gt;()
+    .Get(WebEngineSettings.GpuProcess) == GpuProcess.OwnProcess;</pre>`,
+};
+function drawSpec() {
+  const svg = document.getElementById("svg5"); defs(svg);
+  const side = h => document.getElementById("side5").innerHTML = h;
+  const click = (g, key) => g.onclick = () => { selectBox(svg, g); side(SPEC[key]); };
+  label(svg, 20, 26, "PROVIDER LIST — asked top down; the first answer that isn't pass through wins", { "font-size": 12, "font-weight": 700, fill: "#c3cad5" });
+  // test layer frame
+  el("rect", { x: 20, y: 44, width: 470, height: 92, rx: 10, fill: "none", stroke: "#9aa4b2", "stroke-dasharray": "6 4" }, svg);
+  label(svg, 32, 62, "TEST LAYER (tests only — not a production provider)", { "font-size": 11, fill: "#9aa4b2", "font-weight": 700 });
+  click(box(svg, 40, 72, 430, 52, "#9aa4b2", ["test", "TestSettingsProvider: override · halt · pass through"]), "test");
+  // production frame
+  el("rect", { x: 20, y: 152, width: 470, height: 404, rx: 10, fill: "none", stroke: "#6fcf6f" }, svg);
+  label(svg, 32, 170, "PRODUCTION PROVIDERS — registered in one place", { "font-size": 11, fill: "#6fcf6f", "font-weight": 700 });
+  click(box(svg, 40, 182, 430, 52, "#6fcf6f", ["command-line", "run overrides given at launch, never saved"]), "cli");
+  click(box(svg, 40, 248, 430, 52, "#6fcf6f", ["settings.yaml", "the user's file · writable · history and restore"]), "user");
+  const sv = box(svg, 40, 314, 430, 52, "#e6d35a", ["server (later)", "added with AddBefore / AddAfter — placement decided then"], { fill: "#1f1d12" });
+  sv.querySelector("rect.b").setAttribute("stroke-dasharray", "5 4"); click(sv, "server");
+  click(box(svg, 40, 380, 430, 52, "#6fcf6f", ["shipped", "every Setting<T>.Default"]), "shipped");
+  click(box(svg, 40, 470, 430, 66, "#5b9cf5", ["Denice.Settings · Registration.Register", "called from Runtime.Registration.Register", "the only place production providers are added"]), "registration");
+  // order arrow
+  el("path", { d: "M 506 80 L 506 420", stroke: "#7d8aa0", "stroke-width": 2, fill: "none", "marker-end": `url(#svg5ar)` }, svg);
+  label(svg, 516, 250, "asked in", { "font-size": 11 }); label(svg, 516, 264, "this order", { "font-size": 11 });
+  // right column: shapes
+  label(svg, 600, 26, "THE SHAPES", { "font-size": 12, "font-weight": 700, fill: "#c3cad5" });
+  click(box(svg, 600, 40, 380, 60, "#5b9cf5", ["ISettingsProvider", "one shape for every source · answer: value · pass through · halt"]), "provider");
+  click(box(svg, 600, 108, 380, 50, "#5b9cf5", ["ISettingsProviders", "the ordered list (no enum, no numbers)"]), "list");
+  click(box(svg, 600, 166, 380, 56, "#f0a64a", ["Setting<T>", "declared by the feature that owns it · default · parsing · check"]), "setting");
+  const cat = box(svg, 600, 230, 380, 56, "#f5c04a", ["ISettingsCatalog", "every registered setting by name · UI, command line, denice settings"], { fill: "#2a2414" });
+  click(cat, "catalog");
+  click(box(svg, 600, 300, 380, 70, "#6fcf6f", ["ISettings", "the one door: read · write · describe", "the UI and denice settings set write through it"]), "reader");
+  click(box(svg, 600, 400, 380, 70, "#b07cf0", ["Code that reads a setting", "ServiceLookup.Get<ISettings>() at the moment of use", "no setting values as parameters"]), "code");
+  el("path", { d: "M 790 370 L 790 398", stroke: "#5fd68a", "stroke-width": 2, fill: "none", "marker-end": `url(#svg5arGood)` }, svg);
+  el("path", { d: "M 490 330 C 545 330 545 335 598 335", stroke: "#5fd68a", "stroke-width": 2, fill: "none", "marker-end": `url(#svg5arGood)` }, svg);
+  label(svg, 512, 322, "reads", { "font-size": 11, fill: "#5fd68a" });
+  // waiting box
+  const wg = el("g", { class: "box" }, svg); el("rect", { class: "b", x: 600, y: 490, width: 380, height: 76, rx: 8, fill: "#2a2414", stroke: "#f5c04a" }, wg); click(wg, "waiting");
+  label(svg, 612, 510, "Waiting on Tim — open in the side panel", { "font-size": 12, "font-weight": 700, fill: "#f3dc9a", "pointer-events": "none" });
+  label(svg, 612, 528, "none — every item is decided", { "font-size": 11.5, fill: "#f3dc9a", "pointer-events": "none" });
+  label(svg, 612, 543, "later: server-placement", { "font-size": 11.5, fill: "#f3dc9a", "pointer-events": "none" });
+  // bottom: how a test sets a setting
+  el("rect", { x: 20, y: 580, width: 960, height: 92, rx: 10, fill: "#161b24", stroke: "#2a3342" }, svg);
+  label(svg, 34, 602, "HOW A TEST CHANGES A SETTING", { "font-size": 11.5, "font-weight": 700, fill: "#c3cad5" });
+  label(svg, 34, 626, "t.Settings(s => s.Override(WebEngineSettings.GpuProcess, GpuProcess.InProcess).Halt(RecordingSettings.Size));", { "font-size": 12.5, fill: "#dbe2ec", "font-family": "ui-monospace, Menlo, monospace" });
+  label(svg, 34, 652, "Everything the test does not name passes through to exactly what ships, so a changed default reaches every test.", { "font-size": 12, fill: "#9aa4b2" });
+  SPEC.home = SPEC.waiting + SPEC.intro.replace(/<h3>Waiting on Tim<\/h3>[\s\S]*?(?=<p class="hint">)/, "");
+  side(SPEC.home);
+  click(wg, "home");
+}
+
+drawBig(); drawDI(); drawStart(); drawSpec();
+</script>
+</body>
+</html>

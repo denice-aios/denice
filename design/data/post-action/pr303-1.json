@@ -1,0 +1,123 @@
+{
+ "id": "pr303-1",
+ "agent": "ci-checkout-base worker (PR #303 into working, branch ci-checkout-base, head 25688400)",
+ "work": "ci.yml's provenance step (version job) no longer writes source.json's base_sha from github.event.pull_request.base.sha. New eng/checkout-base.sh <head> [commit] reads the parent lines of the checkout commit: a commit equal to the head prints itself (push, merge queue, dispatch); a two-parent commit whose second parent is the head prints the first parent; anything else exits 2. New eng/test-checkout-base.sh runs in the version job before the provenance step, in a scratch repository: a push, a merge made after the base branch moved, a depth-1 clone of that merge, and a commit that is neither. CI run 50518691690 green.",
+ "verdict": "problems",
+ "checks": [
+  {
+   "order": 1,
+   "name": "Works in production end to end",
+   "status": "unverifiable",
+   "findings": [
+    {
+     "what": "Every place ci.yml used the event's base SHA now uses the new source. There was one: SOURCE_BASE in 'Capture immutable ordinary CI checkout provenance'. No other workflow, action or eng script reads github.event.pull_request.base.sha. ci-version-file's MERGE_GROUP_BASE is the merge_group event's own base and is unrelated. The only consumer of base_sha is desktop-capability.yml's prepare step (the format check at line 197 and the parent check at line 207).",
+     "where": ".github/workflows/ci.yml:226-239; .github/workflows/desktop-capability.yml:197,207; .github/actions/ci-version-file/action.yml:59",
+     "evidence": "git grep 'base.sha|base_sha' at 25688400 across .github and eng.",
+     "fix": "None."
+    },
+    {
+     "what": "Push, merge-queue and dispatch runs keep the same value as before. SOURCE_HEAD is github.sha for them, actions/checkout checks out github.sha, so checkout-base.sh takes its 'commit = head' branch and prints github.sha, which is what 'base.sha || github.sha' gave before. The parent check is skipped for them anyway, because checkout_sha equals head_sha.",
+     "where": "eng/checkout-base.sh:19-20; ci.yml SOURCE_HEAD",
+     "evidence": "Read at 25688400.",
+     "fix": "None."
+    },
+    {
+     "what": "No CI run yet shows the GPU prepare parent check passing after working moved. In PR #303's own run the base had not moved: source.json recorded base dcee5bf4, the checkout 9d1ddb88's parents are dcee5bf4 and 25688400, and dcee5bf4 is also what the run's pull request reports as its base. gpu-linux / prepare passed and its log shows the parent check ran, but on a case the old code also passed. The moved-base case is shown only in the scratch-repo test, and by construction: applied to PR #277 run 50508813103's checkout 84606907 (parents dcee5bf4, a68af567), the script prints dcee5bf4, which is a parent, where the old code recorded 4ccaad09, which is not. A rerun of a PR #277 run cannot show it: a rerun uses that run's merge commit, which still has the old ci.yml. A new PR #277 run after this lands will.",
+     "where": "run 50518691690 (ci-source artifact, gpu-linux / prepare log); run 50508813103 (ci-source artifact)",
+     "evidence": "#303 source.json: base_sha dcee5bf4, checkout_sha 9d1ddb88, parents [dcee5bf4, 25688400]. #277 run 50508813103: base_sha 4ccaad09, checkout 84606907, parents [dcee5bf4, a68af567], gpu-linux and gpu-windows prepare failed.",
+     "fix": "After merge, push PR #277 again (for example, merge working into it) and confirm gpu-linux / prepare and gpu-windows / prepare pass in that new run."
+    }
+   ]
+  },
+  {
+   "order": 2,
+   "name": "Did what was asked, all and only",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "Three files changed: ci.yml (one step added, SOURCE_BASE now from the script), eng/checkout-base.sh and eng/test-checkout-base.sh. The four test cases asked for are there and ran in CI's version job. Nothing else was changed.",
+     "where": "gh pr diff 303",
+     "evidence": "ci.yml +5 -1; checkout-base.sh +26; test-checkout-base.sh +51.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 3,
+   "name": "Rule breaks",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "The base half of the GPU prepare parent check can no longer fail. base_sha is now read from the checkout commit's own first parent, and the check asks whether the checkout commit has base_sha as a parent, so it is true for any commit checkout-base.sh accepts. Before, it tied the checkout to a base GitHub named (wrongly, as it turned out). Now nothing checks that the recorded base is a commit of the pull request's base branch. The head half still binds to the event's head. This is not a regression in practice, because the old binding was to a stale value, but the check now reads as stronger than it is.",
+     "where": ".github/workflows/desktop-capability.yml:207; eng/checkout-base.sh:21-22",
+     "evidence": "jq '([.parents[].sha] | index($head) != null and index($base) != null)' with $base = parents[0] of the same commit.",
+     "fix": "Give the base an outside check: in the provenance step (the version job checks out with fetch-depth 0), require the base to be an ancestor of the pull request's base branch, for example 'git merge-base --is-ancestor \"$SOURCE_BASE\" \"origin/${{ github.base_ref }}\"' after fetching it, or do the same in prepare with the compare API. Add a test case for a merge into a commit that is not on the base branch."
+    },
+    {
+     "what": "DRY: nothing in the repo already read a merge commit's parents for this. ci-version-file uses 'git rev-parse \"$c^2\"' for a different purpose (walking merged pull requests). The local fail()/ok() helpers follow the pattern every other eng test script uses; there is no shared test helper to reuse. No check was weakened, skipped or loosened.",
+     "where": ".github/actions/ci-version-file/action.yml:156; eng/*test*.sh",
+     "evidence": "git grep at 25688400.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 4,
+   "name": "Claims checked",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "The cause in the PR body and in the comments is not quite right. It says the event's base.sha 'is the base when the pull request event fired' and 'goes stale once the base branch moves' during a run. The failing PR #277 runs show it was already stale when the event fired: run 50499004079 started at 8:28 AM, its event's base.sha was 4ccaad09, committed to working at 3:02 AM, and seven merges to working came after it. GitHub does not refresh base.sha when the base branch moves. The fix is right either way, because it reads the commit actually checked out.",
+     "where": "PR #303 body 'The defect'; eng/checkout-base.sh:5-6; ci.yml comment at line 235",
+     "evidence": "Run 50499004079 source.json base_sha 4ccaad09 (working, 3:02 AM); its checkout 874d6c52's parents are 1a78d306 (7:32 AM) and 0baaf6be; working's tip was dcee5bf4 (8:19 AM). Run 50508813103: base_sha 4ccaad09 again, checkout parents dcee5bf4 and a68af567.",
+     "fix": "Correct the body and the two comments: the pull request event's base.sha is the base GitHub recorded for the pull request and is not updated when the base branch moves, so it can differ from the base the merge commit was made on."
+    },
+    {
+     "what": "test-checkout-base.sh says the depth-1 case is 'as CI checks out', but the only job that runs checkout-base.sh, version, checks out with fetch-depth: 0. The shallow case is still worth keeping, it just is not CI's case today.",
+     "where": "eng/test-checkout-base.sh:7; ci.yml version job actions/checkout fetch-depth: 0",
+     "evidence": "Read at 25688400.",
+     "fix": "Reword the comment: works in a shallow clone too, should a job that checks out at depth 1 use it."
+    },
+    {
+     "what": "The four test cases do what they say, and they ran in CI with all four 'ok' lines. The moved-base case checks that the result is the later base and that the base did move.",
+     "where": "run 50518691690, version job, step 'Test the checkout's base'",
+     "evidence": "'test-checkout-base.sh: all passed'.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 5,
+   "name": "CI for the head SHA",
+   "status": "clean",
+   "findings": [
+    {
+     "what": "Run 50518691690 (pull_request, head 25688400) passed. It ran plan, requirements, backmerge-checks, version, release-checks, both devsetup-checks, both linux-media legs, windows, two target-tests legs, linux, gpu-linux (prepare, linux-fixtures, linux), gpu-proof-save, four coverage legs and gate. macOS, gpu-windows and windows-start were not selected by the plan for this change. That leaves gpu-windows / prepare, which also failed in PR #277, unrun here, but it runs the same prepare step of desktop-capability.yml that gpu-linux passed. A second run, 50518702484, on the same head ran only plan and gate and passed.",
+     "where": "gh run view 50518691690; 50518702484",
+     "evidence": "Both runs are .github/workflows/ci.yml at 25688400, conclusion success.",
+     "fix": "None."
+    }
+   ]
+  },
+  {
+   "order": 6,
+   "name": "Leftovers",
+   "status": "problem",
+   "findings": [
+    {
+     "what": "The real proof (finding in check 1) is still to come: PR #277 needs a new CI run after this lands, and both GPU prepare jobs should pass in it.",
+     "where": "PR #277",
+     "evidence": "Its last failing runs keep the old ci.yml in their merge commits.",
+     "fix": "Push PR #277 after #303 merges and check gpu-linux / prepare and gpu-windows / prepare."
+    }
+   ]
+  },
+  {
+   "order": 7,
+   "name": "What Tim must decide",
+   "status": "clean",
+   "findings": []
+  }
+ ],
+ "decisions": []
+}

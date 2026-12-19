@@ -1,0 +1,15 @@
+/* unfinished-features.html: the confirmed cases (two panes) and the dropped candidates (report-page.css). */
+#head{align-items:center}
+#headline{border:2px solid #ff4d4f;border-radius:6px;padding:6px 12px;font-size:17px;background:color-mix(in srgb,#ff4d4f 10%,var(--dn-ground))}
+#headline .src{display:block;font-size:14px;color:var(--dn-muted)}
+.pane-list button{border-left-color:#ff4d4f}
+.pane-list .badges{display:flex;gap:6px;flex-wrap:wrap}
+.badge{font-size:14px;font-weight:700;border-radius:8px;padding:0 7px;background:var(--dn-ground);color:var(--dn-muted)}
+.badge.told{background:#ff4d4f;color:#fff}
+.badge.issue{color:var(--dn-accent)}
+.pane-view .sw{margin:0 0 6px}
+.pane-view .sw div.where{margin-top:0}
+.scroll{overflow:auto;font-size:16px}
+.drop{background:var(--dn-raised);border-left:5px solid #3fb950;border-radius:4px;padding:6px 12px;margin:0 0 6px}
+.drop b{display:block}
+.drop span{color:var(--dn-muted)}

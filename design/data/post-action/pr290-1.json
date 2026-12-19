@@ -1,0 +1,130 @@
+{
+  "id": "pr290-1",
+  "agent": "desktop-native worker (PR #290 into working, branch desktop-native, head 29987f20)",
+  "work": "New Denice.Desktop.Native: CefRuntimeLoader (libcef NativeLibrary.Load + SetDllImportResolver), CefPaintHandler (CEF render handler, CPU paint buffer as ReadOnlySpan<byte>), CefPlanarAudioHandler (per-channel pointers copied to planar floats). ICefPaintTarget / ICefAudioTarget hand managed data to Denice.Desktop (PaintTarget) and the Windows reference audio proof. Libcef owner row moved to Denice.Desktop.Native; CrossPlatformBoundary lists it as a native-owner assembly; DN0116 Info to Warning; new NativeOwnerTableTests.ProductionTable_NamesOnlyOwnersInANativeAssembly; coverage counts Desktop.Native in the aggregate. One commit; CI run 50426262088 green.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The render path through the new handler works on every OS that runs it in CI. The Mac fixtures and the diagnostics run passed (macos osx-arm64). The Windows GPU fixtures passed 11 of 11 with all 3 coverage batches. The Linux GPU fixtures passed. libcef loads through Denice.Desktop.Native in the shipped layout (the release checks and the diagnostics recording passed).",
+          "where": "Run 50426262088",
+          "evidence": "Job 155606243800: 'GpuHardware tests executed on win-x64: 11 of 11', 'every fixture passed with coverage'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The PR adds new unsafe code that nothing uses. CefRuntimeLoader.Pixels builds a ReadOnlySpan<byte> over CEF's CPU buffer ((void*)buffer, width*height*4) on every CPU paint. The only target, PaintTarget.OnPaint, ignores the pixels and calls state.OnCpuPaint(), which marks the run failed ('CEF produced CPU pixels instead of the required GPU buffer'). The old Renderer never read the buffer, so it had no unsafe code at all. The PR added unsafe code, an AllowUnsafeBlocks assembly, and a pixel parameter with no reader.",
+          "where": "src/Denice.Desktop.Native/CefRuntimeLoader.cs Pixels; CefPaintHandler.OnPaint; ICefPaintTarget.OnPaint(…, ReadOnlySpan<byte> pixels, …); src/Denice.Desktop/Browser/CefChromiumRuntime.cs PaintTarget.OnPaint",
+          "evidence": "BrowserState.cs:216-220 'CEF painted CPU pixels, which DENICE never accepts'.",
+          "fix": "Make ICefPaintTarget.OnPaint carry no pixels, for example OnCpuPaint(type). Then remove Pixels, and with it the unsafe code and AllowUnsafeBlocks if nothing else needs them."
+        },
+        {
+          "what": "The audio half moved a production handler that only a test uses. Production never calls ICefRuntimeLoader.CreateAudioHandler: IChromiumHost.CreateAudioHandler's default returns null and no OS host overrides it. The only caller is AudioRedirectionProofTests.Reference.Windows. This was already true of the old CopyAudioPlanes. The PR turned it into a full production class, CefPlanarAudioHandler, plus a public interface.",
+          "where": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs; ICefAudioTarget.cs; tests/…/AudioRedirectionProofTests.Reference.Windows.cs:115",
+          "evidence": "git grep CreateAudioHandler at 29987f20: only the interface default (=> null), the loader, and the two test hosts.",
+          "fix": "See decision 2."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "Putting Denice.Desktop.Native in the native-owner set also loosens rules it was not meant to touch. OwnerAssemblyNames feeds PlatformAssemblyNames and PerOsImplementationAssemblyNames. So the analyzers now treat Desktop.Native, which the PR says is 'the same on every OS', as a per-OS implementation assembly. DN0009 (no OS branching) no longer applies to it, only DN0037. DN0029, DN0101's per-OS owner gate and PathPurity now scope it as per-OS. The doc comment it extends says 'Each is part of its OS's implementation', which is false for this assembly. No test pins the new scope.",
+          "where": "analyzers/Denice.Analyzers/CrossPlatformBoundary.cs OwnerAssemblyNames, PlatformAssemblyNames, PerOsImplementationAssemblyNames; NoOsBranchingOutsideCrossPlatformAnalyzer.OnCompilationStart",
+          "evidence": "NoOsBranchingOutsideCrossPlatformAnalyzer: 'if (CrossPlatformBoundary.IsPerOsImplementationAssembly(...)) { register DN0037 only; return; }'.",
+          "fix": "Add Desktop.Native to the *.Native set used by DN0116/DN0105 (IsNativeAssembly) without making it a per-OS or platform assembly, so DN0009 still bans OS branching there. Add an analyzer test that OS branching in Denice.Desktop.Native is reported."
+        },
+        {
+          "what": "No suppressions, NoWarn, pragma or WarningsNotAsErrors change. DN0116 became a Warning through its descriptor, not a -p switch. S6640 is set to none through the shared native-owner.globalconfig, the same way every *.Native assembly has it. The new owner-table test is real: it checks every row's gate against every src/ assembly.",
+          "where": "gh pr diff 290; analyzers/Denice.Analyzers.Tests/NativeOwnerTableTests.cs",
+          "evidence": "Diff read in full.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "'The CEF desktop fixtures and the Windows audio proof run only in CI' is only half true. The audio proof is Category=Proof, which CI's default filter leaves out. It runs only in audio-redirection-proof.yml, and that workflow did not run for this PR. So the moved audio handler, CefPlanarAudioHandler with CopyAudioPlanes, has not run anywhere since the move.",
+          "where": "tests/…/AudioRedirectionProofTests.Reference.Windows.cs [Trait(\"Category\",\"Proof\")]; .github/workflows/audio-redirection-proof.yml",
+          "evidence": "gh run list --commit 29987f20: only CI 50426262088. The GpuHardware trx had 11 results, DesktopGpuTests and OrbCostTests only.",
+          "fix": "Run audio-redirection-proof.yml on the head before merging."
+        },
+        {
+          "what": "I could not check 'DN0116 7 → 0 from the rule's SARIF' without a build. With DN0116 at Warning and warnings as errors, CI built win-x64, linux-x64, linux-arm64, win-arm64 and osx-arm64 green. That means 0 findings on those targets. osx-x64 had no build job in this run.",
+          "where": "Run 50426262088",
+          "evidence": "Job list: no macos osx-x64 job.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Run 50426262088 succeeded at attempt 1 on the head SHA, gpu-windows and gpu-linux included.",
+          "where": "Run 50426262088",
+          "evidence": "conclusion success",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The old Denice.Desktop/Browser CefRuntimeLoader and ICefRuntimeLoader are deleted, and no docs or scripts refer to them. The comments in native-owner.globalconfig, Denice.Desktop.csproj and IChromiumHost were updated.",
+          "where": "git grep at 29987f20",
+          "evidence": "No stale references.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Does the CEF frame-info object, which holds the shared texture's native handle, count as native code when it passes through Denice.Desktop and the per-OS libraries?",
+      "background": "Your rule: no native code outside a *.Native assembly, and nint or pointers always count as native. PR #290 moved every raw pointer CEF hands Denice into Denice.Desktop.Native. One CEF object still goes through four ordinary assemblies: CefAcceleratedPaintInfo, the information about each GPU frame. It holds the shared texture's native handle as an nint (SharedTexture). Denice.Desktop gets it in OnAcceleratedPaint and passes it to IChromiumHost.ForwardFrame in Denice.CrossPlatform.MacOS, .Windows and .Linux. Only the .Native assemblies read the handle (BorrowedSurface.From, BorrowedTexture.From). The Linux host does read the DMA-BUF planes' file descriptors, which are ints. DN0116 reports none of this, because the object is a CEF type and not an nint field or parameter.",
+      "options": [
+        "A: That's fine. Only the .Native assemblies read the handle, and the object just passes through.",
+        "B: It counts. Denice.Desktop.Native should turn the frame info into a Denice-owned description with no handle in it, and keep the handle on its side.",
+        "C: It counts, and DN0116 should also report CEF types that carry a native handle, so the analyzer enforces it."
+      ]
+    },
+    {
+      "question": "Should production code that only a test uses stay in Denice.Desktop.Native, namely the CEF audio handler that copies the browser's audio?",
+      "background": "Denice never captures browser audio through CEF in production. Each OS host gives CEF no audio handler (IChromiumHost.CreateAudioHandler returns null). The handler that copies CEF's audio packets (CefPlanarAudioHandler, with a public ICefAudioTarget) exists only for the Windows audio reference proof, a test that runs in its own workflow. It has to live in a .Native assembly because it reads raw pointers, and test projects can't hold native code under the same rule. PR #290 made it a full production class.",
+      "options": [
+        "A: Keep it in Denice.Desktop.Native as a supported capability that the reference proof uses.",
+        "B: Keep it, but run the reference proof in CI whenever Denice.Desktop.Native changes, so the handler is proven on every change.",
+        "C: Remove it and change the reference proof to capture audio another way."
+      ]
+    }
+  ]
+}
