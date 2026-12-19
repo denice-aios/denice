@@ -95,7 +95,11 @@
       <_DeniceTypesInput Include="outputtype=$(OutputType);signassembly=$(SignAssembly);keyfile=$(_DeniceTypesKey)" />
       <_DeniceTypesInput Include="@(Compile->'source=%(FullPath)')" />
       <_DeniceTypesInput Include="@(_DeniceTypesGenerated->'generated=%(FullPath)')" />
-      <_DeniceTypesInput Include="@(ReferencePathWithRefAssemblies->'reference=%(FullPath)|%(Aliases)')" />
+      <_DeniceTypesInput Include="@(ReferencePathWithRefAssemblies->'reference=%(FullPath)|%(Aliases)|%(NuGetPackageId)|%(FrameworkReferenceName)')" />
+      <!-- The implementation of each referenced assembly, whose private fields the one definition of native reads: a
+           package's runtime assembly first (its compile asset may be a reference assembly), then each reference's own. -->
+      <_DeniceTypesInput Include="@(RuntimeCopyLocalItems->'implementation=%(FullPath)')" Condition="'%(RuntimeCopyLocalItems.Extension)' == '.dll'" />
+      <_DeniceTypesInput Include="@(ReferencePath->'implementation=%(FullPath)')" />
     </ItemGroup>
     <WriteLinesToFile File="$(_DeniceTypesInputs)" Lines="defines=$(DefineConstants);@(_DeniceTypesInput)" Overwrite="true" />
     <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; scan &quot;$(_DeniceTypesInputs)&quot; &quot;$(_DeniceTypesFacts)&quot;"

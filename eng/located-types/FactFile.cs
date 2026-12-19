@@ -40,7 +40,7 @@ internal sealed record FactFile(string Assembly, string Rid, string Status, IRea
     private static readonly Dictionary<string, int> FieldCounts = new(StringComparer.Ordinal)
     {
         ["#assembly"] = 2, ["#rid"] = 2, ["#status"] = 2, ["#source"] = 3,
-        ["type"] = 10, ["field"] = 13, ["use"] = 7, ["lookup"] = 7, ["new"] = 5, ["registration"] = 6,
+        ["type"] = 11, ["field"] = 13, ["use"] = 7, ["lookup"] = 7, ["new"] = 5, ["registration"] = 6, ["library"] = 7,
     };
 
     /// <summary>
@@ -82,12 +82,13 @@ internal sealed record FactFile(string Assembly, string Rid, string Status, IRea
                 case "#rid": rid = f[1]; break;
                 case "#status": status = f[1]; break;
                 case "#source": sources.Add((f[1], f[2])); break;
-                case "type": traces.Types.Add(new TypeTrace(f[1], f[2], f[3], f[4], f[5], IsText(f[6], "-") ? null : f[6], f[7], f[8], f[9])); break;
+                case "type": traces.Types.Add(new TypeTrace(f[1], f[2], f[3], f[4], f[5], IsText(f[6], "-") ? null : f[6], f[7], f[8], f[9], IsText(f[10], "-") ? null : f[10])); break;
                 case "field": traces.Fields.Add(new FieldTrace(f[1], f[2], IsText(f[3], "1"), IsText(f[4], "1"), IsText(f[5], "1"), f[6], f[7], f[8], f[9], f[10], f[11], f[12])); break;
                 case "use": traces.Uses.Add(new UseTrace(f[1], f[2], f[3], f[4], IsText(f[5], "1"), f[6])); break;
                 case "lookup": traces.Lookups.Add(new LookupTrace(f[1], f[2], f[3], IsText(f[4], "1"), IsText(f[5], "1"), f[6])); break;
                 case "new": traces.News.Add(new NewTrace(f[1], f[2], f[3], f[4])); break;
                 case "registration": traces.Registrations.Add(new RegistrationTrace(f[1], f[2], f[3], f[4], f[5])); break;
+                case "library": traces.Libraries.Add(new LibraryTrace(f[1], f[2], f[3], f[4], f[5], f[6])); break;
                 default: throw new InvalidDataException($"{path}: a line of unknown kind '{f[0]}'");
             }
         }
@@ -111,12 +112,13 @@ internal sealed record FactFile(string Assembly, string Rid, string Status, IRea
             header.Append(CultureInfo.InvariantCulture, $"#source\t{path}\t{hash}\n");
         }
 
-        IEnumerable<string[]> lines = Traces.Types.Select(t => new[] { "type", t.Assembly, t.Name, t.Namespace, t.Kind, t.Site, t.Base ?? "-", t.Derives, t.Implements, t.Attributes })
-            .Concat(Traces.Fields.Select(t => new[] { "field", t.Owner, t.Name, Flag(t.IsStatic), Flag(t.IsStaticMutable), Flag(t.IsCaptured), t.Parts, t.Category, t.NativeUnlessRecord, t.Denice, t.DeniceTypes, t.Releasable, t.Site }))
+        IEnumerable<string[]> lines = Traces.Types.Select(t => new[] { "type", t.Assembly, t.Name, t.Namespace, t.Kind, t.Site, t.Base ?? "-", t.Derives, t.Implements, t.Attributes, t.HandleBase ?? "-" })
+            .Concat(Traces.Fields.Select(t => new[] { "field", t.Owner, t.Name, Flag(t.IsStatic), Flag(t.IsStaticMutable), Flag(t.IsCaptured), t.Parts, t.Category, t.Native, t.Denice, t.DeniceTypes, t.Releasable, t.Site }))
             .Concat(Traces.Uses.Select(t => new[] { "use", t.Owner, t.Member, t.Kind, t.Target, Flag(t.InRegister), t.Site }))
             .Concat(Traces.Lookups.Select(t => new[] { "lookup", t.Owner, t.Member, t.Requested, Flag(t.IsAll), Flag(t.InRegister), t.Site }))
             .Concat(Traces.News.Select(t => new[] { "new", t.Owner, t.Member, t.Made, t.Site }))
-            .Concat(Traces.Registrations.Select(t => new[] { "registration", t.Form, t.Shape, t.Located, t.Class, t.Site }));
+            .Concat(Traces.Registrations.Select(t => new[] { "registration", t.Form, t.Shape, t.Located, t.Class, t.Site }))
+            .Concat(Traces.Libraries.Select(t => new[] { "library", t.Type, t.Package, t.Kind, t.Disposability, t.Boundary, t.Read }));
         return header + string.Concat(lines.Select(fields => string.Join(Tab, fields.Select(Clean)) + "\n").Order(StringComparer.Ordinal));
     }
 

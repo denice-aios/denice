@@ -17,7 +17,7 @@ namespace Denice.Analyzers;
 /// It is also the one definition of native WORK the build's types scan (eng/located-types) counts as a use
 /// (<see cref="IsNativeMemberUse"/>): these shapes, and a use of the GPU and media surface DN0104 confines
 /// (<see cref="HardwareInteropProfile"/>). A call on a SkiaSharp drawing type (<c>SK*</c>) is not native use. What it is to
-/// HOLD a native thing is <see cref="NativeObjectType"/>.
+/// HOLD a native thing is <see cref="NativeDefinition"/>.
 /// </para>
 /// </summary>
 internal static class NativeInteropUse

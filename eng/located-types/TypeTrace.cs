@@ -14,4 +14,6 @@ namespace Denice.LocatedTypes;
 /// <c>System.Enum</c> and <c>System.MulticastDelegate</c> left out), joined by <c>;</c>.</param>
 /// <param name="Implements">Every interface it implements, its bases' included, joined by <c>;</c>.</param>
 /// <param name="Attributes">The attributes applied to it, joined by <c>;</c>.</param>
-internal sealed record TypeTrace(string Assembly, string Name, string Namespace, string Kind, string Site, string? Base, string Derives, string Implements, string Attributes);
+/// <param name="HandleBase">The base that makes it a <c>SafeHandle</c> or <c>CriticalHandle</c> (the one definition of
+/// native's <c>IsSafeHandle</c>), else <see langword="null"/>.</param>
+internal sealed record TypeTrace(string Assembly, string Name, string Namespace, string Kind, string Site, string? Base, string Derives, string Implements, string Attributes, string? HandleBase);

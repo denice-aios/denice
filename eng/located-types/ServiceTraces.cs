@@ -33,6 +33,9 @@ internal sealed class ServiceTraces
     /// <summary>Gets every registration, once for each class it reaches.</summary>
     internal HashSet<RegistrationTrace> Registrations { get; } = [];
 
+    /// <summary>Gets the package types production fields hold, as the one definition of native reads them.</summary>
+    internal HashSet<LibraryTrace> Libraries { get; } = [];
+
     /// <summary>Gets the production assemblies the traces were read from.</summary>
     internal HashSet<string> Scanned { get; } = new(StringComparer.Ordinal);
 
@@ -48,6 +51,7 @@ internal sealed class ServiceTraces
         Lookups.UnionWith(other.Lookups);
         News.UnionWith(other.News);
         Registrations.UnionWith(other.Registrations);
+        Libraries.UnionWith(other.Libraries);
         Scanned.UnionWith(other.Scanned);
     }
 }

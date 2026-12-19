@@ -104,22 +104,12 @@ internal sealed class ServiceTable
     }
 
     /// <summary>
-    /// Gets what a field holds (<see cref="FieldKinds"/>): a located type in its tree makes it a service; a struct of another
-    /// project's <c>*.Native</c> assembly makes it native unless that project declares the struct as a record.
+    /// Gets what a field holds (<see cref="FieldKinds"/>): a located type in its tree makes it a service; otherwise what the
+    /// scan judged.
     /// </summary>
     /// <param name="field">The field.</param>
     /// <returns>One of the kinds of <see cref="FieldKinds.Order"/>.</returns>
-    internal string KindOf(FieldTrace field)
-    {
-        if (field.Parts.Split(';').Any(located.Contains))
-        {
-            return FieldKinds.Service;
-        }
-
-        bool native = field.NativeUnlessRecord.Split(';', StringSplitOptions.RemoveEmptyEntries)
-            .Any(name => !(types.TryGetValue(name, out TypeTrace? declared) && declared.Kind is "record" or "record-struct"));
-        return native ? FieldKinds.Worst([field.Category, FieldKinds.Native]) : field.Category;
-    }
+    internal string KindOf(FieldTrace field) => field.Parts.Split(';').Any(located.Contains) ? FieldKinds.Service : field.Category;
 
     private string? MarkOf(TypeTrace type)
     {

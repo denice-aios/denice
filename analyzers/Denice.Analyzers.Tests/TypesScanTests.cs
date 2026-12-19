@@ -121,11 +121,13 @@ public sealed class TypesScanTests : IDisposable
         }
         """;
 
-    // Stand-ins for the native libraries' managed surfaces, in their real namespaces and with their real object bases.
+    // Stand-ins for the native libraries' managed surfaces, in their real namespaces and with their real shapes: Skia's
+    // object base keeps its native handle in a private field and releases it (IDisposable, finalizer); CEF's browser host
+    // does the same; SharpGen's COM callback keeps a GCHandle; CEF's settings and the value structs keep nothing native.
     private const string Libraries = """
         namespace SkiaSharp
         {
-            public abstract class SKNativeObject { }
+            public abstract class SKNativeObject : System.IDisposable { private System.IntPtr handle; public bool IsNull => handle == System.IntPtr.Zero; public void Dispose() => handle = System.IntPtr.Zero; ~SKNativeObject() => Dispose(); }
             public class SKObject : SKNativeObject { }
             public struct SKColor { public static readonly SKColor Empty; }
             public sealed class SKCanvas : SKObject { public void DrawColor(SKColor color) { } }
@@ -136,14 +138,14 @@ public sealed class TypesScanTests : IDisposable
         namespace Xilium.CefGlue
         {
             public struct CefRect { public int Width; }
-            public sealed class CefBrowserHost : System.IDisposable { public void CloseBrowser() { } public void Dispose() { } }
+            public sealed class CefBrowserHost : System.IDisposable { private System.IntPtr _self; public void CloseBrowser() { } public void Dispose() => _self = System.IntPtr.Zero; ~CefBrowserHost() => Dispose(); }
             public sealed class CefSettings { public int LogSeverity { get; set; } }
         }
 
         namespace SharpGen.Runtime
         {
             public interface ICallbackable { }
-            public abstract class CallbackBase : ICallbackable { public void Dispose() { } }
+            public abstract class CallbackBase : ICallbackable { private System.Runtime.InteropServices.GCHandle _thisHandle; public void Dispose() { if (_thisHandle.IsAllocated) { _thisHandle.Free(); } } }
             public sealed class SharpGenException : System.Exception { public int Code => 0; }
         }
         """;
@@ -197,8 +199,8 @@ public sealed class TypesScanTests : IDisposable
         string types = Join("osx-arm64");
 
         Assert.Contains("{type: Denice.Sample.Handle, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Resources.cs:6, category: Resource, by: rule, why: \"rule 1: derives from System.Runtime.InteropServices.SafeHandle\", derives: [System.Runtime.ConstrainedExecution.CriticalFinalizerObject, System.Runtime.InteropServices.SafeHandle], implements: [System.IDisposable]}", types, StringComparison.Ordinal);
-        Assert.Contains("{type: Denice.Sample.Holder, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Resources.cs:7, category: Resource, by: rule, why: \"rule 2: handle holds Denice.Sample.Handle(rule1)\", implements: [System.IDisposable], native: [handle Denice.Sample.Handle], mark: unregistered-service-work, fields: {native: 1}}", types, StringComparison.Ordinal);
-        Assert.Contains("{type: Denice.Sample.RawHandle, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Resources.cs:10, category: Resource, by: rule, why: \"rule 2: handle holds System.IntPtr(nint)\",", types, StringComparison.Ordinal);
+        Assert.Contains("{type: Denice.Sample.Holder, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Resources.cs:7, category: Resource, by: rule, why: \"rule 2: handle holds Denice.Sample.Handle(SafeHandle)\", implements: [System.IDisposable], native: [handle Denice.Sample.Handle], mark: unregistered-service-work, fields: {native: 1}}", types, StringComparison.Ordinal);
+        Assert.Contains("{type: Denice.Sample.RawHandle, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Resources.cs:10, category: Resource, by: rule, why: \"rule 2: handle holds System.IntPtr(RawValue)\",", types, StringComparison.Ordinal);
         Assert.Contains("{type: Denice.Sample.Keeper, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Resources.cs:8, category: Resource, by: rule, why: \"rule 2: holder holds another Resource, Denice.Sample.Holder\", debt: \"A Resource that is not IDisposable is also Debt.\"}", types, StringComparison.Ordinal);
     }
 
@@ -223,9 +225,22 @@ public sealed class TypesScanTests : IDisposable
 
         string types = Join("osx-arm64");
 
-        Assert.Contains("{type: Denice.Sample.Painter, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Drawing.cs:11, category: Resource, by: rule, why: \"rule 2: paint holds SkiaSharp.SKPaint(skia)\", debt: \"A Resource that is not IDisposable is also Debt.\", native: [paint SkiaSharp.SKPaint], mark: unregistered-service-work, fields: {native: 1}}", types, StringComparison.Ordinal);
-        Assert.Contains("{type: Denice.Sample.GpuHolder, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Drawing.cs:12, category: Resource, by: rule, why: \"rule 2: context holds SkiaSharp.GRContext(skia)\", debt: \"A Resource that is not IDisposable is also Debt.\", native: [context SkiaSharp.GRContext], mark: unregistered-service-work, fields: {native: 1}, io: {native: 1}}", types, StringComparison.Ordinal);
-        Assert.Contains("{type: Denice.Sample.Holders, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Drawing.cs:14, category: Resource, by: rule, why: \"rule 2: host holds Xilium.CefGlue.CefBrowserHost(cefglue)\", debt: \"A Resource that is not IDisposable is also Debt.\", native: [callback SharpGen.Runtime.CallbackBase, host Xilium.CefGlue.CefBrowserHost], mark: unregistered-service-work, fields: {native: 2, other: 1, data: 2}}", types, StringComparison.Ordinal);
+        Assert.Contains("{type: Denice.Sample.Painter, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Drawing.cs:11, category: Resource, by: rule, why: \"rule 2: paint holds SkiaSharp.SKPaint(NativeProxy)\", debt: \"A Resource that is not IDisposable is also Debt.\", native: [paint SkiaSharp.SKPaint], mark: unregistered-service-work, fields: {native: 1}}", types, StringComparison.Ordinal);
+        Assert.Contains("{type: Denice.Sample.GpuHolder, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Drawing.cs:12, category: Resource, by: rule, why: \"rule 2: context holds SkiaSharp.GRContext(NativeProxy)\", debt: \"A Resource that is not IDisposable is also Debt.\", native: [context SkiaSharp.GRContext], mark: unregistered-service-work, fields: {native: 1}, io: {native: 1}}", types, StringComparison.Ordinal);
+        Assert.Contains("{type: Denice.Sample.Holders, assembly: Denice.Sample, namespace: Denice.Sample, kind: sealed, at: src/Denice.Sample/Drawing.cs:14, category: Resource, by: rule, why: \"rule 2: host holds Xilium.CefGlue.CefBrowserHost(NativeProxy)\", debt: \"A Resource that is not IDisposable is also Debt.\", native: [callback SharpGen.Runtime.CallbackBase, host Xilium.CefGlue.CefBrowserHost], mark: unregistered-service-work, fields: {native: 2, other: 1, data: 2}}", types, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LibraryTypes_ListEveryPackageTypeAFieldHolds_AsTheOneDefinitionReadsItsShape()
+    {
+        Scan("osx-arm64", "production");
+
+        string types = Join("osx-arm64");
+
+        Assert.Contains("  - {type: SharpGen.Runtime.CallbackBase, package: NativeLibraries, kind: ManagedSeenByNative, disposability: No, boundary: Yes, fields: 1, at: src/Denice.Sample/Drawing.cs:14, read: \"HasGcHandleField: yes (SharpGen.Runtime.CallbackBase._thisHandle)\"}\n", types, StringComparison.Ordinal);
+        Assert.Contains("  - {type: SkiaSharp.SKPaint, package: NativeLibraries, kind: NativeProxy, disposability: Yes, boundary: Yes, fields: 1, at: src/Denice.Sample/Drawing.cs:11, read: \"HasRawField: yes (SkiaSharp.SKNativeObject.handle); ShowsPublicRelease: yes; ShowsFinalizer: yes (SkiaSharp.SKNativeObject)\"}\n", types, StringComparison.Ordinal);
+        Assert.Contains("  - {type: Xilium.CefGlue.CefSettings, package: NativeLibraries, kind: PlainData, disposability: No, boundary: No, fields: 1, at: src/Denice.Sample/Drawing.cs:14}\n", types, StringComparison.Ordinal);
+        Assert.Contains("  - {type: Xilium.CefGlue.CefRect, package: NativeLibraries, kind: CopyStruct, disposability: No, boundary: No, fields: 1, at: src/Denice.Sample/Drawing.cs:14, read: \"IsCopyStruct: yes\"}\n", types, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -351,7 +366,8 @@ public sealed class TypesScanTests : IDisposable
         string list = Path.Combine(root, "list.txt");
         File.WriteAllLines(list, new[] { $"assembly={Assembly}", $"rid={rid}", $"categories={Path.Combine(root, "categories.yaml")}", "langversion=latest", "nullable=enable" }
             .Concat(SampleFiles.Select(file => "source=" + Path.Combine(project, file)))
-            .Concat(platform.Append(composition).Append(libraries).Select(path => "reference=" + path + "|")));
+            .Concat(platform.Append(composition).Select(path => "reference=" + path + "|"))
+            .Append($"reference={libraries}||NativeLibraries"));
         string facts = Path.Combine(project, "obj", $"{Assembly}.types.{rid}.tsv");
         (int exit, string error) = Run("scan", list, facts);
         Assert.True(exit == 0, error);

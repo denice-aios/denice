@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Denice.Analyzers;
 
 namespace Denice.LocatedTypes;
 
@@ -81,8 +82,22 @@ internal sealed class TypeTable
             yaml.Append("  - ").Append(table.EntryOf(type)).Append('\n');
         }
 
+        yaml.Append(traces.Libraries.Count == 0 ? "libraryTypes: []\n" : "libraryTypes:\n");
+        foreach (LibraryTrace library in traces.Libraries.DistinctBy(library => library.Type, StringComparer.Ordinal).OrderBy(library => library.Type, StringComparer.Ordinal))
+        {
+            FieldTrace[] holding = traces.Fields.Where(field => Split(field.Parts).Contains(library.Type, StringComparer.Ordinal)).OrderBy(field => field.Site, StringComparer.Ordinal).ToArray();
+            yaml.Append("  - ").Append(new FlowMapping()
+                .Add("type", library.Type).Add("package", library.Package).Add("kind", library.Kind)
+                .Add("disposability", library.Disposability).Add("boundary", library.Boundary)
+                .AddCount("fields", holding.Length).Add("at", holding.FirstOrDefault()?.Site)
+                .AddText("read", library.Read.Length == 0 ? null : library.Read)).Append('\n');
+        }
+
         return yaml.Append(table.Report(renames)).ToString();
     }
+
+    // A struct is a copy, never a Resource (the owner, 2026-12-19: a layout "should never imply native").
+    private static bool IsStruct(TypeTrace type) => type.Kind is "struct" or "record-struct";
 
     private static string[] Split(string joined) => joined.Split(';', StringSplitOptions.RemoveEmptyEntries);
 
@@ -96,11 +111,11 @@ internal sealed class TypeTable
             {
                 ruled[type.Name] = (CategoryRules.Enum, "declared with enum");
             }
-            else if (CategoryRules.ReleaseBase(Split(type.Derives)) is { } releaseBase)
+            else if (type.HandleBase is { } handleBase)
             {
-                ruled[type.Name] = (CategoryRules.Resource, $"rule 1: derives from {releaseBase}");
+                ruled[type.Name] = (CategoryRules.Resource, $"rule 1: derives from {handleBase}");
             }
-            else if (fields[type.Name].FirstOrDefault(field => field.Releasable.Length > 0) is { } holder)
+            else if (!IsStruct(type) && fields[type.Name].FirstOrDefault(field => field.Releasable.Length > 0) is { } holder)
             {
                 ruled[type.Name] = (CategoryRules.Resource, $"rule 2: {holder.Name} holds {Split(holder.Releasable)[0]}");
             }
@@ -109,7 +124,7 @@ internal sealed class TypeTable
         for (bool found = true; found;)
         {
             found = false;
-            foreach (string name in types.Keys.Select(key => key.Name).Where(name => !ruled.ContainsKey(name)).Distinct(StringComparer.Ordinal).ToArray())
+            foreach (string name in types.Values.Where(type => !IsStruct(type)).Select(type => type.Name).Where(name => !ruled.ContainsKey(name)).Distinct(StringComparer.Ordinal).ToArray())
             {
                 if (fields[name].Select(field => (Field: field.Name, Held: Split(field.DeniceTypes).FirstOrDefault(IsResource))).FirstOrDefault(pair => pair.Held is not null) is { Held: { } held } holder)
                 {
@@ -152,7 +167,8 @@ internal sealed class TypeTable
             .AddList("derives", Split(type.Derives))
             .AddList("implements", Split(type.Implements))
             .AddList("attributes", Split(type.Attributes))
-            .AddList("native", fields[type.Name].Where(field => string.Equals(services.KindOf(field), FieldKinds.Native, StringComparison.Ordinal)).Select(field => $"{field.Name} {Split(field.Parts)[0]}"));
+            .AddList("native", fields[type.Name].Where(field => string.Equals(services.KindOf(field), FieldKinds.Native, StringComparison.Ordinal)).Select(field => $"{field.Name} {Split(field.Parts)[0]}"))
+            .AddList("byAssignment", fields[type.Name].Where(field => field.Native.Contains(nameof(NativeAnswer.ByWhatIsAssigned), StringComparison.Ordinal)).Select(field => $"{field.Name} {Split(field.Parts)[0]}"));
         services.AddFacts(entry, type.Name);
         return entry;
     }

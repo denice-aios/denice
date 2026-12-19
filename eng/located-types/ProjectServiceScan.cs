@@ -18,7 +18,8 @@ namespace Denice.LocatedTypes;
 /// <summary>
 /// The services scan of one project, run by the build right after the project's own compile (eng/types.targets): it
 /// rebuilds the compilation the compiler just made from the compiler's own inputs, given in a list file (the source files,
-/// the files the source generators wrote, the reference assemblies with their aliases, the preprocessor symbols, the
+/// the files the source generators wrote, the reference assemblies with their aliases and packages, the implementation
+/// assemblies the one definition of native reads private fields from, the preprocessor symbols, the
 /// language version, nullable, unsafe, the output kind and the strong-name key, which internals grants are matched against),
 /// and writes the project's <see cref="FactFile"/>. A project the binary categories file does not call production gets a
 /// file saying so; a compilation with an error (it should have none, the compiler having just compiled it) gets a file
@@ -56,7 +57,7 @@ internal static class ProjectServiceScan
             status = errors.Length == 0 ? FactFile.Scanned : "errors: " + string.Join(" | ", errors.Take(3).Select(error => error.ToString()));
             if (errors.Length == 0)
             {
-                Scan(compilation, traces, cancellationToken);
+                Scan(compilation, Native(compilation, given), traces, cancellationToken);
             }
         }
 
@@ -65,10 +66,10 @@ internal static class ProjectServiceScan
         await File.WriteAllTextAsync(output, text, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
     }
 
-    private static void Scan(CSharpCompilation compilation, ServiceTraces traces, CancellationToken cancellationToken)
+    private static void Scan(CSharpCompilation compilation, (NativeDefinition Definition, IReadOnlyDictionary<string, string> Packages) native, ServiceTraces traces, CancellationToken cancellationToken)
     {
         traces.Scanned.Add(compilation.AssemblyName!);
-        ServiceScan.Read(compilation, traces, cancellationToken);
+        ServiceScan.Read(compilation, native, traces, cancellationToken);
         foreach (SyntaxTree tree in compilation.SyntaxTrees.Where(tree => LocatedRegistrations.IsRegistrationFile(tree.FilePath)))
         {
             SemanticModel model = compilation.GetSemanticModel(tree);
@@ -77,6 +78,27 @@ internal static class ProjectServiceScan
                 ServiceScan.Read(registration, ServiceScan.SiteOf(registration.Site), model, traces, cancellationToken);
             }
         }
+    }
+
+    // The compilation's one definition of native, reading each referenced assembly's private fields from its implementation
+    // (the list's implementation= lines: the package runtime assemblies, then the referenced projects' own assemblies, the
+    // first of a name winning), and the package each package reference came from (the third part of a reference= line; a
+    // reference from a shared framework's targeting pack, which names its framework in the fourth part, is not a library).
+    private static (NativeDefinition Definition, IReadOnlyDictionary<string, string> Packages) Native(CSharpCompilation compilation, ILookup<string, string> given)
+    {
+        var implementations = new Dictionary<string, MetadataReference>(StringComparer.Ordinal);
+        foreach (string path in given["implementation"].Where(File.Exists))
+        {
+            implementations.TryAdd(System.Reflection.AssemblyName.GetAssemblyName(path).Name!, MetadataReference.CreateFromFile(path));
+        }
+
+        var packages = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string[] parts in given["reference"].Select(entry => entry.Split('|')).Where(parts => parts.Length > 2 && parts[2].Length > 0 && (parts.Length < 4 || parts[3].Length == 0) && File.Exists(parts[0])))
+        {
+            packages.TryAdd(System.Reflection.AssemblyName.GetAssemblyName(parts[0]).Name!, parts[2]);
+        }
+
+        return (NativeDefinition.Of(compilation, implementations), packages);
     }
 
     // The compilation the compiler made, from its inputs.

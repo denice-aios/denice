@@ -30,13 +30,15 @@ internal static partial class ServiceScan
     /// Reads every class and struct of <paramref name="compilation"/>, and every call and <c>new</c> in its source.
     /// </summary>
     /// <param name="compilation">The assembly's compilation, free of errors.</param>
+    /// <param name="native">What the scan asks about native: the compilation's one definition of native, and the package
+    /// each referenced package assembly came from (by assembly name), whose types held in fields are listed.</param>
     /// <param name="into">Where the traces go.</param>
     /// <param name="cancellationToken">Cancels the work.</param>
-    internal static void Read(Compilation compilation, ServiceTraces into, CancellationToken cancellationToken)
+    internal static void Read(Compilation compilation, (NativeDefinition Definition, IReadOnlyDictionary<string, string> Packages) native, ServiceTraces into, CancellationToken cancellationToken)
     {
         foreach (INamedTypeSymbol type in TypesIn(compilation.Assembly.GlobalNamespace))
         {
-            ReadType(type, compilation, into, cancellationToken);
+            ReadType(type, compilation, native, into, cancellationToken);
         }
 
         foreach (SyntaxTree tree in compilation.SyntaxTrees.Where(tree => !IsGenerated(tree.FilePath)))
@@ -142,7 +144,7 @@ internal static partial class ServiceScan
         }
     }
 
-    private static void ReadType(INamedTypeSymbol type, Compilation compilation, ServiceTraces into, CancellationToken cancellationToken)
+    private static void ReadType(INamedTypeSymbol type, Compilation compilation, (NativeDefinition Definition, IReadOnlyDictionary<string, string> Packages) native, ServiceTraces into, CancellationToken cancellationToken)
     {
         SyntaxReference[] declarations = type.DeclaringSyntaxReferences.Where(reference => !IsGenerated(reference.SyntaxTree.FilePath)).ToArray();
         if (type.IsImplicitlyDeclared || declarations.Length == 0
@@ -162,7 +164,8 @@ internal static partial class ServiceScan
             baseClass,
             string.Join(';', CategoryRules.Bases(type).Select(FieldKinds.NameOf)),
             string.Join(';', type.AllInterfaces.Select(FieldKinds.NameOf).Order(StringComparer.Ordinal)),
-            string.Join(';', type.GetAttributes().Select(attribute => attribute.AttributeClass).OfType<INamedTypeSymbol>().Select(FieldKinds.NameOf).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))));
+            string.Join(';', type.GetAttributes().Select(attribute => attribute.AttributeClass).OfType<INamedTypeSymbol>().Select(FieldKinds.NameOf).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)),
+            CategoryRules.HandleBase(type, native.Definition)));
 
         foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsConst && type.TypeKind != TypeKind.Enum))
         {
@@ -173,7 +176,8 @@ internal static partial class ServiceScan
                 System.Text.RegularExpressions.Match hidden = CapturedName().Match(declared.Name);
                 bool captured = field.IsImplicitlyDeclared && hidden.Success;
                 string fieldName = captured ? hidden.Groups["name"].Value : declared.Name;
-                into.Fields.Add(FieldOf(name, fieldName, field.Type, field.IsStatic, field.IsStatic && (!field.IsReadOnly || IsMutableCollection(field.Type)), captured, at));
+                into.Libraries.UnionWith(LibrariesIn(field.Type, native));
+                into.Fields.Add(FieldOf(native.Definition, name, fieldName, field.Type, field.IsStatic, field.IsStatic && (!field.IsReadOnly || IsMutableCollection(field.Type)), captured, at));
             }
         }
     }
@@ -181,7 +185,7 @@ internal static partial class ServiceScan
     [System.Text.RegularExpressions.GeneratedRegex("^<(?<name>[^>]+)>P$", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial System.Text.RegularExpressions.Regex CapturedName();
 
-    private static FieldTrace FieldOf(string owner, string name, ITypeSymbol type, bool isStatic, bool isStaticMutable, bool captured, Location at)
+    private static FieldTrace FieldOf(NativeDefinition definition, string owner, string name, ITypeSymbol type, bool isStatic, bool isStaticMutable, bool captured, Location at)
     {
         ITypeSymbol[] parts = FieldKinds.Parts(type).ToArray();
         string Names(Func<ITypeSymbol, bool> which) => string.Join(';', parts.Where(which).Select(FieldKinds.NameOf).Distinct(StringComparer.Ordinal));
@@ -192,12 +196,32 @@ internal static partial class ServiceScan
             isStaticMutable,
             captured,
             string.Join(';', parts.Select(FieldKinds.NameOf)),
-            FieldKinds.Of(type),
-            string.Join(';', FieldKinds.NativeUnlessRecord(type)),
+            FieldKinds.Of(type, definition),
+            $"{definition.IsNativeForResourceDisposability(type)}/{definition.IsNativeForBoundaryCrossing(type)}",
             Names(part => ServiceType.IsDeniceClassOrStruct(part) && !part.IsRecord),
             Names(ServiceType.IsDeniceClassOrStruct),
-            string.Join(';', parts.Select(part => (Part: part, Why: CategoryRules.ReleasableWhy(part))).Append((Part: type, Why: CategoryRules.BareHandleWhy(type))).Where(part => part.Why is not null).Select(part => $"{FieldKinds.NameOf(part.Part)}({part.Why})").Distinct(StringComparer.Ordinal)),
+            CategoryRules.Releasable(type, definition),
             SiteOf(at));
+    }
+
+    // The package types in a field's type tree, each as the one definition of native reads it.
+    private static IEnumerable<LibraryTrace> LibrariesIn(ITypeSymbol fieldType, (NativeDefinition Definition, IReadOnlyDictionary<string, string> Packages) native) =>
+        FieldKinds.Parts(fieldType)
+            .OfType<INamedTypeSymbol>()
+            .Select(part => part.OriginalDefinition)
+            .Where(part => part.ContainingAssembly is { } assembly && native.Packages.ContainsKey(assembly.Identity.Name))
+            .Select(part => LibraryOf(part, native.Packages[part.ContainingAssembly.Identity.Name], native.Definition));
+
+    private static LibraryTrace LibraryOf(INamedTypeSymbol type, string package, NativeDefinition definition)
+    {
+        NativeReading reading = definition.Explain(type);
+        return new LibraryTrace(
+            FieldKinds.NameOf(type),
+            package,
+            reading.Kind.ToString(),
+            reading.Disposability.ToString(),
+            reading.Boundary.ToString(),
+            string.Join("; ", reading.Checks.Where(check => check.Result).Select(check => check.ToString())));
     }
 
     private static void ReadNode(SyntaxNode node, SemanticModel model, ServiceTraces into, CancellationToken cancellationToken)

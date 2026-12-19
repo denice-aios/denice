@@ -15,13 +15,13 @@ namespace Denice.LocatedTypes;
 /// <param name="IsCaptured">Whether it is the hidden field of a captured primary-constructor parameter.</param>
 /// <param name="Parts">The metadata names of every type in the field's type tree, joined by <c>;</c>.</param>
 /// <param name="Category">What the field holds, judged without the located list (<see cref="FieldKinds"/>).</param>
-/// <param name="NativeUnlessRecord">The structs of another project's <c>*.Native</c> assembly in the tree, joined by
-/// <c>;</c>: native unless their own project declares them as records (<see cref="FieldKinds.NativeUnlessRecord"/>).</param>
+/// <param name="Native">The one definition of native's two answers for the field's type,
+/// <c>&lt;disposability&gt;/&lt;boundary&gt;</c>, each <c>Yes</c>, <c>No</c> or <c>ByWhatIsAssigned</c>.</param>
 /// <param name="Denice">The Denice classes and structs (records left out) in the field's type tree, joined by <c>;</c>.</param>
 /// <param name="DeniceTypes">The Denice classes and structs, records included, in the field's type tree, joined by
 /// <c>;</c>: the types the Resource rule asks about (<see cref="CategoryRules"/>).</param>
-/// <param name="Releasable">The native things that must be released in the field's type tree, each as
-/// <c>name(why)</c>, joined by <c>;</c> (<see cref="CategoryRules.ReleasableWhy"/>).</param>
+/// <param name="Releasable">When whoever holds the field must release what it holds, the native thing in its type as
+/// <c>name(kind)</c>; else empty (<see cref="CategoryRules.Releasable"/>).</param>
 /// <param name="Site">The file and line of the field's declaration.</param>
 internal sealed record FieldTrace(
-    string Owner, string Name, bool IsStatic, bool IsStaticMutable, bool IsCaptured, string Parts, string Category, string NativeUnlessRecord, string Denice, string DeniceTypes, string Releasable, string Site);
+    string Owner, string Name, bool IsStatic, bool IsStaticMutable, bool IsCaptured, string Parts, string Category, string Native, string Denice, string DeniceTypes, string Releasable, string Site);
