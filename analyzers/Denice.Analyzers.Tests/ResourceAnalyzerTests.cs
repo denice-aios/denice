@@ -44,6 +44,23 @@ public class ResourceAnalyzerTests
     }
 
     [Fact]
+    public async Task AFieldSetWithACoalescingAssignment_IsRead()
+    {
+        const string code = "class C { Handle _device; void Start() { Devices.Open(out var made); _device ??= made; } }";
+
+        Assert.Contains("'C' is a Resource: it owns '_device' of type 'Handle' (out argument of call to Open; no release found)", await RunAsync(code));
+    }
+
+    [Fact]
+    public async Task AReleaseOfAnElement_ReleasesTheCollectionField()
+    {
+        const string code = "class C : IDisposable { readonly List<NativeHandle> _all = new(); void Add() { _all.Add(Native.OpenHandle()); } "
+            + "public void Dispose() { for (int i = 0; i < _all.Count; i++) { _all[i].Dispose(); } } }";
+
+        Assert.Equal("'C' is a Resource: it owns '_all' of type 'List<NativeHandle>' (call to OpenHandle; released by Dispose in Dispose)", Assert.Single(await RunAsync(code)));
+    }
+
+    [Fact]
     public async Task AReleaseGivenSeveralHandles_ReleasesTheOneItNames()
     {
         const string code = "class C : IDisposable { nint _display = Native.Open(); nint _context = Native.Open(); "

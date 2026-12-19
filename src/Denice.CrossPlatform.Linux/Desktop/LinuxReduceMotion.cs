@@ -13,9 +13,9 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// (<see cref="IX11Settings"/>) on a display connection of its own; 0 is Reduce Motion on, and a desktop with no settings
 /// manager, or none that publishes the setting, has not turned it on. The watch reads the manager's property under a
 /// server grab and signals a change when the manager's property changes, it ends, or a new manager announces itself. The
-/// watch lasts as long as the process. Main thread only. Made only in the assembly's Register method.
+/// watch lasts until the setting is disposed. Main thread only. Made only in the assembly's Register method.
 /// </summary>
-internal sealed class LinuxReduceMotion : IReduceMotionSetting
+internal sealed class LinuxReduceMotion : IReduceMotionSetting, IDisposable
 {
     private Handle? _watch;
 
@@ -31,6 +31,16 @@ internal sealed class LinuxReduceMotion : IReduceMotionSetting
         _watch ??= x11.OpenWatch();
         byte[]? settings = x11.Read(_watch);
         return settings is not null && XSettings.ReadInteger(settings, XSettings.EnableAnimations) == 0;
+    }
+
+    /// <summary>Closes the watch's display connection, if it was opened.</summary>
+    public void Dispose()
+    {
+        if (_watch is { } watch)
+        {
+            ServiceLookup.Get<IX11Settings>().CloseWatch(watch);
+            _watch = null;
+        }
     }
 
     /// <inheritdoc />
