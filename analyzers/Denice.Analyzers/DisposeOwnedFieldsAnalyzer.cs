@@ -15,7 +15,10 @@ namespace Denice.Analyzers;
 /// disposable type whose Dispose methods never dispose a field it assigned an object it created, and a type that is not
 /// disposable but assigns a created object to a disposable field. A field assigned an <c>[Owned]</c> parameter's object
 /// (directly or through a local) is owned the same way, and reported naming the parameter. The behaviours carried over
-/// are listed in DisposeOwnedObjectsAnalyzer.md.
+/// are listed in DisposeOwnedObjectsAnalyzer.md. A native field (<c>nint</c>, <c>nuint</c>, a pointer, a Denice
+/// <c>Handle</c> record) the class owns (a native creation's value, or an <c>[Owned]</c> parameter's, as the shared
+/// ownership facts read it) is reported the same way when the class is not disposable or its Dispose methods never
+/// release it (a call named close, free or release given its value).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
@@ -65,11 +68,33 @@ public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: Description);
 
+    private static readonly DiagnosticDescriptor NativeFieldNotReleasedRule = new(
+        DiagnosticId,
+        Title,
+        "'{0}' owns native field '{1}' of type '{2}' ({3}), but its Dispose methods never release it. Close, free or release '{1}' in the Dispose method of '{0}'.",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: Description,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+    private static readonly DiagnosticDescriptor NativeTypeNotDisposableRule = new(
+        DiagnosticId,
+        Title,
+        "Type '{0}' owns native field '{1}' of type '{2}' ({3}) but is not disposable. Make '{0}' disposable and release '{1}' in its Dispose method.",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: Description,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(
         FieldNotDisposedRule,
         TypeNotDisposableRule,
         OwnedFieldNotDisposedRule,
-        OwnedFieldTypeNotDisposableRule);
+        OwnedFieldTypeNotDisposableRule,
+        NativeFieldNotReleasedRule,
+        NativeTypeNotDisposableRule);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
@@ -89,12 +114,43 @@ public sealed class DisposeOwnedFieldsAnalyzer : DiagnosticAnalyzer
 
     private static void OnCompilationStart(CompilationStartAnalysisContext context)
     {
-        if (DisposalTypes.Of(context.Compilation) is not { } types)
+        if (OwnershipFacts.Start(context, Report) is { } facts)
         {
-            return;
+            context.RegisterCompilationEndAction(end => ReportNative(end, facts));
         }
+    }
 
-        context.RegisterSymbolStartAction(start => TypeFieldOwnership.Start(start, types, Report), SymbolKind.NamedType);
+    /// <summary>
+    /// The native fields (<c>nint</c>, a pointer, a Denice <c>Handle</c> record) a class owns, as the shared ownership
+    /// facts read them (a native creation's value, followed through calls, or an <c>[Owned]</c> parameter's): a class that
+    /// is not disposable, or whose Dispose methods never release the field, is reported.
+    /// </summary>
+    private static void ReportNative(CompilationAnalysisContext context, OwnershipFacts facts)
+    {
+        foreach (KeyValuePair<INamedTypeSymbol, List<KeyValuePair<StoredSlot, string>>> holder in facts.OwnedNativeSlots())
+        {
+            if (facts.OwnershipOf(holder.Key)?.HasErrors == true)
+            {
+                continue;
+            }
+
+            bool disposable = facts.IsDisposable(holder.Key);
+            foreach (KeyValuePair<StoredSlot, string> owned in holder.Value.Where(owned => facts.IsReleasedNative(owned.Key.Type)))
+            {
+                if (disposable && owned.Key.Symbol is IFieldSymbol field && facts.IsReleasedInDispose(field))
+                {
+                    continue;
+                }
+
+                context.ReportDiagnostic(Diagnostic.Create(
+                    disposable ? NativeFieldNotReleasedRule : NativeTypeNotDisposableRule,
+                    owned.Key.Location,
+                    holder.Key.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    owned.Key.Name,
+                    owned.Key.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    owned.Value));
+            }
+        }
     }
 
     private static void Report(SymbolAnalysisContext context, TypeFieldOwnership ownership)

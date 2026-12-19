@@ -90,7 +90,7 @@ internal static partial class NativeOwners
                 "_dyld_get_image_header",
                 "_dyld_get_image_vmaddr_slide",
                 "vm_protect",
-                "mach_task_self_"),
+                "mach_task_self"),
             NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
             NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(AudioToolbox, OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative)),

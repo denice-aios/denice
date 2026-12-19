@@ -40,7 +40,7 @@
        fallback) pick DIFFERENT per-OS libraries and bundle both. DenicePlatformRid is not on the SDK's strip
        list, so it survives; when no RID is set it is empty and the engine falls back to the build-host OS. -->
   <ItemGroup>
-    <!-- Program.Main starts the service lookup with Runtime's Registration.Register (DN0017 pins ServiceLookup.Start to
+    <!-- Program.Main runs the service lookup with Runtime's Registration.Register (DN0017 pins ServiceLookup.Run and Start to
          Program), which calls Denice.Engine's public Registration.Register. Engine registers
          Boundaries itself and imports the per-OS selection, so threading the RID to Engine alone keeps that selection
          consistent across restore and build. -->

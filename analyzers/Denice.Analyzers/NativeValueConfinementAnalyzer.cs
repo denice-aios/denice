@@ -6,7 +6,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Denice.Analyzers;
 
@@ -19,10 +18,9 @@ namespace Denice.Analyzers;
 /// <para>
 /// Every declaration that carries a native value (<see cref="NativeValueDeclarations"/>) is reported, except a private
 /// field of a class (not a record) that both creates and releases it: every value the class writes to the field comes
-/// from a native creation (<see cref="ValueOrigins"/>: a P/Invoke, a native function pointer call, or .NET's native
-/// allocators, followed through calls), and a release of the field (a call named close, free, release, destroy...) is made
-/// in the class's <c>Dispose</c> or a method it calls (<see cref="DisposeReach"/>); the writes and releases are the
-/// Resource rule's (<see cref="ResourceFacts"/>). A static or function-pointer field of a class the native owner table
+/// from a native creation (<see cref="NativeThings.IsNativeCreation"/>, followed through calls), and the class's Dispose
+/// methods release it (a call named close, free, release, destroy... given the field's value), as DN0110 reads them; the
+/// writes and releases are the shared ownership facts (<see cref="OwnershipFacts"/>). A static or function-pointer field of a class the native owner table
 /// names as an owner is a handle kept for the whole process (a loaded library, a resolved function pointer) and needs no
 /// release. P/Invoke declarations, <c>[StructLayout]</c> native structs' fields, and locals inside a method are allowed.
 /// </para>
@@ -84,6 +82,13 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
+    // Whether every value written to a field is a library handle (NativeLibrary.Load or TryLoad made it) or an export
+    // looked up in a library (GetExport, TryGetExport): what a native owner keeps for the whole process.
+    private static bool IsLibraryHandle(IReadOnlyList<FieldWrite> writes) =>
+        writes.Count > 0 && writes.SelectMany(write => write.Origins).All(origin =>
+            (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
+            || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source)));
+
     private static string NameOf(ISymbol member) => member switch
     {
         IParameterSymbol parameter => parameter.Name + "' of '" + parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
@@ -98,8 +103,7 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        ResourceFacts? facts = ResourceFacts.Start(start);
-        var reach = new DisposeReach();
+        OwnershipFacts? facts = OwnershipFacts.Start(start);
         var found = new ConcurrentQueue<NativeValueAppearance>();
         start.RegisterSymbolAction(
             symbol =>
@@ -113,17 +117,15 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
             SymbolKind.Field,
             SymbolKind.Property,
             SymbolKind.Method);
-        start.RegisterOperationAction(operation => reach.OnCall((IInvocationOperation)operation.Operation, operation.ContainingSymbol), OperationKind.Invocation);
-        start.RegisterCompilationEndAction(end => Report(end, found, facts, reach));
+        start.RegisterCompilationEndAction(end => Report(end, found, facts));
     }
 
-    private void Report(CompilationAnalysisContext context, IEnumerable<NativeValueAppearance> found, ResourceFacts? facts, DisposeReach reach)
+    private void Report(CompilationAnalysisContext context, IEnumerable<NativeValueAppearance> found, OwnershipFacts? facts)
     {
-        IReadOnlyDictionary<StoredSlot, StoredWrite[]> slots = facts?.Slots() ?? new Dictionary<StoredSlot, StoredWrite[]>();
         DisposalTypes? types = DisposalTypes.Of(context.Compilation);
         foreach (NativeValueAppearance appearance in found)
         {
-            string? why = appearance.Why ?? WhyNotOwned(context.Compilation, (IFieldSymbol)appearance.Member, slots, facts, types, reach);
+            string? why = appearance.Why ?? WhyNotOwned(context.Compilation, (IFieldSymbol)appearance.Member, facts, types);
             if (why is not null && appearance.Member.Locations.FirstOrDefault(location => location.IsInSource) is { } location)
             {
                 context.ReportDiagnostic(Diagnostic.Create(
@@ -139,25 +141,24 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
 
     // Why a private field of a class is not that class's own native value: it is not created there from a native call, or
     // not released in its Dispose. Null when it is, or when it is a handle kept for the whole process by a native owner.
-    private string? WhyNotOwned(
-        Compilation compilation, IFieldSymbol field, IReadOnlyDictionary<StoredSlot, StoredWrite[]> slots, ResourceFacts? facts, DisposalTypes? types, DisposeReach reach)
+    private string? WhyNotOwned(Compilation compilation, IFieldSymbol field, OwnershipFacts? facts, DisposalTypes? types)
     {
         INamedTypeSymbol holder = field.ContainingType;
         bool processLifetime = field.IsStatic || field.Type is IFunctionPointerTypeSymbol;
-        if (processLifetime && _table.IsAnyOwner(compilation, holder))
+        IReadOnlyList<FieldWrite> writes = StoredSlot.Of(field) is { } slot && facts is not null ? facts.WritesOf(slot) : Array.Empty<FieldWrite>();
+        if (_table.KeepsForProcess(compilation, field) && IsLibraryHandle(writes))
         {
             return null;
         }
 
         var problems = new List<string>();
-        StoredWrite[] writes = StoredSlot.Of(field) is { } slot && slots.TryGetValue(slot, out StoredWrite[]? kept) ? kept : Array.Empty<StoredWrite>();
-        string[] notCreated = writes.Where(write => write.Origin.Kind != ValueOriginKind.Created)
-            .Select(write => write.Origin.Detail).Distinct(StringComparer.Ordinal).OrderBy(detail => detail, StringComparer.Ordinal).ToArray();
+        string[] notCreated = writes.SelectMany(write => write.Origins).Where(origin => origin.Kind != ValueOriginKind.Created)
+            .Select(origin => origin.Detail).Distinct(StringComparer.Ordinal).OrderBy(detail => detail, StringComparer.Ordinal).ToArray();
         if (notCreated.Length > 0)
         {
             problems.Add("not created here (from " + string.Join(", ", notCreated) + ")");
         }
-        else if (writes.Length == 0)
+        else if (writes.Count == 0)
         {
             problems.Add("not created here (no native call in '" + holder.Name + "' writes it)");
         }
@@ -166,7 +167,7 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         {
             problems.Add("not released in Dispose ('" + holder.Name + "' is not IDisposable)");
         }
-        else if (StoredSlot.Of(field) is not { } released || facts is null || !facts.ReleasedIn(released).Any(reach.RunsInDispose))
+        else if (facts is null || !facts.IsReleasedInDispose(field))
         {
             problems.Add("not released in Dispose (no close, free or release of it runs in '" + holder.Name + ".Dispose')");
         }

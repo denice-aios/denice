@@ -142,6 +142,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <inheritdoc />
+    public string? Retains(object service) =>
+        _shutdownPending && service is IDesktopWindow or IFrameRunner or BrowserMixer or IMixerOutput
+            ? "Chromium did not close, so its callbacks may still reach it; the process's exit reclaims it"
+            : null;
+
+    /// <inheritdoc />
     public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
         // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.

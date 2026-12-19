@@ -166,13 +166,17 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Ends a test's layer: the flow of work returns to the layer below it, and everything the test layer built and kept
-    /// is disposed.
+    /// Ends a test's layer: everything the test layer built and kept is disposed while the layer is still current, so a
+    /// service's Dispose gets the same services it was built with, and then the flow of work returns to the layer below it.
     /// </summary>
     /// <param name="layer">The layer <see cref="Begin"/> returned.</param>
+    /// <exception cref="AggregateException">
+    /// A service's Dispose threw: every other service was still disposed and the layer still ended; each error is inside.
+    /// </exception>
     internal void End(Layer layer)
     {
         ArgumentNullException.ThrowIfNull(layer);
+        ServiceDisposal disposal = layer.End();
         if (ReferenceEquals(test.Value, layer))
         {
             // A test layer below this one (a test that began inside another) becomes current again; production and the
@@ -181,7 +185,52 @@ internal sealed class Lookup : Resolver
         }
 
         _ = Interlocked.CompareExchange(ref wholeProcess, null, layer);
-        layer.End();
+        if (disposal.Failures.Count > 0)
+        {
+            throw new AggregateException(
+                $"{disposal.Failures.Count} of the {disposal.Disposed} services the test layer disposed threw: {string.Join(", ", disposal.Failures.Select(failure => failure.Service.Name))}.",
+                disposal.Failures.Select(failure => failure.Error));
+        }
+    }
+
+    /// <summary>
+    /// Runs the app, as <see cref="ServiceLookup.Run"/> describes: starts production, runs <paramref name="app"/>, and
+    /// however it ends, returning or throwing, ends production on this thread while it is still current.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <param name="app">The app; returns the exit code.</param>
+    /// <param name="report">Hears production's end, before and after its services are disposed.</param>
+    /// <returns>The exit code <paramref name="report"/> gives once production has ended.</returns>
+    /// <exception cref="InvalidOperationException">Start was already called on this lookup.</exception>
+    /// <exception cref="ServiceRegistrationException">
+    /// Something could not be built; every problem is named, each with the chain that needed it.
+    /// </exception>
+    internal int Run(Action<Registrar> register, Func<int> app, IShutdownReport report)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(report);
+        _ = Start(register);
+        Layer layer = Volatile.Read(ref production)!;
+
+        // An app that throws ends the process with its exception; its services are still disposed first.
+        int exitCode = 1;
+        try
+        {
+            exitCode = app();
+        }
+        finally
+        {
+            try
+            {
+                report.Disposing();
+            }
+            finally
+            {
+                _ = layer.End(disposal => exitCode = report.Disposed(exitCode, disposal));
+            }
+        }
+
+        return exitCode;
     }
 
     /// <summary>
@@ -238,7 +287,7 @@ internal sealed class Lookup : Resolver
             return remembered.All;
         }
 
-        var items = new Items<T>([.. layer.All(typeof(T)).Cast<T>()]);
+        var items = new Items<T>([.. Open(layer, typeof(T)).All(typeof(T)).Cast<T>()]);
         Remember(layer, changes, items);
         return items.All;
     }
@@ -247,7 +296,13 @@ internal sealed class Lookup : Resolver
     protected override object Resolve(Type type) => new Resolution(Current).Answer(type);
 
     /// <inheritdoc />
-    protected override IReadOnlyList<object> ResolveAll(Type type) => Current.All(type);
+    protected override IReadOnlyList<object> ResolveAll(Type type) => Open(Current, type).All(type);
+
+    /// <summary>
+    /// The layer a request for <paramref name="type"/> starts at, once it is known not to have ended.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The layer has ended.</exception>
+    private static Layer Open(Layer layer, Type type) => layer.HasEnded ? throw Problem.Ended(type) : layer;
 
     /// <summary>
     /// The <typeparamref name="T"/> already answered for <paramref name="layer"/> under <paramref name="changes"/>, by this
@@ -279,18 +334,6 @@ internal sealed class Lookup : Resolver
         var answered = new Answered<T>(layer, changes, answer);
         Answered<T>.Mine = answered;
         Answered<T>.Last = answered;
-    }
-
-    /// <summary>
-    /// Builds production: runs the registrations, locks the layer and runs the startup check.
-    /// </summary>
-    private static Layer Build(Action<Registrar> register)
-    {
-        var layer = new Layer();
-        register(layer);
-        layer.Lock();
-        Check(layer);
-        return layer;
     }
 
     /// <summary>
@@ -326,6 +369,62 @@ internal sealed class Lookup : Resolver
         if (problems.Count > 0)
         {
             throw new ServiceRegistrationException(problems, causes.Count == 0 ? null : new AggregateException(causes));
+        }
+    }
+
+    /// <summary>
+    /// Builds production: runs the registrations, locks the layer and runs the startup check.
+    /// </summary>
+    /// <remarks>
+    /// A check that fails ends the layer before it throws, exactly as production ends at shutdown: the layer is made current
+    /// for the cleanup, so a Dispose that asks for another service gets it, whatever the check had built and kept is
+    /// disposed newest first, and then production is unset again, so the lookup is left as before the start. Each Dispose
+    /// that throws is added to the problems.
+    /// </remarks>
+    private Layer Build(Action<Registrar> register)
+    {
+        var layer = new Layer();
+        register(layer);
+        layer.Lock();
+        try
+        {
+            Check(layer);
+        }
+        catch (ServiceRegistrationException failure)
+        {
+            ServiceDisposal disposal = EndFailedStart(layer);
+            if (disposal.Failures.Count == 0)
+            {
+                throw;
+            }
+
+            List<Exception> causes = [.. disposal.Failures.Select(undisposed => undisposed.Error)];
+            if (failure.InnerException is { } cause)
+            {
+                causes.Insert(0, cause);
+            }
+
+            throw new ServiceRegistrationException(
+                [.. failure.Problems, .. disposal.Failures.Select(undisposed => Problem.About(undisposed.Service, $"could not be disposed after the failed start: {undisposed.Error.Message}"))],
+                new AggregateException(causes));
+        }
+
+        return layer;
+    }
+
+    /// <summary>
+    /// Ends the layer of a start whose check failed with that layer current, as production at shutdown, then unsets it.
+    /// </summary>
+    private ServiceDisposal EndFailedStart(Layer layer)
+    {
+        Volatile.Write(ref production, layer);
+        try
+        {
+            return layer.End();
+        }
+        finally
+        {
+            Volatile.Write(ref production, null);
         }
     }
 

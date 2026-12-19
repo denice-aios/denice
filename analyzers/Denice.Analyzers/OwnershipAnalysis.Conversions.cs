@@ -99,7 +99,7 @@ internal sealed partial class OwnershipAnalysis
             }
         }
 
-        return BoxOrUnbox(value, operation, inferred ?? ConversionInference.Of(operation.Type, operation.Operand.Type, operation.IsTryCast));
+        return BoxOrUnbox(value, operation, operation.Type, inferred ?? ConversionInference.Of(operation.Type, operation.Operand.Type, operation.IsTryCast));
     }
 
     private PointsTo AssignedValueForPattern(IIsPatternOperation operation, PointsTo operand)
@@ -121,7 +121,8 @@ internal sealed partial class OwnershipAnalysis
             }
         }
 
-        return BoxOrUnbox(value, operation, inferred ?? ConversionInference.Of(patternType, operation.Value.Type, isTryCast: true));
+        // The pattern's variable is of the pattern's type, not the bool the is-pattern yields.
+        return BoxOrUnbox(value, operation, patternType, inferred ?? ConversionInference.Of(patternType, operation.Value.Type, isTryCast: true));
     }
 
     private bool TryInfer(IOperation operand, ITypeSymbol? targetType, IOperation operation, ConversionInference inference)
@@ -156,13 +157,13 @@ internal sealed partial class OwnershipAnalysis
         return true;
     }
 
-    private PointsTo BoxOrUnbox(PointsTo value, IOperation operation, ConversionInference inference)
+    private PointsTo BoxOrUnbox(PointsTo value, IOperation operation, ITypeSymbol? type, ConversionInference inference)
     {
-        if (inference.IsBoxing && operation.Type is not null)
+        if (inference.IsBoxing && type is not null)
         {
-            return PointsTo.To(ObjectLocation.Created(operation, operation.Type, _frame.CallStack), mayBeNull: false);
+            return PointsTo.To(ObjectLocation.Created(operation, type, _frame.CallStack), mayBeNull: false);
         }
 
-        return inference.IsUnboxing && TypeFacts.IsNonNullableValueType(operation.Type) ? PointsTo.NoLocation : value;
+        return inference.IsUnboxing && TypeFacts.IsNonNullableValueType(type) ? PointsTo.NoLocation : value;
     }
 }
