@@ -1,0 +1,117 @@
+{
+  "id": "pr282-2",
+  "agent": "teardown-evidence worker (PR #282 into working, branch teardown-evidence, head a9c5a8f3)",
+  "work": "Review fixes on top of pr282-1 (commit 5bb97fc2): the 'Denice ended N s after the run ended' line is always logged when the run-state line was written, to a tenth of a second, with a 0.2 s watch loop. The stack tools run as their own jobs (sample run directly, dotnet-stack through 'exec dotnet tool run'). Tools still running DENICE_DIAGNOSTICS_STACK_WAIT seconds (default 20) after Denice ends are stopped, and their files are removed. The *.dmp keep is gone. New eng/test-run-diagnostics.sh (fake loader, 5 checks) runs on the osx-arm64 leg. The issue #283 body is updated. CI run 50470935173 is green on attempt 2.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Stopping a dotnet-stack that has not finished stops only the dotnet CLI, not dotnet-stack. 'exec dotnet tool run dotnet-stack' makes $! the dotnet muxer, which starts dotnet-stack as a child process of its own. finish_stacks does 'kill \"$job\"', which signals only that pid, so the real dotnet-stack keeps running, attached to a deleted file. This matters most in exactly the case the stop exists for: the comment says dotnet-stack keeps waiting on a process that has ended. sample is run directly, so it is stopped correctly. The fake-loader test only checks that sample was stopped.",
+          "where": "eng/run-diagnostics.sh take_stacks / finish_stacks; eng/test-run-diagnostics.sh check 3",
+          "evidence": "Checked on this Mac: after '(exec dotnet tool run dotnet-stack report -p <pid>) &', ps showed the job pid as 'dotnet tool run dotnet-stack report ...' with its own child dotnet process (pid 45624, parent 45613 = the job). set -m is on at line 254, so each job is its own process group.",
+          "fix": "Stop the job's process group: kill -- -\"$job\". Under set -m the job pid is the group id. Extend check 3 so that no dotnet-stack for that pid is left running."
+        },
+        {
+          "what": "The sub-second teardown line now shows up in real runs. In this PR's own passing diagnostics run, the log has 'run-diagnostics: Denice ended 0.3 s after the run ended' right after the run-state line. The case raised in pr282-1 is fixed: the line was missing when teardown took under a second.",
+          "where": "Run 50470935173 attempt 2, artifact diagnostics-macos",
+          "evidence": "diagnostics-macos.log: 'diagnostics run state=Passed stage=\"Run ended; the recording stopped\"' then 'run-diagnostics: Denice ended 0.3 s after the run ended'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "All five pr282-1 asks are done. The teardown line is always written, including under a second. sample is stopped itself, and its unfinished file is removed. Issue #283's body now says the watchdog is ten seconds (with the 30 s figure called a mistake) and that the marks are 3 s and 7 s. The *.dmp keep is removed, so no 'dmp' is left in the script. The fake-loader test is committed as eng/test-run-diagnostics.sh and runs in CI. The dotnet-stack stop is only partly done (check 1).",
+          "where": "eng/run-diagnostics.sh; eng/test-run-diagnostics.sh; .github/workflows/ci.yml; issue #283",
+          "evidence": "git show a9c5a8f3:eng/run-diagnostics.sh | grep dmp: no hits. Issue #283 body: 'The limit for this CEF is ten seconds.' and 'native and managed stacks at 3 s and 7 s'.",
+          "fix": "None beyond check 1."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The new test's 'managed stacks' check is a proxy. In the fake layout the hung child is a bash process, so dotnet-stack cannot report on it and writes an error. The check only asks for a non-empty file ([ -s ... ]), so it passes on that error text. 'a hung teardown keeps native and managed stacks' is therefore not tested for the managed half. The real proof of managed stacks is the throwaway probe run 50425466948, which nothing in CI repeats.",
+          "where": "eng/test-run-diagnostics.sh lines checking teardown-managed-*s.txt",
+          "evidence": "layout() starts '/bin/bash -c ... sleep $2' as the entry. The check is: [ -s \"$out/$file\" ] for teardown-managed-1s.txt and teardown-managed-2s.txt.",
+          "fix": "Make the fake's child a real .NET process that the test can stack (for example a tiny dotnet app blocked in a known method), and assert that its method name is in teardown-managed-<s>s.txt. Or name the check for what it actually tests: the file is written and named."
+        },
+        {
+          "what": "The new CI step copies the same four-line 'if' condition a third time, after the log-checker step and the diagnostics step.",
+          "where": ".github/workflows/ci.yml:563-570",
+          "evidence": "The same condition text on the three neighbouring steps.",
+          "fix": "Run both eng test scripts in the one existing step, or put the condition in one step output that the steps read."
+        },
+        {
+          "what": "No suppressions and no test weakening. The new environment knob (STACK_WAIT) is a CI script input, not a user setting.",
+          "where": "gh pr diff 282",
+          "evidence": "The diff was read in full.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "'Every stack file the .txt names is finished' is not fully true. A dotnet-stack that ends in failure (the entry is gone, or it is not .NET) leaves its error text in teardown-managed-<s>s.txt, and the .txt still lists it as 'teardown stacks: ...'. The log does say 'ended in failure', but the result file presents the error as stacks.",
+          "where": "eng/run-diagnostics.sh finish_stacks and the result loop over $kind-managed-*s.txt",
+          "evidence": "finish_stacks logs a failed tool but keeps its file. The result loop names every existing file.",
+          "fix": "Name a failed tool's file differently in the .txt (for example 'teardown stacks (tool failed): ...'), or remove it as is done for an unfinished one."
+        },
+        {
+          "what": "Confirmed: the test passed 5/5 on the real osx-arm64 leg, and the diagnostics run passed.",
+          "where": "Run 50470935173 attempt 2, job 155754840226",
+          "evidence": "'test-run-diagnostics.sh: all 5 passed'; 'RESULT: PASS'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Run 50470935173, pull_request on a9c5a8f3, passed on attempt 2. Attempt 1 failed only on osx-arm64, in NativeDesktopCompletesWithRenderedContent(screen) with 'Column 1 jumped from 766 to 402 in 2 frames' (the known #250 failure), plus the coverage and gate jobs that follow from it.",
+          "where": "gh run view 50470935173",
+          "evidence": "Attempt 1 failed jobs: 155732090353 macos osx-arm64, 155742792062 coverage, 155742991529 gate. Attempt 2: all success.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "None found. The 'Denice wrote no chromium.log ...' message no longer needs to mention dumps. The probe branch and the throwaway hold are not in the PR.",
+          "where": "eng/run-diagnostics.sh:311",
+          "evidence": "The PR touches 3 files: ci.yml, run-diagnostics.sh and test-run-diagnostics.sh.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "ok",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}

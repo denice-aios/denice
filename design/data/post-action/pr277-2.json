@@ -1,0 +1,135 @@
+{
+  "id": "pr277-2",
+  "agent": "remove-allocation-counter-tests worker (PR #277 into working, branch remove-allocation-counter-tests, head e6cabe62)",
+  "work": "On top of the counter-test removal reviewed in pr277-1: adds [AllocationFree] (Denice.Composition) and analyzer DN0118 (AllocationFreeAnalyzer, AllocationWalker, AllocationFreeCheck, AllocationFreeLibrary, 31 analyzer tests). Marks the lookup's remembered path, adds ServiceLookup.Remembered<T> (Lookup.Known) for real-time paths and gets those services first on the control thread; marks the orb fog, OrbWorkers' Start/Finish, OrbStrips.Keep (room made once with a cuts cap of 64 per ribbon and 8 per link, worst-case test), the macOS converter and render path, IMixerRender/MixerCore.RenderCycle, IRedirectedSource.MixInto on all three OSes; replaces BrowserState.Contain's closures with IContainedCall structs and ContainedAudioSink's per-packet copy with a borrowed span. Skips catch filters and handlers. CI run 50470929998 green on attempt 2.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "DN0118 lets through compiler-generated members that allocate. When a call reaches one of our own members with no source body, AllocationFreeCheck.HasNoBodyToRead returns true for anything IsImplicitlyDeclared. That covers a record's generated ToString and PrintMembers (they build a StringBuilder), not only default constructors and auto-property accessors. A marked path that calls ToString on a record such as AudioCycleTime or OpenedConverter (both on marked paths) passes the build. A struct record's ToString is not treated as dispatched because the struct is sealed, so the call goes straight to this branch. No analyzer test covers a generated member.",
+          "where": "analyzers/Denice.Analyzers/AllocationFreeCheck.cs HasNoBodyToRead and Follow; analyzers/Denice.Analyzers.Tests/AllocationFreeAnalyzerTests.cs",
+          "evidence": "if (method.IsImplicitlyDeclared) { return true; }. Follow sends any member of our own with no read body to HasNoBodyToRead.",
+          "fix": "Treat only the generated members that cannot allocate as safe: parameterless struct and class constructors, and auto-property and record-property accessors. Report every other generated member (ToString, PrintMembers, and so on). Add analyzer tests for a record ToString reached from a marked member."
+        },
+        {
+          "what": "DN0118 does not follow static initialisers. Reading a static field, or calling a static member, of a type runs its static constructor and field initialisers the first time, on whatever thread gets there first. That can be the real-time audio thread, and those initialisers can allocate. Under 'never allocates, not even once', this is the same kind of first-time allocation the brief rules out. None of the marked files has a static initialiser today (OrbFog, OrbFogLanes, OrbPacked and Answered were checked), so nothing fails now. The gap is in the rule.",
+          "where": "analyzers/Denice.Analyzers/AllocationWalker.cs (no field-reference or static-constructor handling)",
+          "evidence": "The walker has no VisitFieldReference. Static constructors are never added as calls.",
+          "fix": "When a marked path reads a static field or calls a static member of one of our types, follow that type's static constructor and field initialisers too, or report them. Add a test."
+        },
+        {
+          "what": "The rest of the real-time wiring is sound. Every service reached with ServiceLookup.Remembered is registered Shared (IRedirectedSource on all three OSes, IAudioToolbox, ICoreAudioProbe, CoreAudioCycle, TimeProvider), so Fast remembers it. Each one is got on the control thread before the real-time path uses it: in the RedirectedStream and StreamRateConverter constructors, MixerCore.Register and PulseSpeechCapture.Start. The OrbStrips cap holds by construction. GatherFogPart's step is at most floor(MostAlive/workers) + Vector<float>.Count particles. Each particle makes one strip, each strip makes at most MostCuts + 1 pieces, and each cut adds two places. The room is made for exactly that.",
+          "where": "src/Denice.Desktop/Frames/OrbScene.cs:199-202, 764-775; OrbStripBuilder.Cut; OrbStrips ctor; registrations in */Registration.cs, PlatformServices.cs",
+          "evidence": "r.Shared<...> for each remembered type. step = ceil(ceil(Count/N)/V)*V <= floor(MostAlive/N)+V.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "BrowserState.Contain, ContainedAudioSink and the browser callback are not marked [AllocationFree]. The brief asks for them to be fixed and marked. The capturing lambda and the per-packet copy are gone, but nothing is marked, because DesktopRun.OnAudioPacket still copies each packet into a new array and posts a closure. The PR body says this openly. It is still half of the item. (The coordinator says #277 goes back for a preallocated ring buffer so these can be marked.)",
+          "where": "src/Denice.Desktop/Browser/BrowserState.cs Contain<TCall>; ContainedAudioSink.cs; DesktopRun.OnAudioPacket",
+          "evidence": "PR body: 'Not marked: Contain and ContainedAudioSink.' No [AllocationFree] in BrowserState.cs or ContainedAudioSink.cs.",
+          "fix": "In the ring-buffer round: preallocate the recording's packet ring, mark OnAudioPacket's path, Contain<TCall>, AudioCall.Run and the sink implementations, and get the sink through ServiceLookup.Remembered."
+        },
+        {
+          "what": "Done as asked: ServiceLookup.Get and AllOf are not on the allow-list, and the marked paths use ServiceLookup.Remembered. Catch filters and handlers are skipped, with a test. ConcurrentQueue's TryDequeue, TryPeek and IsEmpty are on the list with a reason. OrbStrips is capped and Keep is marked, with a worst-case test. IMixerRender, MixerCore.RenderCycle and every MixInto implementation are marked. The interface and virtual rules are in place: a dispatched call needs a marked member, and CheckMember reports an unmarked override or implementation. Calls to other assemblies must be on the list, and nothing is allowed by namespace.",
+          "where": "analyzers/Denice.Analyzers/AllocationFreeLibrary.cs; AllocationFreeAnalyzer.CheckMember/MarkedBase; AllocationWalker.VisitCatchClause",
+          "evidence": "The allow-list has no ServiceLookup entry. A test row has a catch with when, ToString and concatenation, and is not reported.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The SemaphoreSlim entry's reason still rests on the rejected counter trial. It ends '(a thread's first blocking wait measured 0 bytes)'. The PR body also says 'A fresh thread's first blocking wait measured 0 bytes in five trials'. That measurement is the GC-counter proxy this PR exists to remove. Per the coordinator, the entry is accepted only on the .NET source reasoning. That reasoning does hold for the Monitor part: in the installed 10.0.11 System.Private.CoreLib, Monitor's wait and pulse are native entry points (Monitor_Wait, Monitor_Pulse). The reason must say that, citing the SemaphoreSlim.Wait/Release source path, and drop the measurement.",
+          "where": "analyzers/Denice.Analyzers/AllocationFreeLibrary.cs SemaphoreSlim entry; PR #277 body 'Never allocates' section; commit a7a0c8fc message",
+          "evidence": "\"... Monitor's wait and pulse are native in CoreCLR (a thread's first blocking wait measured 0 bytes)\". strings on /usr/local/share/dotnet/shared/Microsoft.NETCore.App/10.0.11/System.Private.CoreLib.dll: Monitor_Wait, Monitor_Pulse, Monitor_PulseAll entry points.",
+          "fix": "Rewrite the reason from the .NET 10 source: synchronous Wait with no timeout or token takes the lock object made in the constructor and calls Monitor.Wait, a native call, and Release calls Monitor.Pulse. Drop the measured clause from the entry and the PR body."
+        },
+        {
+          "what": "No suppressions, no pragma, no NoWarn, no WarningsNotAsErrors change and no skipped tests. DN0118 is a Warning, so warnings-as-errors fails the build on it. No duplicated code was added: one Contain path, and one cut cap in OrbStripBuilder.",
+          "where": "gh pr diff 277",
+          "evidence": "No added line matches pragma|SuppressMessage|NoWarn|WarningsNotAsErrors|Skip =.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The cap figures are not proven by anything in the repo. The comment says 'Over 2880 Degraded frames (48 episodes, 1.5 s each, at two fog times) a ribbon took at most 53 cuts and a link at most 3'. The PR says 'no measured frame looks different'. No test or tool in the tree reproduces that count, and the margin is 53 against 64. Past the cap a ribbon crosses slice edges uncut, so Degraded frames would look different without any failure.",
+          "where": "src/Denice.Desktop/Frames/OrbScene.cs:93-97; PR body",
+          "evidence": "git grep '2880|MostRibbonCuts' at e6cabe62: only OrbScene.cs.",
+          "fix": "Commit the measurement as a test: run the Degraded episodes and assert that no ribbon or link reaches MostRibbonCuts or MostLinkCuts. Then the comment's numbers come from code."
+        },
+        {
+          "what": "Confirmed: 31 analyzer tests are named in the diff and cover each listed allocation kind, the allowed forms, the interface and virtual cases, async and iterator methods, a catch that is skipped, and test assemblies not being checked. The test for an unmarked method two calls deep exists.",
+          "where": "analyzers/Denice.Analyzers.Tests/AllocationFreeAnalyzerTests.cs",
+          "evidence": "Theory rows 33-68 plus 6 Facts.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI for the head SHA",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Run 50470929998, pull_request on e6cabe62, passed on attempt 2. Attempt 1 failed only on osx-arm64, in NativeDesktopCompletesWithRenderedContent(screen) with 'Column 1 jumped from 766 to 402 in 3 frames', the known #250 failure, plus the coverage and gate jobs that follow from it. Every leg passed on attempt 2, Windows and Linux GPU included, so DN0118 builds clean on all RIDs.",
+          "where": "gh run view 50470929998",
+          "evidence": "Attempt 1 failed jobs: 155731948680 macos osx-arm64, 155748755330 coverage, 155748933430 gate. Attempt 2: all success.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "OrbWorkers' class summary still says '...so waiting allocates nothing once the calling thread has waited before'. That is the 'allocates nothing once warm' claim the brief rejects, and it contradicts both the SemaphoreSlim entry ('never') and the brief's rule that allocation comments say what DN0118 enforces.",
+          "where": "src/Denice.Desktop/Frames/OrbWorkers.cs:17-21",
+          "evidence": "git grep 'allocates nothing once' e6cabe62.",
+          "fix": "Reword: Start and Finish are [AllocationFree], and DN0118 checks them."
+        },
+        {
+          "what": "Lookup.AllOf's summary says the list is handed back 'through the same [AllocationFree] path, so code that reads items every frame allocates nothing'. AllOf is not marked, its first answer for a layer builds the list, and there is no Remembered-style AllOf. DN0118 does not enforce this claim.",
+          "where": "src/Denice.Composition/Lookup.cs:238-244",
+          "evidence": "internal IReadOnlyList<T> AllOf<T>() has no [AllocationFree]. It does 'new Items<T>([.. layer.All(typeof(T)).Cast<T>()])' on a miss.",
+          "fix": "Say only what is checked: the remembered lookup it uses is [AllocationFree]; AllOf itself is not, and builds the list the first time."
+        },
+        {
+          "what": "A commit titled 'WIP (local, not pushed): ...' (f5fe0fe6) is on the branch. Its message says 'Still to fix: Pull and Fold's ServiceLookup.Get, and OrbWorkers' semaphores'. PRs into working are merged with merge commits, so this message lands in history and describes a state that no longer exists.",
+          "where": "commit f5fe0fe6",
+          "evidence": "git log -1 f5fe0fe6.",
+          "fix": "Reword the commit, or squash it into a7a0c8fc, in the next push."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "ok",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}
