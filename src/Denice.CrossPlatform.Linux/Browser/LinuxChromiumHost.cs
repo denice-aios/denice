@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;

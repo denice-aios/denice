@@ -48,9 +48,10 @@ internal static class AllocationFreeLibrary
         ("System.Runtime.InteropServices.Marshal", ["UnsafeAddrOfPinnedArrayElement"], "computes an address inside an array that is already pinned"),
         ("System.Nullable`1", ["get_HasValue", "get_Value", "GetValueOrDefault"], "reads a value type"),
         ("System.Collections.Concurrent.ConcurrentQueue`1", ["TryDequeue", "TryPeek", "get_IsEmpty"], "reads or takes an item already queued; only Enqueue makes the queue's segments"),
-        ("System.Threading.SemaphoreSlim", ["Release", "Wait"], "the synchronous wait and release count under the lock object the semaphore makes in its constructor, and Monitor's wait and pulse are native in CoreCLR (a thread's first blocking wait measured 0 bytes)"),
+        ("System.Threading.SemaphoreSlim", ["Release", "Wait"], "dotnet/runtime SemaphoreSlim.MultiThreading.cs: WaitCore spins, then Monitor.Enter and WaitUntilCountOrTimeout's Monitor.Wait on m_lockObjAndDisposed, which the constructor makes; an uncancellable token's UnsafeRegister registers nothing; its async-waiter branch runs only while a WaitAsync is pending, which these never have; ReleaseCore counts and calls Monitor.Pulse"),
         ("System.Threading.EventWaitHandle", ["Set", "Reset"], "signals or clears an event that already exists"),
         ("System.TimeProvider", ["GetTimestamp", "get_TimestampFrequency"], "TimeProvider.System's read the monotonic clock, and the app's only other clock is the tests' fake, which is not checked"),
+        ("System.TimeSpan", ["FromTicks", "FromMilliseconds", "FromSeconds", "FromMinutes", "get_Ticks", "get_TotalMilliseconds", "get_TotalSeconds"], "a value type's arithmetic"),
         ("System.Threading.AsyncLocal`1", ["get_Value"], "reads the value the flow's execution context already holds"),
     ];
 

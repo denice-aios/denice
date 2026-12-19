@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.Desktop.Browser;
 
 /// <summary>
@@ -8,6 +10,7 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal interface IContainedCall
 {
-    /// <summary>Makes the call.</summary>
+    /// <summary>Makes the call: [AllocationFree], so every call's Run is.</summary>
+    [AllocationFree]
     void Run();
 }

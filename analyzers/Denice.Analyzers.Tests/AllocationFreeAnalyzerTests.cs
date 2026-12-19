@@ -196,6 +196,27 @@ public class AllocationFreeAnalyzerTests
         Assert.Contains(messages, m => m.Contains("is an iterator, which allocates its enumerator", System.StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("_ = point.ToString();", "calls 'string Point.ToString()', which the compiler makes and DN0118 cannot read")]
+    [InlineData("_ = point.Equals(point);", "which the compiler makes and DN0118 cannot read")]
+    [InlineData("_ = Lazy.Value;", "creates an array of int[] in the static initialization of 'Lazy'")]
+    [InlineData("_ = Built.Read();", "creates a object in the static initialization of 'Built'")]
+    [InlineData("_ = new Filled(1);", "creates an array of int[] in the field initializers of 'Filled'")]
+    public async Task CompilerMadeMembersAndInitializers_AreReported(string statement, string expected)
+    {
+        string message = Assert.Single(await RunAsync(Typed(statement))).GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Contains(expected, message, System.StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("int x = point.X + point.Y;")]
+    [InlineData("var held = new Held(1); _ = held.Value;")]
+    public async Task RecordPropertiesAndInitializersThatAllocateNothing_AreNotReported(string statement)
+    {
+        Assert.Empty(await RunAsync(Typed(statement)));
+    }
+
     [Fact]
     public async Task UnmarkedCode_IsNotChecked()
     {
@@ -263,4 +284,49 @@ public class AllocationFreeAnalyzerTests
 
     private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assemblyName = "App") =>
         AnalyzerRunner.RunAsync<AllocationFreeAnalyzer>(Attribute + "\n" + source, assemblyName);
+
+    // A marked method running one statement, with records, structs and static state to use.
+    private static string Typed(string statement) => $$"""
+        namespace App
+        {
+            public readonly record struct Point(int X, int Y);
+
+            public static class Lazy
+            {
+                public static readonly int[] Value = new int[8];
+            }
+
+            public static class Built
+            {
+                private static readonly object Made;
+
+                static Built() => Made = new object();
+
+                public static bool Read() => Made is null;
+            }
+
+            public readonly struct Filled(int size)
+            {
+                private readonly int[] _values = new int[size];
+
+                public int Count => _values.Length;
+            }
+
+            public readonly struct Held(int value)
+            {
+                public int Value { get; } = value;
+            }
+
+            public sealed class C
+            {
+                private readonly Point point = new(1, 2);
+
+                [Denice.Composition.AllocationFree]
+                public void Frame()
+                {
+                    {{statement}}
+                }
+            }
+        }
+        """;
 }

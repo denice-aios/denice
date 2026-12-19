@@ -585,6 +585,24 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void BrowserAudioPacketsTheRecordingsThreadHasNoRoomFor_AreDroppedAndReportedAsTheAudioFailure()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        float[] cycle = new float[4096 * 2];
+
+        // No frames thread drains the queue: 2 s of stereo at 48 kHz holds 23 full cycles, so the last 7 are dropped.
+        for (int packet = 0; packet < 30; packet++)
+        {
+            sink.OnAudioPacket(cycle, 4096, packet);
+        }
+
+        sink.OnAudioStopped();
+
+        host.Desktop.LastAudioError.Should().Be("7 browser audio packets were dropped because the recording's thread fell behind.");
+    }
+
+    [Fact]
     public void StatisticsReportMeansPerFrameAndTheAudioFailure()
     {
         FrameStatistics statistics = FrameStatistics.Create();

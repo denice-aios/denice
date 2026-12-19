@@ -64,7 +64,7 @@ public sealed class AllocationFreeAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            var bodies = new ConcurrentDictionary<IMethodSymbol, IReadOnlyList<AllocationFact>>(SymbolEqualityComparer.Default);
+            var bodies = new AllocationBodies();
             var marked = new ConcurrentBag<IMethodSymbol>();
             start.RegisterOperationBlockAction(block => Read(block, bodies));
             start.RegisterSymbolAction(symbol => CheckMember(symbol, attribute, marked), SymbolKind.Method);
@@ -84,19 +84,26 @@ public sealed class AllocationFreeAnalyzer : DiagnosticAnalyzer
             || (definition.AssociatedSymbol is IPropertySymbol property && HasAttribute(property, attribute));
     }
 
-    // Reads each body once: the method's own facts, and its local functions' under their own symbols.
-    private static void Read(OperationBlockAnalysisContext block, ConcurrentDictionary<IMethodSymbol, IReadOnlyList<AllocationFact>> bodies)
+    // Reads each body once: the method's own facts, and its local functions' under their own symbols; a field's or
+    // property's initializer is kept with its type's.
+    private static void Read(OperationBlockAnalysisContext block, AllocationBodies bodies)
     {
-        if (block.OwningSymbol is not IMethodSymbol method)
-        {
-            return;
-        }
-
         var locals = new Dictionary<IMethodSymbol, IReadOnlyList<AllocationFact>>(SymbolEqualityComparer.Default);
         var facts = new List<AllocationFact>();
         foreach (IOperation operation in block.OperationBlocks)
         {
             facts.AddRange(AllocationWalker.Read(operation, locals));
+        }
+
+        if (block.OwningSymbol is IFieldSymbol or IPropertySymbol)
+        {
+            bodies.AddInitializer(block.OwningSymbol, facts);
+            return;
+        }
+
+        if (block.OwningSymbol is not IMethodSymbol method)
+        {
+            return;
         }
 
         if (method.IsAsync)
@@ -109,10 +116,10 @@ public sealed class AllocationFreeAnalyzer : DiagnosticAnalyzer
             facts.Add(AllocationFact.Allocates("is an iterator, which allocates its enumerator", method.Locations[0]));
         }
 
-        bodies[AllocationFreeCheck.Normalized(method)] = facts;
+        bodies.Methods[AllocationFreeCheck.Normalized(method)] = facts;
         foreach (KeyValuePair<IMethodSymbol, IReadOnlyList<AllocationFact>> local in locals)
         {
-            bodies[AllocationFreeCheck.Normalized(local.Key)] = local.Value;
+            bodies.Methods[AllocationFreeCheck.Normalized(local.Key)] = local.Value;
         }
     }
 

@@ -46,6 +46,17 @@ internal sealed class OrbScene : IDisposable
     /// <summary>The seconds the fog takes to turn once: with the orb, a little slower (Tim: "it shoudl at least move with the orb a bit.").</summary>
     internal const double FogTurnSeconds = 38;
 
+    /// <summary>
+    /// The most cuts a Degraded jerk's slices make in one fog ribbon: past them a strip crosses a slice edge uncut. With
+    /// <see cref="MostLinkCuts"/> it makes each worker's room (OrbStrips) known when it is made. Over 2880 Degraded frames
+    /// (48 episodes, 1.5 s each, at two fog times) a ribbon took at most 53 cuts and a link at most 3; OrbCutsTests keeps
+    /// checking that real Degraded frames stay under both.
+    /// </summary>
+    internal const int MostRibbonCuts = 64;
+
+    /// <summary>The most cuts a Degraded jerk's slices make in one crust link.</summary>
+    internal const int MostLinkCuts = 8;
+
     // The sprites: a square (the active core's points) and a round dot (the crust's), apart so neither bleeds.
     private const int SpriteSize = 8;
     private const int DotSize = 32;
@@ -89,12 +100,6 @@ internal sealed class OrbScene : IDisposable
 
     // How many pieces a frame's lines may be broken into, on average, by a Degraded jerk's slices.
     private const int Broken = 3;
-
-    // The most cuts a Degraded jerk's slices make in one fog ribbon and in one crust link: past them a strip crosses a slice
-    // edge uncut. They make each worker's room (OrbStrips) known when it is made. Over 2880 Degraded frames (48 episodes,
-    // 1.5 s each, at two fog times) a ribbon took at most 53 cuts and a link at most 3.
-    private const int MostRibbonCuts = 64;
-    private const int MostLinkCuts = 8;
 
     // The most outlines and paths of shapes a frame draws, and the most points along one.
     private const int ShapeStrips = 1024 * Broken;
@@ -214,6 +219,12 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>Gets the camera's distance from the orb's centre.</summary>
     internal static double CameraZ { get; } = NearestZ + ((SphereMax + Margin) / FitSine);
+
+    /// <summary>Gets the most cuts any fog ribbon has taken in the frames drawn, for the test that its cap is never reached.</summary>
+    internal int MostRibbonCutsTaken => Math.Max(_ribbons.MostCutsTaken, _shares.Max(share => share.Ribbons?.MostCutsTaken ?? 0));
+
+    /// <summary>Gets the most cuts any crust link has taken in the frames drawn, for the test that its cap is never reached.</summary>
+    internal int MostLinkCutsTaken => Math.Max(_lines.MostCutsTaken, _shares.Max(share => share.Links?.MostCutsTaken ?? 0));
 
     /// <summary>Gets the crust's points: x, y and z for each, in the orb's units.</summary>
     internal ReadOnlySpan<double> CrustPoints => _particles.Crust;

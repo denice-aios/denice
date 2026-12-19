@@ -239,8 +239,8 @@ internal sealed class Lookup : Resolver
     /// Gets every item added for a type, from the current layer: production's first, then each test layer's on top. A
     /// factory that asks while it builds records the need, like <see cref="Fast{T}"/>. Fast in the same way as
     /// <see cref="Fast{T}"/>: the list already handed out for the current layer, with no registration of that layer's chain
-    /// changed since, is handed back with no lock, through the same [AllocationFree] path, so code that reads items every frame
-    /// allocates nothing.
+    /// changed since, is handed back with no lock, through <see cref="Remembered{T}"/>, which is [AllocationFree]. This
+    /// method is not: its first call for a layer builds the list.
     /// </summary>
     /// <typeparam name="T">The type the items were added as.</typeparam>
     /// <returns>The items, lowest layer first.</returns>

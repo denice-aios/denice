@@ -19,59 +19,40 @@ internal sealed class ContainedAudioSink : IPlatformBrowserAudioSink
     /// <param name="state">The browser state that keeps a contained failure.</param>
     internal ContainedAudioSink(BrowserState state) => _state = state ?? throw new ArgumentNullException(nameof(state));
 
-    // Which sink call an AudioCall makes.
-    private enum AudioEvent
+    /// <inheritdoc />
+    public void OnAudioStarted(int channels, int sampleRate) => _state.Contain(() =>
     {
-        Started,
-        Packet,
-        SilentThrough,
-        Stopped,
-        Error,
-    }
+        // Got here, off the per-packet calls, so they reach the sink with ServiceLookup.Remembered and never build it.
+        ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStarted(channels, sampleRate);
+    });
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => _state.Contain(new AudioCall(AudioEvent.Started, [], channels, sampleRate, 0, null));
+    [AllocationFree]
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _state.Contain(new PacketCall(planarSamples, frames, pts));
 
     /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) =>
-        _state.Contain(new AudioCall(AudioEvent.Packet, planarSamples, frames, 0, pts, null));
+    [AllocationFree]
+    public void OnAudioSilentThrough(long pts) => _state.Contain(new SilenceCall(pts));
 
     /// <inheritdoc />
-    public void OnAudioSilentThrough(long pts) => _state.Contain(new AudioCall(AudioEvent.SilentThrough, [], 0, 0, pts, null));
+    public void OnAudioStopped() => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStopped());
 
     /// <inheritdoc />
-    public void OnAudioStopped() => _state.Contain(new AudioCall(AudioEvent.Stopped, [], 0, 0, 0, null));
+    public void OnAudioError(string message) => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioError(message));
 
-    /// <inheritdoc />
-    public void OnAudioError(string message) => _state.Contain(new AudioCall(AudioEvent.Error, [], 0, 0, 0, message));
-
-    // One sink call with its arguments: the packet's samples are the callback's own, borrowed for this call, and are passed
-    // on within it, so they need no copy.
-    private readonly ref struct AudioCall(AudioEvent what, ReadOnlySpan<float> samples, int first, int second, long pts, string? message) : IContainedCall
+    // One packet: its samples are the callback's own, borrowed for this call, and are passed on within it, so they need no copy.
+    private readonly ref struct PacketCall(ReadOnlySpan<float> samples, int frames, long pts) : IContainedCall
     {
         private readonly ReadOnlySpan<float> _samples = samples;
 
-        public void Run()
-        {
-            IPlatformBrowserAudioSink sink = ServiceLookup.Get<IPlatformBrowserAudioSink>();
-            switch (what)
-            {
-                case AudioEvent.Started:
-                    sink.OnAudioStarted(first, second);
-                    break;
-                case AudioEvent.Packet:
-                    sink.OnAudioPacket(_samples, first, pts);
-                    break;
-                case AudioEvent.SilentThrough:
-                    sink.OnAudioSilentThrough(pts);
-                    break;
-                case AudioEvent.Stopped:
-                    sink.OnAudioStopped();
-                    break;
-                default:
-                    sink.OnAudioError(message!);
-                    break;
-            }
-        }
+        [AllocationFree]
+        public void Run() => ServiceLookup.Remembered<IPlatformBrowserAudioSink>().OnAudioPacket(_samples, frames, pts);
+    }
+
+    // The end of the mixer's silence.
+    private readonly struct SilenceCall(long pts) : IContainedCall
+    {
+        [AllocationFree]
+        public void Run() => ServiceLookup.Remembered<IPlatformBrowserAudioSink>().OnAudioSilentThrough(pts);
     }
 }

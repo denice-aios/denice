@@ -11,14 +11,13 @@ namespace Denice.Desktop.Frames;
 /// the CPU on its own (Tim: "I'm good with CPU wokers but only for 1/2 the number of available threads on the system.
 /// That way we don't clode the CPU with just this."). The thread that runs a piece of work does one part itself and
 /// long-lived threads, made once, do the others at the same time; it returns when every part is done. Handing the work
-/// to the workers and waiting for them are [AllocationFree] (DN0118 checks them): the work is one delegate made once by
-/// its owner, and each part learns only its number; the work itself is its owner's to check. With one
+/// to the workers (Start) and waiting for them (Finish) are [AllocationFree], which DN0118 checks; Run itself is not, since
+/// it calls the work's delegate, which DN0118 cannot follow. With one
 /// worker no thread is made and the work runs on the calling thread alone. Used by one thread at a time.
 /// Each worker says it is done by releasing one count of a semaphore, which the calling thread takes once for each worker:
 /// a count is taken whole, so a worker's word that it is done can never be taken as part of the next run's (a
 /// <see cref="CountdownEvent"/> sets its event after its count reaches 0, so a late set could end the next run's wait
-/// before its workers had done their parts), and the semaphore's lock is made with it, so waiting allocates nothing once
-/// the calling thread has waited before.
+/// before its workers had done their parts).
 /// </summary>
 internal sealed class OrbWorkers : IDisposable
 {

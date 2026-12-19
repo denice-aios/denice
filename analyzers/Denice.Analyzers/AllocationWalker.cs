@@ -149,9 +149,21 @@ internal sealed class AllocationWalker : OperationWalker
     }
 
     /// <inheritdoc />
+    public override void VisitFieldReference(IFieldReferenceOperation operation)
+    {
+        if (operation.Field is { IsStatic: true, IsConst: false, ContainingType: { } type })
+        {
+            _facts.Add(AllocationFact.Touches(type, operation.Syntax.GetLocation()));
+        }
+
+        base.VisitFieldReference(operation);
+    }
+
+    /// <inheritdoc />
     public override void VisitInvocation(IInvocationOperation operation)
     {
-        Calls(operation.TargetMethod, operation.IsVirtual, operation);
+        // A virtual call on a sealed type or a struct reaches the member it names.
+        Calls(operation.TargetMethod, operation.IsVirtual && Dispatched(operation.TargetMethod, operation.Instance) && operation.Instance?.Type is not { IsValueType: true }, operation);
         base.VisitInvocation(operation);
     }
 

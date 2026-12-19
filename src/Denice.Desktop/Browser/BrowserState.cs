@@ -253,14 +253,37 @@ internal sealed class BrowserState
 
     /// <summary>Contains a managed callback's exception at the native boundary, keeping it for the main loop.</summary>
     /// <param name="callback">The synchronous managed callback.</param>
-    internal void Contain(Action callback) => Contain(new ActionCall(callback));
+    internal void Contain(Action callback) => Contain(static action => action(), callback);
+
+    /// <summary>
+    /// Contains a managed callback's exception at the native boundary, keeping it for the main loop: the callback is static and
+    /// is handed its argument, so no closure is made for it. Not [AllocationFree]: a delegate's target is not known to
+    /// DN0118, so a path that must never allocate goes through <see cref="Contain{TCall}(in TCall)"/>.
+    /// </summary>
+    /// <typeparam name="T">The callback's argument.</typeparam>
+    /// <param name="callback">The synchronous managed callback.</param>
+    /// <param name="argument">Its argument.</param>
+    internal void Contain<T>(Action<T> callback, T argument)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        try
+        {
+            callback(argument);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Failure = error.ToString();
+        }
+    }
 
     /// <summary>
     /// Contains a managed call's exception at the native boundary, keeping it for the main loop: the call carries its own
-    /// arguments (<see cref="IContainedCall"/>), so no closure is made for them.
+    /// arguments (<see cref="IContainedCall"/>), so no closure is made for them, and the call and this are
+    /// [AllocationFree] (DN0118 checks every call's Run): for the browser audio's per-packet calls.
     /// </summary>
     /// <typeparam name="TCall">The call's type.</typeparam>
     /// <param name="call">The synchronous managed call.</param>
+    [AllocationFree]
     internal void Contain<TCall>(in TCall call)
         where TCall : IContainedCall, allows ref struct
     {
@@ -284,10 +307,4 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
-
-    // A delegate made by the caller, run as a contained call.
-    private readonly struct ActionCall(Action action) : IContainedCall
-    {
-        public void Run() => action();
-    }
 }

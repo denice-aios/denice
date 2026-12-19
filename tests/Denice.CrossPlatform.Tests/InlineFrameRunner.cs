@@ -14,6 +14,7 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
 {
     private DesktopFrames? _frames;
     private bool _rendering;
+    private Action? _every;
 
     /// <inheritdoc />
     public bool IsOpen => _frames is not null;
@@ -53,13 +54,24 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
     public void StopRendering() => _rendering = false;
 
     /// <inheritdoc />
-    public void Invoke(Action work) => work();
+    public void Invoke(Action work)
+    {
+        Pass();
+        work();
+    }
 
     /// <inheritdoc />
-    public void Post(Action work) => work();
+    public void Post(Action work) => Invoke(work);
 
     /// <inheritdoc />
-    public bool TakeRendered() => _rendering && Frames.Render();
+    public void Every(Action pass) => _every = pass;
+
+    /// <inheritdoc />
+    public bool TakeRendered()
+    {
+        Pass();
+        return _rendering && Frames.Render();
+    }
 
     /// <inheritdoc />
     public void ThrowIfFailed()
@@ -69,4 +81,13 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
 
     /// <inheritdoc />
     public void Dispose() => Close();
+
+    // The frames thread's pass: the work set to run on every pass, while open.
+    private void Pass()
+    {
+        if (_frames is not null)
+        {
+            _every?.Invoke();
+        }
+    }
 }

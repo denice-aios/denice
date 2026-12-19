@@ -36,6 +36,13 @@ internal interface IFrameRunner : IDisposable
     /// <param name="work">The work.</param>
     void Post(Action work);
 
+    /// <summary>
+    /// Sets work to run where the recording runs on every pass, before its posted work: the recording's audio hand-off, made
+    /// once so a pass makes nothing for it. Its failure ends the run through <see cref="ThrowIfFailed"/>.
+    /// </summary>
+    /// <param name="pass">The work.</param>
+    void Every(Action pass);
+
     /// <summary>Gets whether a frame was rendered since the last call, called on each tick of the main thread.</summary>
     /// <returns><see langword="true"/> when at least one frame was rendered.</returns>
     bool TakeRendered();

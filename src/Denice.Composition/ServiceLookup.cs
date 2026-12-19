@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Denice.Composition;
 
@@ -11,11 +12,15 @@ namespace Denice.Composition;
 /// </summary>
 public static class ServiceLookup
 {
+    // The process's one lookup, made on first use: not by a static initializer, so a path that must never allocate can
+    // read it (Remembered) without running one.
+    private static Lookup? process;
+
     /// <summary>
     /// Gets the process's one lookup. The test helpers reach it to start production for a test process and to put test
     /// layers on top of it.
     /// </summary>
-    internal static Lookup Process { get; } = new();
+    internal static Lookup Process => Volatile.Read(ref process) ?? Made();
 
     /// <summary>
     /// Starts production. Called once, only by the composition point (<c>Program.Main</c>). Runs
@@ -54,7 +59,7 @@ public static class ServiceLookup
     /// <exception cref="InvalidOperationException">The service was not got from the current layer before.</exception>
     [AllocationFree]
     public static T Remembered<T>()
-        where T : class => Process.Known<T>();
+        where T : class => (Volatile.Read(ref process) ?? throw new InvalidOperationException("ServiceLookup.Start has not completed.")).Known<T>();
 
     /// <summary>
     /// Gets every item added for a type with <see cref="Registrar.Add{T}"/>, from the current layer, at the point of use:
@@ -66,4 +71,11 @@ public static class ServiceLookup
     /// <exception cref="InvalidOperationException"><see cref="Start"/> has not completed.</exception>
     public static IReadOnlyList<T> All<T>()
         where T : class => Process.AllOf<T>();
+
+    // Makes the process's lookup on its first use, once, whichever thread gets there first.
+    private static Lookup Made()
+    {
+        _ = Interlocked.CompareExchange(ref process, new Lookup(), null);
+        return process;
+    }
 }

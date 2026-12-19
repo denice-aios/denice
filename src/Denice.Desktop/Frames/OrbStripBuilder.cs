@@ -63,6 +63,9 @@ internal abstract class OrbStripBuilder
         _pieceEdgeColors = new SKColor[(places + 1) * Across];
     }
 
+    /// <summary>Gets the most cuts any strip built here has taken, for the test that the caps are never reached.</summary>
+    internal int MostCutsTaken { get; private set; }
+
     /// <summary>Gets the most places along a strip.</summary>
     protected int MostPlaces { get; }
 
@@ -178,6 +181,7 @@ internal abstract class OrbStripBuilder
             if (_cuts < MostCuts && _slices.Shove(slice) != _slices.Shove(slice + step))
             {
                 _cuts++;
+                MostCutsTaken = Math.Max(MostCutsTaken, _cuts);
                 float t = (float)(((step > 0 ? slice + 1 : slice) - _lastAcross) / (across - _lastAcross));
                 SKPoint edge = _last + new SKPoint((place.X - _last.X) * t, (place.Y - _last.Y) * t);
                 float width = _lastWidth + ((halfWidth - _lastWidth) * t);

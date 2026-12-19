@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -33,8 +34,17 @@ namespace Denice.Desktop;
 /// </summary>
 internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink
 {
+    private const int RecordingAudioChannels = 2;
+
     private static readonly TimeSpan BrowserCloseTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
+
+    // The browser's audio handed to the recording's thread: the mixer's stereo blocks, at most a cycle each, for as long as
+    // the frames thread may fall behind (held 539 ms at worst in the screen probes; room for 2 s), made once so a packet
+    // never allocates. A packet with no room is dropped, counted and reported as the run's audio failure.
+    private readonly AudioBlockQueue _recordingAudio = new(IMixer.SampleRate * 2 * RecordingAudioChannels, 1024);
+    private readonly float[] _recordingBlock = new float[IMixer.MaximumCycleFrames * RecordingAudioChannels];
+    private readonly Action _drainRecordingAudio;
     private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private readonly CallbackFailures _graphics = new();
@@ -43,14 +53,15 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private bool _browserStarted;
     private DesktopFrames? _frames;
     private SKSizeI _viewport;
+    private long _recordingSilentThrough = long.MinValue;
+    private long _recordingSilenceHanded = long.MinValue;
+    private long _recordingDropsReported;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DesktopRun"/> class: the process's one desktop, made only in the
     /// assembly's Register method.
     /// </summary>
-    internal DesktopRun()
-    {
-    }
+    internal DesktopRun() => _drainRecordingAudio = DrainRecordingAudio;
 
     /// <inheritdoc />
     public string? LastRecordingError => _recording.RecordingError;
@@ -171,32 +182,37 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _frames?.Popup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => OnRecordingThread(() => _recording.AudioStarted(channels, sampleRate));
-
-    /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    public void OnAudioStarted(int channels, int sampleRate) => OnRecordingThread(() =>
     {
-        // The packet is borrowed for this call: the recording's thread takes a copy.
-        float[] samples = planarSamples.ToArray();
-        OnRecordingThread(() =>
-        {
-            _frames?.AudioArrived(frames);
-            _recording.AudioPacket(samples, frames, pts);
-        });
-    }
-
-    /// <inheritdoc />
-    public void OnAudioSilentThrough(long pts) => OnRecordingThread(() =>
-    {
-        _frames?.SilenceMarked(pts);
-        _recording.AudioSilentThrough(pts);
+        DrainRecordingAudio();
+        _recording.AudioStarted(channels, sampleRate);
     });
 
     /// <inheritdoc />
-    public void OnAudioStopped() => OnRecordingThread(_recording.AudioStopped);
+    [AllocationFree]
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    {
+        // The packet is borrowed for this call: it is copied into the recording's queue, which its thread drains.
+        _ = _recordingAudio.TryWrite(planarSamples, frames, pts);
+    }
 
     /// <inheritdoc />
-    public void OnAudioError(string message) => OnRecordingThread(() => _recording.AudioFailed(message));
+    [AllocationFree]
+    public void OnAudioSilentThrough(long pts) => Volatile.Write(ref _recordingSilentThrough, pts);
+
+    /// <inheritdoc />
+    public void OnAudioStopped() => OnRecordingThread(() =>
+    {
+        DrainRecordingAudio();
+        _recording.AudioStopped();
+    });
+
+    /// <inheritdoc />
+    public void OnAudioError(string message) => OnRecordingThread(() =>
+    {
+        DrainRecordingAudio();
+        _recording.AudioFailed(message);
+    });
 
     /// <summary>Reports the first presented frame to the start's timeline, once one has been presented.</summary>
     private static bool ReportFirstFrame(DesktopFrames frames, IStartupTimeline startup)
@@ -241,6 +257,35 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
     }
 
+    /// <summary>
+    /// The recording's thread: hands the browser's queued audio to the recording in order, then the end of any later
+    /// silence, and reports packets the queue dropped. The silence's end is read before the queue is drained: a packet
+    /// queued before it was written is drained below, so the silence never runs past audio not yet handed over.
+    /// </summary>
+    private void DrainRecordingAudio()
+    {
+        long silentThrough = Volatile.Read(ref _recordingSilentThrough);
+        while (_recordingAudio.TryRead(_recordingBlock, out int channels, out int frames, out long pts))
+        {
+            _frames?.AudioArrived(frames);
+            _recording.AudioPacket(_recordingBlock.AsSpan(0, channels * frames), frames, pts);
+        }
+
+        if (silentThrough > _recordingSilenceHanded)
+        {
+            _recordingSilenceHanded = silentThrough;
+            _frames?.SilenceMarked(silentThrough);
+            _recording.AudioSilentThrough(silentThrough);
+        }
+
+        long dropped = _recordingAudio.Dropped;
+        if (dropped != _recordingDropsReported)
+        {
+            _recordingDropsReported = dropped;
+            _recording.AudioFailed(string.Create(CultureInfo.InvariantCulture, $"{dropped} browser audio packets were dropped because the recording's thread fell behind."));
+        }
+    }
+
     /// <summary>Opens the registered window at the scene's size; it stays retained until the browser has closed.</summary>
     private IDesktopWindow OpenWindow()
     {
@@ -262,6 +307,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         IFrameRunner frameThread = ServiceLookup.Get<IFrameRunner>();
         frameThread.Open(frames);
+        frameThread.Every(_drainRecordingAudio);
         if (ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not { } recordingPath)
         {
             frameThread.StartFrames(null);
