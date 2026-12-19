@@ -104,26 +104,17 @@ internal sealed partial class OwnershipFacts
     /// Returns whether a field keeps a library for the whole process, so it needs no release: a field of a native owner
     /// class (<see cref="DisposalTypes.KeepsForProcess"/>) where every value written is a library handle
     /// (<see cref="NativeThings.IsLibraryLoad(IMethodSymbol)"/>), an export looked up in a library
-    /// (<see cref="NativeThings.IsLibraryExport"/>) or a constant. A library handle is kept in a static field, or in an
-    /// instance field only of the process's one owner service (a class its own assembly registers with
-    /// <c>Registrar.Shared</c>), because each load adds a reference; an export owns nothing and any field may keep it. A value the facts cannot trace to its maker (a copy of
+    /// (<see cref="NativeThings.IsLibraryExport"/>) or a constant, in a static field, or in an instance field only of the
+    /// process's one owner service (a class its own assembly registers with <c>Registrar.Shared</c>). A value the facts cannot trace to its maker (a copy of
     /// another field of the class) is none of these. DN0110 and DN0113 read it here alone. Call at the compilation's end.
     /// </summary>
     /// <param name="field">The field.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    public bool IsKeptForProcess(IFieldSymbol field)
-    {
-        if (!_types.KeepsForProcess(field) || StoredSlot.Of(field) is not { } slot || WritesOf(slot) is not { Count: > 0 } writes
-            || !writes.All(write => IsConstant(write) || (write.Origins.Count > 0 && write.Origins.All(IsLibraryValue))))
-        {
-            return false;
-        }
-
-        // A load adds a reference each time it runs: an instance field keeps one only in the process's one owner service.
-        // An export owns nothing, so any field may keep it.
-        bool loads = writes.SelectMany(write => write.Origins).Any(origin => origin.Kind == ValueOriginKind.Created);
-        return !loads || field.IsStatic || SharedServices.Contains(field.ContainingType.OriginalDefinition);
-    }
+    public bool IsKeptForProcess(IFieldSymbol field) =>
+        _types.KeepsForProcess(field)
+        && (field.IsStatic || SharedServices.Contains(field.ContainingType.OriginalDefinition))
+        && StoredSlot.Of(field) is { } slot && WritesOf(slot) is { Count: > 0 } writes
+        && writes.All(write => IsConstant(write) || (write.Origins.Count > 0 && write.Origins.All(IsLibraryValue)));
 
     /// <summary>Returns every value written to a slot, each read for where it came from. Call at the compilation's end.</summary>
     /// <param name="slot">The slot.</param>

@@ -149,9 +149,8 @@ public class NativeValueConfinementAnalyzerTests
                     private static nint _library = NativeLibrary.Load("libasound.so.2");
                     private delegate* unmanaged<void> _open = (delegate* unmanaged<void>)NativeLibrary.GetExport(_library, "snd_pcm_open");
             """;
-        string source = NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members);
 
-        Assert.Empty(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
+        Assert.Empty(await RunInRegistrationAsync(members, shared: true));
     }
 
     [Fact]
