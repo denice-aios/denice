@@ -5,6 +5,8 @@
     <DeniceCefVersion>156.0.15</DeniceCefVersion>
     <DeniceSkiaVersion>4.157.0</DeniceSkiaVersion>
     <DeniceWorkspaceRoslynVersion>5.0.0</DeniceWorkspaceRoslynVersion>
+    <!-- xunit and xunit.extensibility.core (Denice.TestHelpers' UnstableAttribute) are one release: one version. -->
+    <DeniceXunitVersion>2.9.3</DeniceXunitVersion>
   </PropertyGroup>
 
   <ItemGroup Label="Embedded Chromium">
@@ -54,7 +56,8 @@
 
   <ItemGroup Label="Test stack">
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
-    <PackageVersion Include="xunit" Version="2.7.0" />
+    <PackageVersion Include="xunit" Version="$(DeniceXunitVersion)" />
+    <PackageVersion Include="xunit.extensibility.core" Version="$(DeniceXunitVersion)" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.5.7" />
     <PackageVersion Include="FluentAssertions" Version="6.12.0" />
     <PackageVersion Include="coverlet.collector" Version="6.0.1" />

@@ -6,7 +6,8 @@ using Denice.Composition;
 namespace Denice.CrossPlatform.Posix;
 
 /// <summary>
-/// Registers the POSIX services this assembly holds: the shared POSIX file system. The per-OS
+/// Registers the POSIX services this assembly holds, the shared POSIX file system, with its native assembly's owner (the
+/// libc file calls). The per-OS
 /// <c>PlatformServices.Register</c> of each POSIX platform calls it, after registering its own <see cref="IPosixVariant"/>.
 /// </summary>
 public static class Registration
@@ -16,6 +17,7 @@ public static class Registration
     public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
+        Native.Registration.Register(r);
         r.Shared<IPlatformFileSystem>(_ => new PosixFileSystem());
     }
 }

@@ -369,7 +369,7 @@ internal sealed class DesktopFrames
             _statistics.Imports++;
             if (_frames is { } frames)
             {
-                _statistics.BrowserFrameImported(frames.Elapsed, imported, waited);
+                _statistics.BrowserFrameImported(frames.Elapsed, imported, waited, started);
             }
         }
     }
@@ -379,7 +379,7 @@ internal sealed class DesktopFrames
     {
         if (_frames is { } frames)
         {
-            _statistics.BrowserFrameAsked(frames.Elapsed);
+            _statistics.BrowserFrameAsked(frames.Elapsed, ServiceLookup.Get<TimeProvider>().GetTimestamp());
         }
     }
 
@@ -425,7 +425,8 @@ internal sealed class DesktopFrames
     /// submits it to the recording at its slot; the screen is skipped for the slot while
     /// <see cref="UnfinishedFramesToSkipScreen"/> frames are unfinished on the GPU, so a blocked present never costs the
     /// recording a slot. Nothing here waits for the GPU. Each rendered frame's parts are timed, and the interval since the
-    /// last rendered frame is kept when it is among the longest (<see cref="FrameStatistics.FrameInterval"/>). Called on the
+    /// last rendered frame is kept when it is among the longest (<see cref="FrameStatistics.FrameInterval"/>), and the frame on the
+    /// host's timeline (<see cref="FrameStatistics.FrameTimed"/>). Called on the
     /// thread that started the frames.
     /// </summary>
     /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
@@ -469,11 +470,14 @@ internal sealed class DesktopFrames
             _statistics.FrameRendered(TimeSpan.FromSeconds(seconds), _recording.AcceptedFrames - accepted, _recording.DroppedFrames - dropped, toScreen);
         }
 
+        double waiting = 0;
         if (_lastFrame is { } last)
         {
-            double between = clock.GetElapsedTime(last.Ended, began).TotalMilliseconds;
-            _statistics.FrameInterval(TimeSpan.FromSeconds(last.Seconds), TimeSpan.FromSeconds(seconds), last.Timing, _postedWork, between - _postedWork);
+            waiting = clock.GetElapsedTime(last.Ended, began).TotalMilliseconds - _postedWork;
+            _statistics.FrameInterval(TimeSpan.FromSeconds(last.Seconds), TimeSpan.FromSeconds(seconds), last.Timing, _postedWork, waiting);
         }
+
+        _statistics.FrameTimed(seconds, began, timing, _postedWork, waiting);
 
         _lastFrame = (seconds, ended, timing);
         _postedWork = 0;

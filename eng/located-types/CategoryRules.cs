@@ -73,7 +73,7 @@ internal static class CategoryRules
             return "rule1";
         }
 
-        if (NativeObjectType.IsComType(named))
+        if (NativeTypes.IsComInterface(named))
         {
             return "com";
         }

@@ -13,7 +13,7 @@ namespace Denice.Analyzers;
 /// holds a native Skia object. A native-object type is:
 /// <list type="bullet">
 /// <item>a pointer, a function pointer, <c>nint</c> or <c>nuint</c>, or a <c>GCHandle</c>;</item>
-/// <item>a COM type (<see cref="IsComType"/>);</item>
+/// <item>a COM interface (<see cref="NativeTypes.IsComInterface"/>);</item>
 /// <item>a class that derives from a native library's object base: <c>SafeHandle</c> and <c>CriticalHandle</c>; <c>ComWrappers</c> (the runtime's
 /// COM bridge); SkiaSharp's
 /// <c>SKNativeObject</c> (every <c>SKObject</c>: <c>SKCanvas</c>, <c>SKPaint</c>, <c>SKPath</c>, <c>SKImage</c>,
@@ -48,7 +48,7 @@ internal static class NativeObjectType
     /// <returns><see langword="true"/> when the type is a native-object type.</returns>
     internal static bool Is(ITypeSymbol type)
     {
-        if (IsRawHandle(type) || IsComType(type))
+        if (IsRawHandle(type))
         {
             return true;
         }
@@ -58,7 +58,8 @@ internal static class NativeObjectType
             return false;
         }
 
-        if (WellKnownType.Is(named, KnownNamespaces.SystemRuntimeInteropServices, "GCHandle")
+        if (NativeTypes.IsComInterface(named)
+            || WellKnownType.Is(named, KnownNamespaces.SystemRuntimeInteropServices, "GCHandle")
             || WellKnownType.Is(named, SharpGenRuntime, SharpGenObject)
             || named.AllInterfaces.Any(contract => WellKnownType.Is(contract, SharpGenRuntime, SharpGenObject)))
         {
@@ -75,17 +76,6 @@ internal static class NativeObjectType
 
         return false;
     }
-
-    /// <summary>
-    /// Gets a value indicating whether <paramref name="type"/> is a COM type: one carrying <c>[ComImport]</c> or
-    /// <c>[GeneratedComInterface]</c>.
-    /// </summary>
-    /// <param name="type">The type to test.</param>
-    /// <returns><see langword="true"/> when the type is a COM type.</returns>
-    internal static bool IsComType(ITypeSymbol type) =>
-        type.GetAttributes().Any(attribute =>
-            WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "ComImportAttribute")
-            || WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServicesMarshalling, "GeneratedComInterfaceAttribute"));
 
     private static bool IsRawHandle(ITypeSymbol type) =>
         type is IPointerTypeSymbol or IFunctionPointerTypeSymbol || type.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr;

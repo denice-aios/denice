@@ -13,5 +13,9 @@ namespace Denice.CrossPlatform.Tests;
 /// The earliest time, in seconds of the recording, ready can have reached the boot show by the start's timeline
 /// (<see cref="BootRecording.EarliestReadySeconds"/>).
 /// </param>
-/// <param name="FlashedWithTone">Whether the run flashed the page with a tone (<see cref="AvSync.FlashWithToneAsync"/>).</param>
-internal sealed record BootSeen(SKSizeI Window, double EarliestReadySeconds, bool FlashedWithTone = false);
+/// <param name="FlashEvidence">
+/// When the run flashed the page with a tone, the flash's path through Chromium (<see cref="AvSync.FlashWithToneAsync"/>)
+/// and the host's frame loop after its press (<see cref="Denice.Abstractions.Contracts.IPlatformDesktop.FrameTimeline"/>);
+/// null when it did not.
+/// </param>
+internal sealed record BootSeen(SKSizeI Window, double EarliestReadySeconds, string? FlashEvidence = null);

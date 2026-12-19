@@ -103,6 +103,48 @@ public class OneDoorIntoPerOsAnalyzerTests
             CallPlatformServicesRegisterSource, "Denice.Boundaries", PerOsSource, PerOsAssembly));
     }
 
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Posix.Native")]
+    [InlineData("Denice.Desktop.Native")]
+    public async Task ReachIntoASharedNativeLibrary_FromBoundaries_IsReported(string sharedNativeAssembly)
+    {
+        // A shared .Native assembly is not per-OS (it keeps the cross-platform rules), but it has no PlatformServices
+        // door: even its Registration.Register is reached only from the assembly it is the native half of, so any
+        // reach from Boundaries, PlatformServices.Register included, is reported.
+        const string sharedNative = """
+            namespace Denice.CrossPlatform
+            {
+                public static class PlatformServices
+                {
+                    public static void Register(object registrar) { }
+                }
+
+                public static class Registration
+                {
+                    public static void Register(object registrar) { }
+                }
+            }
+            """;
+        const string reach = $$"""
+            {{SharedAnalyzerSources.CrossPlatformUsing}}
+
+            public class Composition
+            {
+                public void Build(object r)
+                {
+                    {{DoorCall}};
+                    Registration.Register(r);
+                }
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunWithReferenceAsync<OneDoorIntoPerOsAnalyzer>(
+            reach, "Denice.Boundaries", sharedNative, sharedNativeAssembly);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => diagnostic.AssertReported(RuleId));
+    }
+
     [Fact]
     public async Task CallOtherPerOsMember_FromBoundaries_IsReported()
     {

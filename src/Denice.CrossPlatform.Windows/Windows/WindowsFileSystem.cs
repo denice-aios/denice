@@ -3,11 +3,11 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform;
+using Denice.CrossPlatform.Windows.Native;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Windows;
@@ -20,7 +20,8 @@ namespace Denice.CrossPlatform.Windows;
 /// <c>FileRenameInfoEx</c> can rename over a directory: creating a fresh link uses
 /// <see cref="Directory.CreateSymbolicLink(string, string)"/>, while re-pointing an existing link rewrites its reparse
 /// data in place with <c>DeviceIoControl(FSCTL_SET_REPARSE_POINT)</c> so the link is never momentarily absent
-/// (windows-atomic-repoint). Windows carries a directory-vs-file distinction that POSIX does not, so a fresh link
+/// (windows-atomic-repoint). Its kernel file calls (the lock, the re-point and the case-sensitivity flag) are the kernel
+/// file-call owner's in the native library (<see cref="IKernelFiles"/>), which this class gets where it uses it. Windows carries a directory-vs-file distinction that POSIX does not, so a fresh link
 /// infers its kind from the target. Its OS-UNIFORM operations (create a directory, delete a file/link, existence
 /// checks, the case-sensitivity probe) are NOT authored here — they go through the injected
 /// <see cref="IPortableFileSystem"/>, which routes each through an owned adapter, so this class makes no raw
@@ -31,7 +32,7 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
 {
     // ERROR_PRIVILEGE_NOT_HELD (1314): the failure Windows raises for a symlink operation when the user is neither
     // an administrator nor has Developer Mode enabled — the only case this message advises on. It surfaces as a raw
-    // Win32 error from GetLastPInvokeError on the native re-point path, and as its HRESULT (0x80070522) on the
+    // Win32 error from the kernel file-call owner on the native re-point path, and as its HRESULT (0x80070522) on the
     // managed IOException from Directory/File.CreateSymbolicLink.
     private const int PrivilegeNotHeldWin32Error = 1314;
 
@@ -42,6 +43,9 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
 
     // SYMLINK_FLAG_RELATIVE: the stored substitute name is a relative path (no \??\ prefix).
     private const uint SymlinkFlagRelative = 0x00000001;
+
+    // ERROR_LOCK_VIOLATION: another handle holds a conflicting lock.
+    private const int ErrorLockViolation = 33;
 
     private const string DeveloperModeMessage =
         "Creating a symlink requires privilege on Windows. Run as an administrator, or "
@@ -123,7 +127,7 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
         // GetFileInformationByHandleEx(FileCaseSensitiveInfo). When the query is unavailable (an older Windows or a
         // non-NTFS volume that does not support the per-directory flag) it falls back to the shared read-only probe,
         // whose own documented case-sensitive default is the last resort.
-        if (TryQueryCaseSensitive(path, out bool caseSensitive))
+        if (ServiceLookup.Get<IKernelFiles>().TryReadCaseSensitive(path, out bool caseSensitive))
         {
             return caseSensitive;
         }
@@ -135,82 +139,24 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
     public IDisposable? TryLockExclusive(string lockPath)
     {
         // Opened as Rust's OpenOptions::new().create(true).write(true) opens it (OPEN_ALWAYS, all sharing allowed), so
-        // only the LockFileEx lock below decides who holds it.
-        SafeFileHandle handle = CreateFile(
-            lockPath,
-            GenericWrite,
-            FileShareReadWriteDelete,
-            IntPtr.Zero,
-            OpenAlways,
-            FileAttributeNormal,
-            IntPtr.Zero);
+        // only the whole-file lock below decides who holds it.
+        IKernelFiles files = ServiceLookup.Get<IKernelFiles>();
+        SafeFileHandle handle = files.OpenLockFile(lockPath, out int openError);
         if (handle.IsInvalid)
         {
-            int openError = Marshal.GetLastPInvokeError();
             handle.Dispose();
             throw new IOException($"Cannot open the lock file '{lockPath}' (Win32 error {openError}).");
         }
 
-        // The whole file, offset 0 and length 2^64-1: the range Rust's File::try_lock locks.
-        if (LockWholeFile(handle))
+        if (files.TryLockWholeFile(handle, out int error))
         {
             return handle;
         }
 
-        int error = Marshal.GetLastPInvokeError();
         handle.Dispose();
         return error == ErrorLockViolation
             ? null
             : throw new IOException($"Cannot lock '{lockPath}' (Win32 error {error}).");
-    }
-
-    // The OVERLAPPED structure only carries the range's start offset (zero); the call completes at once
-    // (LOCKFILE_FAIL_IMMEDIATELY on a synchronous handle), so it lives on the stack.
-    private static bool LockWholeFile(SafeFileHandle handle)
-    {
-        var overlapped = default(Overlapped);
-        return LockFileEx(
-            handle,
-            LockfileExclusiveLock | LockfileFailImmediately,
-            0,
-            uint.MaxValue,
-            uint.MaxValue,
-            ref overlapped);
-    }
-
-    // Reads the NTFS per-directory case-sensitivity flag natively: open a handle to the directory (a directory needs
-    // FILE_FLAG_BACKUP_SEMANTICS), query FileCaseSensitiveInfo, and test FILE_CS_FLAG_CASE_SENSITIVE_DIR. Returns false
-    // (so the caller falls back to the probe) when the handle cannot be opened or the query is unsupported. The native
-    // interop calls are OS-divergent and owned by this per-OS class (DN0101).
-    private static bool TryQueryCaseSensitive(string path, out bool caseSensitive)
-    {
-        caseSensitive = false;
-
-        using SafeFileHandle handle = CreateFile(
-            path,
-            FileReadAttributes,
-            FileShareReadWriteDelete,
-            IntPtr.Zero,
-            OpenExisting,
-            FileFlagBackupSemantics,
-            IntPtr.Zero);
-
-        if (handle.IsInvalid)
-        {
-            return false;
-        }
-
-        if (!GetFileInformationByHandleEx(
-                handle,
-                FileCaseSensitiveInfo,
-                out uint flags,
-                sizeof(uint)))
-        {
-            return false;
-        }
-
-        caseSensitive = (flags & FileCsFlagCaseSensitiveDir) != 0;
-        return true;
     }
 
     private static void ThrowIfPrivilegeNotHeld(int error)
@@ -229,47 +175,20 @@ internal sealed partial class WindowsFileSystem : IPlatformFileSystem
         // target verbatim (as Directory.CreateSymbolicLink does for a fresh link), so a re-point reads back
         // byte-identical to a create.
         byte[] reparseData = BuildSymbolicLinkReparseData(relativeTarget);
-        using SafeFileHandle handle = OpenLinkForReparseWrite(linkPath);
-
-        if (!DeviceIoControl(
-                handle,
-                FsctlSetReparsePoint,
-                reparseData,
-                (uint)reparseData.Length,
-                outBuffer: null,
-                outBufferSize: 0,
-                out _,
-                IntPtr.Zero))
+        IKernelFiles files = ServiceLookup.Get<IKernelFiles>();
+        using SafeFileHandle handle = files.OpenLinkForReparseWrite(linkPath, out int openError);
+        if (handle.IsInvalid)
         {
-            int error = Marshal.GetLastPInvokeError();
-            ThrowIfPrivilegeNotHeld(error);
+            ThrowIfPrivilegeNotHeld(openError);
+            throw new IOException($"Failed to open the link '{linkPath}' to re-point it (Win32 error {openError}).");
+        }
 
+        if (!files.TrySetReparsePoint(handle, reparseData, out int error))
+        {
+            ThrowIfPrivilegeNotHeld(error);
             throw new IOException(
                 $"Failed to atomically re-point '{linkPath}' at '{relativeTarget}' (Win32 error {error}).");
         }
-    }
-
-    private static SafeFileHandle OpenLinkForReparseWrite(string linkPath)
-    {
-        SafeFileHandle handle = CreateFile(
-            linkPath,
-            GenericWrite,
-            FileShareReadWriteDelete,
-            IntPtr.Zero,
-            OpenExisting,
-            FileFlagBackupSemantics | FileFlagOpenReparsePoint,
-            IntPtr.Zero);
-
-        if (handle.IsInvalid)
-        {
-            int error = Marshal.GetLastPInvokeError();
-            handle.Dispose();
-            ThrowIfPrivilegeNotHeld(error);
-
-            throw new IOException($"Failed to open the link '{linkPath}' to re-point it (Win32 error {error}).");
-        }
-
-        return handle;
     }
 
     private static byte[] BuildSymbolicLinkReparseData(string relativeTarget)

@@ -4,7 +4,10 @@
 #
 #   eng/devsetup.sh [check]                 what is here, what is missing, and which step each gap blocks (the default;
 #                                           changes nothing). Exit 0 only when nothing is missing.
-#   eng/devsetup.sh install [group ...]     adds only what is missing; groups: dotnet, rust, zig (Linux); default all.
+#   eng/devsetup.sh install [group ...]     adds only what is missing; groups: dotnet, rust (rustup and the product's
+#                                           toolchain: what a build needs), rust-checks (the custom rules' nightly and
+#                                           the cargo tools: what eng/rust-checks.sh needs), zig (Linux); default all.
+#                                           Also writes this machine's build slots (below), except in GitHub Actions.
 #                                           Then checks again and exits 1 if anything is still missing.
 #   eng/devsetup.sh run [args ...]          builds the real app, unsigned, and starts it with the args, e.g. `run gui`:
 #                                           eng/build-install-layout.sh builds both halves (the Rust loader and host,
@@ -18,7 +21,8 @@
 #   .NET SDK   Microsoft's dotnet-install.sh --jsonfile global.json, into its default ~/.dotnet
 #   Rust       rustup-init with --no-modify-path, into rustup's default ~/.cargo and ~/.rustup ($CARGO_HOME and
 #              $RUSTUP_HOME when set, as rustup itself honours them); the toolchains are rustup's own
-#              `rustup toolchain install` in each pinned folder; the cargo tools are `cargo install --locked`
+#              `rustup toolchain install` in each pinned folder; the cargo tools are their projects' prebuilt programs
+#              at the pins, SHA-256 checked, into ~/.cargo/bin (eng/install-cargo-tool.sh)
 #   Zig        (Linux layouts only; Zig has no installer) ${XDG_DATA_HOME:-~/.local/share}/denice-dev/zig/<version>,
 #              after its SHA-256 check
 # The same default places are searched, so a normal install is found even when it is not on PATH. devsetup never edits
@@ -31,7 +35,11 @@
 #   global.json                                  the .NET SDK
 #   rust/rust-toolchain.toml                     the product's Rust, its components and targets
 #   rust/lints/denice_rules/rust-toolchain.toml  the custom rules' nightly
-#   eng/dev-tools.json                           the cargo tools and Zig (with each Zig download's SHA-256)
+#   eng/dev-tools.json                           the cargo tools and Zig (with each download's SHA-256)
+#
+# Build slots (eng/build-slots/build-slots.targets): at most N .NET builds run at once on this machine, N =
+# max(1, physical cores / 4), in ${XDG_STATE_HOME:-~/.local/state}/denice/build-slots/count, which every checkout and
+# worktree of the repository reads. install writes it; CI never gets one (no count file means no limit).
 #
 # Test-only environment override (not for users): DENICE_DEVSETUP_SYSTEM_ROOT stands in for / when the fixed system
 # folders (/usr/local/share/dotnet, /usr/share/dotnet, /usr/lib/dotnet) are searched (eng/test-devsetup.sh).
@@ -58,6 +66,7 @@ case "$(uname -m)" in
   *) die "unsupported processor $(uname -m)" ;;
 esac
 RID="$OS-$ARCH"
+case "$OS" in osx) TRIPLE="$ZIG_ARCH-apple-darwin" ;; linux) TRIPLE="$ZIG_ARCH-unknown-linux-gnu" ;; esac
 
 # ---- The pin files ------------------------------------------------------------------------------------------------
 
@@ -136,7 +145,7 @@ find_zig() {
   return 1
 }
 
-# What was found goes on PATH for this script's child processes (rustup's proxies, cargo install, the build).
+# What was found goes on PATH for this script's child processes (rustup's proxies, the build).
 use_found_tools() {
   local dir
   for dir in "$ZIG_DIR" "$CARGO_BIN" "$DOTNET_DIR"; do
@@ -171,10 +180,10 @@ requirements() {
   echo "linker|C linker|admin|app rust"
   echo "rustup|rustup|rust|app rust"
   echo "rust|Rust (product)|rust|app rust"
-  echo "rules|Rust (custom rules)|rust|rust"
-  echo "cargo-llvm-cov|cargo-llvm-cov|rust|rust"
-  echo "cargo-dylint|cargo-dylint|rust|rust"
-  echo "dylint-link|dylint-link|rust|rust"
+  echo "rules|Rust (custom rules)|rust-checks|rust"
+  echo "cargo-llvm-cov|cargo-llvm-cov|rust-checks|rust"
+  echo "cargo-dylint|cargo-dylint|rust-checks|rust"
+  echo "dylint-link|dylint-link|rust-checks|rust"
   if [ "$OS" = linux ]; then
     echo "zig|Zig|zig|app"
     echo "cargo-zigbuild|cargo-zigbuild|zig|app"
@@ -247,11 +256,13 @@ check_toolchain() {
 check_rust() { check_toolchain "$PRODUCT_TOOLCHAIN"; }
 check_rules() { check_toolchain "$RULES_TOOLCHAIN"; }
 
-# A cargo tool at its eng/dev-tools.json version, as cargo install records it.
+# A cargo tool at its eng/dev-tools.json version, as eng/install-cargo-tool.sh records it (or cargo install, for one a
+# developer built before).
 check_cargo_tool() {
   local name="$1" want found
   want="$(pin "$name")"
-  found="$(sed -n "s/^\"$name \([^ ]*\) .*/\1/p" "$CARGO_HOME_DIR/.crates.toml" 2> /dev/null)"
+  found="$(sed -n "s/^$name \([^ ]*\)$/\1/p" "$CARGO_HOME_DIR/.denice-cargo-tools" 2> /dev/null)"
+  [ -n "$found" ] || found="$(sed -n "s/^\"$name \([^ ]*\) .*/\1/p" "$CARGO_HOME_DIR/.crates.toml" 2> /dev/null)"
   if [ "$found" = "$want" ] && [ -x "$CARGO_HOME_DIR/bin/$name" ]; then DETAIL="$want"; return 0; fi
   DETAIL="${found:-not installed}, pinned $want (eng/dev-tools.json)"
   return 1
@@ -292,21 +303,21 @@ admin_command() {
 
 # ---- Installing (no administrator rights, default places only) ----------------------------------------------------
 
-download() { curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2"; }
+# The installers are pinned in eng/dev-tools.json and come through eng/download-pinned.sh: our copy first, SHA-256 checked.
+download_tool() { bash "$REPO_ROOT/eng/download-pinned.sh" --tool "$1" "$WORK/$1"; }
 
 install_dotnet() {
-  download https://dot.net/v1/dotnet-install.sh "$WORK/dotnet-install.sh"
+  download_tool dotnet-install.sh
   bash "$WORK/dotnet-install.sh" --jsonfile "$REPO_ROOT/global.json"
 }
 install_rustup() {
-  download https://sh.rustup.rs "$WORK/rustup-init.sh"
+  download_tool rustup-init.sh
   sh "$WORK/rustup-init.sh" -y --no-modify-path --default-toolchain none
 }
 install_toolchain() { find_rustup && ( cd "$(dirname "$1")" && "$CARGO_BIN/rustup" toolchain install ); }
 install_rust() { install_toolchain "$PRODUCT_TOOLCHAIN"; }
 install_rules() { install_toolchain "$RULES_TOOLCHAIN"; }
-# cargo install runs in rust/, so it builds with the product's pinned toolchain.
-install_cargo_tool() { ( cd "$REPO_ROOT/rust" && cargo install "$1" --version "$(pin "$1")" --locked ); }
+install_cargo_tool() { bash "$REPO_ROOT/eng/install-cargo-tool.sh" "$1" "$TRIPLE" "$CARGO_HOME_DIR"; }
 install_cargo-llvm-cov() { install_cargo_tool cargo-llvm-cov; }
 install_cargo-dylint() { install_cargo_tool cargo-dylint; }
 install_dylint-link() { install_cargo_tool dylint-link; }
@@ -315,8 +326,8 @@ install_zig() {
   local version name
   version="$(pin zig)"
   name="zig-$ZIG_ARCH-linux-$version"
-  download "https://ziglang.org/download/$version/$name.tar.xz" "$WORK/zig.tar.xz"
-  echo "$(pin "zig-$ZIG_ARCH-linux-sha256")  $WORK/zig.tar.xz" | sha256sum -c -
+  bash "$REPO_ROOT/eng/download-pinned.sh" "$name.tar.xz" "$(pin "zig-$ZIG_ARCH-linux-sha256")" "$WORK/zig.tar.xz" \
+    "https://ziglang.org/download/$version/$name.tar.xz"
   tar -xJf "$WORK/zig.tar.xz" -C "$WORK"
   mkdir -p "$ZIG_HOME"
   rm -rf "${ZIG_HOME:?}/$version"
@@ -380,9 +391,38 @@ publish_path_to_github() {
   done
 }
 
+# ---- Build slots --------------------------------------------------------------------------------------------------
+
+BUILD_SLOTS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/denice/build-slots"
+
+physical_cores() {
+  case "$OS" in
+    osx) sysctl -n hw.physicalcpu ;;
+    linux) lscpu -p=Core,Socket | grep -v '^#' | sort -u | wc -l | tr -d ' ' ;;
+  esac
+}
+
+# The machine's number of build slots, max(1, physical cores / 4). Not in GitHub Actions: CI builds have no limit.
+write_build_slots() {
+  local cores slots
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then return 0; fi
+  cores="$(physical_cores)"
+  case "$cores" in '' | *[!0-9]*) die "could not count this machine's physical cores (got '$cores')" ;; esac
+  slots=$((cores / 4))
+  if [ "$slots" -lt 1 ]; then slots=1; fi
+  mkdir -p "$BUILD_SLOTS_DIR"
+  echo "$slots" > "$BUILD_SLOTS_DIR/count"
+  echo
+  echo "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 4, at least 1),"
+  echo "  in $BUILD_SLOTS_DIR/count. A build that finds every slot in use waits and says"
+  echo "  'Waiting for a build slot ($slots in use)'; a slot frees when its build process exits, even a killed one."
+  echo "  An IDE that keeps its build process alive (Visual Studio, Rider, VS Code's C# Dev Kit) holds a slot for as long"
+  echo "  as that process lives: close the IDE (or its build server) when command-line builds wait on it."
+}
+
 # ---- Modes --------------------------------------------------------------------------------------------------------
 
-USAGE="usage: eng/devsetup.sh [check | install [dotnet|rust|zig ...] | install probe | run [args ...]]"
+USAGE="usage: eng/devsetup.sh [check | install [dotnet|rust|rust-checks|zig ...] | install probe | run [args ...]]"
 mode="${1:-check}"
 if [ $# -gt 0 ]; then shift; fi
 case "$mode" in
@@ -404,7 +444,7 @@ case "$mode" in
     for group in $groups; do
       case "$OS:$group" in
         osx:zig) die "Zig is needed only for Linux builds" ;;
-        *:all | *:dotnet | *:rust | *:zig) ;;
+        *:all | *:dotnet | *:rust | *:rust-checks | *:zig) ;;
         *) die "$USAGE" ;;
       esac
     done
@@ -424,6 +464,7 @@ case "$mode" in
     echo
     report "$groups"
     publish_path_to_github
+    write_build_slots
     [ "$GAPS" -eq 0 ] || exit 1
     ;;
   run)

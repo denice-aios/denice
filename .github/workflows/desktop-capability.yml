@@ -248,12 +248,14 @@ jobs:
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - uses: ./.github/actions/install-pinned-rust
+      - name: Download the pinned dotnet-install.ps1 (eng/dev-tools.json; our copy first)
+        shell: bash
+        run: bash eng/download-pinned.sh --tool dotnet-install.ps1 "$RUNNER_TEMP/dotnet-install.ps1"
       - name: Build offline win-x64 fixture payload on ordinary runner
         run: |
           New-Item -ItemType Directory -Force fixture-payload, evidence | Out-Null
           Copy-Item global.json fixture-payload/global.json
           $sdk = Join-Path $PWD 'fixture-payload/dotnet'
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/dotnet-install.ps1" -JSonFile "$PWD/global.json" -Architecture x64 -InstallDir $sdk 2>&1 | Tee-Object evidence/windows-fixture-sdk-install.txt
           if ($LASTEXITCODE -ne 0) { throw 'Pinned SDK installation failed.' }
           $installed = & "$sdk/dotnet.exe" --version
@@ -306,8 +308,9 @@ jobs:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    # 30: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit.
-    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 30 }}
+    # 40: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit, after the
+    # wait of at most 600 s until the VM is idle.
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 40 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
@@ -347,6 +350,25 @@ jobs:
           $usr = Join-Path $root 'usr\bin'
           if (-not (Test-Path -LiteralPath (Join-Path $usr 'file.exe') -PathType Leaf)) { throw "Git for Windows has no $usr\file.exe." }
           $bin, $usr | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # A failed fixture run is decided by eng/rerun-unstable-tests.py, which needs Python; this runner has none of its own.
+      # The pinned embeddable Python (eng/dev-tools.json, our ci-mirror copy first) goes into this job's temp folder only,
+      # never onto the VM, and the fixtures step runs the script with it (DENICE_PYTHON).
+      - name: Fetch the pinned Python for the unstable-test reruns
+        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
+        shell: bash
+        run: bash eng/download-pinned.sh --tool python-embed-amd64.zip "$RUNNER_TEMP/python-embed-amd64.zip"
+      - name: Require the pinned Python for the unstable-test reruns
+        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox'
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'python'
+          if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'python-embed-amd64.zip') -DestinationPath $folder
+          $python = Join-Path $folder 'python.exe'
+          if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "The pinned Python has no $($python): eng/rerun-unstable-tests.py needs it." }
+          $version = & $python --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "The pinned Python at $python does not run ($version): eng/rerun-unstable-tests.py needs it." }
+          "Python for the unstable-test reruns: $python, $version"
+          "DENICE_PYTHON=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Record application and test source identities
         shell: bash
         env:
@@ -425,6 +447,17 @@ jobs:
           . ./eng/windows/read-sandbox-result.ps1
           Assert-DeniceFixturePayload -PayloadDirectory payload -ExpectedCommit $env:EXPECTED_FIXTURE_COMMIT
           Copy-Item payload/fixture-source.txt, payload/payload-sha256.json evidence/
+      # The VM's first session after hours deallocated ran everything about twice as slowly (runs 50132251711 and
+      # 49857654931), most likely while Windows caught up on the maintenance it missed while off. The fixtures measure
+      # real time, so they wait, within a maximum, until the machine is idle (eng/windows/host-load.ps1); the boot time,
+      # Defender's status and every sample waited on go into the evidence.
+      - name: Wait until the Windows GPU VM is idle
+        if: inputs.target != 'windows-sandbox'
+        run: |
+          . ./eng/windows/host-load.ps1
+          Save-DeniceHostState -OutputDirectory evidence -Label 'Before the wait'
+          $waited = Wait-DeniceHostIdle -OutputDirectory evidence -MaximumSeconds 600
+          Save-DeniceHostState -OutputDirectory evidence -Label "After the wait ($waited s)"
       - name: Execute isolated Windows hardware fixtures
         id: fixtures
         if: needs.windows-fixtures.result == 'success' && inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox' && (vars.DENICE_WINDOWS_DRIVER_MODEL_DIAGNOSTIC != 'true' || steps.drivermodel.outputs.hardware == 'true')
@@ -599,7 +632,7 @@ jobs:
           [[ $(git rev-parse HEAD) == "$EXPECTED_FIXTURE_COMMIT" ]]
           bash eng/build-linux-media.sh --rid linux-x64 --output "$PWD/native-media" --verify-output 2>&1 | tee evidence/linux-media-verification.txt
           cp global.json fixture-payload/global.json
-          curl --fail --location https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash eng/download-pinned.sh --tool dotnet-install.sh "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --architecture x64 --install-dir "$PWD/fixture-payload/dotnet"
           fixture-payload/dotnet/dotnet publish tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r linux-x64 --self-contained true -p:DeniceDesktopGpuTests=true -p:DeniceLinuxMediaRoot="$PWD/native-media" -m:1 -o fixture-payload/tests -bl:evidence/linux-fixture-build.binlog 2>&1 | tee evidence/linux-fixture-build.txt
           printf 'fixture_commit=%s\nrid=linux-x64\nsdk=%s\nmedia_build_run_id=%s\nmedia_commit=%s\ncheck=isolated-hardware-fixtures\n' "$EXPECTED_FIXTURE_COMMIT" "$(fixture-payload/dotnet/dotnet --version)" "$MEDIA_BUILD_RUN_ID" "$EXPECTED_FIXTURE_COMMIT" > fixture-payload/fixture-source.txt
@@ -645,11 +678,6 @@ jobs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection != 'empty' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
       hardware_selection_empty: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection == 'empty' }}
-    env:
-      # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
-      # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --run.record GPU case's AAC to check its audio
-      # content (DENICE's bundled FFmpeg has no decoders). The product payload is unchanged.
-      LINUX_GPU_TOOL_PACKAGES: pulseaudio pulseaudio-utils gdb ffmpeg
     steps:
       # The job also runs when linux-fixtures was skipped, which is right only when fixtures were not requested.
       - name: Require the fixture build when hardware fixtures were requested
@@ -751,6 +779,22 @@ jobs:
           set -euo pipefail
           mkdir -p diagnostics-layout
           tar -xf diagnostics-download/diagnostics-layout-linux-x64.tar -C diagnostics-layout
+      # The test tools (PulseAudio null sink, gdb for native crash backtraces, ffmpeg to decode the --run.record case's AAC)
+      # are on the VM's disk, put there once by eng/setup-linux-gpu-vm.sh, which also turned off automatic updates: a job
+      # installs none of them (PR #246 run 49857624999: unattended-upgrades held the apt lock right after boot).
+      - name: Require the test tools eng/setup-linux-gpu-vm.sh puts on the VM
+        run: |
+          set -euo pipefail
+          missing=()
+          while IFS= read -r package; do
+            line=$(dpkg-query -W -f='${Package} ${Version} ${db:Status-Status}' "$package" 2>/dev/null || echo "$package not-installed")
+            echo "$line" | tee -a evidence/test-tools.txt
+            [[ $line == *' installed' ]] || missing+=("$package")
+          done < <(bash eng/setup-linux-gpu-vm.sh --list)
+          if ((${#missing[@]})); then
+            echo "::error title=Linux GPU VM not set up::$RUNNER_NAME lacks ${missing[*]}. Set the VM up once with eng/setup-linux-gpu-vm.sh (az vm run-command invoke --command-id RunShellScript --scripts @eng/setup-linux-gpu-vm.sh); see that script."
+            exit 1
+          fi
       # The job's packages come from the Actions cache (eng/install-linux-cef-libraries.sh, DENICE_APT_DEB_CACHE): Azure
       # mirror stalls failed PR #139's GPU runs twice. The key is the Ubuntu release, the package list and the image's
       # installed packages, so a list or image change downloads once more and saves a new entry.
@@ -760,9 +804,8 @@ jobs:
           set -euo pipefail
           . /etc/os-release
           list=$(bash eng/install-linux-cef-libraries.sh --list | sha256sum | cut -c1-16)
-          tools=$(printf '%s' "$LINUX_GPU_TOOL_PACKAGES" | sha256sum | cut -c1-16)
           image=$(dpkg-query -W -f='${Package}:${Architecture}=${Version}\n' | sort | sha256sum | cut -c1-16)
-          echo "key=linux-gpu-debs-ubuntu$VERSION_ID-$list-$tools-$image" | tee -a "$GITHUB_OUTPUT"
+          echo "key=linux-gpu-debs-ubuntu$VERSION_ID-$list-$image" | tee -a "$GITHUB_OUTPUT"
           echo "DENICE_APT_DEB_CACHE=$RUNNER_TEMP/apt-debs" >> "$GITHUB_ENV"
       - name: Restore the cached .debs
         id: debs
@@ -770,11 +813,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-debs
           key: ${{ steps.debs-key.outputs.key }}
-      - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need and the job's tools, then require every CEF dependency to resolve
+      - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need, then require every CEF dependency to resolve
         run: |
           set -euo pipefail
-          read -r -a tools <<< "$LINUX_GPU_TOOL_PACKAGES"
-          bash eng/install-linux-cef-libraries.sh "${tools[@]}" 2>&1 | tee evidence/apt-desktop-prerequisites.txt
+          bash eng/install-linux-cef-libraries.sh 2>&1 | tee evidence/apt-desktop-prerequisites.txt
           shopt -s nullglob globstar
           : > evidence/cef-ldd.txt
           for root in payload diagnostics-layout; do
@@ -858,7 +900,7 @@ jobs:
         # "not in executable format".
         if: inputs.linux_check == 'hardware-fixtures'
         run: |
-          # gdb and ffmpeg are installed with the CEF libraries (LINUX_GPU_TOOL_PACKAGES).
+          # gdb and ffmpeg are on the VM (eng/setup-linux-gpu-vm.sh; checked above).
           ffmpeg -hide_banner -version | head -1 | tee evidence/ffmpeg-version.txt
           mkdir -p "$RUNNER_TEMP/cores" && chmod 1777 "$RUNNER_TEMP/cores"
           sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p.%E" | tee evidence/core-pattern.txt
@@ -901,14 +943,12 @@ jobs:
           elif cp "${maps[@]}" evidence/perf-maps/; then :; else
             echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
           fi
-      # Lists the failed fixtures in the step summary, each with its Stability=Unstable cause (for example cef#4384) only when
-      # that test's own output carries the cause's signature, so a red run from a known cause is recognisable at a glance and
-      # any other failure is read on its own. The flag changes no gate.
-      # It also reports the start's timeline the screen fixture logged (main, first frame, ready) in the summary and evidence.
-      - name: Summarize failed Linux fixtures and their Unstable causes
+      # The failed fixtures, each with the Unstable cause its output matched and its rerun, are in the summary already
+      # (eng/rerun-unstable-tests.py, run by the fixtures step). This reports the start's timeline the screen fixture logged
+      # (main, first frame, ready) in the summary and evidence.
+      - name: Summarize the Linux start's timeline
         if: always() && inputs.linux_check == 'hardware-fixtures'
         run: |
-          bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
           bash eng/startup-times.sh linux-x64 evidence/hardware.trx | tee evidence/startup-times-linux-x64.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer

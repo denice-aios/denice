@@ -2,9 +2,7 @@
 
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Linq;
-using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -167,63 +165,5 @@ public sealed class NoPublicNativeTypesAnalyzer : DiagnosticAnalyzer
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// The one reading of what a native type is, for <see cref="NoPublicNativeTypesAnalyzer"/>.
-    /// </summary>
-    private static class NativeTypes
-    {
-        /// <summary>Gets a value indicating whether a type is native or reaches a native type through a generic
-        /// argument, an array element or a pointer target.</summary>
-        internal static bool Contains(ITypeSymbol type) => Contains(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
-
-        /// <summary>Gets a value indicating whether a declared named type is itself native: a native struct, a native
-        /// callback delegate or a COM interface.</summary>
-        internal static bool IsNativeDeclaration(INamedTypeSymbol type) =>
-            IsNativeDeclaration(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
-
-        private static bool Contains(ITypeSymbol type, HashSet<ITypeSymbol> visited)
-        {
-            if (!visited.Add(type))
-            {
-                return false;
-            }
-
-            return type switch
-            {
-                IPointerTypeSymbol or IFunctionPointerTypeSymbol => true,
-                IArrayTypeSymbol array => Contains(array.ElementType, visited),
-                INamedTypeSymbol named => named.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr
-                    || IsNativeDeclaration(named, visited)
-                    || named.TypeArguments.Any(argument => Contains(argument, visited)),
-                _ => false,
-            };
-        }
-
-        private static bool IsNativeDeclaration(INamedTypeSymbol type, HashSet<ITypeSymbol> visited)
-        {
-            INamedTypeSymbol definition = type.OriginalDefinition;
-            return definition.TypeKind switch
-            {
-                TypeKind.Struct => HasNativeLayout(definition) || definition.GetMembers().OfType<IFieldSymbol>()
-                    .Any(field => !field.IsStatic && Contains(field.Type, visited)),
-                TypeKind.Delegate => Has(definition, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute")
-                    || (definition.DelegateInvokeMethod is { } invoke
-                        && (Contains(invoke.ReturnType, visited) || invoke.Parameters.Any(parameter => Contains(parameter.Type, visited)))),
-                TypeKind.Interface => NativeObjectType.IsComType(definition),
-                _ => false,
-            };
-        }
-
-        // [StructLayout(LayoutKind.Sequential)] or [StructLayout(LayoutKind.Explicit)]; LayoutKind.Auto is managed.
-        private static bool HasNativeLayout(INamedTypeSymbol type) =>
-            type.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "StructLayoutAttribute")
-                && attribute.ConstructorArguments.Length == 1
-                && attribute.ConstructorArguments[0].Value is { } kind
-                && Convert.ToInt32(kind, CultureInfo.InvariantCulture) != (int)LayoutKind.Auto);
-
-        private static bool Has(INamedTypeSymbol type, string containingNamespace, string name) =>
-            type.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, containingNamespace, name));
     }
 }

@@ -59,7 +59,7 @@ internal static class ScreenSlice
     /// Starts sampling the move on every animation frame: milliseconds since the start, the orb slot's left edge and the
     /// display's left edge (its slide included), as the page lays them out.
     /// </summary>
-    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.now();"
+    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.mark('" + TraceSummary.MotionMark + "').startTime;"
         + " window.__deniceMotion = m; (function f() { if (window.__deniceMotion !== m) return;"
         + " m.push([Math.round(performance.now() - t0), Math.round(o.getBoundingClientRect().left * 10) / 10, Math.round(d.getBoundingClientRect().left * 10) / 10]);"
         + " requestAnimationFrame(f); })(); return true; })()";
@@ -72,6 +72,12 @@ internal static class ScreenSlice
 
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2.5);
+
+    /// <summary>
+    /// How long after a press the host's frame loop is described (<see cref="IPlatformDesktop.FrameTimeline"/>): the slide's
+    /// glide of about 450 ms and the flash's first frames, with room for a stall that starts in them.
+    /// </summary>
+    private static readonly TimeSpan HostWindow = TimeSpan.FromMilliseconds(750);
 
     /// <summary>
     /// Gives a screen fixture's run its settings: the browser's debugging port at <see cref="DebugPort"/>, and the run
@@ -106,17 +112,35 @@ internal static class ScreenSlice
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
-        var flashed = new StrongBox<bool>();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flashed, stop.Token));
+        var flash = new StrongBox<AvSync.Flash?>();
+
+        // Each move's jumps and their causes, held beside the states, never in them: the states are printed by other checks'
+        // failures, which must not carry a jump's cause.
+        var jumps = new List<IReadOnlyDictionary<int, string>>();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, jumps, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
         stop.Cancel();
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
+        foreach (JsonNode state in states.Where(state => state["pressedAt"] is not null))
+        {
+            state["host"] = HostFrames((long)state["pressedAt"]!);
+            stage(state["press"] + " press: " + state["host"]);
+        }
+
+        string? flashEvidence = null;
+        if (flash.Value is { } flashed)
+        {
+            string host = HostFrames(flashed.PressedAt);
+            stage("Flash press: " + host);
+            flashEvidence = flashed.Path + " " + host;
+        }
+
         Assert.Equal(0, exit);
-        AssertSlice(states);
-        Assert.True(flashed.Value, "The run ended before the page flashed with the tone for the sync check.");
-        return BootSeenIn(states[0], timeline) with { FlashedWithTone = true };
+        AssertSlice(states, jumps);
+        Assert.True(flashEvidence is not null, "The run ended before the page flashed with the tone for the sync check.");
+        return BootSeenIn(states[0], timeline) with { FlashEvidence = flashEvidence };
     }
 
     /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
@@ -248,17 +272,43 @@ internal static class ScreenSlice
     internal static void AssertRecordedInSync(string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
     {
         AssertRecorded(recording, recordingError, statistics, seen, decoder);
-        if (seen.FlashedWithTone)
+        if (seen.FlashEvidence is { } flashEvidence)
         {
-            AvSync.AssertInSync(decoder, recording, ServiceLookup.Get<IConsole>().WriteLine);
+            AvSync.AssertInSync(decoder, recording, flashEvidence, ServiceLookup.Get<IConsole>().WriteLine);
         }
+    }
+
+    /// <summary>
+    /// Explains each column of a move that jumped (fewer than <see cref="GlideFrames"/> frames between its two ends) from the
+    /// move's trace (<see cref="TraceSummary.JumpCause"/>); a column that glided or did not move has none. The state is
+    /// left as it was.
+    /// </summary>
+    /// <param name="state">A pressed state, with its move's samples as its <c>motion</c>.</param>
+    /// <param name="trace">The trace of the moves.</param>
+    /// <param name="move">Which move of the trace the state's is, from 0.</param>
+    /// <returns>Each jumped column's cause, by column.</returns>
+    internal static IReadOnlyDictionary<int, string> ExplainJumps(JsonNode state, IReadOnlyList<JsonNode> trace, int move)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        double[][] samples = Samples(state);
+        var jumps = new Dictionary<int, string>();
+        foreach (int column in (int[])[1, 2])
+        {
+            if (samples.Length > 1 && Math.Abs(samples[^1][column] - samples[0][column]) > 1 && Glide(samples, column).Length < GlideFrames)
+            {
+                JumpTimes jump = Jump(samples, column);
+                jumps[column] = TraceSummary.JumpCause(trace, move, jump.From, jump.To);
+            }
+        }
+
+        return jumps;
     }
 
     /// <summary>
     /// Checks the three states: None with the display away and no speech region; Golden Right with the display in, on the
     /// right, and the orb moved left; None again with the display away and the orb back.
     /// </summary>
-    private static void AssertSlice(List<JsonNode> states)
+    private static void AssertSlice(List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps)
     {
         Assert.True(states.Count == 3, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
         JsonNode none = states[0];
@@ -279,32 +329,74 @@ internal static class ScreenSlice
         Assert.Equal("false", (string?)closed["pressed"]);
         Assert.True((bool)closed["away"]!, "Diagnostics again moves the display away, back to None.");
         Assert.Equal((double)none["orb"]!["x"]!, (double)closed["orb"]!["x"]!);
-        AssertGlideTogether(open, "Opening");
-        AssertGlideTogether(closed, "Closing");
+        AssertGlideTogether(open, "Opening", jumps.ElementAtOrDefault(0));
+        AssertGlideTogether(closed, "Closing", jumps.ElementAtOrDefault(1));
     }
 
     /// <summary>
-    /// Checks a move glided: the orb and the display each pass through at least <see cref="GlideFrames"/> frames between
-    /// their two ends, and their glides overlap in time, so the orb and the display move together.
+    /// Describes the host's frame loop for <see cref="HostWindow"/> after a press, once the run has ended: whether the host
+    /// held the page's frames then, and in which step (#195, #250).
     /// </summary>
-    private static void AssertGlideTogether(JsonNode state, string name)
+    /// <param name="pressed">When the press was sent, a timestamp of the run's clock.</param>
+    /// <returns>The description.</returns>
+    private static string HostFrames(long pressed) => ServiceLookup.Get<IPlatformDesktop>().FrameTimeline(pressed, HostWindow);
+
+    /// <summary>
+    /// Checks a move glided: the orb and the display each pass through at least <see cref="GlideFrames"/> frames between
+    /// their two ends, and their glides overlap in time, so the orb and the display move together. A failure gives the move's
+    /// samples and the host's frame loop after the press, which says whether the host held the page's frames.
+    /// </summary>
+    private static void AssertGlideTogether(JsonNode state, string name, IReadOnlyDictionary<int, string>? jumps)
     {
-        double[][] samples = [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
-        string seen = name + " move: " + state["motion"]!.ToJsonString();
+        double[][] samples = Samples(state);
+        string seen = name + " move: " + state["motion"]!.ToJsonString() + " " + (string?)state["host"];
         Assert.True(samples.Length > GlideFrames, seen);
-        double[] orb = Between(samples, 1);
-        double[] display = Between(samples, 2);
+        double[] orb = Between(samples, 1, seen, jumps);
+        double[] display = Between(samples, 2, seen, jumps);
         Assert.True(orb[0] <= display[^1] && display[0] <= orb[^1], "The orb and the display do not move together. " + seen);
     }
 
-    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
-    private static double[] Between(double[][] samples, int column)
+    /// <summary>
+    /// The times of the frames in which a column is strictly between its first and last values. A column that jumped fails
+    /// with the jump's size, when it happened and its cause, which <see cref="ExplainJumps"/> found in the trace.
+    /// </summary>
+    private static double[] Between(double[][] samples, int column, string seen, IReadOnlyDictionary<int, string>? jumps)
     {
         double start = samples[0][column];
         double end = samples[^1][column];
-        double[] times = [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
-        Assert.True(Math.Abs(end - start) > 1 && times.Length >= GlideFrames, string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped from {start} to {end} in {times.Length} frames between."));
+        double[] times = Glide(samples, column);
+        if (Math.Abs(end - start) > 1 && times.Length < GlideFrames)
+        {
+            double from = Jump(samples, column).From;
+            string cause = jumps?.GetValueOrDefault(column) ?? "no cause found: the trace did not arrive";
+            Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped {Math.Abs(end - start):F0} px at {from:F0} ms: {cause}. It went from {start} to {end} in {times.Length} frames between. {seen}"));
+        }
+
+        Assert.True(Math.Abs(end - start) > 1, string.Create(CultureInfo.InvariantCulture, $"Column {column} did not move from {start}. {seen}"));
         return times;
+    }
+
+    private static double[][] Samples(JsonNode state) => [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
+
+    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
+    private static double[] Glide(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        return [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
+    }
+
+    /// <summary>
+    /// When a column jumped: the time of its last frame at its first value before it first reached its last value, and the
+    /// time of that first frame at its last value, in ms from the move's start.
+    /// </summary>
+    private static JumpTimes Jump(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        int arrived = Array.FindIndex(samples, sample => Math.Abs(sample[column] - end) <= 1);
+        int left = Array.FindLastIndex(samples, Math.Max(arrived, 0), sample => Math.Abs(sample[column] - start) <= 1);
+        return new JumpTimes(samples[Math.Max(left, 0)][0], samples[Math.Max(arrived, 0)][0]);
     }
 
     /// <summary>
@@ -313,7 +405,7 @@ internal static class ScreenSlice
     /// the run's end stops it.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<bool> flashed, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, List<IReadOnlyDictionary<int, string>> jumps, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -330,14 +422,14 @@ internal static class ScreenSlice
                 {
                     try
                     {
-                        await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
-                        await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), clock, stop).ConfigureAwait(false);
-                        flashed.Value = true;
+                        await StepThroughAsync(session, clock, stage, states, jumps, stop).ConfigureAwait(false);
+                        flash.Value = await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), stage, clock, stop).ConfigureAwait(false);
                     }
                     catch (WebSocketException)
                     {
                         // The page navigated or the browser closed the session; start again while the run lasts.
                         states.Clear();
+                        jumps.Clear();
                     }
                 }
             }
@@ -350,7 +442,7 @@ internal static class ScreenSlice
         return states;
     }
 
-    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
+    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps, CancellationToken stop)
     {
         JsonNode ready = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
         stage("ready: " + ready.ToJsonString());
@@ -376,32 +468,36 @@ internal static class ScreenSlice
 
         // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
         // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
-        // that hands a frame to the host.
-        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames", ["transferMode"] = "ReportEvents" };
-        _ = await session.SendAsync("Tracing.start", categories, Step).ConfigureAwait(false);
-        states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
-        states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
-        try
-        {
-            _ = await session.SendAsync("Tracing.end", [], Step).ConfigureAwait(false);
-            await session.WaitForEventAsync("Tracing.tracingComplete", Step).ConfigureAwait(false);
-            foreach (string line in TraceSummary.Lines(session.Events, 25))
+        // that hands a frame to the host. A run that ends before the trace arrives keeps the three states.
+        IReadOnlyList<JsonNode>? trace = await TraceSummary.RecordAsync(
+            session,
+            TraceSummary.Categories,
+            async () =>
             {
-                stage(line);
-            }
-        }
-        catch (Exception error) when (error is WebSocketException or OperationCanceledException)
+                states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
+                states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
+            },
+            stage,
+            Step).ConfigureAwait(false);
+        foreach (string line in TraceSummary.Lines(trace ?? [], 25))
         {
-            // The run ended before the trace arrived; the three states are already kept.
-            stage("trace not collected: " + error.Message);
+            stage(line);
+        }
+
+        // Each move's jumps, explained from the trace while it is at hand: the glide check names the cause it fails with.
+        for (int move = 0; move + 1 < states.Count; move++)
+        {
+            jumps.Add(ExplainJumps(states[move + 1], trace ?? [], move));
         }
     }
 
     /// <summary>Presses Diagnostics while sampling the move on every frame, waits for it to settle and reads the state.</summary>
-    /// <returns>The settled state, with the move's samples as its <c>motion</c>.</returns>
+    /// <returns>The settled state, with the move's samples as its <c>motion</c>, and the press's name and when it was sent on the
+    /// run's clock as its <c>press</c> and <c>pressedAt</c>.</returns>
     private static async Task<JsonNode> PressAndFollowAsync(DevToolsSession session, JsonNode button, TimeProvider clock, Action<string> stage, string name, CancellationToken stop)
     {
         _ = await session.EvaluateAsync(MotionStartScript, Step).ConfigureAwait(false);
+        long pressed = clock.GetTimestamp();
         await ClickAsync(session, button, stage, "Diagnostics").ConfigureAwait(false);
         await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
         JsonNode motion = JsonNode.Parse(await session.EvaluateAsync(MotionStopScript, Step).ConfigureAwait(false)) ?? new JsonArray();
@@ -409,6 +505,8 @@ internal static class ScreenSlice
         stage(name + ": " + state.ToJsonString());
         stage(name + " move (ms, orb left, display left) on each frame: " + motion.ToJsonString());
         state["motion"] = motion;
+        state["press"] = name;
+        state["pressedAt"] = pressed;
         return state;
     }
 
@@ -449,4 +547,7 @@ internal static class ScreenSlice
     private static bool IsApplicationPage(JsonNode target) =>
         string.Equals((string?)target["type"], "page", StringComparison.Ordinal)
         && ((string?)target["url"] ?? string.Empty).StartsWith("http://127.0.0.1", StringComparison.Ordinal);
+
+    /// <summary>When a column jumped, in ms from its move's start: its last frame at its first value, and its first at its last.</summary>
+    private sealed record JumpTimes(double From, double To);
 }

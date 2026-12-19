@@ -304,7 +304,7 @@ jobs:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
           DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
         run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
-      # Only the osx-arm64 leg installs the cargo tools; the Intel leg builds with the runner's rustup, which fetches the
+      # Only the osx-arm64 leg runs the install; the Intel leg builds with the runner's rustup, which fetches the
       # pinned toolchain (rust/rust-toolchain.toml) the first time cargo runs, as its layout build always has.
       - uses: ./.github/actions/install-pinned-rust
         if: matrix.rid == 'osx-arm64'
@@ -412,9 +412,14 @@ jobs:
             real+="${real:+|}FullyQualifiedName~$name"
           done
           scope="${TEST_FILTER:+($TEST_FILTER)&}"
-          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          # Each pass runs through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's
+          # message carries the signature of one of its Unstable causes, and passes it only when every failure was one and
+          # passed again.
+          python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }} --trx-name macos-${{ matrix.rid }}.trx -- \
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed"
           # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
-          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.real-time.trx"
+          python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }}.real-time --trx-name macos-${{ matrix.rid }}.real-time.trx -- \
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -511,6 +516,8 @@ jobs:
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             evidence/*.binlog
             evidence/*.lcov
             evidence/graphics-*.txt
@@ -552,19 +559,29 @@ jobs:
       # proven or not, so a release always has this build's recording and result. It needs only the layouts, so it runs
       # after a failed test step too: the recording never depends on the tests, and the job still fails on them.
       # First the rules its log is held to (eng/check-diagnostics-log.sh) are tested on logs written for the purpose.
+      # Whether this leg records this build's diagnostics run, decided once for the steps that test and make it: the
+      # osx-arm64 leg, with its layouts built (or, in a probe, with the diagnostics asked for and the layouts or the probe's
+      # build ready).
+      - name: Decide whether this leg records the diagnostics run
+        id: diagnostics-plan
+        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
+          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
+          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
+          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        run: echo "run=true" >> "$GITHUB_OUTPUT"
       - name: The diagnostics log rules fail a wrong run and pass a right one
         id: diagnostics-log-rules
-        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
-          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
-          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
-          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
         run: bash eng/test-check-diagnostics-log.sh
+      # Then the step's own teardown evidence, on a fake loader: a hung teardown's stacks are kept at each mark, every file
+      # the result names is complete, and the log says how long teardown took.
+      - name: The diagnostics run keeps a hung teardown's stacks
+        id: diagnostics-teardown-evidence
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
+        run: bash eng/test-run-diagnostics.sh
       - name: Diagnostics run through the real loader (this build's script, recorded)
         id: diagnostics
-        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
-          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
-          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
-          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
         env:
           DIAGNOSTICS_SCRIPTS: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.script_paths }}
         run: bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 diagnostics-out
@@ -586,9 +603,7 @@ jobs:
           artifacts: diagnostics-macos
       - name: Install cosign (keyless signing)
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: Sign mac binaries (codesign, hardened runtime + entitlements)
         # DENICE_MACOS_CERT_P12 holds the test certificate today and the Developer ID Application certificate after the
         # switch (docs/signing-switchover.md); the steps are the same, except that a Developer ID signature also gets
@@ -875,7 +890,9 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'X64' || '' }}
           DENICE_COVERAGE_TARGET: win-x64
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=windows.trx"
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: python -IB eng/rerun-unstable-tests.py dotnet-test --label win-x64 --trx-name windows.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1113,6 +1130,8 @@ jobs:
           # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
           include-hidden-files: true
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             evidence/*.binlog
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
@@ -1124,9 +1143,7 @@ jobs:
             **/TestResults/**/Sequence_*.xml
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: TEST CERTIFICATE ONLY — trust the self-signed cert on this runner so `signtool verify /pa` chains
         # Only for DENICE_WINDOWS_SIGNING=test: SignPath's certificate chains to a public root, so this step is skipped
         # after the switch and goes away with the test certificate. This is the RUNNER, not a tester's machine — the
@@ -1216,7 +1233,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
-      contents: read
+      # Writes a newly built bundle to the ci-mirror release (eng/linux-media-store.sh store), never from a fork's
+      # pull request (its token cannot write, and the step is skipped).
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Obtain ordinary CI source provenance
@@ -1226,16 +1245,30 @@ jobs:
           path: ${{ runner.temp }}/denice-media-source
       - name: Bind media bytes to the captured checkout
         run: jq -e --arg sha "$(git rev-parse HEAD)" '.checkout_sha == $sha' "$RUNNER_TEMP/denice-media-source/source.json" >/dev/null
-      - name: Cache pinned native media payload
-        id: media-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: eng/obj/native-media/${{ matrix.rid }}
-          key: linux-media-${{ matrix.rid }}-${{ hashFiles('eng/build-linux-media.sh') }}
-      - name: Build selected stock media dependencies on their native architecture
-        if: steps.media-cache.outputs.cache-hit != 'true'
+      # Built once per eng/build-linux-media.sh (Tim, Dec 17): every run takes the bundle stored in the ci-mirror release
+      # under that script's SHA-256 and this CPU, checked (eng/linux-media-store.sh); only a script no bundle is stored
+      # for builds, and that build is stored for every later run. A stored bundle is never replaced.
+      - name: Take the stored media bundle for this script
+        id: media-store
+        run: |
+          status=0
+          bash eng/linux-media-store.sh fetch --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" || status=$?
+          case $status in
+            0) echo "stored=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "stored=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+      - name: Build selected stock media dependencies on their native architecture (no bundle stored for this script)
+        if: steps.media-store.outputs.stored != 'true'
         run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}"
-      - name: Verify cached or built media payload
+      - name: Store the built bundle for every later run (not from a fork's pull request)
+        if: >-
+          steps.media-store.outputs.stored != 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash eng/linux-media-store.sh store --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}"
+      - name: Verify the stored or built media bundle
         run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" --verify-output
       - name: Pass native dependencies to the existing Linux packaging job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1376,8 +1409,8 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         run: |
           # The runner image's package index can name a binutils build the archive has removed (404); refresh it first.
-          sudo apt-get update -q
-          sudo apt-get install -y -q binutils-x86-64-linux-gnu
+          eng/apt-get.sh update -q
+          eng/apt-get.sh install -y -q binutils-x86-64-linux-gnu
           eng/check-glibc.sh layouts/linux-arm64 linux-arm64
           if [ -d layouts/linux-x64 ]; then
             OBJDUMP=x86_64-linux-gnu-objdump eng/check-glibc.sh layouts/linux-x64 linux-x64
@@ -1405,7 +1438,9 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'Arm64' || '' }}
           DENICE_COVERAGE_TARGET: linux-arm64
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=linux.trx"
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: python3 -IB eng/rerun-unstable-tests.py dotnet-test --label linux-arm64 --trx-name linux.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1470,6 +1505,8 @@ jobs:
           # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
           include-hidden-files: true
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             evidence/*.binlog
             evidence/*.lcov
             evidence/*.txt
@@ -1484,9 +1521,7 @@ jobs:
             **/TestResults/**/Sequence_*.xml
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: Stage, checksum, and cosign the linux layouts (no native code-signing on Linux)
         if: github.event_name == 'push'
         run: |
@@ -1590,7 +1625,12 @@ jobs:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: |
+          "$PYTHON" -IB eng/rerun-unstable-tests.py dotnet-test --label ${{ matrix.rid }} --trx-name ${{ matrix.rid }}.trx -- \
+            dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1626,6 +1666,8 @@ jobs:
           # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
           include-hidden-files: true
           path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
             TestResults/${{ matrix.rid }}/**/diag/*
@@ -1645,7 +1687,7 @@ jobs:
 
   # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
   # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
-  # (the rust-gate units in the plan). A run that misses restores the target directories from the cache.
+  # (the rust-gate units in the plan). A run that misses its proof compiles from nothing (no build cache).
   rust-gate:
     needs: plan
     if: contains(needs.plan.outputs.run, '"rust-gate"')
@@ -1659,39 +1701,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
-      - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows), with the Rust gate's tools:
+      # both pinned toolchains (profile minimal) and the cargo tools as their pinned prebuilt programs. Nothing is cached
+      # (Tim, Dec 17: "keep only small caches"; the toolchain and build caches were 0.4-1.3 GB per OS).
+      - uses: ./.github/actions/install-pinned-rust
         with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
-      - name: Cache the Rust build outputs (incremental compile on a miss; keyed on the lock files and toolchain pins)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            rust/target
-            rust/lints/denice_rules/target
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rust-target-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/lints/denice_rules/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}
-      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.sh)
-        if: runner.os != 'Windows'
-        # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows): both pinned toolchains
-        # (rust/rust-toolchain.toml with its components and all six targets; the custom rules' nightly) and the cargo tools
-        # at their eng/dev-tools.json pins. What the cache restored is found and skipped.
-        shell: bash
-        run: eng/devsetup.sh install rust
-      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.ps1)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          ./eng/devsetup.ps1 install rust
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          checks: 'true'
       - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
         shell: bash
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
@@ -1820,7 +1835,7 @@ jobs:
             dotnet build src/Denice.Runtime/Denice.Runtime.csproj -c Release -p:DenicePlatformRid="$rid" -nologo
           done
       - name: Join every OS's facts and the decisions into the types file
-        run: dotnet msbuild Denice.sln -t:DeniceWriteTypes -p:Configuration=Release -nologo
+        run: dotnet msbuild Denice.slnx -t:DeniceWriteTypes -p:Configuration=Release -nologo
       - name: Keep the types file
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2040,8 +2055,9 @@ jobs:
   gpu-linux:
     # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
     needs: [version, linux-media, plan, linux-start, linux, restore]
-    # The plan runs it on every stage unless a passing linux-x64 GPU proof of the same source exists.
-    if: ${{ !cancelled() && needs.linux-start.result == 'success' && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    # linux-start holds the run condition (the plan runs it on every stage unless a passing linux-x64 GPU proof of the
+    # same source exists, and only once everything it needs has succeeded); it runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.linux-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2068,7 +2084,8 @@ jobs:
     # windows (or restore, when windows is proven) provides the win-x64 layout its diagnostics run launches; both skip on
     # a workflow_dispatch, whose proof run has no build run and so no diagnostics run.
     needs: [plan, windows-start, windows, restore]
-    if: ${{ !cancelled() && needs.windows-start.result == 'success' && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    # windows-start holds the run condition; this job runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.windows-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2145,11 +2162,15 @@ jobs:
   # backstop does. All call gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the
   # AZURE_* secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
   # (gpu-first-proof.yml) starts and stops the VMs the same way.
+  # Each <os>-start needs every job its gpu-<os> job needs and holds that job's whole run condition, so the VM boots only
+  # once the GPU job can run, and a rerun of any of those jobs ("re-run failed jobs" on GitHub's page or eng/ci-rerun.py)
+  # reruns the start, the GPU job and the stop after it. Started earlier, beside the build, a failed build's attempt let
+  # its stop deallocate the VM, and the rerun of the failed build alone queued its GPU job for a VM that was off (#218).
   windows-start:
-    needs: [version, plan]
+    needs: [version, plan, windows, restore]
     # When the plan holds gpu-windows (fast, dev, main, or a CI line), it runs it (and so boots the VM) only without a
     # passing win-x64 GPU proof of the same source.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
@@ -2174,10 +2195,10 @@ jobs:
       command: deallocate
 
   linux-start:
-    needs: [version, plan]
+    needs: [version, linux-media, plan, linux, restore]
     # On every stage the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
     # of the same source.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
@@ -2265,7 +2286,8 @@ jobs:
 
   # Tests the developer setup (eng/devsetup.sh on macOS and Linux, eng/devsetup.ps1 on Windows) without the network:
   # each tool found in its installer's default place even off PATH, the pins read from the files CI reads, install adding
-  # only what is missing with no profile edits, administrator tools checked only, and run building the real app.
+  # only what is missing with no profile edits, administrator tools checked only, and run building the real app. Also
+  # the build slots end to end with real builds (eng/test-build-slots.sh).
   devsetup-checks:
     needs: plan
     if: contains(needs.plan.outputs.run, '"devsetup-checks"')
@@ -2285,11 +2307,12 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: eng/test-devsetup.sh
-      - name: CI planning, probe launcher and rerun command fixture tests (OS-independent, Linux only)
+      - name: CI planning, probe launcher, rerun command and unstable-test rerun fixture tests (OS-independent, Linux only)
         if: runner.os == 'Linux'
         run: |
           bash eng/devsetup.sh install probe
           python3 -IB .github/actions/ci-proof-plan/test_probe.py
+          python3 -IB eng/test-rerun-unstable-tests.py
       - name: devsetup finds, checks, installs and runs as designed (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -2302,6 +2325,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/ci-rerun.ps1 --help
+      # The build slots end to end with real builds (eng/test-build-slots.sh): a second build waits for the one slot, a
+      # build started by a build runs inside its slot, and a killed holder frees it. Git Bash on Windows.
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Build slots end to end (eng/test-build-slots.sh)
+        shell: bash
+        run: eng/test-build-slots.sh
+      # The same test with 2 slots, a broken limit for its checks, must fail, and for that reason: the second build
+      # finishes without waiting. Proves the test catches a limit that does not hold.
+      - name: Build slots end to end catches a broken limit (eng/test-build-slots.sh 2 must fail)
+        shell: bash
+        run: |
+          if eng/test-build-slots.sh 2 > broken-limit.log 2>&1; then
+            cat broken-limit.log
+            echo "::error::eng/test-build-slots.sh passed with 2 slots, so it does not catch a broken limit"
+            exit 1
+          fi
+          grep -F "FAIL second finished without waiting for the slot" broken-limit.log \
+            || { cat broken-limit.log; echo "::error::eng/test-build-slots.sh 2 failed for another reason"; exit 1; }
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:
@@ -2336,9 +2377,7 @@ jobs:
         with:
           fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - name: Install cosign (for verify-blob)
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - name: Download all six signed install layouts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2614,9 +2653,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install cosign (for verify-blob)
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
-        with:
-          cosign-release: 'v3.1.3'
+        uses: ./.github/actions/install-cosign
       - uses: ./.github/actions/install-pinned-dotnet
       - name: The published release holds all six layouts, every checksum and cosign bundle verifies, every Denice executable is signed (rust/REQUIREMENTS.md F9 F10 F11 F14)
         run: eng/check-release.sh "$TAG" "$RUNNER_TEMP/release-check"

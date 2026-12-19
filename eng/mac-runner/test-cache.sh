@@ -52,9 +52,13 @@ R
 printf '#!/bin/bash\n[ "$1" = -vV ] && { echo "rustc 1.100.0 (fake)"; echo "host: x86_64-apple-darwin"; exit; }\necho "rustc 1.100.0 (fake)"\n' > "$CARGO_HOME/bin/rustc"
 chmod +x "$CARGO_HOME/bin/rustup" "$CARGO_HOME/bin/rustc"
 EOF
-export DENICE_CACHE_RUSTUP_INIT_URL="file://$T/rustup-init.sh"
-b=$(cache rust "$C") && [[ -x "$b/rustc" ]] && grep -q 'filled and verified' "$T/log" && ok "Rust: filled, toolchain manifest and targets recorded" || bad "Rust fill"
-DENICE_CACHE_RUSTUP_INIT_URL="file://$T/missing.sh" cache rust "$C" > /dev/null && grep -q 'verified, reused' "$T/log" && ok "Rust: a valid cache is reused without fetching" || bad "Rust reuse"
+# It is "our copy" of the pinned installer (eng/download-pinned.sh), pinned in a stand-in eng/dev-tools.json.
+mkdir -p "$T/mirror"
+printf '{\n  "rustup": "0.0.1",\n  "rustup-init.sh-sha256": "%s"\n}\n' "$(shasum -a 256 "$T/rustup-init.sh" | cut -d' ' -f1)" > "$T/dev-tools.json"
+export DENICE_DEV_TOOLS="$T/dev-tools.json" DENICE_DOWNLOAD_MIRROR="file://$T/mirror" DENICE_DOWNLOAD_PAUSE=0
+cp "$T/rustup-init.sh" "$T/mirror/$(bash "$repo/eng/download-pinned.sh" --tool-plan | tail -1 | cut -d' ' -f1)"
+b=$(cache rust "$C") && [[ -x "$b/rustc" ]] && grep -q 'filled and verified' "$T/log" && ok "Rust: filled from the pinned installer, toolchain manifest and targets recorded" || bad "Rust fill"
+DENICE_DOWNLOAD_MIRROR="file://$T/missing" cache rust "$C" > /dev/null && grep -q 'verified, reused' "$T/log" && ok "Rust: a valid cache is reused without fetching" || bad "Rust reuse"
 echo tampered >> "$C/rustup/toolchains/1.100.0-x86_64-apple-darwin/lib/libstd.rlib"
 cache rust "$C" > /dev/null && grep -q 'refilling' "$T/log" && ok "Rust: a tampered toolchain file is detected and refilled" || bad "Rust tamper"
 sed -i.bak '/aarch64-unknown-linux-gnu/d' "$C/rustup/installed-targets"

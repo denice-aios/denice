@@ -55,6 +55,9 @@ public sealed class FakeDesktop : IPlatformDesktop
         return exit;
     }
 
+    /// <inheritdoc />
+    public string FrameTimeline(long from, TimeSpan length) => "no frame loop: a fake desktop";
+
     /// <summary>Runs <c>atShutdown</c>, then keeps the shutdown's audio failure when the run had none.</summary>
     /// <inheritdoc />
     public int Shutdown()

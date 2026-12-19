@@ -10,6 +10,11 @@
 #   5. run builds the real app (eng/build-install-layout.sh <rid> .private/local/<rid> local) and starts its loader.
 #   6. Linux: Zig is checked against its SHA-256 before it is installed; the CEF libraries are checked against
 #      eng/install-linux-cef-libraries.sh's own list.
+#   7. The installers (dotnet-install.sh, rustup-init.sh) and the cargo tools (their prebuilt programs,
+#      eng/install-cargo-tool.sh) come from our copy first, each kept only when it matches its SHA-256: the
+#      eng/dev-tools.json pin, or for a tool only we build, the SHA-256 stored beside it.
+#   8. install writes the machine's build slots, max(1, physical cores / 4), to the per-user build-slots count file,
+#      and names the IDE caveat; in GitHub Actions it writes none (CI builds have no limit).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,11 +26,14 @@ ok() { echo "test-devsetup.sh: ok  $*"; }
 
 case "$(uname -s)" in Darwin) os=osx ;; *) os=linux ;; esac
 case "$(uname -m)" in x86_64 | amd64) rid="$os-x64"; zig_arch=x86_64 ;; *) rid="$os-arm64"; zig_arch=aarch64 ;; esac
+case "$os" in osx) triple="$zig_arch-apple-darwin" ;; *) triple="$zig_arch-unknown-linux-gnu" ;; esac
+mirror=https://github.com/denice-aios/denice/releases/download/ci-mirror
 
 # The scratch repository: devsetup and the real pin files, with a stand-in for the layout build.
 fixture="$work/repo"
 mkdir -p "$fixture/eng" "$fixture/rust/lints/denice_rules"
-cp "$repo/eng/devsetup.sh" "$repo/eng/install-linux-cef-libraries.sh" "$repo/eng/dev-tools.json" "$fixture/eng/"
+cp "$repo/eng/devsetup.sh" "$repo/eng/download-pinned.sh" "$repo/eng/install-cargo-tool.sh" "$repo/eng/install-linux-cef-libraries.sh" \
+  "$repo/eng/dev-tools.json" "$fixture/eng/"
 cp "$repo/global.json" "$fixture/"
 cp "$repo/rust/rust-toolchain.toml" "$fixture/rust/"
 cp "$repo/rust/lints/denice_rules/rust-toolchain.toml" "$fixture/rust/lints/denice_rules/"
@@ -46,7 +54,7 @@ rules_channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$repo/rust/lints/denice_
 # Only these system programs are on PATH; every developer tool is a stand-in below.
 base="$work/base"
 mkdir -p "$base"
-for tool in bash sh sed awk grep dirname uname sort wc tr mktemp rm mkdir mv cp cut cat ls chmod tar xz sha256sum; do
+for tool in bash sh sed awk grep dirname uname sort wc tr head tail sleep mktemp rm mkdir mv cp cut cat ls chmod tar xz gzip sha256sum shasum find; do
   if command -v "$tool" > /dev/null; then ln -s "$(command -v "$tool")" "$base/$tool"; fi
 done
 calls="$work/calls"
@@ -79,10 +87,7 @@ case "$1 $2" in
     awk "/^targets/,/\]/" rust-toolchain.toml | grep -o "\"[^\"]*\"" | tr -d "\"" > "$state/$channel/targets" ;;
   *) exit 3 ;;
 esac'
-  stub "$1/cargo" '[ "$1 $3 $5" = "install --version --locked" ] || exit 3
-echo "cargo install $2 $4 in $PWD" >> "$CALLS/cargo"
-echo "\"$2 $4 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"$2\"]" >> "$HOME/.cargo/.crates.toml"
-printf "#!/bin/sh\n" > "$HOME/.cargo/bin/$2"; chmod +x "$HOME/.cargo/bin/$2"'
+  stub "$1/cargo" 'echo "cargo $*" >> "$CALLS/cargo"; exit 3'
 }
 # Every program of the Xcode Command Line Tools (macOS) or the system packages (Linux) devsetup checks for.
 system_tools() {
@@ -93,14 +98,19 @@ system_tools() {
   stub "$tools/xcode-select" '[ "$1" = -p ] && echo /Library/Developer/CommandLineTools'
   stub "$tools/dpkg-query" 'echo installed'
 }
-# The downloads: Microsoft's dotnet-install.sh, rustup-init and Zig, each recording its arguments.
+# The downloads: Zig, and our copies of the installers and the cargo tools (the files in $FAKES/mirror; a missing one
+# is HTTP 404), each recording its address.
 downloads() {
-  stub "$tools/curl" 'url= out=
-while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac; done
+  stub "$tools/curl" 'url= out= write=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -w) write=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac; done
+echo "$url" >> "$CALLS/curl"
 case "$url" in
-  https://dot.net/v1/dotnet-install.sh) cp "$FAKES/dotnet-install.sh" "$out" ;;
-  https://sh.rustup.rs) cp "$FAKES/rustup-init.sh" "$out" ;;
   https://ziglang.org/*) cp "$FAKES/zig.tar.xz" "$out" ;;
+  "$MIRROR"/*)
+    file="$FAKES/mirror/${url##*/}"
+    if [ -n "$write" ]; then if [ -f "$file" ]; then echo 200; else echo 404; fi; exit 0; fi
+    [ -f "$file" ] || exit 22
+    if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi ;;
   *) exit 22 ;;
 esac'
 }
@@ -129,12 +139,55 @@ if [ "$os" = linux ]; then
   sed -i "s/\"zig-$zig_arch-linux-sha256\": \"[^\"]*\"/\"zig-$zig_arch-linux-sha256\": \"$sum\"/" "$fixture/eng/dev-tools.json"
 fi
 
+# The cargo tools: a stand-in program per tool in an archive laid out as its project's, as our copy, with the fixture's
+# pin for this machine set to its SHA-256.
+sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+cargo_tools="cargo-llvm-cov cargo-dylint dylint-link"
+if [ "$os" = linux ]; then cargo_tools="$cargo_tools cargo-zigbuild"; fi
+mkdir -p "$fakes/mirror"
+for tool in $cargo_tools; do
+  ext=tar.gz
+  if [ "$tool" = cargo-zigbuild ]; then ext=tar.xz; fi
+  mkdir -p "$work/tool-src/$tool-$triple"
+  stub "$work/tool-src/$tool-$triple/$tool" "echo $tool"
+  copy="$tool-$(pin "$tool")-$triple.$ext"
+  if [ "$ext" = tar.xz ]; then tar -cJf "$fakes/mirror/$copy" -C "$work/tool-src" "$tool-$triple"; else tar -czf "$fakes/mirror/$copy" -C "$work/tool-src" "$tool-$triple"; fi
+  sum="$(sha256 "$fakes/mirror/$copy")"
+  if grep -q "\"$tool-$triple-sha256\"" "$fixture/eng/dev-tools.json"; then
+    sed -i.bak "s/\"$tool-$triple-sha256\": \"[^\"]*\"/\"$tool-$triple-sha256\": \"$sum\"/" "$fixture/eng/dev-tools.json"
+  else
+    sed -i.bak "s/^  \"$tool\": \"\([^\"]*\)\",/&\n  \"$tool-$triple-sha256\": \"$sum\",/" "$fixture/eng/dev-tools.json"
+  fi
+  grep -q "\"$tool-$triple-sha256\": \"$sum\"" "$fixture/eng/dev-tools.json" || fail "the fixture's $tool pin was not set"
+done
+# The installers as our copies (named as eng/download-pinned.sh --tool-plan names them), with the fixture's pins set to
+# their SHA-256.
+installer_copies=""
+while read -r copy _ original; do
+  case "$original" in
+    */dotnet-install.sh) file=dotnet-install.sh ;;
+    */rustup-init.sh) file=rustup-init.sh ;;
+    *) continue ;;
+  esac
+  cp "$fakes/$file" "$fakes/mirror/$copy"
+  sum="$(sha256 "$fakes/mirror/$copy")"
+  sed -i.bak "s/\"$file-sha256\": \"[^\"]*\"/\"$file-sha256\": \"$sum\"/" "$fixture/eng/dev-tools.json"
+  grep -q "\"$file-sha256\": \"$sum\"" "$fixture/eng/dev-tools.json" || fail "the fixture's $file pin was not set"
+  installer_copies="$installer_copies $copy"
+done < <(bash "$fixture/eng/download-pinned.sh" --tool-plan)
+[ "$(wc -w <<< "$installer_copies")" -eq 2 ] || fail "--tool-plan does not name both installers: $installer_copies"
+
 # A clean machine for each test: an empty home, no tools, no records.
 fresh() {
   rm -rf "$work/home" "$tools" "$calls"
   mkdir -p "$work/home" "$tools" "$calls"
-  export HOME="$work/home" CALLS="$calls" FAKES="$fakes" PATH="$tools:$base"
-  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME GITHUB_PATH DENICE_DEVSETUP_SYSTEM_ROOT
+  export HOME="$work/home" CALLS="$calls" FAKES="$fakes" MIRROR="$mirror" PATH="$tools:$base" CORES=8
+  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME XDG_STATE_HOME GITHUB_PATH GITHUB_ACTIONS DENICE_DEVSETUP_SYSTEM_ROOT
+  # The machine's physical cores ($CORES), as macOS's sysctl and Linux's lscpu (one line per logical CPU) report them.
+  stub "$tools/sysctl" '[ "$*" = "-n hw.physicalcpu" ] || exit 3; echo "$CORES"'
+  stub "$tools/lscpu" '[ "$*" = "-p=Core,Socket" ] || exit 3
+echo "# The following is the parsable format"
+i=0; while [ "$i" -lt "$CORES" ]; do echo "$i,0"; echo "$i,0"; i=$((i + 1)); done'
 }
 devsetup() { "$fixture/eng/devsetup.sh" "$@"; }
 everything() { # every tool installed in its default place
@@ -146,7 +199,8 @@ everything() { # every tool installed in its default place
   ( cd "$fixture/rust/lints/denice_rules" && "$HOME/.cargo/bin/rustup" toolchain install )
   local tool
   for tool in cargo-llvm-cov cargo-dylint dylint-link cargo-zigbuild; do
-    ( cd "$fixture/rust" && "$HOME/.cargo/bin/cargo" install "$tool" --version "$(pin "$tool")" --locked )
+    stub "$HOME/.cargo/bin/$tool" "echo $tool"
+    echo "$tool $(pin "$tool")" >> "$HOME/.cargo/.denice-cargo-tools"
   done
   if [ "$os" = linux ]; then
     stub "$HOME/.local/share/denice-dev/zig/$(pin zig)/zig" "echo $(pin zig)"
@@ -182,7 +236,7 @@ line 'Rust \(product\)' "$out" | grep -q "ok .*$product_channel  (3 components, 
 line 'Rust \(custom rules\)' "$out" | grep -q "ok .*$rules_channel" || fail "the rules toolchain is not found: $out"
 line 'cargo-llvm-cov' "$out" | grep -q "ok .*$(pin cargo-llvm-cov)" || fail "cargo-llvm-cov is not read from eng/dev-tools.json: $out"
 grep -q "^Ready:   real app" <<< "$out" || fail "the real app is not ready: $out"
-[ ! -e "$calls/installers" ] && [ ! -e "$calls/cargo" ] || fail "check installed something"
+[ ! -e "$calls/installers" ] && [ ! -e "$calls/curl" ] || fail "check installed something"
 ok "every tool in its default place (rustup off PATH) is found; pins from global.json, rust-toolchain.toml, dev-tools.json"
 
 # 3. The SDK search: a dotnet on PATH without the pinned SDK is passed over for the package's default folder.
@@ -201,7 +255,7 @@ fresh
 everything
 grep -v '^x86_64-pc-windows-msvc$' "$HOME/.rustup/state/$product_channel/targets" > "$work/targets"
 mv "$work/targets" "$HOME/.rustup/state/$product_channel/targets"
-sed -i.bak "s/^\"cargo-dylint [^ ]*/\"cargo-dylint 0.0.1/" "$HOME/.cargo/.crates.toml"
+sed -i.bak "s/^cargo-dylint [^ ]*/cargo-dylint 0.0.1/" "$HOME/.cargo/.denice-cargo-tools"
 if out="$(devsetup check)"; then fail "check passed with a target missing: $out"; fi
 line 'Rust \(product\)' "$out" | grep -q "MISSING .*$product_channel lacks: x86_64-pc-windows-msvc" || fail "the missing target is not named: $out"
 line 'cargo-dylint' "$out" | grep -q "MISSING .*0.0.1, pinned $(pin cargo-dylint) (eng/dev-tools.json)" \
@@ -214,24 +268,53 @@ ok "a missing target and a cargo tool at another version are named, and block on
 fresh
 system_tools
 downloads
-out="$(devsetup install)" || fail "install failed: $out"
+out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install)" || fail "install failed: $out"
 grep -qx "dotnet-install.sh --jsonfile $fixture/global.json" "$calls/installers" \
   || fail "dotnet-install.sh is not run with only --jsonfile global.json: $(cat "$calls/installers")"
 grep -qx "rustup-init -y --no-modify-path --default-toolchain none" "$calls/installers" \
   || fail "rustup-init is not run with --no-modify-path: $(cat "$calls/installers")"
 [ "$(cat "$calls/rustup")" = "toolchain install $product_channel in $fixture/rust
 toolchain install $rules_channel in $fixture/rust/lints/denice_rules" ] || fail "the toolchains are installed as $(cat "$calls/rustup")"
-expected_cargo="cargo install cargo-llvm-cov $(pin cargo-llvm-cov) in $fixture/rust
-cargo install cargo-dylint $(pin cargo-dylint) in $fixture/rust
-cargo install dylint-link $(pin dylint-link) in $fixture/rust"
-if [ "$os" = linux ]; then expected_cargo="$expected_cargo
-cargo install cargo-zigbuild $(pin cargo-zigbuild) in $fixture/rust"; fi
-[ "$(cat "$calls/cargo")" = "$expected_cargo" ] || fail "the cargo tools are installed as $(cat "$calls/cargo")"
+[ ! -e "$calls/cargo" ] || fail "a cargo tool was compiled: $(cat "$calls/cargo")"
+for copy in $installer_copies; do
+  grep -qx "$mirror/$copy" "$calls/curl" || fail "$copy is not downloaded from our copy: $(cat "$calls/curl")"
+done
+for tool in $cargo_tools; do
+  ext=tar.gz
+  if [ "$tool" = cargo-zigbuild ]; then ext=tar.xz; fi
+  grep -qx "$mirror/$tool-$(pin "$tool")-$triple.$ext" "$calls/curl" || fail "$tool is not downloaded from our copy: $(cat "$calls/curl")"
+  [ "$("$HOME/.cargo/bin/$tool")" = "$tool" ] || fail "$tool is not the program from its archive"
+  grep -qx "$tool $(pin "$tool")" "$HOME/.cargo/.denice-cargo-tools" || fail "$tool $(pin "$tool") is not recorded"
+done
 if ls -A "$HOME" | grep -qE '^\.(profile|bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile)$'; then
   fail "install wrote a profile: $(ls -A "$HOME")"
 fi
 out="$(devsetup check)" || fail "check failed after install: $out"
-ok "install adds .NET, rustup, both toolchains and the cargo tools at their pins, in default places, with no profile edits"
+ok "install adds .NET and rustup (pinned installers, our copy), both toolchains and the cargo tools (prebuilt, our copy) at their pins, with no profile edits"
+
+# 5b. A cargo tool whose archive does not match its pin is refused; one with no pin (only we build it) is checked
+# against the SHA-256 stored beside our copy, and is reported plainly when no copy is stored.
+fresh
+everything
+downloads
+rm "$HOME/.cargo/bin/cargo-dylint"
+cp "$fakes/mirror/cargo-dylint-$(pin cargo-dylint)-$triple.tar.gz" "$work/dylint.tar.gz"
+printf 'changed' >> "$fakes/mirror/cargo-dylint-$(pin cargo-dylint)-$triple.tar.gz"
+if out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install rust-checks 2>&1)"; then fail "a cargo-dylint that does not match its pin was installed: $out"; fi
+[ ! -e "$HOME/.cargo/bin/cargo-dylint" ] || fail "the unverified cargo-dylint was installed"
+cp "$work/dylint.tar.gz" "$fakes/mirror/cargo-dylint-$(pin cargo-dylint)-$triple.tar.gz"
+cp "$fixture/eng/dev-tools.json" "$work/dev-tools.json"
+sed -i.bak "/\"cargo-dylint-$triple-sha256\"/d" "$fixture/eng/dev-tools.json"
+ours="$(bash "$fixture/eng/install-cargo-tool.sh" --plan | awk -v t=cargo-dylint -v x="$triple" '$1 == t && $2 == x { print $4 }')"
+case "$ours" in *-denice-build*.tar.gz) ;; *) fail "the plan does not name our own cargo-dylint build: $ours" ;; esac
+if out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install rust-checks 2>&1)"; then fail "install passed with no copy of our cargo-dylint stored: $out"; fi
+grep -q "ours is not stored yet ($ours" <<< "$out" || fail "the missing copy of our cargo-dylint is not named: $out"
+cp "$work/dylint.tar.gz" "$fakes/mirror/$ours"
+sha256 "$fakes/mirror/$ours" > "$fakes/mirror/$ours.sha256"
+out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install rust-checks 2>&1)" || fail "our stored cargo-dylint was not installed: $out"
+[ "$("$HOME/.cargo/bin/cargo-dylint")" = cargo-dylint ] || fail "our cargo-dylint is not the program from its archive"
+cp "$work/dev-tools.json" "$fixture/eng/dev-tools.json"
+ok "a cargo tool is installed only when it matches its pin, or (built only by us) the SHA-256 stored beside our copy"
 
 # 6. install again: nothing missing, nothing run.
 rm -f "$calls"/*
@@ -269,23 +352,46 @@ out="$(devsetup run gui --flag)" || fail "run failed: $out"
 grep -qx "loader started: gui --flag" <<< "$out" || fail "the loader is not started with the arguments: $out"
 ok "run builds the real app ($rid, .private/local/$rid, channel local) and starts its loader with the arguments"
 
+# 10. Build slots: install writes max(1, physical cores / 4) for every checkout of this machine; never in GitHub Actions.
+fresh
+everything
+slots_file="$HOME/.local/state/denice/build-slots/count"
+out="$(CORES=24 devsetup install)" || fail "install failed: $out"
+[ "$(cat "$slots_file")" = 6 ] || fail "24 physical cores did not give 6 build slots: $(cat "$slots_file" 2>&1)"
+grep -q "^Build slots: at most 6 .NET build(s) at once" <<< "$out" || fail "install does not report the build slots: $out"
+grep -q "An IDE that keeps its build process alive" <<< "$out" || fail "install does not name the IDE caveat: $out"
+out="$(CORES=3 devsetup install)" || fail "install failed: $out"
+[ "$(cat "$slots_file")" = 1 ] || fail "3 physical cores did not give 1 build slot: $(cat "$slots_file")"
+rm "$slots_file"
+out="$(GITHUB_ACTIONS=true devsetup install)" || fail "install failed in GitHub Actions: $out"
+[ ! -e "$slots_file" ] || fail "install wrote build slots in GitHub Actions"
+if grep -q "Build slots" <<< "$out"; then fail "install reported build slots in GitHub Actions: $out"; fi
+export XDG_STATE_HOME="$work/state"
+out="$(devsetup install)" || fail "install failed: $out"
+[ "$(cat "$XDG_STATE_HOME/denice/build-slots/count")" = 2 ] || fail "\$XDG_STATE_HOME is not honoured for the build slots"
+ok "install writes max(1, physical cores / 4) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions"
+
 if [ "$os" = linux ]; then
-  # 10. Zig: the download must match eng/dev-tools.json's SHA-256 for this processor.
+  # 11. Zig: the download must match eng/dev-tools.json's SHA-256 for this processor.
   fresh
   everything
   rm -rf "$HOME/.local/share/denice-dev"
   downloads
-  out="$(devsetup install zig)" || fail "a verified Zig was not installed: $out"
+  out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install zig)" || fail "a verified Zig was not installed: $out"
   line 'Zig' "$out" | grep -q "ok .*$HOME/.local/share/denice-dev/zig/$(pin zig)" || fail "Zig is not in its folder: $out"
+  zig_file="zig-$zig_arch-linux-$(pin zig).tar.xz"
+  [ "$(grep -F "$zig_file" "$calls/curl" | head -2 | tr '\n' ' ')" = \
+    "https://github.com/denice-aios/denice/releases/download/ci-mirror/$zig_file https://ziglang.org/download/$(pin zig)/$zig_file " ] \
+    || fail "Zig is not asked of our copy first, then ziglang.org: $(cat "$calls/curl")"
   rm -rf "$HOME/.local/share/denice-dev"
   cp "$fixture/eng/dev-tools.json" "$work/dev-tools.json"
   cp "$repo/eng/dev-tools.json" "$fixture/eng/dev-tools.json"
-  if out="$(devsetup install zig 2>&1)"; then fail "a Zig download that does not match its SHA-256 was installed: $out"; fi
+  if out="$(DENICE_DOWNLOAD_PAUSE=0 devsetup install zig 2>&1)"; then fail "a Zig download that does not match its SHA-256 was installed: $out"; fi
   [ ! -e "$HOME/.local/share/denice-dev/zig/$(pin zig)" ] || fail "the unverified Zig was unpacked"
   cp "$work/dev-tools.json" "$fixture/eng/dev-tools.json"
-  ok "Zig is installed only when its download matches eng/dev-tools.json's SHA-256"
+  ok "Zig comes from our copy, else ziglang.org, and is installed only when it matches eng/dev-tools.json's SHA-256"
 
-  # 11. The CEF libraries: each package of eng/install-linux-cef-libraries.sh --list is asked of dpkg.
+  # 12. The CEF libraries: each package of eng/install-linux-cef-libraries.sh --list is asked of dpkg.
   fresh
   everything
   stub "$tools/dpkg-query" '[ "$3" = libnss3 ] && exit 1; echo installed'

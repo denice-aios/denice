@@ -702,16 +702,17 @@ internal static class SharedAnalyzerSources
 
     /// <summary>
     /// Asserts that <paramref name="diagnostic"/> is the rule identified by <paramref name="diagnosticId"/>, reported
-    /// at its declared warning severity. The one owner of that pair of assertions, so a test class proves its rule
-    /// fired by handing over its analyzer's own <c>DiagnosticId</c> constant instead of re-spelling the sequence and
-    /// the identifier.
+    /// at its declared severity (warning unless the rule is a report-only one declared at Info). The one owner of that
+    /// pair of assertions, so a test class proves its rule fired by handing over its analyzer's own <c>DiagnosticId</c>
+    /// constant instead of re-spelling the sequence and the identifier.
     /// </summary>
     /// <param name="diagnostic">The diagnostic to check.</param>
     /// <param name="diagnosticId">The asking rule's <c>DiagnosticId</c> constant.</param>
-    internal static void AssertReported(this Diagnostic diagnostic, string diagnosticId)
+    /// <param name="severity">The rule's declared severity.</param>
+    internal static void AssertReported(this Diagnostic diagnostic, string diagnosticId, DiagnosticSeverity severity = DiagnosticSeverity.Warning)
     {
         Assert.Equal(diagnosticId, diagnostic.Id);
-        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Equal(severity, diagnostic.Severity);
     }
 
     /// <summary>

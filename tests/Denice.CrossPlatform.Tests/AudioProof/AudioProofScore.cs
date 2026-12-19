@@ -45,33 +45,27 @@ internal static class AudioProofScore
     }
 
     /// <summary>
-    /// Classifies a capture's errors. An error counts as teardown only when every one of these holds: it arrived after the
-    /// driver requested the close; no packet arrived after the close request or after the error; and the packets are
-    /// contiguous, each presentation time following the previous one by its duration within 1 ms (pts are whole
-    /// milliseconds). Anything else is unexplained and stays a failure.
+    /// Classifies a capture's errors. An error counts as teardown only when it arrived after the driver requested the close
+    /// and no packet arrived after it. Packets between the close request and the stream's teardown are ordinary: CEF keeps
+    /// delivering one every 21.3 ms until the stream is torn down 5 to 8 ms after the request (issue #245). Anything else is
+    /// unexplained and stays a failure. Gaps between packets are Chromium's own playback, not an error of the capture: see
+    /// <see cref="FindCaptureGaps"/>.
     /// </summary>
     /// <param name="afterCloseRequest">For each error, whether it arrived after the close request.</param>
     /// <param name="packetsAtError">For each error, the packets received when it arrived.</param>
     /// <param name="packetsAtCloseRequest">The packets received when the close was requested; null if it never was.</param>
-    /// <param name="pts">Each packet's presentation time in milliseconds.</param>
-    /// <param name="frames">Each packet's frame count.</param>
-    /// <param name="rate">The sample rate.</param>
+    /// <param name="packets">The packets received in all.</param>
     /// <returns><see cref="NoCaptureError"/>, <see cref="TeardownAfterCompleteCapture"/>, or "unexplained: …".</returns>
-    internal static string ClassifyCaptureErrors(IReadOnlyList<bool> afterCloseRequest, IReadOnlyList<int> packetsAtError, int? packetsAtCloseRequest, IReadOnlyList<long> pts, IReadOnlyList<int> frames, int rate)
+    internal static string ClassifyCaptureErrors(IReadOnlyList<bool> afterCloseRequest, IReadOnlyList<int> packetsAtError, int? packetsAtCloseRequest, int packets)
     {
         if (afterCloseRequest.Count == 0)
         {
             return NoCaptureError;
         }
 
-        if (packetsAtCloseRequest is not int atClose)
+        if (packetsAtCloseRequest is null)
         {
             return "unexplained: an error arrived and the close was never requested";
-        }
-
-        if (atClose != pts.Count)
-        {
-            return $"unexplained: {pts.Count - atClose} packets arrived after the close request";
         }
 
         for (int error = 0; error < afterCloseRequest.Count; error++)
@@ -81,22 +75,37 @@ internal static class AudioProofScore
                 return $"unexplained: error {error} arrived before the close request, after {packetsAtError[error]} packets";
             }
 
-            if (packetsAtError[error] != pts.Count)
+            if (packetsAtError[error] != packets)
             {
-                return $"unexplained: {pts.Count - packetsAtError[error]} packets arrived after error {error}";
+                return $"unexplained: {packets - packetsAtError[error]} packets arrived after error {error}";
             }
         }
 
+        return TeardownAfterCompleteCapture;
+    }
+
+    /// <summary>
+    /// Finds the gaps in a capture: each packet whose presentation time does not follow the previous one by that packet's
+    /// duration within 1 ms (pts are whole milliseconds). Unredirected, a gap is Chromium's own playback dropping audio, so
+    /// the reference pass records gaps as evidence and does not fail on them.
+    /// </summary>
+    /// <param name="pts">Each packet's presentation time in milliseconds.</param>
+    /// <param name="frames">Each packet's frame count.</param>
+    /// <param name="rate">The sample rate.</param>
+    /// <returns>One description per gap, in packet order; empty when the capture is contiguous.</returns>
+    internal static string[] FindCaptureGaps(IReadOnlyList<long> pts, IReadOnlyList<int> frames, int rate)
+    {
+        var gaps = new List<string>();
         for (int packet = 1; packet < pts.Count; packet++)
         {
             double expected = frames[packet - 1] * 1000.0 / rate;
             if (Math.Abs(pts[packet] - pts[packet - 1] - expected) > 1)
             {
-                return $"unexplained: packet {packet} starts {pts[packet] - pts[packet - 1]} ms after the previous one, which lasted {expected:F1} ms";
+                gaps.Add($"packet {packet} starts {pts[packet] - pts[packet - 1]} ms after the previous one, which lasted {expected:F1} ms");
             }
         }
 
-        return TeardownAfterCompleteCapture;
+        return [.. gaps];
     }
 
     /// <summary>Reads the right or left channel of an interleaved stereo float32 capture (mix.f32, a parec capture).</summary>

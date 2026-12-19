@@ -32,10 +32,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0             # the test build's version height is counted over the history
+      - name: Download the pinned dotnet-install.ps1 (eng/dev-tools.json; our copy first)
+        shell: bash
+        run: bash eng/download-pinned.sh --tool dotnet-install.ps1 "$RUNNER_TEMP/dotnet-install.ps1"
       - name: Install the .NET SDK from global.json
         shell: pwsh
         run: |
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
           & "$env:RUNNER_TEMP/dotnet-install.ps1" -JSonFile "$env:GITHUB_WORKSPACE/global.json" -InstallDir "$env:RUNNER_TEMP/dotnet"
           "$env:RUNNER_TEMP/dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
       - uses: ./.github/actions/build-patched-cefglue
@@ -69,9 +71,9 @@ jobs:
       - uses: ./.github/actions/install-pinned-rust
       - name: Build the test-only proof containers (null sinks only)
         run: |
-          docker build --build-arg SERVER=pipewire   -t denice-audio-proof:pipewire   eng/audio-proof/linux
-          docker build --build-arg SERVER=pulseaudio -t denice-audio-proof:pulseaudio eng/audio-proof/linux
-          docker build --build-arg SERVER=none       -t denice-audio-proof:alsa       eng/audio-proof/linux
+          docker build --build-context eng=eng --build-arg SERVER=pipewire   -t denice-audio-proof:pipewire   eng/audio-proof/linux
+          docker build --build-context eng=eng --build-arg SERVER=pulseaudio -t denice-audio-proof:pulseaudio eng/audio-proof/linux
+          docker build --build-context eng=eng --build-arg SERVER=none       -t denice-audio-proof:alsa       eng/audio-proof/linux
       - name: Unredirected baseline (PipeWire), the media-element reference
         run: bash eng/audio-proof/linux/run-pass.sh pipewire "$RUNNER_TEMP/l2/baseline" 1
       - name: Redirected proof — PipeWire
