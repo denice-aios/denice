@@ -1,9 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.CodeAnalysis;
 using Xunit;
 
 namespace Denice.Analyzers.Tests;
@@ -150,28 +148,6 @@ public class NativeValueConfinementAnalyzerTests
 
     private static Task<string[]> RunAsync(string code) => RunAsync(Natives + code, Production);
 
-    private static async Task<string[]> RunAsync(string source, string assemblyName)
-    {
-        string yaml = string.Join(
-            "\n",
-            "binaries:",
-            "  - name: " + assemblyName,
-            "    type: " + (assemblyName.EndsWith(".Tests", StringComparison.Ordinal) ? "test" : "production"),
-            "    language: dotnet",
-            "    references: []",
-            "    internalsVisibleTo: []");
-        Compilation compilation = await DisposeOwnedObjectsRunner.CompileAsync(source, assemblyName, allowUnsafe: true).ConfigureAwait(false);
-        ImmutableArray<Diagnostic> diagnostics = await DisposeOwnedObjectsRunner.RunAsync(
-            new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table),
-            compilation,
-            ImmutableArray.Create<AdditionalText>(new InMemoryText("/repo/eng/obj/" + BinaryCategories.FileName, yaml))).ConfigureAwait(false);
-        Assert.DoesNotContain(diagnostics, diagnostic => string.Equals(diagnostic.Id, "AD0001", StringComparison.Ordinal));
-        Diagnostic[] ours = diagnostics.Where(diagnostic => string.Equals(diagnostic.Id, NativeValueConfinementAnalyzer.DiagnosticId, StringComparison.Ordinal)).ToArray();
-        foreach (Diagnostic diagnostic in ours)
-        {
-            diagnostic.AssertReported(NativeValueConfinementAnalyzer.DiagnosticId, DiagnosticSeverity.Info);
-        }
-
-        return ours.Select(diagnostic => diagnostic.Message()).OrderBy(message => message, StringComparer.Ordinal).ToArray();
-    }
+    private static Task<string[]> RunAsync(string source, string assemblyName) =>
+        ReportRuleRunner.RunAsync(new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table), NativeValueConfinementAnalyzer.DiagnosticId, source, assemblyName);
 }

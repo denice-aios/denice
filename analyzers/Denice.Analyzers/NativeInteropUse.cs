@@ -111,7 +111,13 @@ internal static class NativeInteropUse
         return true;
     }
 
-    private static bool IsUnmanagedCallersOnly(ISymbol member) =>
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="member"/> is marked <c>[UnmanagedCallersOnly]</c>: a native
+    /// callback, which native code calls through its address.
+    /// </summary>
+    /// <param name="member">The member.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    internal static bool IsUnmanagedCallersOnly(ISymbol member) =>
         member.GetAttributes().Any(attribute =>
             WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedCallersOnlyAttribute"));
 
