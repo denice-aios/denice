@@ -143,6 +143,46 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void TheBrowserIsAskedForOneFramePerSlotWhetherOrNotTheSlotWasDrawn()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        FrameStatistics statistics = FrameStatistics.Create();
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
+        frames.TakeBrowserFrameRequest().Should().BeFalse("no frame is asked for before the frame clock starts");
+
+        frames.Start(encoders: null);
+        frames.TakeBrowserFrameRequest().Should().BeTrue("the first slot's frame is asked for");
+        frames.TakeBrowserFrameRequest().Should().BeFalse("a slot's frame is asked for once");
+
+        // Nothing more is drawn, as while the frames thread is held in a present or a recording (#250): the requests keep
+        // the frame clock's schedule.
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.TakeBrowserFrameRequest().Should().BeTrue("a slot no frame was drawn in is still asked for");
+        _clock.Advance(TimeSpan.FromMilliseconds(250));
+        frames.TakeBrowserFrameRequest().Should().BeTrue();
+        frames.TakeBrowserFrameRequest().Should().BeFalse("missed slots are skipped, never asked for late");
+        host.Window.Presented.Should().HaveCount(1, "only the first frame was drawn");
+        statistics.Describe(null).Should().Contain("0s 3/0 1/", "the three requests are counted in the frame clock's first second, beside its one frame");
+
+        frames.FollowWindow(SKSizeI.Empty, SKSizeI.Empty);
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.TakeBrowserFrameRequest().Should().BeFalse("nothing is asked for while the window has no visible area, when nothing is drawn either");
+    }
+
+    [Fact]
+    public void TheBrowserKeepsGettingFrameRequestsWhileTheFramesAreHeld()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.FrameRunner.Held = true;
+        CloseWindowAfter(host, TimeSpan.FromSeconds(1));
+
+        _ = Run(host, recordingPath: null);
+
+        host.Window.Presented.Should().HaveCount(1, "the held runner draws only the first frame");
+        host.Script.BeginFrames.Should().BeInRange(59, 61, "the page's frames are asked for in every 60 Hz slot of the second, though none was drawn");
+    }
+
+    [Fact]
     public void TheLoopRunsAtSixtyFramesPerSecondUntilTheWindowCloses()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -467,8 +507,8 @@ public sealed class DesktopRunTests : IDisposable
         host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800));
         host.Script.Viewports.Should().Equal([new SKSizeI(900, 700)], "the browser follows a resize once, and never to an empty window");
         host.Window.Presented[^1].OrbSlot.Should().Be(slot);
-        host.Script.BeginFrames.Should().BePositive("each rendered tick asks the browser for its next frame");
-        host.Script.BeginFrames.Should().BeLessThan(host.Window.Presented.Count, "the first frame is rendered before the browser starts, and no frame is asked for outside a tick");
+        host.Script.BeginFrames.Should().BePositive("each tick in a new slot asks the browser for its frame");
+        host.Script.BeginFrames.Should().BeLessThanOrEqualTo(host.Window.Presented.Count, "a frame is asked for at most once per slot, and only on a tick, after the browser starts");
     }
 
     [Fact]

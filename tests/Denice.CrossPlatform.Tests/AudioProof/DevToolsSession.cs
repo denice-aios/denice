@@ -140,13 +140,15 @@ internal sealed class DevToolsSession : IDisposable
     /// <summary>Reads messages until an event of the given method arrives; every event read is kept.</summary>
     /// <param name="method">The event's method, such as Tracing.tracingComplete.</param>
     /// <param name="timeout">The bound.</param>
+    /// <param name="read">Told of each message as it is read, the awaited event included, or <see langword="null"/>.</param>
     /// <returns>A task that completes when the event has arrived.</returns>
-    internal async Task WaitForEventAsync(string method, TimeSpan timeout)
+    internal async Task WaitForEventAsync(string method, TimeSpan timeout, Action<JsonNode>? read = null)
     {
         using var limit = new CancellationTokenSource(timeout, _clock);
         while (true)
         {
             JsonNode message = await ReceiveAsync(limit.Token).ConfigureAwait(false);
+            read?.Invoke(message);
             if (string.Equals((string?)message["method"], method, StringComparison.Ordinal))
             {
                 return;

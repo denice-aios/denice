@@ -6,7 +6,9 @@ namespace Denice.Desktop.Recording;
 
 /// <summary>
 /// The run's frame timeline, shared by the desktop's renderer, the video frames and the audio track: one origin on the
-/// run's clock, and at most one monotonic frame per slot (60 Hz). Not thread-safe: the desktop's main thread owns it.
+/// run's clock, and at most one monotonic frame per slot (60 Hz). Its origin and rate never change, so any thread may read
+/// its time; each gate on its slots (<see cref="TryNextSlot"/>) is kept by the one thread that uses it: the frames thread's
+/// rendered frames (<see cref="TryNextFrame"/>) and the main thread's frame requests to the browser.
 /// </summary>
 public sealed class FrameClock
 {
@@ -73,16 +75,26 @@ public sealed class FrameClock
     /// <param name="frameIndex">The zero-based frame of the current slot.</param>
     /// <param name="seconds">The time since the origin.</param>
     /// <returns>Whether the slot is new.</returns>
-    internal bool TryNextFrame(out long frameIndex, out double seconds)
+    internal bool TryNextFrame(out long frameIndex, out double seconds) => TryNextSlot(ref _lastFrame, out frameIndex, out seconds);
+
+    /// <summary>
+    /// Takes the current slot for one gate unless the gate took it already; missed slots are skipped, never replayed. The
+    /// caller keeps the gate, the last slot it took (-1 before the first), on the one thread that uses it.
+    /// </summary>
+    /// <param name="lastSlot">The gate: the last slot taken, set to the current slot when it is new.</param>
+    /// <param name="slot">The zero-based current slot.</param>
+    /// <param name="seconds">The time since the origin.</param>
+    /// <returns>Whether the slot is new to the gate.</returns>
+    internal bool TryNextSlot(ref long lastSlot, out long slot, out double seconds)
     {
         seconds = Elapsed.TotalSeconds;
-        frameIndex = (long)(seconds * FramesPerSecond);
-        if (frameIndex <= _lastFrame)
+        slot = (long)(seconds * FramesPerSecond);
+        if (slot <= lastSlot)
         {
             return false;
         }
 
-        _lastFrame = frameIndex;
+        lastSlot = slot;
         return true;
     }
 }

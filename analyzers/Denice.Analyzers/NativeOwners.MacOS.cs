@@ -72,7 +72,7 @@ internal static partial class NativeOwners
 
     // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS assembly and the hardware owners reach the operating
     // system through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is
-    // IAccessibilityDisplay's).
+    // IAccessibilityDisplay's), and the calling thread's pthread scheduling (IThreadScheduling).
     private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries(Func<Compilation, bool> inMacOsNative)
     {
         OwnerRow objectiveCRuntime = OwnerRow.Of(NativeNamespace, "IObjectiveCRuntime", inMacOsNative);
@@ -109,7 +109,14 @@ internal static partial class NativeOwners
                 OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, inMacOsNative),
                 "kqueue",
                 "kevent",
-                "close"));
+                "close"),
+            NativeOwnerEntry.Family(
+                LibSystem,
+                OwnerRow.Of(NativeNamespace, "IThreadScheduling", inMacOsNative),
+                "pthread_self",
+                "pthread_getschedparam",
+                "pthread_setschedparam",
+                "sched_get_priority_max"));
     }
 
     // Denice.CrossPlatform.MacOS.Native's hardware owners: the GPU window and the video writer (DN0104's macOS libraries).

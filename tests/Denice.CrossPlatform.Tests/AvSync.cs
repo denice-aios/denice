@@ -97,6 +97,7 @@ internal static class AvSync
                 await Task.Delay(Pause, clock, stop).ConfigureAwait(false);
             },
             stage,
+            clock,
             Step).ConfigureAwait(false);
         if (trace is null)
         {

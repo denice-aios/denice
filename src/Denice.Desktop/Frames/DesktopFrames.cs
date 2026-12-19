@@ -59,6 +59,9 @@ internal sealed class DesktopFrames
     private long _lastSignaled = -1;
     private bool _degraded;
 
+    // The main thread's own: the last frame-clock slot a frame request was sent to Chromium in.
+    private long _lastRequested = -1;
+
     // The frames thread's own: the last rendered frame's time, end and parts, and the posted work run since it.
     private (double Seconds, long Ended, FrameStatistics.FrameTiming Timing)? _lastFrame;
     private double _postedWork;
@@ -166,6 +169,12 @@ internal sealed class DesktopFrames
     /// that the lock never wraps GPU work, which the tests' window checks on every call.
     /// </summary>
     internal bool HoldsLock => _state.IsHeldByCurrentThread;
+
+    /// <summary>
+    /// Gets a value indicating whether the window has a visible area, so frames are drawn and asked for; read under the
+    /// frames' lock.
+    /// </summary>
+    private bool HasVisibleArea => _window.Width > 0 && _window.Height > 0;
 
     /// <summary>Creates the run's frames over its opened window; nothing is drawn until <see cref="Start"/>.</summary>
     /// <param name="window">The run's opened window, which outlives these frames; got from the lookup at each use.</param>
@@ -374,13 +383,36 @@ internal sealed class DesktopFrames
         }
     }
 
-    /// <summary>Counts a browser frame asked for (a begin-frame sent to Chromium) on the run's frame clock.</summary>
-    internal void BrowserFrameAsked()
+    /// <summary>
+    /// Takes the frame request to Chromium (a begin-frame) of the current 60 Hz slot of the run's frame clock, on the main
+    /// thread's own ticks: once per slot, whether or not the frames thread has drawn that slot, so a slow present or
+    /// recording on the frames thread never holds back the page's frames. No request is taken before the frame clock starts
+    /// or while the window has no visible area, when no frame is drawn either. A request taken is counted on the frame
+    /// clock.
+    /// </summary>
+    /// <returns><see langword="true"/> when the caller is to send the slot's frame request.</returns>
+    internal bool TakeBrowserFrameRequest()
     {
-        if (_frames is { } frames)
+        if (_frames is not { } frames)
         {
-            _statistics.BrowserFrameAsked(frames.Elapsed, ServiceLookup.Get<TimeProvider>().GetTimestamp());
+            return false;
         }
+
+        lock (_state)
+        {
+            if (!HasVisibleArea)
+            {
+                return false;
+            }
+        }
+
+        if (!frames.TryNextSlot(ref _lastRequested, out _, out double seconds))
+        {
+            return false;
+        }
+
+        _statistics.BrowserFrameAsked(TimeSpan.FromSeconds(seconds), ServiceLookup.Get<TimeProvider>().GetTimestamp());
+        return true;
     }
 
     /// <summary>Counts browser audio that reached the recording's thread, on the run's frame clock.</summary>
@@ -441,7 +473,7 @@ internal sealed class DesktopFrames
         double seconds;
         lock (_state)
         {
-            if (_window.Width <= 0 || _window.Height <= 0 || !frames.TryNextFrame(out frameIndex, out seconds))
+            if (!HasVisibleArea || !frames.TryNextFrame(out frameIndex, out seconds))
             {
                 return false;
             }
