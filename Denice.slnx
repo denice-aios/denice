@@ -22,6 +22,7 @@
     <Project Path="src/Denice.CrossPlatform.Windows.Proof/Denice.CrossPlatform.Windows.Proof.csproj" />
     <Project Path="src/Denice.CrossPlatform.Windows/Denice.CrossPlatform.Windows.csproj" />
     <Project Path="src/Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <Project Path="src/Denice.Desktop.Native/Denice.Desktop.Native.csproj" />
     <Project Path="src/Denice.Desktop/Denice.Desktop.csproj" />
     <Project Path="src/Denice.Engine/Denice.Engine.csproj" />
     <Project Path="src/Denice.Runtime/Denice.Runtime.csproj" />

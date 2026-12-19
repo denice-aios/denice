@@ -7,7 +7,7 @@ namespace Denice.Desktop.Browser;
 /// <summary>
 /// What one OS supplies to the one CEF browser (<see cref="CefPlatformBrowser"/>): its CEF settings and Chromium switches,
 /// and how a GPU frame reaches the frame sink. The CEF library itself is loaded the same way on every OS
-/// (<see cref="CefRuntimeLoader"/>). One class per OS (MacChromiumHost,
+/// (<see cref="Native.ICefRuntimeLoader"/>, in Denice.Desktop.Native). One class per OS (MacChromiumHost,
 /// WindowsChromiumHost, LinuxChromiumHost). A test may wrap a host to add Chromium switches of its own (software
 /// graphics, for one): the browser reads no environment variable or setting to choose them.
 /// </summary>

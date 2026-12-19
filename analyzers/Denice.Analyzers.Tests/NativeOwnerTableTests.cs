@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Denice.Analyzers;
@@ -87,6 +88,26 @@ public class NativeOwnerTableTests
             .Select(pair => pair.first.Library);
 
         Assert.Empty(clashes);
+    }
+
+    [Fact]
+    public void ProductionTable_NamesOnlyOwnersInANativeAssembly()
+    {
+        // No native code outside a *.Native assembly: every row's owner compiles into one of the solution's *.Native
+        // assemblies and into nothing else. Each row's gate is asked of every assembly the repository's src/ holds.
+        string[] assemblies = Directory.GetFiles(Path.Combine(RepositoryFiles.FindRepositoryRoot(), "src"), "*.csproj", SearchOption.AllDirectories)
+            .Select(Path.GetFileNameWithoutExtension)
+            .OfType<string>()
+            .ToArray();
+
+        Assert.All(NativeOwners.Table.Entries, entry =>
+        {
+            string[] admitted = assemblies.Where(name => entry.Owner.Gate(CSharpCompilation.Create(name))).ToArray();
+            Assert.True(admitted.Length > 0, $"The {entry.Library} row's owner {entry.Owner.Name} compiles into no assembly of src/.");
+            Assert.All(admitted, name => Assert.True(
+                CrossPlatformBoundary.IsNativeAssembly(name),
+                $"The {entry.Library} row's owner {entry.Owner.Name} may compile into {name}, which is not a *.Native assembly."));
+        });
     }
 
     [Fact]
