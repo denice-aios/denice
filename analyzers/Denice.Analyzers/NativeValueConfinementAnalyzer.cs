@@ -94,7 +94,8 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
     private static string? WhyNotOwned(IFieldSymbol field, OwnershipFacts? facts, DisposalTypes? types)
     {
         INamedTypeSymbol holder = field.ContainingType;
-        bool processLifetime = field.IsStatic || field.Type is IFunctionPointerTypeSymbol;
+        bool processLifetime = field.IsStatic || field.Type is IFunctionPointerTypeSymbol
+            || (StoredSlot.Of(field) is { } written && facts is not null && facts.WritesOf(written).SelectMany(write => write.Origins).Any(OwnershipFacts.IsLibraryValue));
         if (facts?.IsKeptForProcess(field) == true)
         {
             return null;
@@ -125,7 +126,7 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
 
         if (problems.Count > 0 && processLifetime)
         {
-            problems.Add("a static or function pointer is kept for the whole process only by its library's owner class in the native owner table");
+            problems.Add("a library handle, or an export of one, is kept for the whole process only in a field of its library's owner class in the native owner table (an instance field only in the owner service registered Shared)");
         }
 
         return problems.Count == 0 ? null : string.Join("; ", problems);

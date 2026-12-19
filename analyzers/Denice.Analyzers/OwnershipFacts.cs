@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -40,6 +41,7 @@ internal sealed partial class OwnershipFacts
     private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _holders = new(SymbolEqualityComparer.Default);
     private readonly System.Lazy<Dictionary<StoredSlot, List<string>>> _releases;
     private readonly System.Lazy<Dictionary<StoredSlot, FieldWrite[]>> _resolved;
+    private HashSet<ITypeSymbol>? _shared;
 
     private OwnershipFacts(Compilation compilation, DisposalTypes types)
     {
@@ -49,6 +51,15 @@ internal sealed partial class OwnershipFacts
         _releases = new System.Lazy<Dictionary<StoredSlot, List<string>>>(ResolveReleases);
         _resolved = new System.Lazy<Dictionary<StoredSlot, FieldWrite[]>>(Resolve);
     }
+
+    // The classes this compilation's registration files register with Registrar.Shared: each is made once per layer.
+    private HashSet<ITypeSymbol> SharedServices => _shared ??= new HashSet<ITypeSymbol>(
+        _compilation.SyntaxTrees
+            .Where(tree => LocatedRegistrations.IsRegistrationFile(tree.FilePath))
+            .SelectMany(tree => LocatedRegistrations.In(tree, _compilation.GetSemanticModel(tree), CancellationToken.None))
+            .Where(registration => registration.IsShared && registration.Implementation is not null)
+            .Select(registration => registration.Implementation!.OriginalDefinition),
+        SymbolEqualityComparer.Default);
 
     /// <summary>Starts gathering the facts of a compilation and registers what they read.</summary>
     /// <param name="context">The compilation start context.</param>
@@ -90,18 +101,29 @@ internal sealed partial class OwnershipFacts
     public bool IsReleasedNative(ITypeSymbol type) => _types.IsReleasedNative(type);
 
     /// <summary>
-    /// Returns whether a field keeps a library for the whole process: a field of a native owner class
-    /// (<see cref="DisposalTypes.KeepsForProcess"/>) whose every written value is a library handle (<c>NativeLibrary.Load</c>
-    /// or <c>TryLoad</c> made it) or an export looked up in a library (<c>GetExport</c>, <c>TryGetExport</c>). Such a field
-    /// needs no release; DN0110 and DN0113 read it here alone. Call at the compilation's end.
+    /// Returns whether a field keeps a library for the whole process, so it needs no release: a field of a native owner
+    /// class (<see cref="DisposalTypes.KeepsForProcess"/>) where every value written is a library handle
+    /// (<see cref="NativeThings.IsLibraryLoad(IMethodSymbol)"/>), an export looked up in a library
+    /// (<see cref="NativeThings.IsLibraryExport"/>) or a constant. A library handle is kept in a static field, or in an
+    /// instance field only of the process's one owner service (a class its own assembly registers with
+    /// <c>Registrar.Shared</c>), because each load adds a reference; an export owns nothing and any field may keep it. A value the facts cannot trace to its maker (a copy of
+    /// another field of the class) is none of these. DN0110 and DN0113 read it here alone. Call at the compilation's end.
     /// </summary>
     /// <param name="field">The field.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    public bool IsKeptForProcess(IFieldSymbol field) =>
-        _types.KeepsForProcess(field) && StoredSlot.Of(field) is { } slot && WritesOf(slot) is { Count: > 0 } writes
-        && writes.SelectMany(write => write.Origins).All(origin =>
-            (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
-            || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source)));
+    public bool IsKeptForProcess(IFieldSymbol field)
+    {
+        if (!_types.KeepsForProcess(field) || StoredSlot.Of(field) is not { } slot || WritesOf(slot) is not { Count: > 0 } writes
+            || !writes.All(write => IsConstant(write) || (write.Origins.Count > 0 && write.Origins.All(IsLibraryValue))))
+        {
+            return false;
+        }
+
+        // A load adds a reference each time it runs: an instance field keeps one only in the process's one owner service.
+        // An export owns nothing, so any field may keep it.
+        bool loads = writes.SelectMany(write => write.Origins).Any(origin => origin.Kind == ValueOriginKind.Created);
+        return !loads || field.IsStatic || SharedServices.Contains(field.ContainingType.OriginalDefinition);
+    }
 
     /// <summary>Returns every value written to a slot, each read for where it came from. Call at the compilation's end.</summary>
     /// <param name="slot">The slot.</param>
@@ -226,7 +248,20 @@ internal sealed partial class OwnershipFacts
         return makers;
     }
 
+    /// <summary>Returns whether a value came from a library: a library handle (<c>NativeLibrary.Load</c> or <c>TryLoad</c>
+    /// made it) or an export looked up in a library (<c>GetExport</c>, <c>TryGetExport</c>).</summary>
+    /// <param name="origin">Where the value came from.</param>
+    /// <returns><see langword="true"/> when it did.</returns>
+    internal static bool IsLibraryValue(ValueOrigin origin) =>
+        (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
+        || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source));
+
     // The values a call is given: its arguments and the object it is made on.
+    // A write of a constant only: zero, or a raw value made from a constant number (a sentinel such as new IntPtr(-1)).
+    private static bool IsConstant(FieldWrite write) =>
+        write.Body is not null && write.Value.Kind == PointsToKind.Known && !write.Value.Locations.IsEmpty
+        && write.Value.Locations.All(location => location.IsNull || (location.Creation is { } made && NativeThings.IsConstantRaw(made)));
+
     private static IEnumerable<IOperation> GivenTo(IInvocationOperation call) =>
         call.Arguments.Select(argument => argument.Value).Append(call.Instance).OfType<IOperation>();
 
