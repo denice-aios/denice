@@ -1,0 +1,151 @@
+{
+  "id": "pr276-1",
+  "agent": "unstable-test-rerun worker (PR #276 into working, branch unstable-test-rerun, head 2aeabe17)",
+  "work": "eng/rerun-unstable-tests.py reruns a failed test once, alone, in a fresh process, only when it is flagged [Unstable(cause, issue, signature)] and its output carries a signature; wired into every ci.yml test step, ci-test-reuse, and the Linux and Windows GPU fixture runs and coverage batches. UnstableAttribute (repeatable) in Denice.TestHelpers with a shared unstable-tests listing entry point; TestStability.cs and the Linux-only summary removed. #250: the screen glide check names a jump's cause from the trace (Chromium GPU stall / host frame-request gap / none) using a performance.mark; only the stall text is the signature. Pinned embeddable Python 3.14.11 for the Windows GPU runner via eng/download-pinned.sh + ci-mirror. One DeniceXunitVersion. Proofs on throwaway PR #284: runs 50413283473 and 50418646200.",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The #250 flag would not have caught either #250 failure on record. The signature only matches when a CrGpuMain task of 200-450 ms overlaps a Dawn worker task during the jump. PR #255 looked at the first CI failure (run 49715172604) and found the host's frames thread rendered nothing for 300 ms. That is the 'host gap' cause, which is not the signature. The most recent CI failure (run 50425467403 attempt 1, Dec 19, osx-arm64, 'Column 1 jumped from 766 to 402 in 3 frames') has no CrGpuMain task at all among the trace's ten longest tasks. The longest are ThreadPoolBackgroundWorker tasks of 33-367 ms. The 200-450 ms CrGpuMain figure comes from one local Mac run (PR #255: 'one 387 ms task'), and #255 itself says 'the cause is not proven'. So in practice the #250 flag will almost never rerun the failure it was added for, and #250 will keep failing CI as before.",
+          "where": "tests/Denice.CrossPlatform.Tests/TraceSummary.cs JumpCause (StallShortest 200, StallLongest 450); DesktopExecutionTests.MacOS.cs [Unstable(ChromiumGpuProcessStall, \"#250\", TraceSummary.GpuProcessStalled)]",
+          "evidence": "Job 155586627963 log lines 3828-3837 ('trace longest task:' x10, none on CrGpuMain). PR #255 body: 'the host's frames thread rendered nothing for 300 ms' and 'the cause is not proven'. Issue #250 has 0 comments and records no stall finding.",
+          "fix": "Run JumpCause over the traces of the real CI #250 failures before relying on the flag. Record in #250 what each real failure's cause was. If the real cause is the host gap or unknown, say so in #250 rather than let the stall flag stand as the explanation."
+        },
+        {
+          "what": "The Windows GPU rerun path has never run for real. Proof run 50413283473 had no gpu-windows leg, and no Windows GPU test has a signature (#100 has none), so on that runner the rerun can never trigger today. The live part was checked: the pinned Python 3.14.11 downloads and runs on the GPU VM (job 155538458237 prints 'Python 3.14.11'), and test-sandbox-result.ps1 tests the result-acceptance logic. But run-desktop-smoke.ps1's call of the script has never run: the embedded Python with -IB, the @More argument passing, and --fixture-output moving the media folder.",
+          "where": "eng/windows/run-desktop-smoke.ps1 Invoke-DeniceHardwareFixtures",
+          "evidence": "gh api runs/50413283473/jobs: no gpu-windows job. Proof run 2 (50418646200) has no GPU legs either.",
+          "fix": "Run one throwaway proof with a signature-flagged fixture failing on the Windows GPU runner, as was done for Linux GPU."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Matches Tim's quoted design. It reads the TRX reports, checks that the test is flagged and the signature matches (CONDITIONS is one list), reruns each test once, alone, in a fresh process, and passes only when every rerun passed. It logs a summary table, a ::warning and a JSON report. Run crashes, aborts, missing project reports and ineligible failures all fail as before, with nothing rerun. The unrelated pieces (a single DeniceXunitVersion, pinned Python) are what the feature needs.",
+          "where": "eng/rerun-unstable-tests.py decide(), read_trx(); ci.yml test steps; ci-test-reuse; run-linux-desktop-smoke.sh; run-desktop-smoke.ps1",
+          "evidence": "Proof run 1 (50413283473): macOS osx-arm64 'Passes: every one of the 2 failure(s)…' with two ::warning lines; gpu-linux/linux 'Passes: every one of the 1 failure(s)'. Proof run 2 (50418646200): windows 'none matched: its output matches none of its causes' and 'nothing was rerun'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The signature can leak into failures that are not the column jump, so those get rerun too. ExplainJumps writes each jump's cause into the state JSON ('jumps'), including 'Chromium's GPU process stalled …'. Two other assertions print that state JSON in their failure message: 'The screen was not seen in None, Golden Right and None again: ' + every state's ToJsonString(), and 'The display is Golden Right's, on the right: ' + open.ToJsonString(). If a stall happened during a jump and one of those layout checks fails, the output carries the signature and the layout failure is rerun. The attribute's own contract is broken: a signature 'that no other failure of the test carries'. That is a proxy signal. The rerun decision rests on stall text being somewhere in the output, when it should rest on the failure being the stall-caused jump.",
+          "where": "tests/Denice.CrossPlatform.Tests/ScreenSlice.cs ExplainJumps (state[\"jumps\"]), AssertSlice lines 308 and 322 (ToJsonString); eng/rerun-unstable-tests.py signature_line scans the whole UnitTestResult text",
+          "evidence": "git show origin/unstable-test-rerun:tests/Denice.CrossPlatform.Tests/ScreenSlice.cs: line 308 and 322 include state JSON; ExplainJumps runs for states[1..] before AssertSlice.",
+          "fix": "Keep the jump causes out of the printed state, for example by holding them beside the state instead of inside it. Or make the signature something only Between's failure line can produce, such as 'jumped … : Chromium's GPU process stalled'. Add a unit test that a layout failure after a stall jump does not carry the signature."
+        },
+        {
+          "what": "No suppressions, pragma, NoWarn, WarningsNotAsErrors change or Skip was added, and no nint or pointer appears. TestStability.cs is constants only. The Linux smoke self-tests for the old 'unstable' summary were replaced by tests of the rerun acceptance, and eng/test-rerun-unstable-tests.py covers the script. No test was weakened.",
+          "where": "gh pr diff 276",
+          "evidence": "grep of added lines for pragma|SuppressMessage|NoWarn|WarningsNotAsErrors|Skip =|nint|unsafe: none in C#.",
+          "fix": "None."
+        },
+        {
+          "what": "Minor DRY: the rule that a run passes when every failure was rerun and passed is written three times: in the script (report.passed), in Python in run-linux-desktop-smoke.sh (rerun_passed plus the counter checks), and in PowerShell in read-sandbox-result.ps1 (Get-DeniceRerunPassed and Test-DeniceRunPassed).",
+          "where": "eng/run-linux-desktop-smoke.sh rerun_passed; eng/windows/read-sandbox-result.ps1",
+          "evidence": "Same logic, three places.",
+          "fix": "Have the result checks trust one verdict the script writes, for example a list of accepted test names in unstable-reruns.json, instead of re-deriving it."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The proof runs are real and built on the PR head. Both throwaway commits sit on 2aeabe17 (d85ed9ea's parent is 2aeabe17; 3355a9f9's parent is d85ed9ea). Run 50413283473 passed on every leg it ran. Run 50418646200 failed on every test leg with the no-signature verdict. PR #284 is closed and branch unstable-rerun-proof is gone.",
+          "where": "Runs 50413283473, 50418646200; PR #284",
+          "evidence": "gh run view headSha; gh api commits parents; git ls-remote shows no unstable-rerun-proof.",
+          "fix": "None."
+        },
+        {
+          "what": "The live 'ph':'I' mark claim is true. The osx-arm64 log of run 50413283473 shows 'proof: motion marks in the trace: {…\"name\":\"denice-motion\",\"ph\":\"I\"…}'. JumpCause matches the mark by name only, whatever its phase, so 'I' works. The unit tests build the mark as 'R', a shape the live trace never sends, so they do not mirror the real event.",
+          "where": "tests/Denice.CrossPlatform.Tests/TraceSummaryTests.cs (ph R); job 155545166471 line 5097",
+          "evidence": "Log excerpt above.",
+          "fix": "Build the test trace's mark as 'I', as the live trace sends it."
+        },
+        {
+          "what": "The claim that the check names a jump's cause from the trace has only been shown on synthetic traces. No real column jump has been classified, because the proof runs had no jump.",
+          "where": "TraceSummaryTests",
+          "evidence": "Proof logs show the marks arrive but no 'Column … jumped' line.",
+          "fix": "See check 1."
+        },
+        {
+          "what": "CI for the PR head passed. The real run is 50406887395 (head 2aeabe17, attempt 1, success), including gpu-windows and gpu-linux. Runs 50412810840 and 50422703500 on the same SHA are gate-only reuse runs.",
+          "where": "Runs 50406887395, 50412810840, 50422703500",
+          "evidence": "gh run list --commit 2aeabe17.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "The head is green, and the script's own tests run in devsetup-checks on Linux.",
+          "where": "Run 50406887395",
+          "evidence": "conclusion success, attempt 1",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Issue #250 says nothing about the GPU-stall cause this PR now names in failures, or about the flag. #255 called the cause unproven.",
+          "where": "Issue #250",
+          "evidence": "gh issue view 250: 0 comments.",
+          "fix": "Add the stall classification, the 200-450 ms basis and the flag to #250, with what the real failures showed."
+        },
+        {
+          "what": "In dotnet-test mode a rerun has no time limit (--timeout is never passed), so a hung rerun holds the job until the job's own timeout.",
+          "where": "eng/rerun-unstable-tests.py dotnet_test() builds generic args without --timeout",
+          "evidence": "args.timeout None leads to process.wait(timeout=None).",
+          "fix": "Pass the leg's test time limit as --timeout."
+        },
+        {
+          "what": "UnstableAttribute documents the issue parameter as 'its URL', but the #250 flag passes \"#250\".",
+          "where": "tests/Denice.TestHelpers/UnstableAttribute.cs; DesktopExecutionTests.MacOS.cs",
+          "evidence": "Attribute docs vs usage.",
+          "fix": "Pass the issue URL, or change the doc."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "decision",
+      "findings": []
+    }
+  ],
+  "decisions": [
+    {
+      "question": "Should the Mac screen test (#250) keep its rerun flag, given the cause it names has not been seen in a real CI failure?",
+      "background": "PR #276 adds an automatic rerun for tests flagged with a known cause. The Mac screen test is flagged for #250 with one cause: Chromium's GPU process stalls 200-450 ms while the display slides. That number came from one failure on the Mac here (a 387 ms task). The two #250 failures in CI look different. In the first, Denice's own frame loop rendered nothing for 300 ms (PR #255). In the most recent one (Dec 19), the trace shows no long Chromium GPU task at all. So the flag will rarely or never rerun the real failure. When a failure doesn't match, nothing changes: the test fails CI as before.",
+      "options": [
+        "A: Keep the flag as it is. It is narrow and does no harm, and it will catch the GPU-stall case if that ever happens in CI.",
+        "B: Before merging, run the new cause check on the traces of the real CI failures and set the flag's cause from what they show. That may mean no flag, or a different cause.",
+        "C: Remove the #250 flag from this PR and keep only the rerun mechanism and the Linux CEF flags."
+      ]
+    }
+  ]
+}

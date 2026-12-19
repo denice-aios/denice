@@ -1,0 +1,129 @@
+{
+  "id": "pr282-1",
+  "agent": "teardown-evidence worker (PR #282 into working, branch teardown-evidence, head b9dd999e)",
+  "work": "eng/run-diagnostics.sh (macOS): takes native (sample) and managed (dotnet-stack) stacks 3 s and 7 s after the 'diagnostics run state=' line when Denice is still running, in the background through one take_stacks shared with the slow-start stacks; logs 'Denice ended N s after the run ended'; keeps *.dmp from the throwaway home on a failed run. Proven on a throwaway 25 s hold in DesktopRun.Shutdown (probe run 50425466948). PR CI needed one rerun for a #250 failure.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The teardown stacks work on a real Denice. I downloaded the probe's evidence. The log has 'run-diagnostics: Denice ended 26 s after the run ended'. There are teardown-sample-3s.txt (354 KB) and teardown-sample-7s.txt (349 KB), and teardown-managed-3s/7s.txt both show DesktopRun.ThrowawayTeardownHangForEvidence() under DesktopRun.Shutdown(). The result .txt lists all four files.",
+          "where": "Probe run 50425466948, artifact diagnostics-macos",
+          "evidence": "Files listed above; the probe commit 4fa431c8 is b9dd999e plus 11 lines in DesktopRun.cs only.",
+          "fix": "None."
+        },
+        {
+          "what": "The 'Denice ended N s after the run ended' line is missing when teardown takes under about a second, which is the normal case. 'ended' is set only when the 1 s poll loop sees the run-state line while Denice is still alive. If Denice exits before the next poll, the loop ends and no line is written. That is what happened in the PR's own passing CI run: the log has the run-state line but no 'Denice ended' line.",
+          "where": "eng/run-diagnostics.sh sample_teardown / the line after finish_stacks",
+          "evidence": "Run 50425467403 attempt 2, artifact diagnostics-macos (17287195168): diagnostics-macos.log line 62 is the run-state line; grep 'run-diagnostics' finds nothing.",
+          "fix": "After wait, if 'ended' is empty but the log has the run-state line, log that Denice ended within a second of the run ending."
+        },
+        {
+          "what": "finish_stacks kills the background subshell, not the sample or dotnet-stack process it started. Because of the '|| echo' (and the cd &&), the subshell forks instead of exec'ing. A sample still symbolicating after 20 s keeps writing its file while the script lists it. In the Dec 18 failure, the 12 s stall sample's file was last written 6 s after Denice ended. The old code had the same pattern for dotnet-stack.",
+          "where": "eng/run-diagnostics.sh take_stacks / finish_stacks",
+          "evidence": "Artifact 17275164958 file times: stall-sample-12s.txt 23:07:06, log 23:07:00.",
+          "fix": "Kill each job's process group (set -m puts each in its own group: kill -- -$job), or exec the tool in the subshell."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Only eng/run-diagnostics.sh changed. The stall and teardown stacks now share one take_stacks, not a copy. The throwaway hold never reached the branch.",
+          "where": "gh pr diff 282",
+          "evidence": "1 file, +74/-29.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No suppressions, no test changes. The new environment knob is a CI script input, not a user setting.",
+          "where": "eng/run-diagnostics.sh",
+          "evidence": "Diff read in full.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The ten-second watchdog figure fits the original failure's own evidence. In run 50405506177 attempt 1, the GPU crash step (22.5 s into the run) has an .ips capture time of 23:06:42.3. That puts the run end (31.1 s) at about 23:06:51, which the mp4's write time of 23:06:50 agrees with. The log, whose last line is 'Teardown watchdog expired', was last written at 23:07:00, about 9-10 s later. So the 3 s and 7 s marks both come before the watchdog. The mark clock starts at the first 1 s poll after the line, so the 7 s mark plus its 2 s sample can end close to the watchdog.",
+          "where": "Artifact 17275164958 (run 50405506177 attempt 1)",
+          "evidence": "File times and .ips captureTime as above.",
+          "fix": "None. Consider 2 s and 6 s for margin."
+        },
+        {
+          "what": "Issue #283's body still says the watchdog is 30 s and that PR #282 samples at 10 s and 20 s. A later comment corrects both, but the body, which is what people read, is wrong.",
+          "where": "Issue #283 body",
+          "evidence": "Body: 'within 30 s (release builds)' and 'keeps … stacks … 10 s and 20 s after a run ended'.",
+          "fix": "Edit the body to match the comment."
+        },
+        {
+          "what": "Keeping *.dmp is unproven, and the PR itself says no dump is ever written: 'Crash reporting isn't configured, so Chromium's \"recording dump\" writes no file.' The new find clause collects a file that, by the PR's own account, never exists.",
+          "where": "eng/run-diagnostics.sh find … -name '*.dmp'; PR body",
+          "evidence": "No .dmp in the original failure's artifact either.",
+          "fix": "Either show a .dmp lands in the home, or drop the clause and its header line."
+        },
+        {
+          "what": "CI for the head passed. Run 50425467403 failed at attempt 1 on osx-arm64 with the #250 column jump ('Column 1 jumped from 766 to 402 in 3 frames') and passed at attempt 2. Run 50426686502 on the same SHA is a reuse run whose attempt-1 gate failure only mirrored that first attempt. Probe branch probe/99be… is deleted.",
+          "where": "Runs 50425467403, 50426686502",
+          "evidence": "Job 155586627963 ScreenSlice.Between failure; gate log 'the real gate concluded failure'.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Green on the head after one rerun of a known #250 failure.",
+          "where": "Run 50425467403 attempt 2",
+          "evidence": "success",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The local fake-loader test the PR mentions was not committed, so nothing guards the stack timing logic. The slow-start stacks had no test before either.",
+          "where": "eng/",
+          "evidence": "No test references run-diagnostics.sh except the log checker's.",
+          "fix": "Commit the fake-loader check as an eng test."
+        },
+        {
+          "what": "The 'Denice wrote no chromium.log, last-update-check.txt or settings.yaml' message does not mention *.dmp, which is now part of the same search.",
+          "where": "eng/run-diagnostics.sh",
+          "evidence": "Diff line after the find.",
+          "fix": "Update the message."
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "name": "What Tim must decide",
+      "status": "ok",
+      "findings": []
+    }
+  ],
+  "decisions": []
+}
