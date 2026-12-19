@@ -69,7 +69,8 @@
   const area = a => d.areas[a]?.name ?? a;
   const OS = ["macOS", "Windows", "Linux"];
   const SHORT = { "service-held": "Service-held", "state-split": "State split", "handle-wrapper": "Handle wrapper", "borrowed-field": "Borrowed field", "callback-raw": "Callback raw", "signature": "In signature", "callback-signature": "Callback sig.", "handle-native": "Handle<nint>", "not-disposable": "Not IDisposable", "not-released": "Not released", "undecided": "Undecided" };
-  document.getElementById("src").textContent = `Source: ${Object.keys(d.rules).join(", ")} in report mode, built for osx-arm64, win-x64, linux-x64; ${d.all.findings} distinct findings.`;
+  const built = d.sources.map(b => `${b.rules.join(", ")} from #${b.pr} (${b.branch} at ${b.commit.slice(0, 8)})`).join("; ");
+  document.getElementById("src").textContent = `Source: ${built}; in report mode, built for osx-arm64, win-x64, linux-x64; ${d.all.findings} distinct findings.`;
 
   const bp = document.querySelector("#byPattern tbody");
   for (const [p, label] of Object.entries(d.patterns)) {

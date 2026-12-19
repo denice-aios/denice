@@ -2,11 +2,15 @@
 """Writes design/data/native-owners.json: every place Denice's production code holds, passes or drives the lifetime of a
 native value or native object outside the one class that creates and releases it, from the rules' own reports.
 
-Input: a folder with one subfolder per RID (osx-arm64, win-x64, linux-x64), each holding one SARIF log per production
-project, named <Assembly>.sarif, written by
+Input: one folder per build of a pushed head (native-owners-runs/build-head.sh writes them). Each holds one subfolder per
+RID (osx-arm64, win-x64, linux-x64), each holding one SARIF log per production project, named <Assembly>.sarif, written by
   dotnet build src/<Assembly>/<Assembly>.csproj -c Release --no-dependencies --no-incremental
     -p:DenicePlatformRid=<rid> -p:ErrorLog=<folder>/<rid>/<Assembly>.sarif
-after a full build of src/Denice.Runtime for that RID. The findings are the rules' results, unchanged:
+after a full build of src/Denice.Runtime for that RID, and a build.json naming the pull request, branch and commit built,
+the tree of its src folder, the checkout it was built in (its results' paths are read relative to it), and the rules read
+from that build (each rule from exactly one build; every build of the same
+src tree, so the file and line of each result mean the same code). The page's Source line names each build's rules, pull
+request and commit. The findings are the rules' results, unchanged:
   DN0113 native-value confinement (every result),
   DN0114 Resource rule ("is not IDisposable" and "cannot be decided" results are findings; "is a Resource" results are
          the current owners, listed apart),
@@ -21,7 +25,7 @@ It decides nothing: it reads the repo's own definitions (NativeThings, DisposalT
 An optional second folder (the same build of another branch, e.g. PR #279) is read for its DN0113/DN0114/DN0115 results
 and compared.
 The script fails on any message it cannot read, any finding it cannot place in an area, and a RID with no SARIF logs.
-Run: python3 -I design/tools/native-owners.py <sarif-folder> <repo-root> [<compare-folder> <compare-label>]
+Run: python3 -I design/tools/native-owners.py <repo-root> <build-folder>... [--compare <compare-folder> <compare-label>]
 """
 import json, os, re, sys, urllib.parse
 from collections import Counter, defaultdict
@@ -102,8 +106,9 @@ AREAS = [
     ('win-patching', 'Windows', 'Windows image patching (PE imports)', [
         rf'^{W}\.Native/(PeImport\w*|WindowsImagePatcher|IImagePatcher|NoCefImportsProbe|ICefImportsProbe|OwnHandles|WindowsProcessExits|Hardware/OwnHandles)\.cs']),
     # The browser-frame hand-off in Denice.Desktop (DesktopRun.OnAcceleratedFrame, IWindowFrames.ImportBrowserFrame,
-    # DesktopFrames.Import) moved from step 1 to step 18 with IBrowserFrame, so its files are the CEF area's.
-    ('cef', 'all', 'CEF runtime and browser-frame hand-off (shared Denice.Desktop)', [r'^src/Denice\.Desktop/Browser/', r'^src/Denice\.Desktop/(DesktopRun|Frames/DesktopFrames|Frames/IWindowFrames)\.cs$']),
+    # DesktopFrames.Import) moved from step 1 to step 18 with IBrowserFrame, so its files are the CEF area's. The CEF
+    # library's native code (CefRuntimeLoader, the paint and audio handlers) moved to Denice.Desktop.Native in #290.
+    ('cef', 'all', 'CEF runtime and browser-frame hand-off (shared Denice.Desktop)', [r'^src/Denice\.Desktop\.Native/', r'^src/Denice\.Desktop/Browser/', r'^src/Denice\.Desktop/(DesktopRun|Frames/DesktopFrames|Frames/IWindowFrames)\.cs$']),
     ('desktop-shared', 'all', 'Shared desktop mixer, audio trace and orb drawing (Denice.Desktop)', [r'^src/Denice\.Desktop/']),
     ('posix', 'all', 'POSIX files (Denice.CrossPlatform.Posix)', [r'^src/Denice\.CrossPlatform\.Posix']),
     ('abstractions-handle', 'all', 'The Handle contract (Denice.Abstractions, Denice.CrossPlatform)', [r'^src/Denice\.Abstractions/', r'^src/Denice\.CrossPlatform/']),
@@ -279,6 +284,24 @@ def results(sarif, rules):
 def relative(uri, repo):
     path = urllib.parse.unquote(re.sub(r'^file://', '', uri))
     return os.path.relpath(path, repo) if path.startswith('/') else path
+
+
+def builds(folders):
+    """Each build folder's build.json, with its folder: every rule read from exactly one build, all of one src tree."""
+    out = []
+    for folder in folders:
+        path = os.path.join(folder, 'build.json')
+        if not os.path.isfile(path):
+            fail(f'no build.json in {folder}')
+        b = json.load(open(path, encoding='utf-8'))
+        b['rules'], b['folder'] = b['rules'].split(','), folder
+        out.append(b)
+    named = Counter(rule for b in out for rule in b['rules'])
+    if sorted(named) != sorted(RULES + ('DN0119',)) or any(n != 1 for n in named.values()):
+        fail(f'each of {RULES + ("DN0119",)} must come from exactly one build; the builds name {dict(named)}')
+    if len({b['srcTree'] for b in out}) != 1:
+        fail(f'the builds are of different src trees: {[(b["commit"], b["srcTree"]) for b in out]}')
+    return out
 
 
 def read(folder, repo, rules):
@@ -734,10 +757,19 @@ REPO = '.'
 
 def main():
     global REPO
-    if len(sys.argv) not in (3, 5):
-        fail('usage: native-owners.py <sarif-folder> <repo-root> [<compare-folder> <compare-label>]')
-    folder, REPO = sys.argv[1], os.path.abspath(os.path.expanduser(sys.argv[2]))
-    raw = read(folder, REPO, RULES + ('DN0119',))
+    args = sys.argv[1:]
+    compare = None
+    if '--compare' in args:
+        at = args.index('--compare')
+        compare, args = args[at + 1:], args[:at]
+        if len(compare) != 2:
+            fail('--compare takes <compare-folder> <compare-label>')
+    if len(args) < 2:
+        fail('usage: native-owners.py <repo-root> <build-folder>... [--compare <compare-folder> <compare-label>]')
+    REPO = os.path.abspath(os.path.expanduser(args[0]))
+    sources = builds(args[1:])
+    per_build = [read(b['folder'], b['repo'], tuple(b['rules'])) for b in sources]
+    raw = {rid: [row for rows in per_build for row in rows[rid]] for rid in RIDS}
     facts = Facts([(rid, a, msg, file, line) for rid, rows in raw.items() for a, rule, msg, file, line in rows if rule == 'DN0119'])
     rows = [(rid, a, rule, msg, file, line) for rid, rs in raw.items() for a, rule, msg, file, line in rs if rule != 'DN0119']
     items, owners, ok = findings_of(rows, facts)
@@ -746,7 +778,9 @@ def main():
 
     data = {
         'generatedBy': 'design/tools/native-owners.py',
-        'rules': {'DN0113': 'native-value confinement', 'DN0114': 'Resource rule', 'DN0115': 'borrow rule', 'DN0117': 'callback hand-off'},
+        'rules': {'DN0113': 'native-value confinement', 'DN0114': 'Resource rule', 'DN0115': 'borrow rule', 'DN0117': 'callback hand-off',
+                  'DN0119': 'native owners report'},
+        'sources': [{k: b[k] for k in ('rules', 'pr', 'branch', 'commit', 'srcTree')} for b in sources],
         'patterns': PATTERNS,
         'sites': SITES,
         'areas': {a: {'os': o, 'name': n} for a, o, n, _ in AREAS},
@@ -775,8 +809,8 @@ def main():
     missing = set(data['sizes']) - {p['area'] for p in PLAN}
     if missing:
         fail(f'areas with findings and no plan: {sorted(missing)}')
-    if len(sys.argv) == 5:
-        other = read(sys.argv[3], REPO, ('DN0113', 'DN0114', 'DN0115'))
+    if compare:
+        other = read(compare[0], REPO, ('DN0113', 'DN0114', 'DN0115'))
         mine = {rid: Counter(rule for _, rule, _, _, _ in rs if rule in ('DN0113', 'DN0114', 'DN0115')) for rid, rs in raw.items()}
         theirs = {rid: Counter(rule for _, rule, _, _, _ in rs) for rid, rs in other.items()}
         key = lambda a, rule, msg, file: (rule, a, msg)
@@ -785,7 +819,7 @@ def main():
             here = {key(a, rule, msg, file) for a, rule, msg, file, _ in raw[rid] if rule in ('DN0113', 'DN0114', 'DN0115')}
             there = {key(a, rule, msg, file) for a, rule, msg, file, _ in other[rid]}
             diff[RIDS[rid]] = {'onlyHere': sorted(here - there), 'onlyThere': sorted(there - here)}
-        data['compare'] = {'label': sys.argv[4], 'notes': COMPARE_NOTES, 'countsHere': {RIDS[r]: dict(c) for r, c in mine.items()},
+        data['compare'] = {'label': compare[1], 'notes': COMPARE_NOTES, 'countsHere': {RIDS[r]: dict(c) for r, c in mine.items()},
                            'countsThere': {RIDS[r]: dict(c) for r, c in theirs.items()}, 'differences': diff}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(data, open(OUT, 'w', encoding='utf-8'), indent=1, default=sorted)

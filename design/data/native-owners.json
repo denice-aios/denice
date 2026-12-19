@@ -4,8 +4,32 @@
   "DN0113": "native-value confinement",
   "DN0114": "Resource rule",
   "DN0115": "borrow rule",
-  "DN0117": "callback hand-off"
+  "DN0117": "callback hand-off",
+  "DN0119": "native owners report"
  },
+ "sources": [
+  {
+   "rules": [
+    "DN0113",
+    "DN0114",
+    "DN0115",
+    "DN0119"
+   ],
+   "pr": 299,
+   "branch": "native-owners-report",
+   "commit": "f8920d5b6ff2ba569adaf374dcab2f5b79ffcb14",
+   "srcTree": "583a28b6b53d1a9b6fe8b24d0870501dcf41adab"
+  },
+  {
+   "rules": [
+    "DN0117"
+   ],
+   "pr": 304,
+   "branch": "callback-handoff-report",
+   "commit": "955d79844fc7850294825ac309259fbe82bb0516",
+   "srcTree": "583a28b6b53d1a9b6fe8b24d0870501dcf41adab"
+  }
+ ],
  "patterns": {
   "service-held": "service-held handle, lifetime driven elsewhere",
   "state-split": "State split (a *State class holds the native values; a service or Handle drives them)",
@@ -111,30 +135,30 @@
   }
  },
  "all": {
-  "findings": 2388,
+  "findings": 2392,
   "handleFindings": 771,
   "byPattern": {
-   "service-held": 40,
+   "service-held": 35,
    "state-split": 112,
    "handle-wrapper": 32,
-   "borrowed-field": 67,
+   "borrowed-field": 73,
    "callback-raw": 141,
-   "signature": 1707,
+   "signature": 1709,
    "callback-signature": 237,
    "handle-native": 34,
-   "not-disposable": 10,
+   "not-disposable": 11,
    "not-released": 8,
    "undecided": 0
   },
   "byRule": {
-   "DN0113": 2110,
-   "DN0114": 13,
+   "DN0113": 2113,
+   "DN0114": 14,
    "DN0115": 124,
    "DN0117": 141
   },
   "byArea": {
    "abstractions-handle": 1,
-   "cef": 12,
+   "cef": 16,
    "desktop-shared": 17,
    "linux-audio": 568,
    "linux-egl": 74,
@@ -154,13 +178,13 @@
    "win-window": 51
   },
   "bySite": {
-   "-": 681,
+   "-": 683,
    "native-interface": 91,
-   "other-class": 223,
+   "other-class": 253,
    "owner-private": 138,
    "private-other": 75,
-   "service-class": 627,
-   "service-interface": 553
+   "service-class": 600,
+   "service-interface": 552
   },
   "byAreaPattern": {
    "linux-egl": {
@@ -194,10 +218,10 @@
     "not-disposable": 2
    },
    "linux-audio": {
-    "service-held": 9,
+    "service-held": 3,
     "state-split": 24,
     "handle-wrapper": 4,
-    "borrowed-field": 12,
+    "borrowed-field": 18,
     "callback-raw": 98,
     "signature": 273,
     "callback-signature": 142,
@@ -290,9 +314,10 @@
     "signature": 21
    },
    "cef": {
+    "service-held": 1,
     "borrowed-field": 1,
-    "signature": 8,
-    "not-disposable": 3
+    "signature": 10,
+    "not-disposable": 4
    },
    "desktop-shared": {
     "borrowed-field": 3,
@@ -305,30 +330,30 @@
  },
  "perOs": {
   "macOS": {
-   "findings": 640,
+   "findings": 644,
    "handleFindings": 184,
    "byPattern": {
-    "service-held": 17,
+    "service-held": 18,
     "state-split": 27,
     "handle-wrapper": 7,
     "borrowed-field": 11,
     "callback-raw": 18,
-    "signature": 497,
+    "signature": 499,
     "callback-signature": 51,
     "handle-native": 7,
-    "not-disposable": 5,
+    "not-disposable": 6,
     "not-released": 0,
     "undecided": 0
    },
    "byRule": {
-    "DN0113": 585,
-    "DN0114": 5,
+    "DN0113": 588,
+    "DN0114": 6,
     "DN0115": 32,
     "DN0117": 18
    },
    "byArea": {
     "abstractions-handle": 1,
-    "cef": 12,
+    "cef": 16,
     "desktop-shared": 17,
     "mac-appkit": 288,
     "mac-audio": 171,
@@ -337,13 +362,13 @@
     "mac-recording": 23
    },
    "bySite": {
-    "-": 143,
+    "-": 145,
     "native-interface": 13,
-    "other-class": 32,
+    "other-class": 35,
     "owner-private": 57,
     "private-other": 13,
     "service-class": 201,
-    "service-interface": 181
+    "service-interface": 180
    },
    "byAreaPattern": {
     "mac-metal": {
@@ -382,9 +407,10 @@
      "not-disposable": 1
     },
     "cef": {
+     "service-held": 1,
      "borrowed-field": 1,
-     "signature": 8,
-     "not-disposable": 3
+     "signature": 10,
+     "not-disposable": 4
     },
     "desktop-shared": {
      "borrowed-field": 3,
@@ -396,30 +422,30 @@
    }
   },
   "Windows": {
-   "findings": 690,
+   "findings": 694,
    "handleFindings": 365,
    "byPattern": {
-    "service-held": 1,
+    "service-held": 2,
     "state-split": 23,
     "handle-wrapper": 15,
     "borrowed-field": 29,
     "callback-raw": 21,
-    "signature": 546,
+    "signature": 548,
     "callback-signature": 36,
     "handle-native": 13,
-    "not-disposable": 4,
+    "not-disposable": 5,
     "not-released": 2,
     "undecided": 0
    },
    "byRule": {
-    "DN0113": 619,
-    "DN0114": 6,
+    "DN0113": 622,
+    "DN0114": 7,
     "DN0115": 44,
     "DN0117": 21
    },
    "byArea": {
     "abstractions-handle": 1,
-    "cef": 12,
+    "cef": 16,
     "desktop-shared": 17,
     "win-audio": 160,
     "win-com": 84,
@@ -429,13 +455,13 @@
     "win-window": 51
    },
    "bySite": {
-    "-": 144,
+    "-": 146,
     "native-interface": 46,
-    "other-class": 111,
+    "other-class": 114,
     "owner-private": 16,
     "private-other": 21,
     "service-class": 187,
-    "service-interface": 165
+    "service-interface": 164
    },
    "byAreaPattern": {
     "win-d3d": {
@@ -482,9 +508,10 @@
      "signature": 21
     },
     "cef": {
+     "service-held": 1,
      "borrowed-field": 1,
-     "signature": 8,
-     "not-disposable": 3
+     "signature": 10,
+     "not-disposable": 4
     },
     "desktop-shared": {
      "borrowed-field": 3,
@@ -496,30 +523,30 @@
    }
   },
   "Linux": {
-   "findings": 1118,
+   "findings": 1122,
    "handleFindings": 262,
    "byPattern": {
-    "service-held": 22,
+    "service-held": 17,
     "state-split": 62,
     "handle-wrapper": 10,
-    "borrowed-field": 35,
+    "borrowed-field": 41,
     "callback-raw": 102,
-    "signature": 710,
+    "signature": 712,
     "callback-signature": 150,
     "handle-native": 14,
-    "not-disposable": 7,
+    "not-disposable": 8,
     "not-released": 6,
     "undecided": 0
    },
    "byRule": {
-    "DN0113": 952,
-    "DN0114": 8,
+    "DN0113": 955,
+    "DN0114": 9,
     "DN0115": 56,
     "DN0117": 102
    },
    "byArea": {
     "abstractions-handle": 1,
-    "cef": 12,
+    "cef": 16,
     "desktop-shared": 17,
     "linux-audio": 568,
     "linux-egl": 74,
@@ -528,13 +555,13 @@
     "linux-x11": 164
    },
    "bySite": {
-    "-": 408,
+    "-": 410,
     "native-interface": 32,
-    "other-class": 98,
+    "other-class": 128,
     "owner-private": 65,
     "private-other": 41,
-    "service-class": 251,
-    "service-interface": 223
+    "service-class": 224,
+    "service-interface": 222
    },
    "byAreaPattern": {
     "linux-egl": {
@@ -568,10 +595,10 @@
      "not-disposable": 2
     },
     "linux-audio": {
-     "service-held": 9,
+     "service-held": 3,
      "state-split": 24,
      "handle-wrapper": 4,
-     "borrowed-field": 12,
+     "borrowed-field": 18,
      "callback-raw": 98,
      "signature": 273,
      "callback-signature": 142,
@@ -586,9 +613,10 @@
      "callback-signature": 6
     },
     "cef": {
+     "service-held": 1,
      "borrowed-field": 1,
-     "signature": 8,
-     "not-disposable": 3
+     "signature": 10,
+     "not-disposable": 4
     },
     "desktop-shared": {
      "borrowed-field": 3,
@@ -1847,20 +1875,20 @@
    }
   },
   "cef": {
-   "findings": 12,
+   "findings": 16,
    "typesWithFindings": [
     "Denice.Desktop.Browser.BrowserHandle",
     "Denice.Desktop.Browser.CefChromiumRuntime",
     "Denice.Desktop.Browser.CefChromiumRuntime.Application",
     "Denice.Desktop.Browser.CefChromiumRuntime.Client",
-    "Denice.Desktop.Browser.CefChromiumRuntime.Renderer",
-    "Denice.Desktop.Browser.CefRuntimeLoader",
     "Denice.Desktop.Browser.ChromiumFrames",
-    "Denice.Desktop.Browser.ICefRuntimeLoader",
     "Denice.Desktop.Browser.IPlatformBrowserFrameSink",
     "Denice.Desktop.DesktopRun",
     "Denice.Desktop.Frames.DesktopFrames",
-    "Denice.Desktop.Frames.IWindowFrames"
+    "Denice.Desktop.Frames.IWindowFrames",
+    "Denice.Desktop.Native.CefPaintHandler",
+    "Denice.Desktop.Native.CefPlanarAudioHandler",
+    "Denice.Desktop.Native.CefRuntimeLoader"
    ],
    "goesAway": [],
    "callers": [
@@ -1877,6 +1905,7 @@
     "Denice.Desktop.Browser.BrowserState",
     "Denice.Desktop.Browser.CefBrowserView",
     "Denice.Desktop.Browser.CefChromiumRuntime.Lifetime",
+    "Denice.Desktop.Browser.CefChromiumRuntime.PaintTarget",
     "Denice.Desktop.Browser.CefPlatformBrowser",
     "Denice.Desktop.Browser.GraphicsStatusWatch",
     "Denice.Desktop.Browser.IBrowserView",
@@ -1888,14 +1917,16 @@
     "Denice.Desktop.Frames.IDesktopWindow",
     "Denice.Desktop.Frames.IFrameRunner",
     "Denice.Desktop.Frames.OrbScene",
+    "Denice.Desktop.Native.Registration",
     "Denice.Desktop.Registration"
    ],
    "filesWithFindings": [
+    "src/Denice.Desktop.Native/CefPaintHandler.cs",
+    "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs",
+    "src/Denice.Desktop.Native/CefRuntimeLoader.cs",
     "src/Denice.Desktop/Browser/BrowserHandle.cs",
     "src/Denice.Desktop/Browser/CefChromiumRuntime.cs",
-    "src/Denice.Desktop/Browser/CefRuntimeLoader.cs",
     "src/Denice.Desktop/Browser/ChromiumFrames.cs",
-    "src/Denice.Desktop/Browser/ICefRuntimeLoader.cs",
     "src/Denice.Desktop/Browser/IPlatformBrowserFrameSink.cs",
     "src/Denice.Desktop/DesktopRun.cs",
     "src/Denice.Desktop/Frames/DesktopFrames.cs",
@@ -1913,6 +1944,7 @@
     "src/Denice.CrossPlatform.Windows/Desktop/WindowsDesktopWindow.cs",
     "src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs",
     "src/Denice.CrossPlatform.Windows/Windows/PlatformServices.cs",
+    "src/Denice.Desktop.Native/Registration.cs",
     "src/Denice.Desktop/Browser/BrowserState.cs",
     "src/Denice.Desktop/Browser/CefBrowserView.cs",
     "src/Denice.Desktop/Browser/CefPlatformBrowser.cs",
@@ -1928,8 +1960,8 @@
     "src/Denice.Desktop/Frames/OrbScene.cs",
     "src/Denice.Desktop/Registration.cs"
    ],
-   "files": 34,
-   "types": 37,
+   "files": 36,
+   "types": 39,
    "uses": {
     "desktop-shared": 5
    }
@@ -2850,10 +2882,10 @@
    "into-service": "into or out of a located service: goes away when the service hands out owners",
    "other": "between other classes"
   },
-  "count": 1134,
+  "count": 1125,
   "byKind": {
-   "into-service": 211,
-   "other": 451,
+   "into-service": 212,
+   "other": 441,
    "owner-to-owner": 472
   },
   "ownerPairs": [
@@ -6137,7 +6169,7 @@
   "byArea": {
    "linux-egl": {
     "into-service": 5,
-    "other": 30,
+    "other": 20,
     "owner-to-owner": 15
    },
    "linux-recording": {
@@ -6209,7 +6241,7 @@
     "other": 1
    },
    "cef": {
-    "into-service": 2,
+    "into-service": 3,
     "other": 1
    },
    "desktop-shared": {
@@ -6246,6 +6278,21 @@
     "kind": "into-service",
     "area": "cef",
     "handle": true,
+    "nativeName": false
+   },
+   {
+    "caller": "Denice.Desktop.Native.CefPlanarAudioHandler",
+    "callee": "Denice.Desktop.Native.CefRuntimeLoader::CopyAudioPlanes",
+    "crosses": "argument 'data' (nint)",
+    "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:39",
+    "os": [
+     "Linux",
+     "Windows",
+     "macOS"
+    ],
+    "kind": "into-service",
+    "area": "cef",
+    "handle": false,
     "nativeName": false
    },
    {
@@ -10797,45 +10844,6 @@
    },
    {
     "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics.CreateImageFunction::Invoke",
-    "crosses": "argument 'display' (nint) ; argument 'context' (nint) ; argument 'buffer' (nint) ; return (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:402",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics.DestroyImageFunction::Invoke",
-    "crosses": "argument 'display' (nint) ; argument 'image' (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:410",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics.ImageTargetFunction::Invoke",
-    "crosses": "argument 'image' (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:419",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
     "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglImage::.ctor",
     "crosses": "argument 'Value' (nint)",
     "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:403",
@@ -10865,97 +10873,6 @@
     "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlSync::.ctor",
     "crosses": "argument 'Value' (nint)",
     "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:264",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.ClientWaitSyncFunction::Invoke",
-    "crosses": "argument 'sync' (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:533",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.DeleteSyncFunction::Invoke",
-    "crosses": "argument 'sync' (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:272",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.DeleteSyncFunction::Invoke",
-    "crosses": "argument 'sync' (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:369",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.FenceSyncFunction::Invoke",
-    "crosses": "return (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:263",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.FenceSyncFunction::Invoke",
-    "crosses": "return (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:362",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.GetStringAtFunction::Invoke",
-    "crosses": "return (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:249",
-    "os": [
-     "Linux"
-    ],
-    "kind": "other",
-    "area": "linux-egl",
-    "handle": false,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics",
-    "callee": "Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions.GetStringFunction::Invoke",
-    "crosses": "return (nint)",
-    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs:541",
     "os": [
      "Linux"
     ],
@@ -20981,6 +20898,16 @@
   {
    "os": "macOS",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
+   "class": "AppKitApplication",
+   "owns": "'_application' of type 'nint' (native call to Message through IObjectiveCRuntime.Call; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:16",
+   "ownedTypes": [
+    "nint"
+   ]
+  },
+  {
+   "os": "macOS",
+   "assembly": "Denice.CrossPlatform.MacOS.Native",
    "class": "AudioConverterHandle",
    "owns": "the handle it boxes (a SafeHandle or CriticalHandle)",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioConverterHandle.cs:12",
@@ -20999,12 +20926,10 @@
   {
    "os": "macOS",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
-   "class": "AppKitApplication",
-   "owns": "'_application' of type 'nint' (native call to Message through IObjectiveCRuntime.Call; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AppKitApplication.cs:16",
-   "ownedTypes": [
-    "nint"
-   ]
+   "class": "RetainedObject",
+   "owns": "the handle it boxes (a SafeHandle or CriticalHandle)",
+   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/RetainedObject.cs:14",
+   "ownedTypes": []
   },
   {
    "os": "macOS",
@@ -21013,24 +20938,6 @@
    "owns": "the handle it boxes (a SafeHandle or CriticalHandle)",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/AudioOutputUnit.cs:12",
    "ownedTypes": []
-  },
-  {
-   "os": "macOS",
-   "assembly": "Denice.CrossPlatform.MacOS.Native",
-   "class": "RetainedObject",
-   "owns": "the handle it boxes (a SafeHandle or CriticalHandle)",
-   "fileLine": "src/Denice.CrossPlatform.MacOS.Native/RetainedObject.cs:14",
-   "ownedTypes": []
-  },
-  {
-   "os": "macOS",
-   "assembly": "Denice.CrossPlatform.MacOS",
-   "class": "MacGpuWindow",
-   "owns": "'_gpu' of type 'Handle?' (call to Open; no release found), '_import' of type 'Handle?' (call to OpenImport; no release found), '_lifetimePool' of type 'Handle?' (call to CreatePool; no release found), '_signal' of type 'Handle?' (call to CreateSignal; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.MacOS/Desktop/MacGpuWindow.cs:33",
-   "ownedTypes": [
-    "Handle?"
-   ]
   },
   {
    "os": "macOS",
@@ -21054,6 +20961,26 @@
   },
   {
    "os": "macOS",
+   "assembly": "Denice.CrossPlatform.MacOS",
+   "class": "MacGpuWindow",
+   "owns": "'_gpu' of type 'Handle?' (call to Open; no release found), '_import' of type 'Handle?' (call to OpenImport; no release found), '_lifetimePool' of type 'Handle?' (call to CreatePool; no release found), '_signal' of type 'Handle?' (call to CreateSignal; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.MacOS/Desktop/MacGpuWindow.cs:33",
+   "ownedTypes": [
+    "Handle?"
+   ]
+  },
+  {
+   "os": "macOS",
+   "assembly": "Denice.Desktop.Native",
+   "class": "CefRuntimeLoader",
+   "owns": "'_libcef' of type 'nint' (native call to Load; no release found)",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:14",
+   "ownedTypes": [
+    "nint"
+   ]
+  },
+  {
+   "os": "macOS",
    "assembly": "Denice.Desktop",
    "class": "ShapePainter",
    "owns": "'_paint' of type 'SKPaint' (created; released by Dispose in Dispose)",
@@ -21065,9 +20992,20 @@
   {
    "os": "macOS",
    "assembly": "Denice.Desktop",
+   "class": "CefChromiumRuntime",
+   "owns": "'_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:17",
+   "ownedTypes": [
+    "Application",
+    "Client?"
+   ]
+  },
+  {
+   "os": "macOS",
+   "assembly": "Denice.Desktop",
    "class": "Application",
    "owns": "'_pumping' of type 'Pumping' (new Pumping; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:201",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:217",
    "ownedTypes": [
     "Pumping"
    ]
@@ -21076,27 +21014,24 @@
    "os": "macOS",
    "assembly": "Denice.Desktop",
    "class": "Client",
-   "owns": "'_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'Renderer' (new Renderer; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:248",
+   "owns": "'_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'CefRenderHandler' (call to CreateRenderHandler; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264",
    "ownedTypes": [
     "CefAudioHandler?",
+    "CefRenderHandler",
     "Display",
     "Lifetime",
     "Loading",
-    "Renderer",
     "Requests"
    ]
   },
   {
-   "os": "macOS",
-   "assembly": "Denice.Desktop",
-   "class": "CefChromiumRuntime",
-   "owns": "'_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:15",
-   "ownedTypes": [
-    "Application",
-    "Client?"
-   ]
+   "os": "Windows",
+   "assembly": "Denice.CrossPlatform.Windows.Native",
+   "class": "TaskMemoryHandle",
+   "owns": "the handle it boxes (a SafeHandle or CriticalHandle)",
+   "fileLine": "src/Denice.CrossPlatform.Windows.Native/TaskMemoryHandle.cs:13",
+   "ownedTypes": []
   },
   {
    "os": "Windows",
@@ -21111,14 +21046,6 @@
   {
    "os": "Windows",
    "assembly": "Denice.CrossPlatform.Windows.Native",
-   "class": "TaskMemoryHandle",
-   "owns": "the handle it boxes (a SafeHandle or CriticalHandle)",
-   "fileLine": "src/Denice.CrossPlatform.Windows.Native/TaskMemoryHandle.cs:13",
-   "ownedTypes": []
-  },
-  {
-   "os": "Windows",
-   "assembly": "Denice.CrossPlatform.Windows.Native",
    "class": "NativeReleaseKeeper",
    "owns": "'_kept' of type 'List<CallbackBase>' ([Owned] parameter 'callback'; released by Dispose in DisposeReleasedLocked, IsReleased in DisposeReleasedLocked)",
    "fileLine": "src/Denice.CrossPlatform.Windows.Native/Hardware/Recording/NativeReleaseKeeper.cs:19",
@@ -21129,21 +21056,21 @@
   {
    "os": "Windows",
    "assembly": "Denice.CrossPlatform.Windows",
-   "class": "WindowsSharedFrame",
-   "owns": "'_completion' of type 'Handle' (call to CreateFence; released by Release in Dispose)",
-   "fileLine": "src/Denice.CrossPlatform.Windows/Desktop/WindowsSharedFrame.cs:23",
+   "class": "WindowsVideoEncoder",
+   "owns": "'_writer' of type 'Handle?' (call to Create; released by Release in Close)",
+   "fileLine": "src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs:35",
    "ownedTypes": [
-    "Handle"
+    "Handle?"
    ]
   },
   {
    "os": "Windows",
    "assembly": "Denice.CrossPlatform.Windows",
-   "class": "Nv12Pool",
-   "owns": "'_textures' of type 'Handle?[]' (call to CreateTexture; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.Windows/Recording/Nv12Pool.cs:15",
+   "class": "WindowsSharedFrame",
+   "owns": "'_completion' of type 'Handle' (call to CreateFence; released by Release in Dispose)",
+   "fileLine": "src/Denice.CrossPlatform.Windows/Desktop/WindowsSharedFrame.cs:23",
    "ownedTypes": [
-    "Handle?[]"
+    "Handle"
    ]
   },
   {
@@ -21189,22 +21116,36 @@
   {
    "os": "Windows",
    "assembly": "Denice.CrossPlatform.Windows",
-   "class": "WindowsVideoEncoder",
-   "owns": "'_writer' of type 'Handle?' (call to Create; released by Release in Close)",
-   "fileLine": "src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs:35",
+   "class": "Nv12Pool",
+   "owns": "'_textures' of type 'Handle?[]' (call to CreateTexture; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.Windows/Recording/Nv12Pool.cs:15",
    "ownedTypes": [
-    "Handle?"
+    "Handle?[]"
+   ]
+  },
+  {
+   "os": "Windows",
+   "assembly": "Denice.Desktop.Native",
+   "class": "CefRuntimeLoader",
+   "owns": "'_libcef' of type 'nint' (native call to Load; no release found)",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:14",
+   "ownedTypes": [
+    "nint"
    ]
   },
   {
    "os": "Windows",
    "assembly": "Denice.Desktop",
-   "class": "CefChromiumRuntime",
-   "owns": "'_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:15",
+   "class": "Client",
+   "owns": "'_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'CefRenderHandler' (call to CreateRenderHandler; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264",
    "ownedTypes": [
-    "Application",
-    "Client?"
+    "CefAudioHandler?",
+    "CefRenderHandler",
+    "Display",
+    "Lifetime",
+    "Loading",
+    "Requests"
    ]
   },
   {
@@ -21220,26 +21161,22 @@
   {
    "os": "Windows",
    "assembly": "Denice.Desktop",
-   "class": "Application",
-   "owns": "'_pumping' of type 'Pumping' (new Pumping; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:201",
+   "class": "CefChromiumRuntime",
+   "owns": "'_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:17",
    "ownedTypes": [
-    "Pumping"
+    "Application",
+    "Client?"
    ]
   },
   {
    "os": "Windows",
    "assembly": "Denice.Desktop",
-   "class": "Client",
-   "owns": "'_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'Renderer' (new Renderer; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:248",
+   "class": "Application",
+   "owns": "'_pumping' of type 'Pumping' (new Pumping; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:217",
    "ownedTypes": [
-    "CefAudioHandler?",
-    "Display",
-    "Lifetime",
-    "Loading",
-    "Renderer",
-    "Requests"
+    "Pumping"
    ]
   },
   {
@@ -21258,13 +21195,11 @@
   {
    "os": "Linux",
    "assembly": "Denice.CrossPlatform.Linux.Native",
-   "class": "LinuxCudaContext",
-   "owns": "'_events' of type 'List<Handle>' (out argument of call to CreateEvent; no release found), '_freeEvents' of type 'Stack<Handle>' (call to TakeEvent; no release found), '_resource' of type 'Handle?' (out argument of call to RegisterImage; no release found), '_stream' of type 'Handle?' (out argument of call to CreateStream; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/LinuxCudaContext.cs:22",
+   "class": "DeviceFrame",
+   "owns": "'Handle' of type 'CudaRecordingFrame' (new CudaRecordingFrame; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/LinuxCudaContext.cs:552",
    "ownedTypes": [
-    "Handle?",
-    "List<Handle>",
-    "Stack<Handle>"
+    "CudaRecordingFrame"
    ]
   },
   {
@@ -21280,11 +21215,13 @@
   {
    "os": "Linux",
    "assembly": "Denice.CrossPlatform.Linux.Native",
-   "class": "DeviceFrame",
-   "owns": "'Handle' of type 'CudaRecordingFrame' (new CudaRecordingFrame; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/LinuxCudaContext.cs:552",
+   "class": "LinuxCudaContext",
+   "owns": "'_events' of type 'List<Handle>' (out argument of call to CreateEvent; no release found), '_freeEvents' of type 'Stack<Handle>' (call to TakeEvent; no release found), '_resource' of type 'Handle?' (out argument of call to RegisterImage; no release found), '_stream' of type 'Handle?' (out argument of call to CreateStream; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/LinuxCudaContext.cs:22",
    "ownedTypes": [
-    "CudaRecordingFrame"
+    "Handle?",
+    "List<Handle>",
+    "Stack<Handle>"
    ]
   },
   {
@@ -21295,26 +21232,6 @@
    "fileLine": "src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/GstRecordingGraph.cs:18",
    "ownedTypes": [
     "nint"
-   ]
-  },
-  {
-   "os": "Linux",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "class": "LinuxSharedFrame",
-   "owns": "'_import' of type 'Handle?' (call to CreateImportContext; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/LinuxSharedFrame.cs:24",
-   "ownedTypes": [
-    "Handle?"
-   ]
-  },
-  {
-   "os": "Linux",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "class": "LinuxReduceMotion",
-   "owns": "'_watch' of type 'Handle?' (call to OpenWatch; no release found)",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Desktop/LinuxReduceMotion.cs:18",
-   "ownedTypes": [
-    "Handle?"
    ]
   },
   {
@@ -21340,6 +21257,16 @@
   {
    "os": "Linux",
    "assembly": "Denice.CrossPlatform.Linux",
+   "class": "LinuxReduceMotion",
+   "owns": "'_watch' of type 'Handle?' (call to OpenWatch; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Desktop/LinuxReduceMotion.cs:18",
+   "ownedTypes": [
+    "Handle?"
+   ]
+  },
+  {
+   "os": "Linux",
+   "assembly": "Denice.CrossPlatform.Linux",
    "class": "RedirectedStream",
    "owns": "'MixerHandle' of type 'LinuxMixerStream' (new LinuxMixerStream; released by Unregister in Close, Unregister in Disconnect, Unregister in Release)",
    "fileLine": "src/Denice.CrossPlatform.Linux/Browser/RedirectedStream.cs:12",
@@ -21349,17 +21276,22 @@
   },
   {
    "os": "Linux",
-   "assembly": "Denice.Desktop",
-   "class": "Client",
-   "owns": "'_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'Renderer' (new Renderer; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:248",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "class": "LinuxSharedFrame",
+   "owns": "'_import' of type 'Handle?' (call to CreateImportContext; no release found)",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/LinuxSharedFrame.cs:24",
    "ownedTypes": [
-    "CefAudioHandler?",
-    "Display",
-    "Lifetime",
-    "Loading",
-    "Renderer",
-    "Requests"
+    "Handle?"
+   ]
+  },
+  {
+   "os": "Linux",
+   "assembly": "Denice.Desktop.Native",
+   "class": "CefRuntimeLoader",
+   "owns": "'_libcef' of type 'nint' (native call to Load; no release found)",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:14",
+   "ownedTypes": [
+    "nint"
    ]
   },
   {
@@ -21367,7 +21299,7 @@
    "assembly": "Denice.Desktop",
    "class": "CefChromiumRuntime",
    "owns": "'_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:15",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:17",
    "ownedTypes": [
     "Application",
     "Client?"
@@ -21378,9 +21310,24 @@
    "assembly": "Denice.Desktop",
    "class": "Application",
    "owns": "'_pumping' of type 'Pumping' (new Pumping; no release found)",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:201",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:217",
    "ownedTypes": [
     "Pumping"
+   ]
+  },
+  {
+   "os": "Linux",
+   "assembly": "Denice.Desktop",
+   "class": "Client",
+   "owns": "'_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'CefRenderHandler' (call to CreateRenderHandler; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264",
+   "ownedTypes": [
+    "CefAudioHandler?",
+    "CefRenderHandler",
+    "Display",
+    "Lifetime",
+    "Loading",
+    "Requests"
    ]
   },
   {
@@ -22024,7 +21971,7 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:201",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:217",
    "message": "Resource 'Application' is not IDisposable: make it IDisposable and release '_pumping' of type 'Pumping' (new Pumping; no release found)",
    "place": "class",
    "nativeType": "Pumping",
@@ -22041,7 +21988,7 @@
    "os": "macOS",
    "rid": "osx-arm64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:201",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:217",
    "message": "Resource 'Application' is not IDisposable: make it IDisposable and release '_pumping' of type 'Pumping' (new Pumping; no release found)",
    "place": "class",
    "nativeType": "Pumping",
@@ -22058,7 +22005,7 @@
    "os": "Windows",
    "rid": "win-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:201",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:217",
    "message": "Resource 'Application' is not IDisposable: make it IDisposable and release '_pumping' of type 'Pumping' (new Pumping; no release found)",
    "place": "class",
    "nativeType": "Pumping",
@@ -22075,7 +22022,7 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:15",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:17",
    "message": "Resource 'CefChromiumRuntime' is not IDisposable: make it IDisposable and release '_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
    "place": "class",
    "nativeType": "Application, Client?",
@@ -22092,7 +22039,7 @@
    "os": "macOS",
    "rid": "osx-arm64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:15",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:17",
    "message": "Resource 'CefChromiumRuntime' is not IDisposable: make it IDisposable and release '_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
    "place": "class",
    "nativeType": "Application, Client?",
@@ -22109,7 +22056,7 @@
    "os": "Windows",
    "rid": "win-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:15",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:17",
    "message": "Resource 'CefChromiumRuntime' is not IDisposable: make it IDisposable and release '_application' of type 'Application' (new Application; no release found), '_client' of type 'Client?' (new Client; no release found)",
    "place": "class",
    "nativeType": "Application, Client?",
@@ -22126,10 +22073,10 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:248",
-   "message": "Resource 'Client' is not IDisposable: make it IDisposable and release '_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'Renderer' (new Renderer; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264",
+   "message": "Resource 'Client' is not IDisposable: make it IDisposable and release '_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'CefRenderHandler' (call to CreateRenderHandler; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
    "place": "class",
-   "nativeType": "CefAudioHandler?, Display, Lifetime, Loading, Renderer, Requests",
+   "nativeType": "CefAudioHandler?, CefRenderHandler, Display, Lifetime, Loading, Requests",
    "member": "Client",
    "class": "Client",
    "pattern": "not-disposable",
@@ -22143,10 +22090,10 @@
    "os": "macOS",
    "rid": "osx-arm64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:248",
-   "message": "Resource 'Client' is not IDisposable: make it IDisposable and release '_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'Renderer' (new Renderer; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264",
+   "message": "Resource 'Client' is not IDisposable: make it IDisposable and release '_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'CefRenderHandler' (call to CreateRenderHandler; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
    "place": "class",
-   "nativeType": "CefAudioHandler?, Display, Lifetime, Loading, Renderer, Requests",
+   "nativeType": "CefAudioHandler?, CefRenderHandler, Display, Lifetime, Loading, Requests",
    "member": "Client",
    "class": "Client",
    "pattern": "not-disposable",
@@ -22160,10 +22107,10 @@
    "os": "Windows",
    "rid": "win-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:248",
-   "message": "Resource 'Client' is not IDisposable: make it IDisposable and release '_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'Renderer' (new Renderer; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
+   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264",
+   "message": "Resource 'Client' is not IDisposable: make it IDisposable and release '_audio' of type 'CefAudioHandler?' (call to CreateAudioHandler; no release found), '_display' of type 'Display' (new Display; no release found), '_lifetime' of type 'Lifetime' (new Lifetime; no release found), '_loading' of type 'Loading' (new Loading; no release found), '_renderer' of type 'CefRenderHandler' (call to CreateRenderHandler; no release found), '_requests' of type 'Requests' (new Requests; no release found)",
    "place": "class",
-   "nativeType": "CefAudioHandler?, Display, Lifetime, Loading, Renderer, Requests",
+   "nativeType": "CefAudioHandler?, CefRenderHandler, Display, Lifetime, Loading, Requests",
    "member": "Client",
    "class": "Client",
    "pattern": "not-disposable",
@@ -22173,106 +22120,106 @@
    "holderType": "Denice.Desktop.Browser.CefChromiumRuntime.Client"
   },
   {
+   "rule": "DN0114",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:14",
+   "message": "Resource 'CefRuntimeLoader' is not IDisposable: make it IDisposable and release '_libcef' of type 'nint' (native call to Load; no release found)",
+   "place": "class",
+   "nativeType": "nint",
+   "member": "CefRuntimeLoader",
+   "class": "CefRuntimeLoader",
+   "pattern": "not-disposable",
+   "detail": "Resource is not IDisposable",
+   "site": null,
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
+  },
+  {
+   "rule": "DN0114",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:14",
+   "message": "Resource 'CefRuntimeLoader' is not IDisposable: make it IDisposable and release '_libcef' of type 'nint' (native call to Load; no release found)",
+   "place": "class",
+   "nativeType": "nint",
+   "member": "CefRuntimeLoader",
+   "class": "CefRuntimeLoader",
+   "pattern": "not-disposable",
+   "detail": "Resource is not IDisposable",
+   "site": null,
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
+  },
+  {
+   "rule": "DN0114",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:14",
+   "message": "Resource 'CefRuntimeLoader' is not IDisposable: make it IDisposable and release '_libcef' of type 'nint' (native call to Load; no release found)",
+   "place": "class",
+   "nativeType": "nint",
+   "member": "CefRuntimeLoader",
+   "class": "CefRuntimeLoader",
+   "pattern": "not-disposable",
+   "detail": "Resource is not IDisposable",
+   "site": null,
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
+  },
+  {
    "rule": "DN0113",
    "os": "Linux",
    "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:338",
-   "message": "parameter 'buffer' of 'CefChromiumRuntime.Renderer.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:19",
+   "message": "field 'CefRuntimeLoader._libcef' carries the native value 'nint': not released in Dispose ('CefRuntimeLoader' is not IDisposable)",
+   "place": "field",
    "nativeType": "nint",
-   "member": "CefChromiumRuntime.Renderer.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int) parameter 'buffer'",
-   "class": "CefChromiumRuntime.Renderer",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
+   "member": "CefRuntimeLoader._libcef",
+   "class": "CefRuntimeLoader",
+   "pattern": "service-held",
+   "detail": "kept by the located service CefRuntimeLoader",
+   "site": null,
    "area": "cef",
-   "holderType": "Denice.Desktop.Browser.CefChromiumRuntime.Renderer"
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
   },
   {
    "rule": "DN0113",
    "os": "macOS",
    "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:338",
-   "message": "parameter 'buffer' of 'CefChromiumRuntime.Renderer.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:19",
+   "message": "field 'CefRuntimeLoader._libcef' carries the native value 'nint': not released in Dispose ('CefRuntimeLoader' is not IDisposable)",
+   "place": "field",
    "nativeType": "nint",
-   "member": "CefChromiumRuntime.Renderer.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int) parameter 'buffer'",
-   "class": "CefChromiumRuntime.Renderer",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
+   "member": "CefRuntimeLoader._libcef",
+   "class": "CefRuntimeLoader",
+   "pattern": "service-held",
+   "detail": "kept by the located service CefRuntimeLoader",
+   "site": null,
    "area": "cef",
-   "holderType": "Denice.Desktop.Browser.CefChromiumRuntime.Renderer"
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
   },
   {
    "rule": "DN0113",
    "os": "Windows",
    "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefChromiumRuntime.cs:338",
-   "message": "parameter 'buffer' of 'CefChromiumRuntime.Renderer.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:19",
+   "message": "field 'CefRuntimeLoader._libcef' carries the native value 'nint': not released in Dispose ('CefRuntimeLoader' is not IDisposable)",
+   "place": "field",
    "nativeType": "nint",
-   "member": "CefChromiumRuntime.Renderer.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int) parameter 'buffer'",
-   "class": "CefChromiumRuntime.Renderer",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "cef",
-   "holderType": "Denice.Desktop.Browser.CefChromiumRuntime.Renderer"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefRuntimeLoader.cs:43",
-   "message": "parameter 'data' of 'CefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "nint",
-   "member": "CefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>) parameter 'data'",
+   "member": "CefRuntimeLoader._libcef",
    "class": "CefRuntimeLoader",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "pattern": "service-held",
+   "detail": "kept by the located service CefRuntimeLoader",
+   "site": null,
    "area": "cef",
-   "holderType": "Denice.Desktop.Browser.CefRuntimeLoader"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefRuntimeLoader.cs:43",
-   "message": "parameter 'data' of 'CefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "nint",
-   "member": "CefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>) parameter 'data'",
-   "class": "CefRuntimeLoader",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "cef",
-   "holderType": "Denice.Desktop.Browser.CefRuntimeLoader"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/CefRuntimeLoader.cs:43",
-   "message": "parameter 'data' of 'CefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "nint",
-   "member": "CefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>) parameter 'data'",
-   "class": "CefRuntimeLoader",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "cef",
-   "holderType": "Denice.Desktop.Browser.CefRuntimeLoader"
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
   },
   {
    "rule": "DN0113",
@@ -22432,57 +22379,6 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/ICefRuntimeLoader.cs:22",
-   "message": "interface member 'data' of 'ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "nint",
-   "member": "ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>) parameter 'data'",
-   "class": "ICefRuntimeLoader",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "cef",
-   "holderType": "Denice.Desktop.Browser.ICefRuntimeLoader"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/ICefRuntimeLoader.cs:22",
-   "message": "interface member 'data' of 'ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "nint",
-   "member": "ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>) parameter 'data'",
-   "class": "ICefRuntimeLoader",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "cef",
-   "holderType": "Denice.Desktop.Browser.ICefRuntimeLoader"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Browser/ICefRuntimeLoader.cs:22",
-   "message": "interface member 'data' of 'ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "nint",
-   "member": "ICefRuntimeLoader.CopyAudioPlanes(nint, int, int, Span<float>) parameter 'data'",
-   "class": "ICefRuntimeLoader",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "cef",
-   "holderType": "Denice.Desktop.Browser.ICefRuntimeLoader"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
    "fileLine": "src/Denice.Desktop/Browser/IPlatformBrowserFrameSink.cs:21",
    "message": "interface member 'frame' of 'IPlatformBrowserFrameSink.OnAcceleratedFrame(Handle, CefColorType, int, int, int, int, int, int, bool)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
    "place": "interface member",
@@ -22579,6 +22475,261 @@
    "site": "service-interface",
    "area": "cef",
    "holderType": "Denice.Desktop.Frames.IWindowFrames"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPaintHandler.cs:31",
+   "message": "parameter 'buffer' of 'CefPaintHandler.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefPaintHandler.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int) parameter 'buffer'",
+   "class": "CefPaintHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPaintHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPaintHandler.cs:31",
+   "message": "parameter 'buffer' of 'CefPaintHandler.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefPaintHandler.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int) parameter 'buffer'",
+   "class": "CefPaintHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPaintHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPaintHandler.cs:31",
+   "message": "parameter 'buffer' of 'CefPaintHandler.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefPaintHandler.OnPaint(CefBrowser, CefPaintElementType, CefRectangle[], nint, int, int) parameter 'buffer'",
+   "class": "CefPaintHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPaintHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:18",
+   "message": "parameter 'parameters' of 'CefPlanarAudioHandler.GetAudioParameters(CefBrowser, CefAudioParameters)' carries the native value 'CefAudioParameters': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "CefAudioParameters",
+   "member": "CefPlanarAudioHandler.GetAudioParameters(CefBrowser, CefAudioParameters) parameter 'parameters'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:18",
+   "message": "parameter 'parameters' of 'CefPlanarAudioHandler.GetAudioParameters(CefBrowser, CefAudioParameters)' carries the native value 'CefAudioParameters': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "CefAudioParameters",
+   "member": "CefPlanarAudioHandler.GetAudioParameters(CefBrowser, CefAudioParameters) parameter 'parameters'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:18",
+   "message": "parameter 'parameters' of 'CefPlanarAudioHandler.GetAudioParameters(CefBrowser, CefAudioParameters)' carries the native value 'CefAudioParameters': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "CefAudioParameters",
+   "member": "CefPlanarAudioHandler.GetAudioParameters(CefBrowser, CefAudioParameters) parameter 'parameters'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:31",
+   "message": "parameter 'parameters' of 'CefPlanarAudioHandler.OnAudioStreamStarted(CefBrowser, in CefAudioParameters, int)' carries the native value 'CefAudioParameters': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "CefAudioParameters",
+   "member": "CefPlanarAudioHandler.OnAudioStreamStarted(CefBrowser, in CefAudioParameters, int) parameter 'parameters'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:31",
+   "message": "parameter 'parameters' of 'CefPlanarAudioHandler.OnAudioStreamStarted(CefBrowser, in CefAudioParameters, int)' carries the native value 'CefAudioParameters': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "CefAudioParameters",
+   "member": "CefPlanarAudioHandler.OnAudioStreamStarted(CefBrowser, in CefAudioParameters, int) parameter 'parameters'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:31",
+   "message": "parameter 'parameters' of 'CefPlanarAudioHandler.OnAudioStreamStarted(CefBrowser, in CefAudioParameters, int)' carries the native value 'CefAudioParameters': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "CefAudioParameters",
+   "member": "CefPlanarAudioHandler.OnAudioStreamStarted(CefBrowser, in CefAudioParameters, int) parameter 'parameters'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:38",
+   "message": "parameter 'data' of 'CefPlanarAudioHandler.OnAudioStreamPacket(CefBrowser, nint, int, long)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefPlanarAudioHandler.OnAudioStreamPacket(CefBrowser, nint, int, long) parameter 'data'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:38",
+   "message": "parameter 'data' of 'CefPlanarAudioHandler.OnAudioStreamPacket(CefBrowser, nint, int, long)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefPlanarAudioHandler.OnAudioStreamPacket(CefBrowser, nint, int, long) parameter 'data'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:38",
+   "message": "parameter 'data' of 'CefPlanarAudioHandler.OnAudioStreamPacket(CefBrowser, nint, int, long)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefPlanarAudioHandler.OnAudioStreamPacket(CefBrowser, nint, int, long) parameter 'data'",
+   "class": "CefPlanarAudioHandler",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefPlanarAudioHandler"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:59",
+   "message": "parameter 'data' of 'CefRuntimeLoader.CopyAudioPlanes(nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefRuntimeLoader.CopyAudioPlanes(nint, int, int) parameter 'data'",
+   "class": "CefRuntimeLoader",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:59",
+   "message": "parameter 'data' of 'CefRuntimeLoader.CopyAudioPlanes(nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefRuntimeLoader.CopyAudioPlanes(nint, int, int) parameter 'data'",
+   "class": "CefRuntimeLoader",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop.Native",
+   "fileLine": "src/Denice.Desktop.Native/CefRuntimeLoader.cs:59",
+   "message": "parameter 'data' of 'CefRuntimeLoader.CopyAudioPlanes(nint, int, int)' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "nint",
+   "member": "CefRuntimeLoader.CopyAudioPlanes(nint, int, int) parameter 'data'",
+   "class": "CefRuntimeLoader",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "cef",
+   "holderType": "Denice.Desktop.Native.CefRuntimeLoader"
   },
   {
    "rule": "DN0115",
@@ -23465,6 +23616,40 @@
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaPlaybackStream"
   },
   {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/AlsaRedirection.cs:25",
+   "message": "field 'AlsaRedirection._streams' carries the native value 'Dictionary<Handle, AlsaPlaybackStream>': not created here (from parameter 'pcm'); not released in Dispose ('AlsaRedirection' is not IDisposable)",
+   "place": "field",
+   "nativeType": "Dictionary<Handle, AlsaPlaybackStream>",
+   "member": "AlsaRedirection._streams",
+   "class": "AlsaRedirection",
+   "pattern": "borrowed-field",
+   "detail": "field 'AlsaRedirection._streams' carries the native value 'Dictionary<Handle, AlsaPlaybackStream>': not created here (from parameter 'pcm'); not released in Dispose ('AlsaRedirection' is not IDisposable)",
+   "site": null,
+   "area": "linux-audio",
+   "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
+  },
+  {
+   "rule": "DN0115",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/AlsaRedirection.cs:25",
+   "message": "'AlsaRedirection' keeps '_streams' of type 'Dictionary<Handle, AlsaPlaybackStream>', which it does not own (from parameter 'pcm'); use it only inside a method, or mark the field [Borrowed]",
+   "place": "field",
+   "nativeType": "Dictionary<Handle, AlsaPlaybackStream>",
+   "member": "AlsaRedirection._streams",
+   "class": "AlsaRedirection",
+   "pattern": "borrowed-field",
+   "detail": "from parameter 'pcm'; an opaque Handle (which Handle record it holds is decided at run time)",
+   "site": null,
+   "area": "linux-audio",
+   "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
+  },
+  {
    "rule": "DN0115",
    "os": "Linux",
    "rid": "linux-x64",
@@ -23480,6 +23665,74 @@
    "site": null,
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulsePlaybackStream"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:28",
+   "message": "field 'PulseRedirection._playback' carries the native value 'Dictionary<Handle, PulsePlaybackStream>': not created here (from parameter 'stream'); not released in Dispose ('PulseRedirection' is not IDisposable)",
+   "place": "field",
+   "nativeType": "Dictionary<Handle, PulsePlaybackStream>",
+   "member": "PulseRedirection._playback",
+   "class": "PulseRedirection",
+   "pattern": "borrowed-field",
+   "detail": "field 'PulseRedirection._playback' carries the native value 'Dictionary<Handle, PulsePlaybackStream>': not created here (from parameter 'stream'); not released in Dispose ('PulseRedirection' is not IDisposable)",
+   "site": null,
+   "area": "linux-audio",
+   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
+  },
+  {
+   "rule": "DN0115",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:28",
+   "message": "'PulseRedirection' keeps '_playback' of type 'Dictionary<Handle, PulsePlaybackStream>', which it does not own (from parameter 'stream'); use it only inside a method, or mark the field [Borrowed]",
+   "place": "field",
+   "nativeType": "Dictionary<Handle, PulsePlaybackStream>",
+   "member": "PulseRedirection._playback",
+   "class": "PulseRedirection",
+   "pattern": "borrowed-field",
+   "detail": "from parameter 'stream'; an opaque Handle (which Handle record it holds is decided at run time)",
+   "site": null,
+   "area": "linux-audio",
+   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:29",
+   "message": "field 'PulseRedirection._pending' carries the native value 'Dictionary<Handle, PendingStream>': not created here (from parameter 'stream'); not released in Dispose ('PulseRedirection' is not IDisposable)",
+   "place": "field",
+   "nativeType": "Dictionary<Handle, PendingStream>",
+   "member": "PulseRedirection._pending",
+   "class": "PulseRedirection",
+   "pattern": "borrowed-field",
+   "detail": "field 'PulseRedirection._pending' carries the native value 'Dictionary<Handle, PendingStream>': not created here (from parameter 'stream'); not released in Dispose ('PulseRedirection' is not IDisposable)",
+   "site": null,
+   "area": "linux-audio",
+   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
+  },
+  {
+   "rule": "DN0115",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux",
+   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:29",
+   "message": "'PulseRedirection' keeps '_pending' of type 'Dictionary<Handle, PendingStream>', which it does not own (from parameter 'stream'); use it only inside a method, or mark the field [Borrowed]",
+   "place": "field",
+   "nativeType": "Dictionary<Handle, PendingStream>",
+   "member": "PulseRedirection._pending",
+   "class": "PulseRedirection",
+   "pattern": "borrowed-field",
+   "detail": "from parameter 'stream'; an opaque Handle (which Handle record it holds is decided at run time)",
+   "site": null,
+   "area": "linux-audio",
+   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
   {
    "rule": "DN0113",
@@ -27905,108 +28158,6 @@
    "rule": "DN0113",
    "os": "Linux",
    "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/AlsaRedirection.cs:25",
-   "message": "field 'AlsaRedirection._streams' carries the native value 'Dictionary<Handle, AlsaPlaybackStream>': not created here (from parameter 'pcm'); not released in Dispose ('AlsaRedirection' is not IDisposable)",
-   "place": "field",
-   "nativeType": "Dictionary<Handle, AlsaPlaybackStream>",
-   "member": "AlsaRedirection._streams",
-   "class": "AlsaRedirection",
-   "pattern": "service-held",
-   "detail": "kept by the located service AlsaRedirection",
-   "site": null,
-   "area": "linux-audio",
-   "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
-  },
-  {
-   "rule": "DN0115",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/AlsaRedirection.cs:25",
-   "message": "'AlsaRedirection' keeps '_streams' of type 'Dictionary<Handle, AlsaPlaybackStream>', which it does not own (from parameter 'pcm'); use it only inside a method, or mark the field [Borrowed]",
-   "place": "field",
-   "nativeType": "Dictionary<Handle, AlsaPlaybackStream>",
-   "member": "AlsaRedirection._streams",
-   "class": "AlsaRedirection",
-   "pattern": "service-held",
-   "detail": "kept by the located service AlsaRedirection",
-   "site": null,
-   "area": "linux-audio",
-   "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:28",
-   "message": "field 'PulseRedirection._playback' carries the native value 'Dictionary<Handle, PulsePlaybackStream>': not created here (from parameter 'stream'); not released in Dispose ('PulseRedirection' is not IDisposable)",
-   "place": "field",
-   "nativeType": "Dictionary<Handle, PulsePlaybackStream>",
-   "member": "PulseRedirection._playback",
-   "class": "PulseRedirection",
-   "pattern": "service-held",
-   "detail": "kept by the located service PulseRedirection",
-   "site": null,
-   "area": "linux-audio",
-   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
-  },
-  {
-   "rule": "DN0115",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:28",
-   "message": "'PulseRedirection' keeps '_playback' of type 'Dictionary<Handle, PulsePlaybackStream>', which it does not own (from parameter 'stream'); use it only inside a method, or mark the field [Borrowed]",
-   "place": "field",
-   "nativeType": "Dictionary<Handle, PulsePlaybackStream>",
-   "member": "PulseRedirection._playback",
-   "class": "PulseRedirection",
-   "pattern": "service-held",
-   "detail": "kept by the located service PulseRedirection",
-   "site": null,
-   "area": "linux-audio",
-   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:29",
-   "message": "field 'PulseRedirection._pending' carries the native value 'Dictionary<Handle, PendingStream>': not created here (from parameter 'stream'); not released in Dispose ('PulseRedirection' is not IDisposable)",
-   "place": "field",
-   "nativeType": "Dictionary<Handle, PendingStream>",
-   "member": "PulseRedirection._pending",
-   "class": "PulseRedirection",
-   "pattern": "service-held",
-   "detail": "kept by the located service PulseRedirection",
-   "site": null,
-   "area": "linux-audio",
-   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
-  },
-  {
-   "rule": "DN0115",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux",
-   "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:29",
-   "message": "'PulseRedirection' keeps '_pending' of type 'Dictionary<Handle, PendingStream>', which it does not own (from parameter 'stream'); use it only inside a method, or mark the field [Borrowed]",
-   "place": "field",
-   "nativeType": "Dictionary<Handle, PendingStream>",
-   "member": "PulseRedirection._pending",
-   "class": "PulseRedirection",
-   "pattern": "service-held",
-   "detail": "kept by the located service PulseRedirection",
-   "site": null,
-   "area": "linux-audio",
-   "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
    "assembly": "Denice.CrossPlatform.Linux.Native",
    "fileLine": "src/Denice.CrossPlatform.Linux.Native/PulseAudio.Callbacks.cs:16",
    "message": "field 'PulseAudio._streamHandles' carries the native value 'Dictionary<nint, GCHandle>': not created here (from parameter 'stream'); not released in Dispose ('PulseAudio' is not IDisposable)",
@@ -28100,8 +28251,8 @@
    "member": "AlsaRedirection.Close(Handle) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28117,8 +28268,8 @@
    "member": "AlsaRedirection.Available(Handle) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28134,8 +28285,8 @@
    "member": "AlsaRedirection.Write(Handle, ReadOnlySpan<byte>, long) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28151,8 +28302,8 @@
    "member": "AlsaRedirection.Delay(Handle) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28168,8 +28319,8 @@
    "member": "AlsaRedirection.Recover(Handle, int) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28185,8 +28336,8 @@
    "member": "AlsaRedirection.BufferSizes(Handle) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28202,8 +28353,8 @@
    "member": "AlsaRedirection.Refuse(Handle, string) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28270,8 +28421,8 @@
    "member": "AlsaRedirection.PlaybackOpened(Handle, string, int) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28287,8 +28438,8 @@
    "member": "AlsaRedirection.CaptureOpened(string, int, int, Handle?) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28304,8 +28455,8 @@
    "member": "AlsaRedirection.PassedThrough(Handle, string) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28321,8 +28472,8 @@
    "member": "AlsaRedirection.SetParams(Handle, AlsaPcmParams) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28338,8 +28489,8 @@
    "member": "AlsaRedirection.Control(Handle, string) parameter 'pcm'",
    "class": "AlsaRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.AlsaRedirection"
   },
@@ -28406,8 +28557,8 @@
    "member": "PulseRedirection.RecordConnecting(Handle, string?) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28423,8 +28574,8 @@
    "member": "PulseRedirection.State(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28440,8 +28591,8 @@
    "member": "PulseRedirection.RequestBytes(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28457,8 +28608,8 @@
    "member": "PulseRedirection.WriteRequestBytes(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28474,8 +28625,8 @@
    "member": "PulseRedirection.Write(Handle, ReadOnlySpan<byte>, long, int) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28491,8 +28642,8 @@
    "member": "PulseRedirection.Cork(Handle, bool) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28508,8 +28659,8 @@
    "member": "PulseRedirection.Flush(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28525,8 +28676,8 @@
    "member": "PulseRedirection.LatencyMicroseconds(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28542,8 +28693,8 @@
    "member": "PulseRedirection.DeviceIndex(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28559,8 +28710,8 @@
    "member": "PulseRedirection.Disconnect(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28576,8 +28727,8 @@
    "member": "PulseRedirection.Release(Handle) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28644,8 +28795,8 @@
    "member": "PulseRedirection.ContextCreated(Handle, string?) parameter 'context'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28661,8 +28812,8 @@
    "member": "PulseRedirection.StreamCreated(Handle, Handle, string?, PulseStreamFormat) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28678,8 +28829,8 @@
    "member": "PulseRedirection.StreamCreated(Handle, Handle, string?, PulseStreamFormat) parameter 'context'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -28695,8 +28846,8 @@
    "member": "PulseRedirection.ConnectPlayback(Handle, string?, PulseBufferLengths?, uint) parameter 'stream'",
    "class": "PulseRedirection",
    "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Browser.PulseRedirection"
   },
@@ -35353,6 +35504,23 @@
    "rid": "linux-x64",
    "assembly": "Denice.CrossPlatform.Linux.Native",
    "fileLine": "src/Denice.CrossPlatform.Linux.Native/ElfImage.cs:208",
+   "message": "record member 'Tables.Relocations' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "record member",
+   "nativeType": "nint",
+   "member": "Tables.Relocations",
+   "class": "Tables",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-patching",
+   "holderType": "Denice.CrossPlatform.Linux.Native.ElfImage.Tables"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.CrossPlatform.Linux.Native",
+   "fileLine": "src/Denice.CrossPlatform.Linux.Native/ElfImage.cs:208",
    "message": "record member 'Tables.Symbols' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
@@ -35374,23 +35542,6 @@
    "place": "record member",
    "nativeType": "nint",
    "member": "Tables.Strings",
-   "class": "Tables",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "linux-patching",
-   "holderType": "Denice.CrossPlatform.Linux.Native.ElfImage.Tables"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.CrossPlatform.Linux.Native",
-   "fileLine": "src/Denice.CrossPlatform.Linux.Native/ElfImage.cs:208",
-   "message": "record member 'Tables.Relocations' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "record member",
-   "nativeType": "nint",
-   "member": "Tables.Relocations",
    "class": "Tables",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -42476,10 +42627,10 @@
    "rid": "osx-arm64",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/CocoaRange.cs:11",
-   "message": "record member 'CocoaRange.Location' carries the native value 'nuint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'CocoaRange.Length' carries the native value 'nuint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nuint",
-   "member": "CocoaRange.Location",
+   "member": "CocoaRange.Length",
    "class": "CocoaRange",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -42493,10 +42644,10 @@
    "rid": "osx-arm64",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/CocoaRange.cs:11",
-   "message": "record member 'CocoaRange.Length' carries the native value 'nuint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'CocoaRange.Location' carries the native value 'nuint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nuint",
-   "member": "CocoaRange.Length",
+   "member": "CocoaRange.Location",
    "class": "CocoaRange",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -51758,10 +51909,10 @@
    "rid": "osx-arm64",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/MethodReplacement.cs:11",
-   "message": "record member 'MethodReplacement.Selector' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'MethodReplacement.Implementation' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "MethodReplacement.Selector",
+   "member": "MethodReplacement.Implementation",
    "class": "MethodReplacement",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -51775,10 +51926,10 @@
    "rid": "osx-arm64",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/MethodReplacement.cs:11",
-   "message": "record member 'MethodReplacement.Implementation' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'MethodReplacement.Selector' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "MethodReplacement.Implementation",
+   "member": "MethodReplacement.Selector",
    "class": "MethodReplacement",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -51894,10 +52045,10 @@
    "rid": "osx-arm64",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/ReboundSlot.cs:12",
-   "message": "record member 'ReboundSlot.Original' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'ReboundSlot.Slot' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "ReboundSlot.Original",
+   "member": "ReboundSlot.Slot",
    "class": "ReboundSlot",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -51911,10 +52062,10 @@
    "rid": "osx-arm64",
    "assembly": "Denice.CrossPlatform.MacOS.Native",
    "fileLine": "src/Denice.CrossPlatform.MacOS.Native/ReboundSlot.cs:12",
-   "message": "record member 'ReboundSlot.Slot' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'ReboundSlot.Original' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "ReboundSlot.Slot",
+   "member": "ReboundSlot.Original",
    "class": "ReboundSlot",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -55549,10 +55700,10 @@
    "rid": "win-x64",
    "assembly": "Denice.CrossPlatform.Windows.Native",
    "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComActivationHooks.cs:11",
-   "message": "record member 'ComActivationHooks.GetClassObject' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'ComActivationHooks.CreateInstance' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "ComActivationHooks.GetClassObject",
+   "member": "ComActivationHooks.CreateInstance",
    "class": "ComActivationHooks",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -55566,10 +55717,10 @@
    "rid": "win-x64",
    "assembly": "Denice.CrossPlatform.Windows.Native",
    "fileLine": "src/Denice.CrossPlatform.Windows.Native/ComActivationHooks.cs:11",
-   "message": "record member 'ComActivationHooks.CreateInstance' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'ComActivationHooks.GetClassObject' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "ComActivationHooks.CreateInstance",
+   "member": "ComActivationHooks.GetClassObject",
    "class": "ComActivationHooks",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -56433,10 +56584,10 @@
    "rid": "win-x64",
    "assembly": "Denice.CrossPlatform.Windows.Native",
    "fileLine": "src/Denice.CrossPlatform.Windows.Native/WinRtActivationHooks.cs:12",
-   "message": "record member 'WinRtActivationHooks.ActivateAudioInterface' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'WinRtActivationHooks.GetActivationFactory' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "WinRtActivationHooks.ActivateAudioInterface",
+   "member": "WinRtActivationHooks.GetActivationFactory",
    "class": "WinRtActivationHooks",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
@@ -56450,10 +56601,10 @@
    "rid": "win-x64",
    "assembly": "Denice.CrossPlatform.Windows.Native",
    "fileLine": "src/Denice.CrossPlatform.Windows.Native/WinRtActivationHooks.cs:12",
-   "message": "record member 'WinRtActivationHooks.GetActivationFactory' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
+   "message": "record member 'WinRtActivationHooks.ActivateAudioInterface' carries the native value 'nint': only a private field of the one class that creates and releases it may hold a native value",
    "place": "record member",
    "nativeType": "nint",
-   "member": "WinRtActivationHooks.GetActivationFactory",
+   "member": "WinRtActivationHooks.ActivateAudioInterface",
    "class": "WinRtActivationHooks",
    "pattern": "signature",
    "detail": "non-private member of another class, struct or record",
