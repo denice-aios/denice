@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Desktop;
-using Denice.CrossPlatform.Windows.Native.Hardware;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -53,38 +52,6 @@ public sealed partial class DesktopGpuTests
             finally
             {
                 devices.Release(import);
-            }
-        }
-
-        Assert.False(context.CleanupFailed);
-    }
-
-    [Fact]
-    [Trait("Category", "GpuHardware")]
-    public void TheSharedHandleOwnerClosesAFencesNtHandle_SoItNoLongerOpens()
-    {
-        // The NT handle a shared fence is opened through opens while it is open; once the shared-handle owner
-        // (ISharedHandle, which every CloseSharedHandle goes through) closes it, opening it fails.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        IGpuDevice devices = ServiceLookup.Get<IGpuDevice>();
-        IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
-        var context = WindowsGpuContext.Create();
-        using (context)
-        {
-            Handle draw = context.Device;
-            Handle fence = devices.CreateSharedFence(draw);
-            try
-            {
-                Handle handle = fences.CreateSharedHandle(fence);
-                fences.Release(devices.OpenSharedFence(draw, handle));
-
-                ServiceLookup.Get<ISharedHandle>().Close(OwnHandles.Pointer<FenceShare>(handle));
-
-                Assert.ThrowsAny<Exception>(() => devices.OpenSharedFence(draw, handle));
-            }
-            finally
-            {
-                fences.Release(fence);
             }
         }
 
@@ -193,6 +160,10 @@ public sealed partial class DesktopGpuTests
             {
                 fences.CloseSharedHandle(handle);
             }
+
+            // The shared-handle owner (ISharedHandle, which CloseSharedHandle goes through) closed the NT handle: it no
+            // longer opens the fence.
+            Assert.ThrowsAny<Exception>(() => devices.OpenSharedFence(import, handle));
 
             try
             {
