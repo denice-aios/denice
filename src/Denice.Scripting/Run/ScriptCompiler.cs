@@ -105,17 +105,18 @@ internal sealed class ScriptCompiler
         return new CompiledStep(body, plan);
     }
 
-    // call: the action's method on its object, with constant arguments and the run's stop token.
+    // call: the action's call on its service, got from the lookup at this step, with constant arguments and the run's stop
+    // token.
     private StepParts Call(CallStep call)
     {
         BoundCall bound = _calls[call];
         ScriptAction action = bound.Action;
         IEnumerable<Expression> arguments = bound.Arguments
             .Select((value, index) => (Expression)Expression.Constant(value, action.Parameters[index].Type))
+            .Prepend(Expression.Invoke(action.Service))
             .Append(Expression.Property(_run, StoppingProperty));
-        Expression? target = action.Target is null ? null : Expression.Constant(action.Target);
         string with = string.Concat(call.With.Select(argument => $" {argument.Name}: {argument.Value}"));
-        return new StepParts(Expression.Call(target, action.Method, arguments), $"{call.Action}{with}", bound.Words, []);
+        return new StepParts(Expression.Invoke(action.Call, arguments), $"{call.Action}{with}", bound.Words, []);
     }
 
     // end: the run ends here; the finally stops the recording.

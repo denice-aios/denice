@@ -21,13 +21,6 @@ internal static class CpuInfo
     /// <summary>The ARM implementer code, such as <c>0x41</c>.</summary>
     internal const string Implementer = "CPU implementer";
 
-    /// <summary>Reads the processor file's keys.</summary>
-    /// <returns>The first processor's keys, each as a fact.</returns>
-    internal static KeyValueFacts Read()
-    {
-        return KeyValueFacts.From(SystemFiles.Read(Path), Path, Parse);
-    }
-
     /// <summary>Parses <c>/proc/cpuinfo</c> text into its keys and values.</summary>
     /// <param name="text">The file's text.</param>
     /// <returns>Each key and its value, in file order (the first processor first).</returns>

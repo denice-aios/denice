@@ -53,11 +53,14 @@ public static class PlatformServices
         r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
-        // The desktop: the window, and the encoder with its Media Foundation session.
+        // The desktop: the window, with what ends the process when a borrowed browser GPU frame cannot be completed safely,
+        // and the encoder with its Media Foundation session.
+        r.Shared<IBrowserGpuCopyTermination>(_ => new BrowserGpuCopyTermination());
         r.Shared<WindowsDesktopWindow>(_ => new WindowsDesktopWindow());
         r.Shared<IDesktopWindow>(l => l.Get<WindowsDesktopWindow>());
         r.Shared<IWindowFrames>(l => l.Get<WindowsDesktopWindow>());
-        r.Shared<MediaSessionMaker>(_ => MfNative.OpenSession);
+        r.Shared<IMfNative>(_ => new MfNative());
+        r.Shared<MediaSessionMaker>(l => l.Get<IMfNative>().OpenSession);
         r.Shared<IVideoEncoder>(_ => new WindowsVideoEncoder());
 
         // Where the native release keeper reports a callback native code will not let go of.

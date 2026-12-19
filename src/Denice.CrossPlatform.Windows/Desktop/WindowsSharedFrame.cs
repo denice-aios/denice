@@ -179,10 +179,10 @@ internal sealed class WindowsSharedFrame : IDisposable
                 case CompletionStep.DeadlinePassed:
                     // A live device still owns a read of CEF's texture: returning it, or unwinding, could let CEF reuse
                     // memory the GPU is reading. The process ends instead.
-                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
+                    ServiceLookup.Get<IBrowserGpuCopyTermination>().Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
                     break;
                 case CompletionStep.QueryFailed:
-                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));
+                    ServiceLookup.Get<IBrowserGpuCopyTermination>().Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));
                     break;
                 default:
                     spin.SpinOnce();

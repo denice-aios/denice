@@ -23,11 +23,11 @@ public sealed class BrowserSettingsTests
         {
             chosen.Settings(s => s.Override(BrowserSettings.Profile, "clean-profile"));
 
-            BrowserSettings.CachePath().Should().Be(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", "clean-profile"));
+            ServiceLookup.Get<IBrowserCachePath>().CachePath().Should().Be(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", "clean-profile"));
         }
 
         using TestLayer shipped = TestLookup.Begin(Unfaked.Production);
 
-        BrowserSettings.CachePath().Should().Be(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", "default"));
+        ServiceLookup.Get<IBrowserCachePath>().CachePath().Should().Be(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", "default"));
     }
 }

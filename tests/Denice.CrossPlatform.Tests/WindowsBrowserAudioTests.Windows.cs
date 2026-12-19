@@ -99,7 +99,7 @@ public sealed class WindowsBrowserAudioTests
         using var mixer = new WasapiRedirectedClient("endpoint");
         RedirectedAudioClient client = Com(mixer);
         Assert.Equal(0, client.GetMixFormat(out nint mix));
-        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
+        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ServiceLookup.Get<IComShapes>().ReadFormat(mix));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(mix);
 
         using TaskMemory period = TaskMemory.Zeroed(sizeof(long));
@@ -173,8 +173,8 @@ public sealed class WindowsBrowserAudioTests
         IAudioClient client = ThroughCom<IAudioClient>(Com(managed));
         Assert.Equal(0, client.GetService(typeof(IAudioRenderClient).GUID, out nint renderPointer));
         Assert.Equal(0, client.GetService(typeof(IAudioClock).GUID, out nint clockPointer));
-        IAudioRenderClient render = ComNative.Take<IAudioRenderClient>(renderPointer);
-        IAudioClock audioClock = ComNative.Take<IAudioClock>(clockPointer);
+        IAudioRenderClient render = ServiceLookup.Get<IComShapes>().Take<IAudioRenderClient>(renderPointer);
+        IAudioClock audioClock = ServiceLookup.Get<IComShapes>().Take<IAudioClock>(clockPointer);
 
         InitializeThroughCom(client, audioClock, signal.SafeWaitHandle.DangerousGetHandle());
 
@@ -531,7 +531,7 @@ public sealed class WindowsBrowserAudioTests
         ISpStreamFormat stream = ThroughCom<ISpStreamFormat>(new SapiOutputStream(new CefAudioSink()));
         Assert.Equal(0, stream.GetFormat(out Guid formatId, out nint format));
         Assert.Equal(new Guid("C31ADBAE-527F-4ff5-A230-F62BB61FF70C"), formatId);
-        Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ComNative.ReadFormat(format));
+        Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ServiceLookup.Get<IComShapes>().ReadFormat(format));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(format);
 
         short[] speech = Enumerable.Repeat((short)8192, 480).ToArray();
@@ -1119,7 +1119,7 @@ public sealed class WindowsBrowserAudioTests
     private static void InitializeThroughCom(IAudioClient client, IAudioClock audioClock, nint signal)
     {
         Assert.Equal(0, client.GetMixFormat(out nint mix));
-        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
+        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ServiceLookup.Get<IComShapes>().ReadFormat(mix));
         Assert.Equal(0, client.IsFormatSupported(0, mix, 0));
         Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, mix, 0));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(mix);
@@ -1136,12 +1136,12 @@ public sealed class WindowsBrowserAudioTests
 
     // A managed COM object as its native caller holds it: exposed as the interface and called through its vtable.
     private static T ThroughCom<T>(object managed)
-        where T : class => ComNative.Take<T>(ServiceLookup.Get<IComRuntime>().Expose(managed, typeof(T).GUID));
+        where T : class => ServiceLookup.Get<IComShapes>().Take<T>(ServiceLookup.Get<IComRuntime>().Expose(managed, typeof(T).GUID));
 
     private static void WithCom(Action body)
     {
         // The recorder's balanced COM lifetime joins the test thread to the multithreaded apartment.
-        using MfNative.Session session = MfNative.OpenSession();
+        using MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession();
         body();
     }
 

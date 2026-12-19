@@ -161,6 +161,10 @@ public sealed partial class DesktopGpuTests
                 fences.CloseSharedHandle(handle);
             }
 
+            // The shared-handle owner (ISharedHandle, which CloseSharedHandle goes through) closed the NT handle: it no
+            // longer opens the fence.
+            Assert.ThrowsAny<Exception>(() => devices.OpenSharedFence(import, handle));
+
             try
             {
                 Assert.Equal(0UL, fences.CompletedValue(signalled));

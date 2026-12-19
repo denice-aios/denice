@@ -43,7 +43,7 @@ internal sealed partial class FakeEndpoint(string endpointId, int endpointFlow, 
     /// <inheritdoc />
     public int GetId(out nint id)
     {
-        id = ComNative.TaskString(endpointId);
+        id = ServiceLookup.Get<IComShapes>().TaskString(endpointId);
         return ComNative.Ok;
     }
 

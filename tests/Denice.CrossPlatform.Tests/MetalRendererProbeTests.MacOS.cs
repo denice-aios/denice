@@ -34,7 +34,7 @@ public sealed class MetalRendererProbeTests(ITestOutputHelper output)
         facts.HasMetalDevice.Should().BeTrue();
         facts.GpuName.Should().NotBeNullOrWhiteSpace();
         facts.SupportsMac2Family.Should().BeTrue();
-        Action check = BrowserGraphicsCheck.EnsureSupported;
+        Action check = ServiceLookup.Get<IBrowserGraphicsCheck>().EnsureSupported;
         check.Should().NotThrow();
     }
 

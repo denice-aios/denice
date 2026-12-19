@@ -34,10 +34,10 @@ internal sealed class LinuxBrowserAudioRedirection : IBrowserAudioRedirection
         // The redirections feed the registered mixer core, which is the core given here.
         ArgumentNullException.ThrowIfNull(core);
         PatchedImage cef = ServiceLookup.Get<IPulseRedirectionHost>().Install("/libcef.so", ServiceLookup.Get<IPulseRedirection>(), ServiceLookup.Get<IAlsaRedirection>(), PulseRedirection.Pacing);
-        AudioTrace.Note($"{cef.Path}: {cef.JumpSlotCount} JUMP_SLOTs, {cef.Layout}, snd_* slots {cef.ImportNames.Count(name => name.StartsWith("snd_", StringComparison.Ordinal))}");
+        ServiceLookup.Get<IAudioTrace>().Note($"{cef.Path}: {cef.JumpSlotCount} JUMP_SLOTs, {cef.Layout}, snd_* slots {cef.ImportNames.Count(name => name.StartsWith("snd_", StringComparison.Ordinal))}");
         foreach (string patch in cef.PatchNotes)
         {
-            AudioTrace.Note(patch);
+            ServiceLookup.Get<IAudioTrace>().Note(patch);
         }
     }
 }

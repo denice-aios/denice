@@ -66,7 +66,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
             return UnsupportedFormat;
         }
 
-        _format = ComNative.ReadFormat(format);
+        _format = ServiceLookup.Get<IComShapes>().ReadFormat(format);
         _bufferFrames = (uint)_client.Initialize(_format, bufferDuration);
         _buffer = TaskMemoryHandle.Own(ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[(int)_bufferFrames * FrameBytes]));
         if (_sink.IsTracing)
@@ -115,7 +115,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
     /// <inheritdoc />
     public int GetMixFormat(out nint format)
     {
-        format = ComNative.TaskFormat(_sink.SampleRate, 2, 32, true);
+        format = ServiceLookup.Get<IComShapes>().TaskFormat(_sink.SampleRate, 2, 32, true);
         return ComNative.Ok;
     }
 
@@ -244,7 +244,7 @@ internal sealed partial class RedirectedAudioClient : IAudioClient, IAudioRender
         return ComNative.Ok;
     }
 
-    private static string DescribeFormat(nint format) => format == 0 ? "no format" : ComNative.ReadFormat(format).Describe();
+    private static string DescribeFormat(nint format) => format == 0 ? "no format" : ServiceLookup.Get<IComShapes>().ReadFormat(format).Describe();
 
-    private bool IsMixable(nint format) => format != 0 && _client.Accepts(ComNative.ReadFormat(format));
+    private bool IsMixable(nint format) => format != 0 && _client.Accepts(ServiceLookup.Get<IComShapes>().ReadFormat(format));
 }

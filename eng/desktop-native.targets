@@ -28,13 +28,19 @@
 
   <ItemGroup>
     <PackageReference Include="CefGlue.Next.Core" />
-    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
     <!-- Skia already brings the Windows and macOS native packages transitively. -->
     <PackageReference Include="SkiaSharp" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
-    <PackageReference Include="Avalonia.Angle.Windows.Natives" GeneratePathProperty="true" Condition="'$(DeniceDesktopPlatform)' == 'win'" />
     <!-- The Vortice Direct3D 11 and Media Foundation bindings are referenced by Denice.CrossPlatform.Windows.Native,
          the one assembly allowed to use them (DN0104). -->
+  </ItemGroup>
+
+  <!-- The native payload packages. The located-types pass (eng/located-types) restores a project the build did not restore,
+       and loads every project, with DeniceRestoreReferencesOnly: reading registrations needs only reference assemblies,
+       and these are most of a cold restore's download (the CEF runtimes alone are about 500 MB each). -->
+  <ItemGroup Condition="'$(DeniceRestoreReferencesOnly)' != 'true'">
+    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
+    <PackageReference Include="Avalonia.Angle.Windows.Natives" GeneratePathProperty="true" Condition="'$(DeniceDesktopPlatform)' == 'win'" />
   </ItemGroup>
 
   <ItemGroup>
@@ -83,8 +89,9 @@
 
   <!-- Builds the browser helper, then adds it as content under CEF/ (its place in eng/loader-protocol.json). Added inside
        the target because the files exist only once the helper is built; AssignTargetPaths gives them their output and
-       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. -->
-  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true'">
+       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. Not in a
+       design-time build, which only reads the project's sources and references and copies nothing. -->
+  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <Exec Command="&quot;$(DeniceCefGlueBash)&quot; &quot;$(MSBuildThisFileDirectory)build-browser-helper.sh&quot; $(DeniceDesktopRid) &quot;$(_DeniceBrowserHelperRoot.TrimEnd('/').TrimEnd('\'))&quot;" />
     <ItemGroup>
       <_DeniceBrowserHelperFile Include="$(_DeniceBrowserHelperRoot)**/*" />
@@ -96,7 +103,10 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="DeniceValidateDesktopNativeAssets" BeforeTargets="PrepareForBuild">
+  <!-- Every build that copies the native payload checks it first. A design-time build copies nothing, so it is not
+       checked there: an IDE, or the located-types pass reading a per-OS project for another OS (eng/located-types), would
+       otherwise fail before references resolve and see a project with no references at all. -->
+  <Target Name="DeniceValidateDesktopNativeAssets" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-x64' and '$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-arm64'"
            Text="Desktop RID $(DeniceDesktopRid) does not match the $(DeniceDesktopPlatform) platform assembly or its supported x64/arm64 architectures." />
     <Error Condition="!Exists('$(_DeniceCefContentRoot)')"

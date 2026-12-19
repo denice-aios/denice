@@ -243,7 +243,7 @@ public sealed class LinuxSystemFactsTests
     // A layer whose file system is empty but for the given files, and the Linux system reading it; dispose the layer.
     private static TestLayer Linux(Dictionary<string, string> files, out IPlatformSystem system)
     {
-        TestLayer t = TestLookup.Begin(Unfaked.Fail);
+        TestLayer t = TestLookup.Begin(Unfaked.Fail).Shared<ISystemFiles>(_ => new SystemFiles());
         FileSystemOverlay fs = t.FakeFileSystem();
         foreach ((string path, string text) in files)
         {

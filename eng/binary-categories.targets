@@ -14,6 +14,8 @@
           internalsVisibleTo: [<names this binary's InternalsVisibleTo grants open its internals to>]
           located: [<metadata names of the types this binary's registrations locate>]
           locatedImplementations: [<metadata names of the classes its registrations' factories make with new>]
+          runsOn: [<the target RIDs, one per OS, whose shipped closure holds this binary>]
+          locatedComplete: true | false
 
     The rule:
       analyzer    a .NET project referenced as an analyzer (OutputItemType="Analyzer", ReferenceOutputAssembly="false"),
@@ -36,6 +38,19 @@
     new, is a located implementation; any other shape locates only T), read by the located-types pass (eng/located-types),
     which loads every project with resolved symbols once per OS and takes the union over every OS; empty for a Rust package.
     A registration the pass cannot resolve on any OS is named in the build log, never guessed.
+    The runsOn: the OSes (one target RID each, _DeniceShippedOsRids) whose packaging pulls the binary in: for .NET, the RIDs
+    whose shipped closure (Denice Runtime with that RID's per-OS projects) holds it; for a shipped Rust package, every OS
+    (the packaging builds the Rust programs for each); empty for a binary that does not ship.
+    The registers: each Register method (Registrar's, by RegisterMethod) the binary's registration files call, as
+    rid:assembly, per OS; the startsOn: the OSes whose ServiceLookup.Start is given the binary's Register. From the
+    started binary along registers, a rule finds whose registrations each OS's composition root reaches, and with located
+    which types each OS registers (DN0111: what the lookup is asked for is registered on every OS the code runs on); a
+    binary that ships but whose Register nothing reaches registers nothing.
+    The forwards: the type parameters the binary declares that reach the lookup (LookupForwarders names them), so a rule
+    checks a use of them with a concrete type in any binary.
+    The locatedComplete: false when the pass could not read every registration of the binary (a registration or a
+    project it could not resolve, as in a build that restored only some projects; a project that did not load makes
+    every binary false), so its located list is not the whole answer; true otherwise.
 
     DeniceWriteBinaryCategories runs after restore and before compile, in the one shared project eng/binary-categories.proj
     (DeniceWriteBinaryCategoriesOnce): once before the projects of a solution build (Directory.Solution.targets), and
@@ -86,7 +101,8 @@
   </Target>
 
   <!-- Query: this project's assembly name and those of its transitive assembly references (the shipped closure when
-       asked of the packaged project). Analyzer references (ReferenceOutputAssembly="false") are not followed. -->
+       asked of the packaged project), each with the target RID it was asked for as Rid. Analyzer references
+       (ReferenceOutputAssembly="false") are not followed. -->
   <Target Name="DeniceShippedBinaryNames" Returns="@(_DeniceShippedBinaryName)">
     <ItemGroup>
       <_DeniceAssemblyReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false'" />
@@ -95,7 +111,7 @@
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceShippedBinaryName" />
     </MSBuild>
     <ItemGroup>
-      <_DeniceShippedBinaryName Include="$(AssemblyName)" />
+      <_DeniceShippedBinaryName Include="$(AssemblyName)" Rid="$(DenicePlatformRid)" />
     </ItemGroup>
   </Target>
 
@@ -146,8 +162,9 @@
       <_DeniceBuildFile Include="$(DeniceRepoRoot)**/*.props;$(DeniceRepoRoot)**/*.targets"
                         Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
       <_DeniceCargoManifest Include="$(_DeniceCargoManifests)" />
-      <!-- What the located-types pass reads (the registration files) and the pass's own source. -->
-      <_DeniceLocatedTypesInput Include="$(DeniceRepoRoot)**/Registration.cs;$(DeniceRepoRoot)**/PlatformServices.cs;$(DeniceRepoRoot)eng/located-types/**/*.cs;$(DeniceRepoRoot)analyzers/Denice.Analyzers/**/*.cs"
+      <!-- What the located-types pass reads (the registration files, and Runtime's Program, the one file DN0017 lets
+           start the service lookup) and the pass's own source. -->
+      <_DeniceLocatedTypesInput Include="$(DeniceRepoRoot)**/Registration.cs;$(DeniceRepoRoot)**/PlatformServices.cs;$(DeniceRepoRoot)src/Denice.Runtime/Program.cs;$(DeniceRepoRoot)eng/located-types/**/*.cs;$(DeniceRepoRoot)analyzers/Denice.Analyzers/**/*.cs"
                                 Exclude="$(DeniceRepoRoot).*/**;$(DeniceRepoRoot)rust/**;$(DeniceRepoRoot)**/node_modules/**;$(DeniceRepoRoot)**/bin/**;$(DeniceRepoRoot)**/obj/**" />
     </ItemGroup>
   </Target>
@@ -155,7 +172,8 @@
   <!-- The located-types pass: builds eng/located-types (in a process of its own, so it restores and builds apart from this
        build) and runs it over every .NET project for every OS. It runs when a project or build file, a registration file
        (Registration.cs, PlatformServices.cs) or its own source is newer than its last run, and rewrites its file only when
-       what it found changed, so the categories file below is rewritten only then. Its result depends only on those files,
+       what it found changed, so the categories file below is rewritten only then. What it writes to standard output (the
+       projects it restored, how long that took and what it downloaded) is logged at high importance. Its result depends only on those files,
        so every machine, local or CI, writes the same list. -->
   <Target Name="DeniceWriteLocatedTypes"
           DependsOnTargets="_DeniceFindBinaryCategoryInputs"
@@ -165,7 +183,7 @@
           StandardOutputImportance="low" />
     <WriteLinesToFile File="$(_DeniceLocatedTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; &quot;$(_DeniceLocatedTypesFile)&quot; &quot;$(_DeniceShippedOsRids)&quot; &quot;$(_DeniceLocatedTypesProjects)&quot;"
-          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" />
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="high" />
     <Touch Files="$(_DeniceLocatedTypesStamp)" AlwaysCreate="true" />
   </Target>
 
@@ -237,7 +255,7 @@
 
     <!-- Written beside, then moved over the file, so a compilation running in parallel never reads a torn file. -->
     <DeniceWriteBinaryCategoriesFile OutputFile="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp"
-                                     Binaries="@(_DeniceBinary)" RustBinaries="@(_DeniceRustBinary)" Shipped="@(_DeniceBinaryShipped)" Analyzers="@(_DeniceBinaryAnalyzer)"
+                                     Binaries="@(_DeniceBinary)" RustBinaries="@(_DeniceRustBinary)" Shipped="@(_DeniceBinaryShipped)" ShippedOsRids="@(_DeniceShippedOsRid)" Analyzers="@(_DeniceBinaryAnalyzer)"
                                      References="@(_DeniceBinaryReference)" InternalsVisibleTo="@(_DeniceBinaryInternalsVisibleTo)"
                                      LocatedFile="$(_DeniceLocatedTypesFile)" />
     <Move SourceFiles="$(DeniceBinaryCategoriesFile).$(MSBuildProjectName).tmp" DestinationFiles="$(DeniceBinaryCategoriesFile)" OverwriteReadOnlyFiles="true" />
@@ -324,13 +342,16 @@
   <!-- Applies the rule (analyzer, else production, else test) and writes the file, sorted so it is byte-identical on
        every OS. A name that is not one binary, or a shipped, analyzer, referenced or locating name that is not a built
        binary, fails the build rather than being guessed. The located-types file's lines are tab-separated: the assembly,
-       then located, implementation, other or unresolved, then the text; each unresolved line is logged. -->
+       then located, implementation, registers (rid:assembly, a Register its registrations call on that OS), starts (a
+       rid whose ServiceLookup.Start is given its Register), forwards (a type parameter it declares that reaches the
+       lookup), other or unresolved, then the text; each unresolved line is logged. -->
   <UsingTask TaskName="DeniceWriteBinaryCategoriesFile" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <OutputFile ParameterType="System.String" Required="true" />
       <Binaries ParameterType="System.String[]" Required="true" />
       <RustBinaries ParameterType="System.String[]" Required="true" />
-      <Shipped ParameterType="System.String[]" Required="true" />
+      <Shipped ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <ShippedOsRids ParameterType="System.String[]" Required="true" />
       <Analyzers ParameterType="System.String[]" Required="true" />
       <References ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <InternalsVisibleTo ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="false" />
@@ -349,7 +370,7 @@
             return false;
         }
 
-        string unknown = Shipped.Concat(Analyzers).FirstOrDefault(name => !Binaries.Contains(name, StringComparer.Ordinal));
+        string unknown = Shipped.Select(item => item.ItemSpec).Concat(Analyzers).FirstOrDefault(name => !Binaries.Contains(name, StringComparer.Ordinal));
         if (unknown != null)
         {
             Log.LogError("Binary categories: '" + unknown + "' is shipped or an analyzer but is not a built binary.");
@@ -374,6 +395,11 @@
 
         var located = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var implementations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var registers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var starts = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var forwards = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var incomplete = new HashSet<string>(StringComparer.Ordinal);
+        bool noneComplete = false;
         foreach (string line in File.ReadAllLines(LocatedFile))
         {
             string[] parts = line.Split('\t');
@@ -385,10 +411,17 @@
             if (parts[1] == "unresolved")
             {
                 Log.LogMessage(MessageImportance.High, "Denice located types: " + parts[0] + " could not be resolved: " + parts[2]);
+                noneComplete |= parts[0] == "-";
+                incomplete.Add(parts[0]);
                 continue;
             }
 
-            Dictionary<string, List<string>> into = parts[1] == "located" ? located : parts[1] == "implementation" ? implementations : null;
+            Dictionary<string, List<string>> into = parts[1] == "located" ? located
+                : parts[1] == "implementation" ? implementations
+                : parts[1] == "registers" ? registers
+                : parts[1] == "starts" ? starts
+                : parts[1] == "forwards" ? forwards
+                : null;
             if (into == null)
             {
                 continue;
@@ -396,7 +429,7 @@
 
             if (!Binaries.Contains(parts[0], StringComparer.Ordinal))
             {
-                Log.LogError("Binary categories: '" + parts[0] + "' locates types but is not a built binary.");
+                Log.LogError("Binary categories: '" + parts[0] + "' locates types, registers or is started but is not a built binary.");
                 return false;
             }
 
@@ -417,7 +450,17 @@
                 : string.Empty;
         };
 
-        var shipped = new HashSet<string>(Shipped, StringComparer.Ordinal);
+        var shipped = new HashSet<string>(Shipped.Select(item => item.ItemSpec), StringComparer.Ordinal);
+
+        // The OSes each shipped binary runs on: a .NET name carries the RID its closure was asked for; a Rust package, which
+        // the packaging builds for every OS, carries none.
+        var runsOn = Shipped
+            .GroupBy(item => item.ItemSpec, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => g.SelectMany(item => string.IsNullOrEmpty(item.GetMetadata("Rid")) ? ShippedOsRids : new[] { item.GetMetadata("Rid") })
+                    .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToList(),
+                StringComparer.Ordinal);
         var analyzers = new HashSet<string>(Analyzers, StringComparer.Ordinal);
         Func<string, string> typeOf = name => analyzers.Contains(name) ? "analyzer" : shipped.Contains(name) ? "production" : "test";
         string[] order = { "production", "test", "analyzer" };
@@ -439,6 +482,14 @@
                 .Append("]\n");
             yaml.Append("    located: [").Append(listOf(located, name)).Append("]\n");
             yaml.Append("    locatedImplementations: [").Append(listOf(implementations, name)).Append("]\n");
+            yaml.Append("    registers: [").Append(listOf(registers, name)).Append("]\n");
+            yaml.Append("    startsOn: [").Append(listOf(starts, name)).Append("]\n");
+            yaml.Append("    forwards: [").Append(listOf(forwards, name)).Append("]\n");
+            List<string> rids;
+            yaml.Append("    runsOn: [")
+                .Append(runsOn.TryGetValue(name, out rids) ? string.Join(", ", rids) : string.Empty)
+                .Append("]\n");
+            yaml.Append("    locatedComplete: ").Append(noneComplete || incomplete.Contains(name) ? "false" : "true").Append('\n');
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(OutputFile));

@@ -32,7 +32,7 @@ public sealed class WindowsRecorderAudioTests
         using TestLayer t = TestLookup.BeginReal();
         string path = NewRecordingPath();
 
-        using (MfNative.Session session = MfNative.OpenSession())
+        using (MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession())
         {
             ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
             Handle writer = writers.CreateForAudio(path);
@@ -66,7 +66,7 @@ public sealed class WindowsRecorderAudioTests
         using TestLayer t = TestLookup.BeginReal();
         string path = NewRecordingPath();
 
-        using MfNative.Session session = MfNative.OpenSession();
+        using MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession();
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
         Handle writer = writers.CreateForAudio(path);
         try
@@ -91,7 +91,7 @@ public sealed class WindowsRecorderAudioTests
         using TestLayer t = TestLookup.BeginReal();
         string path = NewRecordingPath();
 
-        using MfNative.Session session = MfNative.OpenSession();
+        using MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession();
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
         Handle writer = writers.CreateForAudio(path);
         try

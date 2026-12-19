@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// other GL implementation on macOS: when ANGLE refuses Metal, EGL display creation fails ("GLDisplayEGL::Initialize
 /// failed"), the GL implementation stays None, and the in-process GPU thread reaches the <c>NOTREACHED()</c> default of
 /// <c>gl::init::CreateGLContext</c> (ui/gl/init/gl_factory_mac.cc), which ends the process with SIGTRAP (exit 133). This
-/// check applies ANGLE's own gates first, in ANGLE's order, so such a Mac gets one clear error instead.
+/// check applies ANGLE's own gates first, in ANGLE's order, so such a Mac gets one clear error instead. Made only in the
+/// assembly's Register method and handed out only as its interface.
 /// </summary>
 /// <remarks>
 /// The gates are those of <c>angle::IsMetalRendererAvailable</c> in <c>src/common/apple_platform_utils.mm</c> at ANGLE
@@ -24,7 +25,7 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// minimum, passes, as it does in ANGLE. ANGLE's one other gate, arm64 macOS 15.0.x with a non-ASCII executable path, is
 /// not applied here.
 /// </remarks>
-internal static class BrowserGraphicsCheck
+internal sealed class BrowserGraphicsCheck : IBrowserGraphicsCheck
 {
     // ANGLE's minimum machine models: { name, major, minor } and the Mac each first names.
     private static readonly (string Name, int Major, int Minor)[] MinimumModels =
@@ -38,11 +39,14 @@ internal static class BrowserGraphicsCheck
     ];
 
     /// <summary>
-    /// Throws when Chromium's Metal renderer would refuse this Mac's graphics; returns without effect otherwise. The machine
-    /// model comes from the platform's system information and the Metal device from the renderer probe.
+    /// Initializes a new instance of the <see cref="BrowserGraphicsCheck"/> class. Made only in the assembly's Register method.
     /// </summary>
-    /// <exception cref="PlatformNotSupportedException">The reason, naming the machine model and GPU, for the user.</exception>
-    internal static void EnsureSupported()
+    internal BrowserGraphicsCheck()
+    {
+    }
+
+    /// <inheritdoc />
+    public void EnsureSupported()
     {
         string? model = ServiceLookup.Get<IPlatformSystem>().GetMachineModel();
         MetalRendererFacts facts = ServiceLookup.Get<IMetalRendererProbe>().Read();

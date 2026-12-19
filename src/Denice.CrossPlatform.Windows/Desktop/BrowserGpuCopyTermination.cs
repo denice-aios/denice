@@ -7,14 +7,21 @@ using Denice.Composition;
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
-/// Ends the process when a borrowed browser GPU frame cannot be completed safely (approved GPU completion policy): a
-/// copy still pending past <c>browser.gpuCopyTimeoutSeconds</c>, or an unexplained completion-query failure, on a live
-/// device. The process ends through the owned environment (<see cref="IEnvironment.FailFast"/>), fetched from the lookup.
+/// The <see cref="IBrowserGpuCopyTermination"/>: the process ends through the owned environment
+/// (<see cref="IEnvironment.FailFast"/>), fetched from the lookup. Made only in the assembly's Register method and handed out
+/// only as its interface.
 /// </summary>
-internal static class BrowserGpuCopyTermination
+internal sealed class BrowserGpuCopyTermination : IBrowserGpuCopyTermination
 {
-    /// <summary>Ends the process at once with the reason.</summary>
-    /// <param name="message">Why the borrowed frame could not be completed safely.</param>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BrowserGpuCopyTermination"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal BrowserGpuCopyTermination()
+    {
+    }
+
+    /// <inheritdoc />
     [DoesNotReturn]
-    internal static void Terminate(string message) => ServiceLookup.Get<IEnvironment>().FailFast(message);
+    public void Terminate(string message) => ServiceLookup.Get<IEnvironment>().FailFast(message);
 }

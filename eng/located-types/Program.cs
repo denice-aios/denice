@@ -11,7 +11,8 @@ using System.Threading.Tasks;
 namespace Denice.LocatedTypes;
 
 /// <summary>
-/// The located-types pass: reads what every given project locates, for every given target OS at once
+/// The located-types pass: restores, references only, the given projects never restored (<see cref="ReferenceRestore"/>), then
+/// reads what every given project locates, for every given target OS at once
 /// (<see cref="ProjectScan"/>), and writes the union to the output file, one tab-separated line per fact
 /// (<see cref="Fact.Line"/>), sorted so the file is the same on every OS. A question unresolved on one OS but answered on
 /// another (a per-OS project, which loads only for its own OS) is written only as answered. The file is rewritten only when
@@ -35,12 +36,13 @@ internal static class Program
             (await File.ReadAllLinesAsync(args[2]).ConfigureAwait(false)).Where(line => line.Trim().Length > 0).Select(Path.GetFullPath),
             StringComparer.Ordinal);
 
+        await ReferenceRestore.RunAsync(projects, CancellationToken.None).ConfigureAwait(false);
         IReadOnlyCollection<Fact>[] perOs = await Task.WhenAll(rids.Select(rid => ProjectScan.FactsAsync(projects, rid, CancellationToken.None))).ConfigureAwait(false);
         List<Fact> facts = perOs.SelectMany(found => found).ToList();
         var answered = new HashSet<(string, string, string)>(facts.Where(fact => fact.Resolved).Select(fact => fact.Key));
 
         IEnumerable<string> lines = facts
-            .Where(fact => fact.Resolved ? !string.Equals(fact.Kind, "load", StringComparison.Ordinal) : !answered.Contains(fact.Key))
+            .Where(fact => fact.Resolved ? fact.Kind is not (ProjectScan.Load or ProjectScan.Read) : !answered.Contains(fact.Key))
             .Select(fact => fact.Line)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);
