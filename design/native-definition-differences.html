@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denice: where the three native definitions disagree</title>
+<link rel="stylesheet" href="components.css">
+<style>
+  html, body { margin: 0; background: var(--dn-ground); color: var(--dn-text); font-family: var(--dn-font); }
+  #page { padding: 12px 16px 28px; width: 1344px; box-sizing: border-box; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  p, li { font-size: 13px; line-height: 1.45; margin: 4px 0; }
+  .who { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0 4px; }
+  .who div { border: 1px solid color-mix(in srgb, var(--dn-accent) 45%, transparent); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
+  .who b { display: block; font-size: 13px; margin-bottom: 2px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; table-layout: fixed; }
+  th, td { border-bottom: 1px solid color-mix(in srgb, var(--dn-text) 18%, transparent); padding: 7px 6px; vertical-align: top; text-align: left; }
+  th { position: sticky; top: 0; background: var(--dn-ground); font-size: 12px; }
+  td.n { color: var(--dn-muted, #8a8f98); }
+  td.what b { display: block; }
+  code { font-size: 11.5px; overflow-wrap: anywhere; }
+  .v { font-weight: 600; }
+  .yes { color: #6cc070; } .no { color: #e07a6a; }
+  td.rec b { display: block; }
+  .zero { color: var(--dn-muted, #8a8f98); }
+  ul.agree li { font-size: 12.5px; }
+</style>
+</head>
+<body class="dn-theme" data-dn-theme="dark">
+<div id="page">
+<h1>Where the three native definitions disagree</h1>
+<p>Denice has three separate answers to "does this field hold something native that has to be released?". They give different answers for the 15 kinds of thing below. Each row is a decision for you. Once every row is decided, there is one definition, and any new case needs your sign-off.</p>
+<div class="who">
+  <div><b>1. NativeThings (analyzers)</b>Used by the Resource report (DN0114: who owns a native thing and has to release it) and the borrow report (DN0115: who keeps a native thing it didn't make).</div>
+  <div><b>2. NativeObjectType (types scan)</b>Decides which fields the architecture view's types file lists as holding a native thing ("native" fields). The scan adds one extra rule: any class in a Denice <code>*.Native</code> assembly counts too (row 11).</div>
+  <div><b>3. The scan's Resource rule</b>Decides which types the types file puts in the Resource category: a type that derives from SafeHandle, CriticalHandle, MemoryManager or NativeRelease, or that has a field holding a native thing (a bare nint, a COM/Vortice/Skia/CEF object) or another Resource.</div>
+</div>
+<p><b>How the counts were made.</b> All three operating systems were built from PR #288's head (<code>363cc91b</code>), with the DN0114/DN0115 results saved. Today that gives 171 findings: 47 DN0114 and 124 DN0115. The types scan's facts from the same builds give 2,337 production fields and 1,000 types, 111 of them Resources by rule. "Fields" means production fields whose type is, or contains, the thing in that row. For rows 1 and 4, the DN0114/DN0115 change was measured with a second three-OS build that changed only that answer. Everywhere else, the DN0114/DN0115 number is how many of today's findings name such a field. Resource-category changes were recomputed from the scan's own facts, and that recomputation reproduces today's 111 exactly.</p>
+
+<h2>The 15 cases</h2>
+<table>
+<colgroup><col style="width:24px"><col style="width:170px"><col style="width:170px"><col style="width:92px"><col style="width:92px"><col style="width:92px"><col style="width:205px"><col style="width:180px"><col></colgroup>
+<thead><tr><th></th><th>What</th><th>Real example in Denice</th><th>1. Native<wbr>Things</th><th>2. Native<wbr>Object<wbr>Type</th><th>3. Resource rule</th><th>What changes in DN0114 / DN0115</th><th>What changes in the types scan</th><th>Recommendation</th></tr></thead>
+<tbody>
+<tr><td class="n">1</td><td class="what"><b>GCHandle</b>A .NET handle that pins a managed object so native code can point at it.</td>
+<td><code>src/Denice.CrossPlatform.Linux.Native/PulseEngineStreamState.cs:16</code> (<code>_self</code>); 6 fields</td>
+<td class="v no">doesn't count</td><td class="v yes">counts</td><td class="v no">doesn't count</td>
+<td>If counted (measured): 4 new DN0114 findings, and 1 existing one names one more field. PulseAudio and PulseEngineStreamState become Resources (each also "not IDisposable"), and GstRecordingGraph now lists <code>_lifetime</code>. DN0115: no change.</td>
+<td>Already listed as native on 6 fields (5 only because of this). Resource category if counted: +1 type (AlsaPcm).</td>
+<td class="rec"><b>Count it.</b>A GCHandle has to be freed, or the object it pins leaks. That's the same job as releasing a native handle.</td></tr>
+
+<tr><td class="n">2</td><td class="what"><b>Denice <code>Handle</code> (the opaque base type)</b>What shared code holds when an OS hands it something it can't look inside.</td>
+<td><code>src/Denice.CrossPlatform.Linux/Browser/LinuxAlsaOutput.cs:29</code> (<code>_pcm</code>); 58 fields</td>
+<td class="v yes">counts</td><td class="v no">doesn't count (read as data)</td><td class="v no">doesn't count</td>
+<td>If not counted: up to 16 DN0114 and 28 DN0115 findings that name such a field go away.</td>
+<td>58 fields read as plain data today. Resource category if counted: +33 types.</td>
+<td class="rec"><b>Count it.</b>The class holding it can't see what's inside. Of Denice's 55 Handle records, 32 wrap a bare nint and most of the rest wrap a class holding native values; only a few wrap a plain mixer or playback object (row 4). Treating it as native is the safe default.</td></tr>
+
+<tr><td class="n">3</td><td class="what"><b>Handle around a native value</b>A Handle record whose data is a nint or a class that holds native values.</td>
+<td><code>src/Denice.CrossPlatform.Linux.Native/AlsaEnginePcm.cs:14</code> (<code>AlsaEnginePcm(nint)</code>), held at <code>PulseEngineStreamState.cs:19</code>; 4 fields</td>
+<td class="v yes">counts</td><td class="v no">doesn't count (a record, so data)</td><td class="v no">doesn't count</td>
+<td>If not counted: up to 4 DN0114 and 2 DN0115 findings that name such a field go away.</td>
+<td>4 fields read as data today. Resource category if counted: +7 types.</td>
+<td class="rec"><b>Count it.</b>It's a native handle in a wrapper, and whoever keeps it has to release what's inside.</td></tr>
+
+<tr><td class="n">4</td><td class="what"><b>Handle around a managed object</b>A Handle record whose data is an ordinary .NET object.</td>
+<td><code>src/Denice.CrossPlatform.Linux/Browser/LinuxMixerStream.cs:12</code>, held at <code>RedirectedStream.cs:18</code> (<code>MixerHandle</code>); 4 fields</td>
+<td class="v yes">counts</td><td class="v no">doesn't count</td><td class="v no">doesn't count</td>
+<td>If not counted (measured): 6 DN0114 findings go away. RedirectedStream (Linux), RedirectedClientSource and WaveOutSource stop being Resources. DN0115: no change.</td>
+<td>Resource category if counted: +7 types.</td>
+<td class="rec"><b>Don't count it.</b>Nothing native is inside. The mixer stream is unregistered when it's done, not freed.</td></tr>
+
+<tr><td class="n">5</td><td class="what"><b>A nint inside a collection</b><code>Dictionary&lt;nint, …&gt;</code>, <code>nint[]</code>, <code>nint?</code>.</td>
+<td><code>src/Denice.CrossPlatform.Linux.Native/AlsaEngineRedirection.cs:17</code> (<code>_originals</code>); 13 fields</td>
+<td class="v yes">counts</td><td class="v yes">counts</td><td class="v no">doesn't count (only a bare nint field)</td>
+<td>No change: 1 and 2 already count it. 9 DN0115 findings name such a field today.</td>
+<td>Listed as native on all 13 (9 only because of this). Resource category if counted: +4 types.</td>
+<td class="rec"><b>Count it.</b>A dictionary of handles holds those handles just as much as a single field does.</td></tr>
+
+<tr><td class="n">6</td><td class="what"><b>A Denice class derived from a library object</b>Our CEF handlers, and our Vortice/SharpGen COM callback.</td>
+<td><code>src/Denice.Desktop/Browser/CefChromiumRuntime.cs:264</code> (<code>Client : CefClient</code>), held at line 28; 8 fields</td>
+<td class="v yes">counts</td><td class="v yes">counts</td><td class="v no">doesn't count (only checks the library's own namespace)</td>
+<td>No change: 1 and 2 already count it. 6 DN0114 and 1 DN0115 findings name such a field today.</td>
+<td>Listed as native on all 8. Resource category if counted: +1 type (CefChromiumRuntime+Application).</td>
+<td class="rec"><b>Count it.</b>Each instance is backed by a native CEF or COM object the library creates for it.</td></tr>
+
+<tr><td class="n">7</td><td class="what"><b>ComWrappers</b>.NET's bridge that creates COM objects.</td>
+<td><code>src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:26</code> (static <code>Wrappers</code>); 1 field</td>
+<td class="v yes">counts</td><td class="v yes">counts</td><td class="v no">doesn't count</td>
+<td>No change. The only field is static, and these reports skip static fields.</td>
+<td>Listed as native on 1 field. Resource category if counted: no change.</td>
+<td class="rec"><b>Count it.</b>It creates and holds COM objects for native code.</td></tr>
+
+<tr><td class="n">8</td><td class="what"><b>SharpGen COM callback</b><code>CallbackBase</code>: a .NET object handed to native code as a COM object.</td>
+<td><code>src/Denice.CrossPlatform.Windows.Native/Hardware/Recording/NativeReleaseKeeper.cs:24</code> (<code>_kept</code>); 1 field</td>
+<td class="v yes">counts</td><td class="v yes">counts</td><td class="v no">doesn't count (SharpGen isn't in its list)</td>
+<td>No change. 1 DN0114 finding names it today.</td>
+<td>Listed as native on 1 field. Resource category if counted: +1 type (NativeReleaseKeeper).</td>
+<td class="rec"><b>Count it.</b>Native code holds a reference to it, so its lifetime is native.</td></tr>
+
+<tr><td class="n">9</td><td class="what"><b>Library classes that aren't native objects</b>CefSettings, CefMainArgs, SharpGenException, and other plain classes in the CEF, SharpGen, Skia or Vortice namespaces.</td>
+<td><code>src/Denice.Desktop/Browser/CefChromiumRuntime.cs:59</code> (<code>new CefSettings</code>); <code>src/Denice.CrossPlatform.Windows/Recording/WindowsVideoEncoder.cs:248</code> (<code>catch (SharpGenException …)</code>); <span class="zero">no field holds one</span></td>
+<td class="v yes">counts (anything in those namespaces)</td><td class="v no">doesn't count</td><td class="v yes">counts for CEF, Skia, Vortice; no for SharpGen</td>
+<td>No change today (measured: 0). No field holds one.</td>
+<td>No change today: no field holds one.</td>
+<td class="rec"><b>Don't count them.</b>They're settings and error objects. Nothing native to release.</td></tr>
+
+<tr><td class="n">10</td><td class="what"><b>Library delegate types</b>A delegate declared in the CEF, Skia or Vortice namespaces.</td>
+<td><span class="zero">none in Denice's fields</span></td>
+<td class="v yes">counts (namespace)</td><td class="v no">doesn't count</td><td class="v yes">counts (namespace)</td>
+<td>No change today: 0 fields.</td>
+<td>No change today: 0 fields.</td>
+<td class="rec"><b>Don't count them.</b>A delegate is managed code. Only its target could be native, and that's covered elsewhere.</td></tr>
+
+<tr><td class="n">11</td><td class="what"><b>Any class in a Denice <code>*.Native</code> assembly</b>The types scan's extra rule: it reads a field by which assembly its class lives in.</td>
+<td><code>src/Denice.CrossPlatform.Linux/Desktop/LinuxOwnedTexture.cs:19</code> (<code>_texture</code>, a GpuTexture); 49 fields</td>
+<td class="v no">doesn't count (only if that class is itself a Resource)</td><td class="v yes">counts (scan's extra rule)</td><td class="v no">doesn't count (only if that class is itself a Resource)</td>
+<td>No change. 2 DN0114 and 21 DN0115 findings name such a field today, because those classes are Resources in their own right.</td>
+<td>Listed as native on 49 fields (46 only because of this rule). Resource category if counted directly: +10 types.</td>
+<td class="rec"><b>Don't count by assembly.</b>Judge the class by what it holds. Then the answer doesn't change when a class moves between assemblies.</td></tr>
+
+<tr><td class="n">12</td><td class="what"><b>A struct that holds a native handle</b>A copy of a native struct laid out for a call (X11Event, Overlapped…).</td>
+<td><code>src/Denice.CrossPlatform.Linux.Native/X11Event.cs:8</code>; <code>src/Denice.CrossPlatform.Windows.Native/Overlapped.cs:13</code>; 28 such struct types, 4 fields hold one</td>
+<td class="v no">doesn't count (a struct is a copy)</td><td class="v no">doesn't count (except through row 11)</td><td class="v yes">counts: the struct itself becomes a Resource</td>
+<td>No change. 1 DN0115 finding names such a field, but for another reason.</td>
+<td>If not counted: −28 Resource types. 15 of them are among the 29 "rule says Resource, the decision says something else" conflicts in the types file's report (most decided as External).</td>
+<td class="rec"><b>Don't count it.</b>A struct is a copy of data handed to a call. Whoever made the handle inside owns it.</td></tr>
+
+<tr><td class="n">13</td><td class="what"><b>Pointers and function pointers</b><code>byte*</code>, <code>delegate* unmanaged&lt;…&gt;</code>.</td>
+<td><span class="zero">no production field (only generated COM code in the Windows proof project)</span></td>
+<td class="v yes">counts</td><td class="v yes">counts</td><td class="v no">doesn't count (only a bare nint)</td>
+<td>No change today: 0 fields.</td>
+<td>No change today: 0 fields.</td>
+<td class="rec"><b>Count it.</b>A pointer is a raw native value, exactly like a nint.</td></tr>
+
+<tr><td class="n">14</td><td class="what"><b>MemoryManager&lt;T&gt;</b>A .NET base class for custom memory blocks.</td>
+<td><span class="zero">no Denice type derives from it</span></td>
+<td class="v no">doesn't count</td><td class="v no">doesn't count</td><td class="v yes">counts (named in its written rule)</td>
+<td>No change today: 0 types.</td>
+<td>No change today: 0 types.</td>
+<td class="rec"><b>Count it only if it holds native memory.</b>Its fields show that. A MemoryManager over a managed array has nothing native to release.</td></tr>
+
+<tr><td class="n">15</td><td class="what"><b>NativeRelease</b>A release class named in the scan's written rule.</td>
+<td><span class="zero">no such class exists. <code>NativeReleaseKeeper</code> is a different class (row 8).</span></td>
+<td class="v no">doesn't count</td><td class="v no">doesn't count</td><td class="v yes">counts (by name)</td>
+<td>No change today: 0 types.</td>
+<td>No change today: 0 types.</td>
+<td class="rec"><b>Take it out until such a class exists.</b>Matching on a name that no class has can't be checked, and a future class could match by accident.</td></tr>
+</tbody>
+</table>
+
+<h2>Where all three already agree (not rows)</h2>
+<ul class="agree">
+<li>A bare nint or nuint field counts. Example: <code>src/Denice.CrossPlatform.Linux.Native/Hardware/Desktop/EglGraphics.cs</code>.</li>
+<li>SafeHandle and CriticalHandle count. Examples: AudioOutputUnit, AudioConverterHandle, RetainedObject, TaskMemoryHandle.</li>
+<li>Skia objects count (SKPaint, SKSurface, SKImage, GRContext…). Skia value structs (SKColor, SKPoint, SKRect…) don't.</li>
+<li>Vortice COM objects count (ID3D11Device, IMFSinkWriter…).</li>
+<li>CEF browser proxies and handlers count (CefBrowser, CefRenderHandler, CefAudioHandler). CEF value structs don't.</li>
+<li>COM interfaces (<code>[ComImport]</code>, <code>[GeneratedComInterface]</code>) count. All three now use the same test.</li>
+<li>Ordinary .NET delegates, strings, collections of data and Denice records of plain data don't count.</li>
+</ul>
+</div>
+</body>
+</html>
