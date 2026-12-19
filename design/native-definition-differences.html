@@ -13,7 +13,15 @@ h1{font-size:32px;margin:0 0 10px}
 .says span{display:block;font-size:17px;color:#555}
 .says b{font-size:21px}
 code{font-size:18px;word-break:break-all}
-</style></head><body><main>
+.vote{display:flex;gap:12px;align-items:flex-start;margin-top:16px;flex-wrap:wrap}
+.vote button{font:inherit;font-size:20px;padding:10px 20px;border-radius:10px;border:2px solid #888;background:#fff;cursor:pointer}
+.vote button.rec{border-color:#3a7d44}
+.vote button.on{background:#1b1b1b;color:#fff;border-color:#1b1b1b}
+.vote textarea{font:inherit;font-size:18px;flex:1 1 100%;min-height:70px;padding:10px;border-radius:8px;border:1px solid #bbb}
+.card.done{border:2px solid #3a7d44}
+.bar{position:sticky;top:0;background:#1b1b1b;color:#fff;padding:12px 32px;display:flex;gap:20px;align-items:center;z-index:2;font-size:20px}
+.bar button{font:inherit;font-size:18px;padding:8px 18px;border-radius:8px;border:0;cursor:pointer}
+</style></head><body><div class="bar"><span id="progress"></span><button id="export">Export answers</button></div><main>
 <h1>Native type: where the three definitions disagree</h1>
 <p class="intro">Denice has three separate answers to "does this hold something native that has to be released?": the analyzers (DN0114, DN0115), the types scan's native fields, and the types scan's Resource rule. They disagree on the 15 cases below. Each is a decision for you. Once all are decided, there is one definition, and any new case needs your sign-off.</p>
 <section class="card" id="row1">
@@ -182,4 +190,34 @@ code{font-size:18px;word-break:break-all}
 <p><b>Effect on the rules:</b> No change today: 0 types.</p>
 <p><b>Effect on the types scan:</b> No change today: 0 types.</p>
 </section>
-</main></body></html>
+</main><script>
+const KEY="denice.native-definition.answers";
+const answers=JSON.parse(localStorage.getItem(KEY)??"{}");
+const cards=[...document.querySelectorAll(".card")];
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(answers));render();};
+function render(){
+  let done=0;
+  for(const c of cards){
+    const id=c.id, a=answers[id]??{};
+    c.classList.toggle("done",!!a.choice);
+    if(a.choice) done++;
+    for(const b of c.querySelectorAll(".vote button")) b.classList.toggle("on",b.dataset.v===a.choice);
+  }
+  document.getElementById("progress").textContent=`${done} of ${cards.length} decided`;
+}
+for(const c of cards){
+  const rec=(c.querySelector(".rec").textContent.match(/Recommendation:\s*(Count it|Don't count it)/i)||[])[1]||"";
+  const v=document.createElement("div"); v.className="vote";
+  for(const label of ["Count it","Don't count it","Something else"]){
+    const b=document.createElement("button"); b.textContent=label; b.dataset.v=label;
+    if(rec && label.toLowerCase()===rec.toLowerCase()) b.classList.add("rec");
+    b.onclick=()=>{const a=answers[c.id]??{}; a.choice=a.choice===label?undefined:label; answers[c.id]=a; save();};
+    v.append(b);
+  }
+  const t=document.createElement("textarea"); t.placeholder="Comments (optional)"; t.value=answers[c.id]?.note??"";
+  t.oninput=()=>{const a=answers[c.id]??{}; a.note=t.value; answers[c.id]=a; localStorage.setItem(KEY,JSON.stringify(answers));};
+  v.append(t); c.append(v);
+}
+document.getElementById("export").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(answers,null,1)],{type:"application/json"}));a.download="native-definition-answers.json";a.click();};
+render();
+</script></body></html>
