@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Desktop.Audio;
 
@@ -20,5 +21,6 @@ public interface IRedirectedSource
     /// <param name="right">The right channel to add into.</param>
     /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
     /// <param name="cycle">The mixer cycle index.</param>
+    [AllocationFree]
     void MixInto(Handle source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle);
 }

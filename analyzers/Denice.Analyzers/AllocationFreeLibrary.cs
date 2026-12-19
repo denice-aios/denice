@@ -43,11 +43,10 @@ internal static class AllocationFreeLibrary
         ("System.Array", [Length], "reads the array's length"),
         ("System.Numerics.Vector`1", [Constructor, "get_Count", "get_Item", "CopyTo", "TryCopyTo", "op_Addition", "op_Subtraction", "op_Multiply", "op_Division", "op_UnaryNegation", "get_Zero", "get_One"], "SIMD arithmetic on a value type in registers"),
         ("System.Numerics.Vector", ["get_IsHardwareAccelerated", "Widen", "Narrow", "ConvertToSingle", "ConvertToInt32", "Min", "Max", "Abs", "SquareRoot", "Multiply", "Add", "Subtract"], "SIMD arithmetic on a value type in registers"),
-        ("System.Threading.SemaphoreSlim", ["Release", "Wait"], "takes or gives a count under the semaphore's own lock, made with it; a thread's first blocking wait makes that thread's wait state, once"),
-        ("Denice.Composition.ServiceLookup", ["Get", "All"], "hands back the service remembered for the current layer through Lookup.Remembered, which is [AllocationFree]; only a type's first Get for a layer builds it"),
         ("System.Runtime.InteropServices.GCHandle", ["ToIntPtr", "FromIntPtr", "get_Target", "get_IsAllocated"], "reads or converts a GC handle that already exists"),
         ("System.Runtime.InteropServices.Marshal", ["UnsafeAddrOfPinnedArrayElement"], "computes an address inside an array that is already pinned"),
         ("System.Nullable`1", ["get_HasValue", "get_Value", "GetValueOrDefault"], "reads a value type"),
+        ("System.Collections.Concurrent.ConcurrentQueue`1", ["TryDequeue", "TryPeek", "get_IsEmpty"], "reads or takes an item already queued; only Enqueue makes the queue's segments"),
         ("System.Threading.AsyncLocal`1", ["get_Value"], "reads the value the flow's execution context already holds"),
     ];
 

@@ -19,6 +19,7 @@ internal sealed class WindowsRedirectedMixing : IRedirectedSource
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     public void MixInto(Handle source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (source is WasapiMixerStream { Value: var client })

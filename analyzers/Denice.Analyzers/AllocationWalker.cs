@@ -12,7 +12,8 @@ namespace Denice.Analyzers;
 /// <summary>
 /// Reads one method body for DN0118: every heap allocation in it and every call it makes. A lambda's or local function's
 /// body is not part of the method that holds it: a lambda is an allocation (its delegate), and a local function is read as
-/// a method of its own, followed where it is called. The operand of a <c>throw</c> is not read: it runs only to throw.
+/// a method of its own, followed where it is called. The operand of a <c>throw</c>, and a <c>catch</c>'s filter and handler,
+/// are not read: they run only on the way to or after a throw.
 /// </summary>
 internal sealed class AllocationWalker : OperationWalker
 {
@@ -232,6 +233,12 @@ internal sealed class AllocationWalker : OperationWalker
     public override void VisitThrow(IThrowOperation operation)
     {
         // Runs only to throw: what it makes is the failure's, not the method's work.
+    }
+
+    /// <inheritdoc />
+    public override void VisitCatchClause(ICatchClauseOperation operation)
+    {
+        // A catch's filter and handler run only after something threw: what they make is the failure's.
     }
 
     /// <inheritdoc />

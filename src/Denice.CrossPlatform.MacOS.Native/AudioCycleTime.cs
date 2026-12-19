@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <param name="HostTime">The cycle's host time, in host ticks.</param>
 [StructLayout(LayoutKind.Auto)]
 [method: AllocationFree]
-public readonly record struct AudioCycleTime(double? SampleTime, ulong HostTime)
+public readonly record struct AudioCycleTime([property: AllocationFree] double? SampleTime, [property: AllocationFree] ulong HostTime)
 {
     /// <summary>Gets the output unit whose cycle made this time, or <see langword="null"/> for a time made elsewhere.</summary>
     internal OutputCycle? Cycle { get; init; }

@@ -78,10 +78,12 @@ internal sealed class MixerCore : IMixer
     internal int LastCycleFrames { get; private set; }
 
     /// <inheritdoc />
+    [AllocationFree]
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds) =>
         RenderCycle(left, right, hostNanoseconds, hostNanoseconds, hostNanoseconds);
 
     /// <inheritdoc />
+    [AllocationFree]
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds)
     {
         // Real-time thread: no locks, no allocation; sources are read from an immutable snapshot.

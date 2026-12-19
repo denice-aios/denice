@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -15,6 +16,7 @@ internal sealed class LinuxRedirectedSource : IRedirectedSource
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     public void MixInto(Handle source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (source is not LinuxMixerStream { Value: var stream })
