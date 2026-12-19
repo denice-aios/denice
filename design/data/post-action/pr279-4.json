@@ -1,0 +1,104 @@
+{
+  "id": "pr279-4",
+  "agent": "one-ownership-tracker worker (PR #279 into working, branch one-ownership-tracker, head db40d0ec), fourth review after the fixes for pr279-3",
+  "work": "One commit since cd4880d2. db40d0ec: AlsaPcm.Open frees the token on every failure after allocation, and AlsaEngineRedirection.PlaybackOpened forgets the pcm again when its target throws; a write of a constant raw expression (compiler-folded (nint)(-1) and -1 included) counts as a constant for IsKeptForProcess; the missing DN0110/DN0113 tests; the KeepsForProcess doc and the GivenTo comment. Design site 4f9e3a2b: native-owners step 5 covers FreeGlobalBlock and AppKitExport. PR body updated. CI run 50528456580 green on attempt 2; two 'gate' mirror runs on the same head failed.",
+  "verdict": "minor problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "CI and whether the PR can merge",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The two failed 'gate' runs are not harmless: they block the PR right now. Both are description-edit mirrors. Each polled from 1:40 PM, and at 1:46 PM each copied the real gate's attempt-1 result, which was failure. The real gate passed on attempt 2 at 2:07 PM, but the mirrors were not rerun, so their failures stand. 'working' requires the check 'gate' (app 15368, strict). This head has three gate check runs: success at 2:07 PM and failure at 1:46 PM twice. GitHub reports the PR as BLOCKED and its check rollup as FAILURE. Nothing else blocks it: it is 0 commits behind working, mergeable, not a draft, and working requires no review. For comparison, #305, whose gate runs both passed, is CLEAN.",
+          "where": "runs 50528490849 and 50530877158 (job 'gate', step 'Mirror the real gate of this commit'); .github/actions/ci-proof-plan/edit_gate.py; branch protection of working",
+          "evidence": "Both mirror logs end: 'the real gate concluded failure (https://github.com/denice-aios/denice/actions/runs/50528456580/job/155919184439)'. That job is attempt 1's gate. Check runs named gate on db40d0ec: 155925789721 success 2:07 PM, 155916962882 failure 1:46 PM, 155909507568 failure 1:46 PM. gh pr view 279: mergeStateStatus BLOCKED. GraphQL statusCheckRollup.state: FAILURE. Required contexts: ['gate'].",
+          "fix": "Rerun the two mirror runs (gh run rerun 50528490849, gh run rerun 50530877158). Each will now find the passed real gate and mirror it. Then confirm the PR shows CLEAN."
+        },
+        {
+          "what": "Run 50528456580 for db40d0ec (pull_request) is green on attempt 2: 34 jobs succeeded and 11 were skipped, the same skipped set as before. Attempt 1 failed for the two causes named, and neither is in the code. windows-start hit Azure '(Conflict) Run command extension execution is in progress'. target-tests win-arm64 hit 'vstest.console process failed to connect to testhost process after 90 seconds' on Denice.Tests. Its other suites passed: Analyzers 1581, Runtime 48, CrossPlatform 904. coverage (win-arm64) and gate failed only because of that missing run ('Artifact not found for name: coverage-win-arm64'). On attempt 2: win-arm64 Denice.Tests 921, Runtime 48, Analyzers 1581, CrossPlatform 904. linux-x64 and linux CrossPlatform 884, which is 883 plus the new Linux-only ALSA test. Windows CrossPlatform 904. gpu-linux 16 of 16. Analyzers 1581 on every leg.",
+          "where": "gh run view 50528456580 (attempts 1 and 2); jobs 155916981441, 155909605132, 155918944336",
+          "evidence": "Quoted from the job logs.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "pr279-3 (2): AlsaPcm.Open frees and forgets the token",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Fixed. Open allocates inside the try. On OutOfMemoryException that the target accepts, Open frees the token and returns OutOfMemory. On anything else it frees the token and rethrows. *pcm is written only after PlaybackOpened returns. Freeing zero, when the allocation itself threw, does nothing. PlaybackOpened wraps Target.PlaybackOpened in a catch-all that removes the pcm from _pcms and rethrows. If 'new AlsaEnginePcmState' throws, nothing has been inserted yet. Order is right: the inner catch-all is the first handler found, so the pcm is removed before Open's 'when (engine.Target.Failed(...))' filter runs. The new test APlaybackPcmTheTargetFailsToTake_IsForgottenAgain_SoTheOwnerCanFreeIt uses a target that throws from PlaybackOpened. It checks the engine no longer holds the pcm, that Close returns null and that no stream is open. It ran on both Linux CrossPlatform legs (883 to 884).",
+          "where": "src/Denice.CrossPlatform.Linux.Native/AlsaPcm.Redirection.cs:100-121 (Open); AlsaEngineRedirection.cs:73-97 (PlaybackOpened); tests/Denice.CrossPlatform.Tests/AlsaRedirectionTests.Linux.cs:127-139, 234-263",
+          "evidence": "`nint token = 0; try { token = (nint)NativeMemory.AllocZeroed(HandleBytes); engine.PlaybackOpened(token, device, mode); } catch (OutOfMemoryException failure) when (engine.Target.Failed(failure)) { NativeMemory.Free((void*)token); return OutOfMemory; } catch { NativeMemory.Free((void*)token); throw; } *pcm = token; return 0;`",
+          "fix": "None."
+        },
+        {
+          "what": "The agent says the free inside Open itself cannot be unit-tested. That is true, for two reasons. (a) Open is a private [UnmanagedCallersOnly] method, reachable only through the private Replacements table, and it reads the process-wide static 'redirection'. Redirect sets that static once with CompareExchange and throws on a second install, and nothing resets it. A test could reach Open only by reflection plus a one-shot install for the whole test process, which the Linux PulseAudio redirection path also uses. (b) Even if a test reached it, NativeMemory.Free is not observable without an allocator hook. A test could see Open return -12 and leave *pcm unwritten, but not that the memory was freed. That would be a proxy for the free, not the free itself. The part that a test can observe and that matters, the engine forgetting the pcm so nothing frees it twice or keeps it, is tested. The free is two lines and was checked by reading. No other test would do better without restructuring Open, which is outside this PR's brief.",
+          "where": "AlsaPcm.Redirection.cs:22 (static redirection), 24 (private Replacements), 59-70 (Redirect); PulseAudio.Redirection.cs:140",
+          "evidence": "`if (Interlocked.CompareExchange(ref redirection, engine, null) is not null) { throw new InvalidOperationException(\"Browser ALSA redirection is already installed in this process.\"); }`",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "pr279-3 (1): plan step 5 and the PR body",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Fixed. native-owners.json plan[4] (mac-appkit, step 5) is pushed on design-site at 4f9e3a2b. Its 'shape' names both members this PR adds. It adds an ObjectiveCBlock owner ('GlobalBlock: the block, its descriptor and its signature in one allocation' / 'frees it in Dispose; the block owner (SpeechSynthesizerHook, AccessibilityDisplay) disposes it'). Its 'removes' now drops 'or block' from the process-lifetime exception and says 'global blocks become ObjectiveCBlock owners, so GlobalBlock/FreeGlobalBlock stop passing nint; AppKitApplication.AppKitExport goes away'. AppKitApplication's owner row now includes 'the one AppKit library handle and the exports looked up in it'. native-owners.html renders from this JSON. The PR body's 'New members' section points at step 5 and names design-site 4f9e3a2b.",
+          "where": "design/data/native-owners.json plan[4]; design/tools/native-owners.py; PR #279 body 'What moved'",
+          "evidence": "git show 4f9e3a2b: native-owners.json and tools/native-owners.py only; in origin/design-site.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "pr279-3 (3), (4), (5): tests, folded sentinels, texts",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "(3) Fixed, and the body's claims match the tests. DN0113: new ALibraryHandleAnUnregisteredOwnersInstanceFieldKeeps_IsReported. The field-copy test is now a Theory over 'static ' and '' run in a Shared registration, and both report 'field 'Subject._kept''. The static case moved from an unregistered owner to a Shared one. That is not weaker: statics pass the Shared gate anyway, so this tests the value rule itself. DN0110: new AnOwnerServicesInstanceFieldCopiedFromAnotherFieldOfTheClass_DoesNotHideTheAllocation asserts the '_scratch' allocation is still reported. The body's matching sentence reads 'DN0110 reports the copied allocation on the field that owns it; the copy owns nothing, so it hides nothing.' The count adds up: 1573 + 8 new cases = 1581, which matches the body and every CI leg.",
+          "where": "analyzers/Denice.Analyzers.Tests/NativeValueConfinementAnalyzerTests.cs:194-226; NativeOwnershipTests.cs:232-249; PR body 'Kept for the process', 'Checks'",
+          "evidence": "CI: 'Passed: 1581, Total: 1581' on every Analyzers leg.",
+          "fix": "None."
+        },
+        {
+          "what": "(4) Fixed for assignments. Store(IOperation) now passes NativeThings.IsConstantRaw(value) into FieldWrite.IsConstant, and IsConstant accepts it first. IsConstantRaw accepts any operation with a ConstantValue, so folded (nint)(-1) and -1 count, and the single sentinel check is kept. Tests on both rules: DN0113 for (nint)(-1), -1 and new IntPtr(-1) on a static library field; DN0110 for (nint)(-1) and -1 on a Shared owner's instance library field. One small gap remains, found by reading and not run: the ref-argument path (Interlocked.Exchange(ref _f, value) or Volatile.Write) calls the PointsTo overload of Store, which defaults isConstant to false. So a folded sentinel written that way is still not a constant. This fails safe: the field is reported, and nothing is hidden. No production code does this today, as far as this review read; that was not checked with the rule code.",
+          "where": "analyzers/Denice.Analyzers/OwnershipFacts.cs:252-255 IsConstant, 507-516 ref-argument Store, 545-553 Store; FieldWrite.cs:21-44; NativeThings.cs:131-138",
+          "evidence": "`Store(body, slot, body.ValueOf(value.Value), null);` (ref argument) against `Store(body, slot, body.ValueOf(value), valueType, NativeThings.IsConstantRaw(value));`",
+          "fix": "Pass NativeThings.IsConstantRaw(value.Value) on the ref-argument path too, and add one test such as `Interlocked.Exchange(ref _library, (nint)(-1))` on a library field."
+        },
+        {
+          "what": "(5) Fixed. NativeOwnerTable.KeepsForProcess's doc now says 'DN0109, DN0110 and DN0113 read the class test here alone'. The comment '// The values a call is given: its arguments and the object it is made on.' is back above GivenTo, and IsConstant has its own comment.",
+          "where": "analyzers/Denice.Analyzers/NativeOwnerTable.cs:63-68; OwnershipFacts.cs:250-259",
+          "evidence": "Quoted from db40d0ec.",
+          "fix": "None."
+        },
+        {
+          "what": "Not verified: the body says the counts table was recounted at db40d0ec with the same numbers as at cd4880d2. This review cannot recount, because it is read-only with no builds. The claim is plausible. This round changes no production field, and the analyzer change only accepts more constant writes, which could only lower DN0113.",
+          "where": "PR body 'Counts per RID'",
+          "evidence": "git diff cd4880d2 db40d0ec --stat: src/ change is AlsaPcm.Redirection.cs and AlsaEngineRedirection.cs only.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "Rule breaks, suppressions, weakened tests, scope",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "No suppressions: the added lines have no pragma, SuppressMessage, NoWarn, WarningsNotAsErrors or Skip. No test is removed or loosened. The one changed test became a Theory that keeps the static case and adds the instance case. Nothing beyond the brief: cd4880d2..db40d0ec touches 8 files, all under analyzers/, src/Denice.CrossPlatform.Linux.Native and tests/Denice.CrossPlatform.Tests. The design-site commit touches the native-owners data and its tool only.",
+          "where": "git diff cd4880d2 db40d0ec; git show 4f9e3a2b --stat",
+          "evidence": "8 files changed, 139 insertions(+), 21 deletions(-).",
+          "fix": "None."
+        }
+      ]
+    }
+  ],
+  "decisions": []
+}
