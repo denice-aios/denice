@@ -229,6 +229,25 @@ public class NativeOwnershipTests
             "        private nint _memory;\n        public void Take() { _memory = Marshal.AllocHGlobal(16); }",
             shared: true));
 
+    [Fact]
+    public async Task AnOwnerServicesInstanceFieldCopiedFromAnotherFieldOfTheClass_DoesNotHideTheAllocation()
+    {
+        // DN0110 reports the allocation on the field that owns it; the copy owns nothing, and it keeps nothing for the
+        // process either, so the allocation is still reported.
+        const string members = "        private nint _scratch;\n        private nint _kept;\n"
+            + "        public void Take() { _scratch = Marshal.AllocHGlobal(16); _kept = _scratch; }";
+
+        Diagnostic[] reported = await Dn0110InRegistrationAsync(members, shared: true);
+
+        Assert.Contains(reported, diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("'_scratch'", System.StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("(nint)(-1)")]
+    [InlineData("-1")]
+    public async Task AnOwnerServicesLibraryFieldAlsoResetToAConstantSentinel_IsKeptForTheProcess(string sentinel) =>
+        Assert.Empty(await Dn0110InRegistrationAsync(LoadsIntoInstanceField + "\n        public void Forget() { _library = " + sentinel + "; }", shared: true));
+
     private static async Task<Diagnostic[]> Dn0110InRegistrationAsync(string members, bool shared) =>
         (await NativeOwnerFixture.RunInRegistrationFileAsync(
             new DisposeOwnedFieldsAnalyzer(NativeOwnerFixture.Table),

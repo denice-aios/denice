@@ -247,12 +247,14 @@ internal sealed partial class OwnershipFacts
         (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
         || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source));
 
-    // The values a call is given: its arguments and the object it is made on.
-    // A write of a constant only: zero, or a raw value made from a constant number (a sentinel such as new IntPtr(-1)).
+    // A write of a constant only: a constant raw expression ((nint)(-1), new IntPtr(-1)), or a value that can only be zero
+    // or such a constant.
     private static bool IsConstant(FieldWrite write) =>
-        write.Body is not null && write.Value.Kind == PointsToKind.Known && !write.Value.Locations.IsEmpty
-        && write.Value.Locations.All(location => location.IsNull || (location.Creation is { } made && NativeThings.IsConstantRaw(made)));
+        write.IsConstant
+        || (write.Body is not null && write.Value.Kind == PointsToKind.Known && !write.Value.Locations.IsEmpty
+            && write.Value.Locations.All(location => location.IsNull || (location.Creation is { } made && NativeThings.IsConstantRaw(made))));
 
+    // The values a call is given: its arguments and the object it is made on.
     private static IEnumerable<IOperation> GivenTo(IInvocationOperation call) =>
         call.Arguments.Select(argument => argument.Value).Append(call.Instance).OfType<IOperation>();
 
@@ -540,14 +542,15 @@ internal sealed partial class OwnershipFacts
         }
     }
 
-    private void Store(OwnershipBody body, StoredSlot? slot, IOperation value, ITypeSymbol? valueType) => Store(body, slot, body.ValueOf(value), valueType);
+    private void Store(OwnershipBody body, StoredSlot? slot, IOperation value, ITypeSymbol? valueType) =>
+        Store(body, slot, body.ValueOf(value), valueType, NativeThings.IsConstantRaw(value));
 
-    private void Store(OwnershipBody body, StoredSlot? slot, PointsTo value, ITypeSymbol? valueType)
+    private void Store(OwnershipBody body, StoredSlot? slot, PointsTo value, ITypeSymbol? valueType, bool isConstant = false)
     {
         if (slot is not null)
         {
             string? writer = IsInside(body.Member, slot.Holder) ? null : body.Member.ContainingType?.Name ?? body.Member.Name;
-            Add(slot, new FieldWrite(body, value, valueType, writer));
+            Add(slot, new FieldWrite(body, value, valueType, writer, isConstant));
         }
     }
 

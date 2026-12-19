@@ -192,17 +192,37 @@ public class NativeValueConfinementAnalyzerTests
         Assert.Single(await RunInRegistrationAsync("        private nint _memory;\n        public void Take() { _memory = Marshal.AllocHGlobal(16); }", shared: true));
 
     [Fact]
-    public async Task ANativeOwnersFieldCopiedFromAnotherFieldOfTheClass_IsReported()
+    public async Task ALibraryHandleAnUnregisteredOwnersInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await RunAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, LoadsIntoInstanceField), NativeOwnerFixture.NativeAssembly));
+
+    [Theory]
+    [InlineData("static ")]
+    [InlineData("")]
+    public async Task ANativeOwnersFieldCopiedFromAnotherFieldOfTheClass_IsReported(string modifier)
     {
-        const string members = """
-                    private static nint _scratch = Marshal.AllocHGlobal(16);
-                    private static nint _kept;
+        string members = $$"""
+                    private {{modifier}}nint _scratch = Marshal.AllocHGlobal(16);
+                    private {{modifier}}nint _kept;
                     public void Keep() { _kept = _scratch; }
             """;
 
-        string[] reported = await RunAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members), NativeOwnerFixture.NativeAssembly);
+        string[] reported = await RunInRegistrationAsync(members, shared: true);
 
         Assert.Contains(reported, message => message.StartsWith("field 'Subject._kept'", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("(nint)(-1)")]
+    [InlineData("-1")]
+    [InlineData("new IntPtr(-1)")]
+    public async Task ALibraryHandleFieldAlsoResetToAConstantSentinel_IsKeptForTheProcess(string sentinel)
+    {
+        string members = $$"""
+                    private static nint _library = NativeLibrary.Load("libasound.so.2");
+                    public void Forget() { _library = {{sentinel}}; }
+            """;
+
+        Assert.Empty(await RunAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members), NativeOwnerFixture.NativeAssembly));
     }
 
     [Fact]
