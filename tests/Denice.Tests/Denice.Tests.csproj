@@ -36,6 +36,13 @@
           LinkBase="Fixtures/CodeSignature" />
   </ItemGroup>
 
+  <!-- Tim's approved graphics-crash diagnostics script itself, not a copy: GraphicsCrashScriptTests runs it, so a change
+       to the script's shape fails those tests. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../diagnostics/graphics-crash.yaml" Link="Diagnostics/graphics-crash.yaml"
+                      LogicalName="Denice.Tests.Diagnostics.graphics-crash.yaml" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Include="Fixtures/Sigstore/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures/Sigstore" />
   </ItemGroup>

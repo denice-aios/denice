@@ -154,11 +154,11 @@ public sealed class StrictYamlReaderTests
             "    with: { card: cpu }",
             "- end:");
 
-        Refusal(text).Should().Be("Line 6: \u201cwith\u201d is already on line 5. A key appears once.");
+        Refusal(text).Should().Be("Line 6: with is already on line 5. A key appears once.");
     }
 
     [Theory]
-    [InlineData("a: { b: 1, b: 2 }", "Line 1: \u201cb\u201d is already on line 1. A key appears once.")]
+    [InlineData("a: { b: 1, b: 2 }", "Line 1: b is already on line 1. A key appears once.")]
     [InlineData("a: &anchor 1", "Line 1: Anchors, aliases and tags ('&', '*', '!') are not supported.")]
     [InlineData("a: *alias", "Line 1: Anchors, aliases and tags ('&', '*', '!') are not supported.")]
     [InlineData("a: !tag 1", "Line 1: Anchors, aliases and tags ('&', '*', '!') are not supported.")]
@@ -178,7 +178,7 @@ public sealed class StrictYamlReaderTests
     [InlineData("a: [ x # comment ]", "Line 1: The '[' is not closed on this line; flow { } and [ ] stay on one line.")]
     [InlineData("a: [ x y: z ]", "Line 1: Expected ',' or ']' after a value, not ':'.")]
     [InlineData("a: [ x, , y ]", "Line 1: A value is missing.")]
-    [InlineData("a: { b }", "Line 1: Expected ':' after the key \u201cb\u201d.")]
+    [InlineData("a: { b }", "Line 1: Expected : after the key b.")]
     [InlineData("a: [ - x ]", "Line 1: A list item ('- ') cannot be inside { } or [ ]; separate the items with commas.")]
     [InlineData("a: - x", "Line 1: A list cannot start on its key's line; put each item on its own line.")]
     [InlineData("a: [ `x ]", "Line 1: '`' cannot start a name or a value.")]
@@ -207,7 +207,7 @@ public sealed class StrictYamlReaderTests
     {
         string text = "a: 1\r\n\r\n# note\r\nb: 2\r\nb: 3\r\n";
 
-        Refusal(text).Should().Be("Line 5: \u201cb\u201d is already on line 4. A key appears once.");
+        Refusal(text).Should().Be("Line 5: b is already on line 4. A key appears once.");
     }
 
     [Fact]

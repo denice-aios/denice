@@ -14,22 +14,23 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The Windows rows of the production native owner table (step 4): ANGLE, Direct3D 11, DXGI and Media Foundation are owned
-/// by the adapters in <c>Denice.CrossPlatform.Windows.Hardware</c>; user32, shcore, ole32, combase, winmm, mmdevapi and
+/// by the adapters in <c>Denice.CrossPlatform.Windows.Native</c>'s hardware area; user32, shcore, ole32, combase, winmm, mmdevapi and
 /// kernel32's module, page-protection and ordinal lookups by the owners in <c>Denice.CrossPlatform.Windows.Native</c>
-/// (step 10). Every Windows assembly is enforced, so only an owner class may call its library or use <c>Marshal</c>. Run
+/// (step 10); and kernel32.dll's file, system-information and process calls, wintrust.dll and advapi32.dll's registry read
+/// by the owners there too, so no row names the per-OS assembly. Every Windows assembly is enforced, so only an owner class may call its library or use <c>Marshal</c>. Run
 /// with the production analyzers.
 /// </summary>
 public class WindowsNativeOwnerRowsTests
 {
-    private const string Hardware = "Denice.CrossPlatform.Windows.Hardware";
+    private const string HardwareNamespace = "Denice.CrossPlatform.Windows.Native.Hardware";
     private const string PerOs = "Denice.CrossPlatform.Windows";
     private const string WindowsNative = "Denice.CrossPlatform.Windows.Native";
-    private const string Desktop = Hardware + ".Desktop";
-    private const string Recording = Hardware + ".Recording";
+    private const string Desktop = HardwareNamespace + ".Desktop";
+    private const string Recording = HardwareNamespace + ".Recording";
 
     // The production owner interfaces, declared the way the product declares them.
     private const string OwnerInterfaces = """
-        namespace Denice.CrossPlatform.Windows.Hardware.Desktop
+        namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop
         {
             public interface IAngle { }
             public interface IGraphicsAdapters { }
@@ -39,7 +40,7 @@ public class WindowsNativeOwnerRowsTests
             public interface IGpuSharedFence { }
         }
 
-        namespace Denice.CrossPlatform.Windows.Hardware.Recording
+        namespace Denice.CrossPlatform.Windows.Native.Hardware.Recording
         {
             public interface IVideoProcessor { }
             public interface ISinkWriter { }
@@ -63,13 +64,13 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateDXGISurfaceBuffer", Recording, "ISinkWriter")]
     [InlineData(NativeOwners.MediaFoundationReadWrite, "MFCreateSinkWriterFromURL", Recording, "ISinkWriter")]
     [InlineData(NativeOwners.MediaFoundationReadWrite, "MFCreateSourceReaderFromURL", Recording, "IMediaReader")]
-    public void EachWindowsRow_ResolvesToItsOwnerInTheHardwareAssembly(string library, string symbol, string ownerNamespace, string owner)
+    public void EachWindowsRow_ResolvesToItsOwnerInTheHardwareArea(string library, string symbol, string ownerNamespace, string owner)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
 
         Assert.Equal(ownerNamespace, row.Namespace);
         Assert.Equal(owner, row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(Hardware)));
+        Assert.True(row.Gate(CSharpCompilation.Create(WindowsNative)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
     }
 
@@ -95,7 +96,6 @@ public class WindowsNativeOwnerRowsTests
         Assert.Equal("IWin32Window", row.Name);
         Assert.True(row.Gate(CSharpCompilation.Create(WindowsNative)));
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(Hardware)));
     }
 
     [Theory]
@@ -110,7 +110,17 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.MMDevApi, "", "IImagePatcher")]
     [InlineData(NativeOwners.WinMM, "waveOutOpen", "IWaveOutHooks")]
     [InlineData(NativeOwners.WinMM, "", "IWaveOutHooks")]
-    public void TheComRuntimeTheModulePatcherAndTheWaveOutHooks_AreOwnedInTheNativeAssembly(string library, string symbol, string owner)
+    [InlineData(NativeOwners.Kernel32Dll, "CreateFileW", "IKernelFiles")]
+    [InlineData(NativeOwners.Kernel32Dll, "DeviceIoControl", "IKernelFiles")]
+    [InlineData(NativeOwners.Kernel32Dll, "LockFileEx", "IKernelFiles")]
+    [InlineData(NativeOwners.Kernel32Dll, "GetFileInformationByHandleEx", "IKernelFiles")]
+    [InlineData(NativeOwners.WinTrust, "WinVerifyTrust", "IAuthenticode")]
+    [InlineData(NativeOwners.WinTrust, "", "IAuthenticode")]
+    [InlineData(NativeOwners.Kernel32Dll, "GetSystemFirmwareTable", "ISystemInformation")]
+    [InlineData(NativeOwners.Kernel32Dll, "IsWow64Process2", "ISystemInformation")]
+    [InlineData(NativeOwners.Kernel32Dll, "GetLogicalProcessorInformationEx", "ISystemInformation")]
+    [InlineData(NativeOwners.Advapi32, "RegGetValueW", "ISystemInformation")]
+    public void TheNonGpuOwners_AreOwnedInTheNativeAssembly(string library, string symbol, string owner)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
 
@@ -121,19 +131,28 @@ public class WindowsNativeOwnerRowsTests
     }
 
     [Theory]
-    [InlineData(NativeOwners.Kernel32Dll, "CreateFileW")]
-    [InlineData(NativeOwners.Kernel32Dll, "LockFileEx")]
-    [InlineData(NativeOwners.WinTrust, "WinVerifyTrust")]
-    [InlineData(NativeOwners.WinTrust, "")]
-    public void TheFileCallsAndAuthenticode_AreOwnedByTheFilesystemOwnerInThePerOsAssembly(string library, string symbol)
+    [InlineData("OpenProcess")]
+    [InlineData("WaitForSingleObject")]
+    [InlineData("GetExitCodeProcess")]
+    [InlineData("CloseHandle")]
+    public void TheProcessCalls_AreOwnedByTheProcessExitsInTheNativeAssembly(string symbol)
     {
-        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.Kernel32Dll, symbol));
 
-        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
-        Assert.Equal("IPlatformFileSystem", row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(WindowsNative)));
+        Assert.Equal(NativeOwners.DesktopBrowserNamespace, row.Namespace);
+        Assert.Equal(NativeOwners.ProcessExitsName, row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(WindowsNative)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
     }
+
+    [Theory]
+    [InlineData(NativeOwners.Kernel32Dll, "CreateFileW")]
+    [InlineData(NativeOwners.WinTrust, "WinVerifyTrust")]
+    [InlineData(NativeOwners.Kernel32Dll, "GetSystemFirmwareTable")]
+    [InlineData(NativeOwners.Advapi32, "RegGetValueW")]
+    [InlineData(NativeOwners.Kernel32Dll, "OpenProcess")]
+    public async Task AFileSystemOrProcessImport_InThePerOsAssembly_IsRefused(string library, string entryPoint) =>
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs, string.Empty, library, entryPoint), PerOs));
 
     [Theory]
     [InlineData(NativeOwners.Ole32, "CoCreateInstance", ".Browser")]
@@ -144,21 +163,6 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.User32, "SetWindowTextW", ".Desktop")]
     public async Task AnOwnedImport_InThePerOsAssembly_IsRefused(string library, string entryPoint, string area) =>
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + area, string.Empty, library, entryPoint), PerOs));
-
-    [Theory]
-    [InlineData(NativeOwners.Kernel32Dll, "GetSystemFirmwareTable")]
-    [InlineData(NativeOwners.Kernel32Dll, "IsWow64Process2")]
-    [InlineData(NativeOwners.Kernel32Dll, "GetLogicalProcessorInformationEx")]
-    [InlineData(NativeOwners.Advapi32, "RegGetValueW")]
-    public void TheSystemInformationReads_AreOwnedByThePlatformSystemInThePerOsAssembly(string library, string symbol)
-    {
-        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
-
-        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
-        Assert.Equal("IPlatformSystem", row.Name);
-        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
-        Assert.False(row.Gate(CSharpCompilation.Create(WindowsNative)));
-    }
 
     [Fact]
     public void EveryWindowsSymbolHasExactlyOneOwner()
@@ -174,21 +178,21 @@ public class WindowsNativeOwnerRowsTests
     }
 
     [Fact]
-    public void EveryDn0104WindowsLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
-        AssertEveryDn0104LibraryIsOwnedOnlyBy(Hardware);
+    public void EveryDn0104WindowsLibrary_IsOwnedOnlyByTheNativeAssembly() =>
+        AssertEveryDn0104LibraryIsOwnedOnlyBy(WindowsNative);
 
     [Theory]
     [InlineData("EGL_Initialize")]
     [InlineData("glFinish")]
-    public async Task TheAngleOwnerClassInTheHardwareAssembly_MayCallAngle(string entryPoint) =>
-        Assert.Empty(await RunDn0101Async(Import(Desktop, "IAngle", NativeOwners.Angle, entryPoint), Hardware));
+    public async Task TheAngleOwnerClassInTheHardwareArea_MayCallAngle(string entryPoint) =>
+        Assert.Empty(await RunDn0101Async(Import(Desktop, "IAngle", NativeOwners.Angle, entryPoint), WindowsNative));
 
     [Theory]
     [InlineData(Desktop, "")]
     [InlineData(Desktop, "IGpuDevice")]
     [InlineData(Recording, "ISinkWriter")]
-    public async Task ANonOwnerClassInTheHardwareAssembly_CallingAngle_IsReported(string area, string owner) =>
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, NativeOwners.Angle, "EGL_Initialize"), Hardware));
+    public async Task ANonOwnerClassInTheHardwareArea_CallingAngle_IsReported(string area, string owner) =>
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, NativeOwners.Angle, "EGL_Initialize"), WindowsNative));
 
     [Fact]
     public async Task AnAngleImport_InThePerOsAssembly_IsRefused() =>
@@ -199,34 +203,30 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(Recording, "IMediaReader")]
     [InlineData(Desktop, "IAngle")]
     public async Task AMarshalUse_InAnOwnerClass_IsAllowed(string area, string owner) =>
-        Assert.Empty(await RunDn0101Async(MarshalUse(area, owner), Hardware));
+        Assert.Empty(await RunDn0101Async(MarshalUse(area, owner), WindowsNative));
 
     [Fact]
     public async Task AMarshalUse_OutsideEveryOwnerClass_IsReported() =>
-        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(MarshalUse(Recording, string.Empty), Hardware)).Id);
+        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(MarshalUse(Recording, string.Empty), WindowsNative)).Id);
 
     [Theory]
     [InlineData(NativeOwners.Kernel32, "VirtualProtect", ".Recording")]
     [InlineData(NativeOwners.Kernel32, "VirtualProtect", ".Desktop")]
-    public async Task TheHardwareAssembly_MayNotPatchImages(string library, string entryPoint, string area)
+    public async Task TheHardwareArea_MayNotPatchImages(string library, string entryPoint, string area)
     {
         // Page protection is the module patcher's (IImagePatcher in Denice.CrossPlatform.Windows.Native), in neither the
-        // per-OS library nor the hardware assembly.
+        // per-OS library nor the hardware area.
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Hardware + area, string.Empty, library, entryPoint), Hardware));
-        Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(HardwareNamespace + area, string.Empty, library, entryPoint), WindowsNative));
+        Assert.False(CrossPlatformBoundary.IsOsLibrary(WindowsNative));
         Assert.True(CrossPlatformBoundary.IsOsLibrary(PerOs));
     }
 
+    // The hardware area stays free of pointer code (the Native.Hardware namespaces): in an owner and in a class that owns no
+    // library alike, the unsafe modifier and the pointer type are each reported.
     [Fact]
-    public async Task UnsafeCode_IsReportedInTheHardwareAssemblyEvenInAnOwner()
-    {
-        // The unsafe modifier and the pointer type, each reported: the hardware assembly is not a *.Native assembly.
-        ImmutableArray<Diagnostic> reported = await AnalyzerRunner.RunAsync(new UnsafeOnlyInNativeOwnerAnalyzer(), Unsafe(Recording, "ISinkWriter"), Hardware, allowUnsafe: true);
-
-        Assert.Equal(2, reported.Length);
-        Assert.All(reported, diagnostic => Assert.Equal(UnsafeOnlyInNativeOwnerAnalyzer.DiagnosticId, diagnostic.Id));
-    }
+    public Task UnsafeCode_InTheHardwareArea_IsReported_EvenInAnOwner() =>
+        NativeOwnerFixture.AssertUnsafeReportedInEach(WindowsNative, Unsafe(Recording, "ISinkWriter"), Unsafe(Recording, string.Empty));
 
     private static string Implements(string owner) =>
         string.IsNullOrEmpty(owner) ? string.Empty : " : " + OwnerNamespaceOf(owner) + "." + owner;

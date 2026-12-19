@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
+using Denice.CrossPlatform.Audio;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;

@@ -21,9 +21,17 @@
   </ItemGroup>
 
   <!-- The analyzer is unsigned (signing.props excludes DeniceIsAnalyzerProject), so the test project reaches the
-       analyzer's internal helpers (CompositionPoint, the native owner table) directly, with no public-key injection. -->
+       analyzer's internal helpers (CompositionPoint, the native owner table) directly, with no public-key injection, as
+       the located-types pass (eng/located-types) reaches LocatedRegistrations. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Analyzers.Tests" />
+    <InternalsVisibleTo Include="LocatedTypes" />
   </ItemGroup>
+
+  <!-- The located-types pass (eng/located-types) builds on this project's LocatedRegistrations and runs while the binary
+       categories file is written, so this project is built before that file exists and never waits on it. -->
+  <PropertyGroup>
+    <DeniceBuildsBeforeBinaryCategories>true</DeniceBuildsBeforeBinaryCategories>
+  </PropertyGroup>
 
 </Project>

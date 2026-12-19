@@ -42,9 +42,9 @@ internal static class ContractInterfaces
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IPlatformFileSystem"));
 
     /// <summary>
-    /// The platform system-information owner (<c>IPlatformSystem</c>) — matched against by the OS-divergent rule (DN0101):
-    /// the per-OS class implementing it owns its own native system calls (the macOS <c>sysctlbyname</c> machine-model read),
-    /// as the <see cref="PlatformFileSystem"/> implementer owns the file system's.
+    /// The platform system-information owner (<c>IPlatformSystem</c>) — one of the owned boundary services whose single
+    /// implementing class DN0025 guards against a second implementer. Its native system calls are no longer its own: each
+    /// OS's are made by a native owner in that OS's <c>*.Native</c> assembly, which the per-OS class reads through.
     /// </summary>
     internal static readonly ImmutableArray<(string Namespace, string Name)> PlatformSystem =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IPlatformSystem"));

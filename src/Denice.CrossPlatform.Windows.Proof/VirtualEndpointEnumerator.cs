@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
-using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
@@ -13,7 +12,8 @@ namespace Denice.CrossPlatform.Windows.Proof;
 /// render endpoint, and by its id. The redirecting enumerator wraps what this returns, as it wraps real endpoints.
 /// </summary>
 /// <param name="real">The system's enumerator.</param>
-internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real) : IMMDeviceEnumerator
+/// <param name="sink">The redirection's sink, which the virtual endpoint's clients report to.</param>
+internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real, ICefAudioSink sink) : IMMDeviceEnumerator
 {
     /// <summary>The virtual endpoint's id.</summary>
     internal const string VirtualId = "{0.0.0.00000000}.{denice-virtual-render-endpoint}";
@@ -37,7 +37,7 @@ internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real) : IMMD
         if (flow is Render or All && count == 0 && (stateMask & Active) != 0)
         {
             _ = com.Release(devices);
-            devices = com.Expose(new VirtualCollection(), typeof(IMMDeviceCollection).GUID);
+            devices = com.Expose(new VirtualCollection(sink), typeof(IMMDeviceCollection).GUID);
             AudioTrace.Count("virtual endpoint supplied in EnumAudioEndpoints");
             status = ComNative.Ok;
         }
@@ -55,7 +55,7 @@ internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real) : IMMD
         }
 
         AudioTrace.Count("virtual endpoint supplied as default");
-        endpoint = Virtual();
+        endpoint = Virtual(sink);
         return ComNative.Ok;
     }
 
@@ -64,7 +64,7 @@ internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real) : IMMD
     {
         if (string.Equals(ServiceLookup.Get<IComRuntime>().ReadString(id), VirtualId, StringComparison.Ordinal))
         {
-            device = Virtual();
+            device = Virtual(sink);
             return ComNative.Ok;
         }
 
@@ -78,6 +78,7 @@ internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real) : IMMD
     public int UnregisterEndpointNotificationCallback(nint client) => real.UnregisterEndpointNotificationCallback(client);
 
     /// <summary>Creates the virtual endpoint, with one reference for the caller.</summary>
+    /// <param name="sink">The redirection's sink, which the endpoint's clients report to.</param>
     /// <returns>Its IMMDevice.</returns>
-    internal static nint Virtual() => ServiceLookup.Get<IComRuntime>().Expose(new VirtualDevice(), typeof(IMMDevice).GUID);
+    internal static nint Virtual(ICefAudioSink sink) => ServiceLookup.Get<IComRuntime>().Expose(new VirtualDevice(sink), typeof(IMMDevice).GUID);
 }

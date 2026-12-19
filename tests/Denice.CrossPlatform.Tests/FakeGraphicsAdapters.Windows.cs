@@ -1,8 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 using Denice.TestHelpers;
+using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -44,10 +46,10 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     internal bool IsDisposed { get; private set; }
 
     /// <inheritdoc />
-    public GraphicsAdaptersState Open() => new(null!);
+    public Handle Open() => new AdapterEnumeration(new GraphicsAdaptersState(null!));
 
     /// <inheritdoc />
-    public bool TryDescribe(GraphicsAdaptersState adapters, uint index, out DisplayAdapter adapter)
+    public bool TryDescribe(Handle adapters, uint index, out DisplayAdapter adapter)
     {
         bool exists = index < _adapters.Length;
         adapter = exists ? _adapters[index] : default;
@@ -55,7 +57,7 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     }
 
     /// <inheritdoc />
-    public int CreateDevice(GraphicsAdaptersState adapters, uint index, out GpuDeviceState? device)
+    public int CreateDevice(Handle adapters, uint index, out Handle? device)
     {
         CreateAttempts.Add(index);
         if (Failures.TryGetValue(index, out int failure))
@@ -71,7 +73,7 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     }
 
     /// <inheritdoc />
-    public int CreateDeviceByLuid(GraphicsAdaptersState adapters, long luid, out GpuDeviceState? device)
+    public int CreateDeviceByLuid(Handle adapters, long luid, out Handle? device)
     {
         int index = Array.FindIndex(_adapters, adapter => adapter.Luid == luid);
         if (index < 0)
@@ -85,114 +87,116 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     }
 
     /// <inheritdoc />
-    public void Close(GraphicsAdaptersState adapters) => IsDisposed = true;
+    public void Close(Handle adapters) => IsDisposed = true;
 
     /// <inheritdoc />
-    public nint NativePointer(GpuDeviceState device) => FakeGpuDevice.Pointer;
+    Handle IGpuDevice.NativePointer(Handle device) => new Direct3DDevicePointer(FakeGpuDevice.Pointer);
 
     /// <inheritdoc />
-    public bool IsMultithreadProtected(GpuDeviceState device) => Of<FakeGpuDevice>(device).IsMultithreadProtected;
+    public bool IsMultithreadProtected(Handle device) => Of<FakeGpuDevice>(device).IsMultithreadProtected;
 
     /// <inheritdoc />
-    public DisplayAdapter Adapter(GpuDeviceState device) => Of<FakeGpuDevice>(device).Adapter;
+    public DisplayAdapter Adapter(Handle device) => Of<FakeGpuDevice>(device).Adapter;
 
     /// <inheritdoc />
-    public int RemovedReason(GpuDeviceState device) => Of<FakeGpuDevice>(device).RemovedReason;
+    public int RemovedReason(Handle device) => Of<FakeGpuDevice>(device).RemovedReason;
 
     /// <inheritdoc />
-    public void ProtectMultithreaded(GpuDeviceState device) => Of<FakeGpuDevice>(device).ProtectMultithreaded();
+    public void ProtectMultithreaded(Handle device) => Of<FakeGpuDevice>(device).ProtectMultithreaded();
 
     /// <inheritdoc />
-    public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
+    public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
         Of<FakeGpuDevice>(device).CreateTexture(width, height, format, use).State;
 
     /// <inheritdoc />
-    public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
+    public Handle CreateTexture(Handle device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
         CreateTexture(device, width, height, format, use);
 
     /// <inheritdoc />
-    public GpuTextureState OpenSharedTexture(GpuDeviceState device, nint handle) => Of<FakeGpuDevice>(device).OpenSharedTexture(handle).State;
+    public Handle BorrowFrame(CefAcceleratedPaintInfo info) => BorrowedTexture.From(info);
 
     /// <inheritdoc />
-    public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source) =>
+    public Handle OpenSharedTexture(Handle device, Handle handle) => Of<FakeGpuDevice>(device).OpenSharedTexture(GpuDevice.SharedHandle(handle)).State;
+
+    /// <inheritdoc />
+    public void Copy(Handle device, Handle destination, Handle source) =>
         Of<FakeGpuDevice>(device).Copy(Of<FakeGpuTexture>(destination), Of<FakeGpuTexture>(source));
 
     /// <inheritdoc />
-    public GpuFenceState CreateFence(GpuDeviceState device) => Of<FakeGpuDevice>(device).CreateFence().State;
+    public Handle CreateFence(Handle device) => Of<FakeGpuDevice>(device).CreateFence().State;
 
     /// <inheritdoc />
-    public GpuSharedFenceState CreateSharedFence(GpuDeviceState device) => Of<FakeGpuDevice>(device).CreateSharedFence().State;
+    public Handle CreateSharedFence(Handle device) => Of<FakeGpuDevice>(device).CreateSharedFence().State;
 
     /// <inheritdoc />
-    public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle) =>
-        Of<FakeGpuDevice>(device).OpenSharedFence((FakeGpuSharedFence)_shared[handle]).State;
+    public Handle OpenSharedFence(Handle device, Handle handle) =>
+        Of<FakeGpuDevice>(device).OpenSharedFence((FakeGpuSharedFence)_shared[((FenceShare)handle).Value]).State;
 
     /// <inheritdoc />
-    public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => Of<FakeGpuDevice>(device).Processor.State;
+    public Handle CreateVideoProcessor(Handle device) => Of<FakeGpuDevice>(device).Processor.State;
 
     /// <inheritdoc />
-    public void Release(GpuDeviceState device) => Of<FakeGpuDevice>(device).Release();
+    void IGpuDevice.Release(Handle device) => Of<FakeGpuDevice>(device).Release();
 
     /// <inheritdoc />
-    public GpuTextureLayout Layout(GpuTextureState texture) => Of<FakeGpuTexture>(texture).Layout;
+    public GpuTextureLayout Layout(Handle texture) => Of<FakeGpuTexture>(texture).Layout;
 
     /// <inheritdoc />
-    public nint NativePointer(GpuTextureState texture) => Of<FakeGpuTexture>(texture).NativePointer;
+    Handle IGpuTexture.NativePointer(Handle texture) => new Direct3DTexturePointer(Of<FakeGpuTexture>(texture).NativePointer);
 
     /// <inheritdoc />
-    public nint CreateSharedHandle(GpuTextureState texture) => Share(Of<FakeGpuTexture>(texture));
+    Handle IGpuTexture.CreateSharedHandle(Handle texture) => new TextureShare(Share(Of<FakeGpuTexture>(texture)));
 
     /// <inheritdoc />
-    public void CloseSharedHandle(nint handle)
-    {
-        ClosedHandles.Add(handle);
-        _ = _shared.Remove(handle);
-    }
+    void IGpuTexture.CloseSharedHandle(Handle handle) => CloseShared(((TextureShare)handle).Value);
 
     /// <inheritdoc />
-    public void Release(GpuTextureState texture) => Of<FakeGpuTexture>(texture).Release();
+    void IGpuTexture.Release(Handle texture) => Of<FakeGpuTexture>(texture).Release();
 
     /// <inheritdoc />
-    public void Signal(GpuFenceState fence) => Of<FakeGpuFence>(fence).Signal();
+    public void Signal(Handle fence) => Of<FakeGpuFence>(fence).Signal();
 
     /// <inheritdoc />
-    public int Poll(GpuFenceState fence) => Of<FakeGpuFence>(fence).Poll();
+    public int Poll(Handle fence) => Of<FakeGpuFence>(fence).Poll();
 
     /// <inheritdoc />
-    public void Release(GpuFenceState fence) => Of<FakeGpuFence>(fence).Release();
+    void IGpuFence.Release(Handle fence) => Of<FakeGpuFence>(fence).Release();
 
     /// <inheritdoc />
-    public nint CreateSharedHandle(GpuSharedFenceState fence) => Share(Of<FakeGpuSharedFence>(fence));
+    Handle IGpuSharedFence.CreateSharedHandle(Handle fence) => new FenceShare(Share(Of<FakeGpuSharedFence>(fence)));
 
     /// <inheritdoc />
-    public void Signal(GpuSharedFenceState fence, ulong value) => Of<FakeGpuSharedFence>(fence).Signal(value);
+    void IGpuSharedFence.CloseSharedHandle(Handle handle) => CloseShared(((FenceShare)handle).Value);
 
     /// <inheritdoc />
-    public ulong CompletedValue(GpuSharedFenceState fence) => Of<FakeGpuSharedFence>(fence).CompletedValue;
+    public void Signal(Handle fence, ulong value) => Of<FakeGpuSharedFence>(fence).Signal(value);
 
     /// <inheritdoc />
-    public void Release(GpuSharedFenceState fence) => Of<FakeGpuSharedFence>(fence).Release();
+    public ulong CompletedValue(Handle fence) => Of<FakeGpuSharedFence>(fence).CompletedValue;
 
     /// <inheritdoc />
-    public void Describe(VideoProcessorState processor, uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight) =>
+    void IGpuSharedFence.Release(Handle fence) => Of<FakeGpuSharedFence>(fence).Release();
+
+    /// <inheritdoc />
+    public void Describe(Handle processor, uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight) =>
         Of<FakeVideoProcessor>(processor).Describe(inputWidth, inputHeight, outputWidth, outputHeight);
 
     /// <inheritdoc />
-    public bool SupportsInput(VideoProcessorState processor, GpuFormat format) => Of<FakeVideoProcessor>(processor).InputSupported;
+    public bool SupportsInput(Handle processor, GpuFormat format) => Of<FakeVideoProcessor>(processor).InputSupported;
 
     /// <inheritdoc />
-    public bool SupportsNv12Output(VideoProcessorState processor) => Of<FakeVideoProcessor>(processor).Nv12Supported;
+    public bool SupportsNv12Output(Handle processor) => Of<FakeVideoProcessor>(processor).Nv12Supported;
 
     /// <inheritdoc />
-    public void Configure(VideoProcessorState processor, VideoRect source, VideoRect destination, VideoRect target) =>
+    public void Configure(Handle processor, VideoRect source, VideoRect destination, VideoRect target) =>
         Of<FakeVideoProcessor>(processor).Configure(source, destination, target);
 
     /// <inheritdoc />
-    public void Convert(VideoProcessorState processor, GpuTextureState source, GpuTextureState destination) =>
+    public void Convert(Handle processor, Handle source, Handle destination) =>
         Of<FakeVideoProcessor>(processor).Convert(Of<FakeGpuTexture>(source), Of<FakeGpuTexture>(destination));
 
     /// <inheritdoc />
-    public void Release(VideoProcessorState processor) => Of<FakeVideoProcessor>(processor).Release();
+    void IVideoProcessor.Release(Handle processor) => Of<FakeVideoProcessor>(processor).Release();
 
     /// <summary>Puts this GPU on a test's layer as the adapters, devices, textures, fences, shared fences and video processors.</summary>
     /// <param name="layer">The test's layer.</param>
@@ -204,7 +208,7 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     /// <returns>The device.</returns>
     internal FakeGpuDevice NewDevice()
     {
-        var device = new FakeGpuDevice(this, new GpuDeviceState(null!, null!), Track(new FakeVideoProcessor()));
+        var device = new FakeGpuDevice(this, new Direct3DDevice(new GpuDeviceState(null!, null!)), Track(new FakeVideoProcessor()));
         _fakes.Add(device.State, device);
         return device;
     }
@@ -250,6 +254,12 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     /// <param name="state">The state the hardware assembly handed out.</param>
     /// <returns>The fake.</returns>
     internal T Of<T>(object state) => (T)_fakes[state];
+
+    private void CloseShared(nint handle)
+    {
+        ClosedHandles.Add(handle);
+        _ = _shared.Remove(handle);
+    }
 
     private nint Share(object shared)
     {

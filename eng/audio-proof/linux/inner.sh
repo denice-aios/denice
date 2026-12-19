@@ -27,22 +27,11 @@ case "$SERVER" in
   pulseaudio)
     pulseaudio --daemonize=no --exit-idle-time=-1 --log-target=stderr >"$OUT/pulseaudio.log" 2>&1 & ;;
   none)
-    # ALSA stage: Chromium's playback opens are redirected and never reach a device. Chromium lists output devices only on
-    # a sound card, so with the kernel loopback card (snd-aloop, loaded by the hosted workflow) DENICE's own output plays
-    # to the card's playback side and arecord captures the matching capture side into $OUT/alsa-mix.raw (interleaved
-    # float32 stereo). Without a card, the file plugin in front of the null device writes the same file, and Chromium
-    # falls back to its fake output, so that pass records "no ALSA card".
-    cat /proc/asound/cards >"$OUT/asound-cards.txt" 2>&1
-    ls -l /dev/snd >>"$OUT/asound-cards.txt" 2>&1
-    if grep -q Loopback /proc/asound/cards 2>/dev/null; then
-      printf 'pcm.!default { type plug slave.pcm "hw:Loopback,0,0" hint { show on description "DENICE loopback output" } }\nctl.!default { type hw card Loopback }\n' >"$HOME/.asoundrc"
-      arecord -q -D plughw:Loopback,1,0 -f FLOAT_LE -r 48000 -c 2 -t raw "$OUT/alsa-mix.raw" 2>"$OUT/arecord.log" &
-      P4=$!
-      echo "loopback card present; capturing hw:Loopback,1,0" >>"$OUT/asound-cards.txt"
-    else
-      printf 'pcm.!default { type plug slave.pcm "denicefile" }\npcm.denicefile { type file slave.pcm "null" file "%s" format "raw" }\nctl.!default { type hw card 0 }\n' "$OUT/alsa-mix.raw" >"$HOME/.asoundrc"
-      echo "no ALSA card: Chromium will use its fake output" >>"$OUT/asound-cards.txt"
-    fi ;;
+    # ALSA stage: no sound server and no sound card. Chromium plays to the ALSA device the proof names on its command line
+    # (ProofChromiumHost: alsa-output-device=denice_explicit), and its opens of that device are redirected, so they never
+    # reach a device. DENICE's own output plays to the default device. Both are ALSA plugins in front of the null device;
+    # the default one is the file plugin, which writes $OUT/alsa-mix.raw (interleaved float32 stereo) for compare_alsa.py.
+    printf 'pcm.!default { type plug slave.pcm "denicefile" }\npcm.denicefile { type file slave.pcm "null" file "%s" format "raw" }\npcm.denice_explicit { type plug slave.pcm "null" }\nctl.!default { type hw card 0 }\n' "$OUT/alsa-mix.raw" >"$HOME/.asoundrc" ;;
 esac
 if [ "$SERVER" != none ]; then
   for i in $(seq 1 50); do pactl info >/dev/null 2>&1 && break; sleep 0.2; done
@@ -59,7 +48,9 @@ if [ "$SERVER" != none ]; then
   P3=$!
 fi
 cd /src
-perl -e 'alarm 1200; exec @ARGV' dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $RID -p:DeniceAudioRedirectionProof=true >"$OUT/build.log" 2>&1
+# The version run-pass.sh computed on the runner (-p:Denice* values, as every CI build gets them).
+VERSION_ARGS=$(cat /p/version.args)
+perl -e 'alarm 1200; exec @ARGV' dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $RID $VERSION_ARGS >"$OUT/build.log" 2>&1
 echo "build exit=$?" >"$OUT/build-exit.txt"
 # The Linux packaging publishes icudtl.dat, the .pak files and locales beside libcef.so (3ab198f); the build must show it.
 CEFDIR=tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/$RID/CEF
@@ -76,7 +67,7 @@ CEFDIR=tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/$RID/CEF
     done; } >"$OUT/timeout-ps.txt" 2>&1 ) &
 WATCHDOG=$!
 DENICE_AUDIO_PROOF_OUT=$OUT/evidence perl -e 'alarm 1500; exec @ARGV' dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj \
-  -c Release -r $RID -p:DeniceAudioRedirectionProof=true --no-build --filter Category=$CATEGORY \
+  -c Release -r $RID $VERSION_ARGS --no-build --filter Category=$CATEGORY \
   --logger "console;verbosity=detailed" --diag "$OUT/diag/vstest.log" --blame --blame-hang-timeout 20m --blame-hang-dump-type mini >"$OUT/test.log" 2>&1
 echo "test exit=$?" | tee "$OUT/test-exit.txt"
 kill $WATCHDOG 2>/dev/null
@@ -87,7 +78,6 @@ if [ "$CATEGORY" = AudioRedirectionTtsExtension ]; then
   exit 0
 fi
 if [ "$SERVER" = none ]; then
-  [ -n "${P4:-}" ] && { sleep 0.5; kill $P4 2>/dev/null; wait $P4 2>/dev/null; }
   python3 /p/compare_alsa.py "$OUT" | tee "$OUT/compare-alsa.txt"
 fi
 if [ "$SERVER" != none ]; then

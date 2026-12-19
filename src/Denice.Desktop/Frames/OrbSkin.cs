@@ -3,10 +3,9 @@
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// How the rig's control points move the sphere's particles: each particle is tied to its <see cref="Ties"/> nearest control
-/// points at rest, each tie weighted by inverse square distance, the weights summing to one. A particle moves by its ties'
-/// weighted displacements. The bake fits the control points' displacements through the same ties, so what it stores moves
-/// the particles as the approved orb moved them, region by region.
+/// How a rig's control points (<see cref="OrbRig"/>), primaries and secondaries, move a group of the orb's points: each
+/// point is tied to its <see cref="Ties"/> nearest control points at rest, each tie weighted by inverse square distance,
+/// the weights summing to one. A point moves by its ties' weighted displacements.
 /// </summary>
 internal sealed class OrbSkin
 {
@@ -23,8 +22,8 @@ internal sealed class OrbSkin
         _weight = weight;
     }
 
-    /// <summary>Ties each particle to its nearest control points.</summary>
-    /// <param name="rest">The particles at rest: x, y and z for each.</param>
+    /// <summary>Ties each point to its nearest control points.</summary>
+    /// <param name="rest">The points at rest: x, y and z for each.</param>
     /// <param name="controlRest">The control points at rest: x, y and z for each.</param>
     /// <returns>The ties.</returns>
     internal static OrbSkin Bind(ReadOnlySpan<double> rest, ReadOnlySpan<float> controlRest)
@@ -42,30 +41,7 @@ internal sealed class OrbSkin
         for (int particle = 0; particle < particles; particle++)
         {
             int at = particle * Ties;
-            nearest.Fill(double.MaxValue);
-            for (int point = 0; point < controls; point++)
-            {
-                double dx = rest[particle * 3] - controlRest[point * 3];
-                double dy = rest[(particle * 3) + 1] - controlRest[(point * 3) + 1];
-                double dz = rest[(particle * 3) + 2] - controlRest[(point * 3) + 2];
-                double distance = (dx * dx) + (dy * dy) + (dz * dz);
-                for (int tie = 0; tie < Ties; tie++)
-                {
-                    if (distance < nearest[tie])
-                    {
-                        for (int later = Ties - 1; later > tie; later--)
-                        {
-                            nearest[later] = nearest[later - 1];
-                            control[at + later] = control[at + later - 1];
-                        }
-
-                        nearest[tie] = distance;
-                        control[at + tie] = point;
-                        break;
-                    }
-                }
-            }
-
+            OrbNearest.Find(controlRest, rest[particle * 3], rest[(particle * 3) + 1], rest[(particle * 3) + 2], -1, control.AsSpan(at, Ties), nearest);
             double total = 0;
             for (int tie = 0; tie < Ties; tie++)
             {
@@ -82,10 +58,10 @@ internal sealed class OrbSkin
         return new OrbSkin(control, weight);
     }
 
-    /// <summary>Moves the particles from rest by their ties' displacements.</summary>
-    /// <param name="rest">The particles at rest.</param>
+    /// <summary>Moves the points from rest by their ties' displacements.</summary>
+    /// <param name="rest">The points at rest.</param>
     /// <param name="displacement">The control points' displacements: x, y and z for each.</param>
-    /// <param name="position">The particles' positions.</param>
+    /// <param name="position">The points' positions.</param>
     internal void Pose(ReadOnlySpan<double> rest, ReadOnlySpan<double> displacement, Span<double> position)
     {
         int particles = rest.Length / 3;
@@ -106,36 +82,6 @@ internal sealed class OrbSkin
             position[particle * 3] = x;
             position[(particle * 3) + 1] = y;
             position[(particle * 3) + 2] = z;
-        }
-    }
-
-    /// <summary>Fits the control points' displacements to the particles' displacements: each the tie-weighted mean.</summary>
-    /// <param name="moved">The particles' displacements from rest: x, y and z for each.</param>
-    /// <param name="displacement">The control points' displacements.</param>
-    internal void Fit(ReadOnlySpan<double> moved, Span<double> displacement)
-    {
-        int controls = displacement.Length / 3;
-        Span<double> total = controls <= 256 ? stackalloc double[controls] : new double[controls];
-        total.Clear();
-        displacement.Clear();
-        for (int at = 0; at < _control.Length; at++)
-        {
-            int particle = at / Ties;
-            int point = _control[at];
-            double w = _weight[at];
-            total[point] += w;
-            for (int axis = 0; axis < 3; axis++)
-            {
-                displacement[(point * 3) + axis] += w * moved[(particle * 3) + axis];
-            }
-        }
-
-        for (int point = 0; point < controls; point++)
-        {
-            for (int axis = 0; total[point] > 0 && axis < 3; axis++)
-            {
-                displacement[(point * 3) + axis] /= total[point];
-            }
         }
     }
 }

@@ -3,23 +3,16 @@
 namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
-/// The owner side of a browser engine's redirected <c>snd_pcm_*</c> calls: the replacement functions and the handles the
-/// engine holds for redirected playback, which never reach libasound. A <see cref="IAlsaRedirectionTarget"/> reaches native
-/// code only through it.
+/// The owner side of a browser engine's redirected <c>snd_pcm_*</c> calls: the replacement functions, the originals the
+/// patched slots held, and the fake pcm memory the engine holds for redirected playback, which never reaches libasound.
+/// The PulseAudio owner's install (<see cref="IPulseRedirectionHost.Install"/>) hands it the image.
 /// </summary>
 internal interface IAlsaRedirectionHost
 {
-    /// <summary>Makes <paramref name="target"/> answer the redirected calls, once per process.</summary>
-    /// <param name="target">The target.</param>
-    /// <returns>The replacement function for each redirected name.</returns>
+    /// <summary>Patches each snd_pcm_* slot the image has with this owner's replacement and keeps the original; once per process.</summary>
+    /// <param name="image">The image's jump slots.</param>
+    /// <param name="target">What answers the redirected calls.</param>
+    /// <returns>The names patched.</returns>
     /// <exception cref="InvalidOperationException">A target is already installed.</exception>
-    IReadOnlyDictionary<string, nint> Redirect(IAlsaRedirectionTarget target);
-
-    /// <summary>Allocates a handle the engine holds as its snd_pcm_t*; it is a token the engine never dereferences.</summary>
-    /// <returns>The handle.</returns>
-    nint NewHandle();
-
-    /// <summary>Frees a handle from <see cref="NewHandle"/>.</summary>
-    /// <param name="handle">The handle.</param>
-    void FreeHandle(nint handle);
+    IReadOnlyCollection<string> Redirect(ElfJumpSlots image, IAlsaRedirectionTarget target);
 }

@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.MacOS.Desktop;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;

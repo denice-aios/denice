@@ -8,12 +8,12 @@ namespace Denice.Desktop.Recording;
 /// The recording size every desktop's encoder is created with: the presented frame's pixel size, aligned up to the even
 /// dimensions H.264 chroma requires.
 /// </summary>
-internal static class EncoderSize
+public static class EncoderSize
 {
     /// <summary>Aligns one pixel dimension up to an even encoder dimension of at least two.</summary>
     /// <param name="pixels">The presented pixels.</param>
     /// <returns>The encoder dimension.</returns>
-    internal static int Even(int pixels)
+    public static int Even(int pixels)
     {
         int aligned = Math.Max(2, pixels);
         return aligned + (aligned & 1);
@@ -22,5 +22,5 @@ internal static class EncoderSize
     /// <summary>Aligns a presented pixel size up to even encoder dimensions.</summary>
     /// <param name="size">The presented pixel size.</param>
     /// <returns>The encoder size.</returns>
-    internal static SKSizeI Even(SKSizeI size) => new(Even(size.Width), Even(size.Height));
+    public static SKSizeI Even(SKSizeI size) => new(Even(size.Width), Even(size.Height));
 }

@@ -1,16 +1,20 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using SkiaSharp;
+using Xilium.CefGlue;
 
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb on the window's GPU, from the first frame, playing the boot show
+/// One run's frames on every OS: the orb on the window's GPU, from the first frame, Degraded while any part reported to
+/// the status door is Down (read each frame), playing the boot show
 /// (<see cref="BootShow"/>) in the slot the screen reported, or before any report in the None layout's slot from the
 /// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
 /// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
@@ -36,7 +40,6 @@ internal sealed class DesktopFrames
     private readonly FrameStatistics _statistics;
     private readonly BootShow _show;
     private readonly LayoutNumbers _layout;
-    private readonly TimeSpan _pictureTimeout;
     private readonly LayerPictures _page = new();
     private readonly LayerPictures _popup = new();
     private readonly SKSizeI? _fixed;
@@ -45,6 +48,7 @@ internal sealed class DesktopFrames
     private SKRect _popupDestination;
     private bool _popupShown;
     private SKRect? _orbSlot;
+    private SKRect? _shownSlot;
     private SKSizeI _pixels;
     private SKSizeI _points;
     private SKSizeI _window;
@@ -53,14 +57,18 @@ internal sealed class DesktopFrames
     private bool _presented;
     private bool _drawing;
     private long _lastSignaled = -1;
+    private bool _degraded;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition, TimeSpan pictureTimeout)
+    // The frames thread's own: the last rendered frame's time, end and parts, and the posted work run since it.
+    private (double Seconds, long Ended, FrameStatistics.FrameTiming Timing)? _lastFrame;
+    private double _postedWork;
+
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition)
     {
         _recording = recording;
         _statistics = statistics;
         _show = show;
         _layout = layout;
-        _pictureTimeout = pictureTimeout;
         _fixed = composition;
         _window = window.PixelSize;
         _pixels = composition ?? _window;
@@ -167,19 +175,14 @@ internal sealed class DesktopFrames
     /// <param name="composition">
     /// The fixed size the scene is drawn and recorded at, one pixel per point, or <see langword="null"/> to follow the window.
     /// </param>
-    /// <param name="pictureTimeout">
-    /// How long an import may wait for the GPU to finish the frame that last drew a picture, when none is free
-    /// (browser.gpuCopyTimeoutSeconds, the bound on every browser frame's GPU wait).
-    /// </param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition, TimeSpan pictureTimeout)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(show);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(pictureTimeout, TimeSpan.Zero);
-        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen, composition, pictureTimeout);
+        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen, composition);
     }
 
     /// <summary>
@@ -205,7 +208,8 @@ internal sealed class DesktopFrames
 
     /// <summary>
     /// Binds the window's draw context to the calling thread, which becomes the frames thread, and makes the orb's sprite on
-    /// it. <see cref="Start"/> begins drawing when it has not begun.
+    /// it, with its fog's work split across half the machine's logical processors (<see cref="OrbWorkers.CountFor"/>).
+    /// <see cref="Start"/> begins drawing when it has not begun.
     /// </summary>
     internal void BeginDrawing()
     {
@@ -214,9 +218,9 @@ internal sealed class DesktopFrames
             return;
         }
 
-        ServiceLookup.Get<IDesktopWindow>().BeginDrawing();
+        ServiceLookup.Get<IWindowFrames>().BeginDrawing();
         _drawing = true;
-        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface);
+        _scene = OrbScene.Create(ServiceLookup.Get<IWindowFrames>().CreateSurface, OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads));
     }
 
     /// <summary>
@@ -247,7 +251,7 @@ internal sealed class DesktopFrames
         _scene?.Dispose();
         _scene = null;
         _drawing = false;
-        ServiceLookup.Get<IDesktopWindow>().EndDrawing();
+        ServiceLookup.Get<IWindowFrames>().EndDrawing();
     }
 
     /// <summary>
@@ -279,13 +283,16 @@ internal sealed class DesktopFrames
         ServiceLookup.Get<MixerCore>().PlaySound(sound, frames.HostNanoseconds(soundAt));
     }
 
-    /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
-    /// <param name="reduced">Whether the page's reader prefers reduced motion, or <see langword="null"/> before its first report.</param>
-    internal void FollowMotion(bool? reduced)
+    /// <summary>
+    /// Follows the OS Reduce Motion setting (<see cref="MotionPreference"/>) in the orb: off plays the faster mode; on, the
+    /// base design, which keeps every motion to 3 a second.
+    /// </summary>
+    /// <param name="reduced">Whether Reduce Motion is on.</param>
+    internal void FollowMotion(bool reduced)
     {
         lock (_state)
         {
-            _show.FollowMotion(reduced ?? false);
+            _show.FollowMotion(reduced);
         }
     }
 
@@ -317,7 +324,7 @@ internal sealed class DesktopFrames
 
         if (status is not null)
         {
-            ServiceLookup.Get<IDesktopWindow>().ShowStatus(status);
+            ServiceLookup.Get<IWindowFrames>().ShowStatus(status);
         }
     }
 
@@ -328,13 +335,13 @@ internal sealed class DesktopFrames
     /// that last drew the oldest retiring one.
     /// </summary>
     /// <param name="layer">The frame's layer.</param>
-    /// <param name="buffer">The callback-borrowed GPU buffer.</param>
+    /// <param name="frame">The callback-borrowed GPU buffer.</param>
     /// <param name="format">The Chromium color type.</param>
     /// <param name="width">The frame's pixel width.</param>
     /// <param name="height">The frame's pixel height.</param>
     /// <param name="visible">The frame's visible rectangle, from <see cref="TryVisible"/>.</param>
     /// <exception cref="BrowserFrameException">The window cannot import the frame, or no picture came free in time.</exception>
-    internal void Import(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
+    internal void Import(BrowserLayer layer, Handle frame, CefColorType format, int width, int height, SKRect visible)
     {
         LayerPictures pictures = layer == BrowserLayer.Popup ? _popup : _page;
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -343,7 +350,7 @@ internal sealed class DesktopFrames
         TimeSpan waited = clock.GetElapsedTime(started);
         try
         {
-            ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, picture, in buffer, format, width, height);
+            ServiceLookup.Get<IWindowFrames>().ImportBrowserFrame(layer, picture, frame, format, width, height);
         }
         catch
         {
@@ -362,7 +369,7 @@ internal sealed class DesktopFrames
             _statistics.Imports++;
             if (_frames is { } frames)
             {
-                _statistics.BrowserFrameImported(frames.Elapsed, imported, waited);
+                _statistics.BrowserFrameImported(frames.Elapsed, imported, waited, started);
             }
         }
     }
@@ -372,7 +379,7 @@ internal sealed class DesktopFrames
     {
         if (_frames is { } frames)
         {
-            _statistics.BrowserFrameAsked(frames.Elapsed);
+            _statistics.BrowserFrameAsked(frames.Elapsed, ServiceLookup.Get<TimeProvider>().GetTimestamp());
         }
     }
 
@@ -417,13 +424,18 @@ internal sealed class DesktopFrames
     /// Renders the frame of the current 60 Hz slot, unless that slot was rendered or the window has no visible area, and
     /// submits it to the recording at its slot; the screen is skipped for the slot while
     /// <see cref="UnfinishedFramesToSkipScreen"/> frames are unfinished on the GPU, so a blocked present never costs the
-    /// recording a slot. Nothing here waits for the GPU. Called on the thread that started the frames.
+    /// recording a slot. Nothing here waits for the GPU. Each rendered frame's parts are timed, and the interval since the
+    /// last rendered frame is kept when it is among the longest (<see cref="FrameStatistics.FrameInterval"/>), and the frame on the
+    /// host's timeline (<see cref="FrameStatistics.FrameTimed"/>). Called on the
+    /// thread that started the frames.
     /// </summary>
     /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
     internal bool Render()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
         OrbScene scene = _scene ?? throw new InvalidOperationException("The frames are not drawing.");
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long began = clock.GetTimestamp();
         SceneLayout layout;
         long frameIndex;
         double seconds;
@@ -437,17 +449,19 @@ internal sealed class DesktopFrames
             layout = NextLayout(scene, seconds);
         }
 
-        IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
+        IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
         bool toScreen = _lastSignaled + 1 - window.CompletedFrames < UnfinishedFramesToSkipScreen;
         long accepted = _recording.AcceptedFrames;
         long dropped = _recording.DroppedFrames;
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long renderStart = clock.GetTimestamp();
         window.Present(seconds, in layout, toScreen);
-        double rendered = clock.GetElapsedTime(renderStart).TotalMilliseconds;
+        long recordStart = clock.GetTimestamp();
+        double rendered = clock.GetElapsedTime(renderStart, recordStart).TotalMilliseconds;
         _recording.RecordFrame(frameIndex);
         window.SignalFrame(frameIndex);
+        long ended = clock.GetTimestamp();
         _lastSignaled = frameIndex;
+        var timing = new FrameStatistics.FrameTiming(clock.GetElapsedTime(began, renderStart).TotalMilliseconds, rendered, toScreen, clock.GetElapsedTime(recordStart, ended).TotalMilliseconds);
         lock (_state)
         {
             _presented |= toScreen;
@@ -456,8 +470,26 @@ internal sealed class DesktopFrames
             _statistics.FrameRendered(TimeSpan.FromSeconds(seconds), _recording.AcceptedFrames - accepted, _recording.DroppedFrames - dropped, toScreen);
         }
 
+        double waiting = 0;
+        if (_lastFrame is { } last)
+        {
+            waiting = clock.GetElapsedTime(last.Ended, began).TotalMilliseconds - _postedWork;
+            _statistics.FrameInterval(TimeSpan.FromSeconds(last.Seconds), TimeSpan.FromSeconds(seconds), last.Timing, _postedWork, waiting);
+        }
+
+        _statistics.FrameTimed(seconds, began, timing, _postedWork, waiting);
+
+        _lastFrame = (seconds, ended, timing);
+        _postedWork = 0;
         return true;
     }
+
+    /// <summary>
+    /// Counts posted work the frames thread ran while rendering, toward the interval before its next rendered frame
+    /// (<see cref="FrameStatistics.FrameInterval"/>). Called on the thread that started the frames.
+    /// </summary>
+    /// <param name="took">How long the work ran.</param>
+    internal void PostedWorkRan(TimeSpan took) => _postedWork += took.TotalMilliseconds;
 
     /// <summary>
     /// Draws and presents the latest pictures at the last followed sizes and an orb time of the caller's choosing, outside any frame clock and
@@ -479,7 +511,7 @@ internal sealed class DesktopFrames
             layout = NextLayout(scene, seconds);
         }
 
-        IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
+        IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
         window.Present(seconds, in layout, toScreen: true);
         window.SignalFrame(++_lastSignaled);
         lock (_state)
@@ -491,14 +523,17 @@ internal sealed class DesktopFrames
     private static BrowserFrameException PictureTimeout(BrowserLayer layer, long frame, TimeSpan timeout) =>
         new(string.Create(CultureInfo.InvariantCulture, $"No {layer} picture came free: the GPU did not finish frame {frame} within {timeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds)."));
 
-    /// <summary>Takes a free picture of the layer, waiting without the lock for the GPU to free one when none is.</summary>
+    /// <summary>
+    /// Takes a free picture of the layer, waiting without the lock for the GPU to free one when none is, at most as long as
+    /// browser.gpuCopyTimeoutSeconds (the bound on every browser frame's GPU wait), read at each wait.
+    /// </summary>
     private int TakeFreePicture(BrowserLayer layer, LayerPictures pictures, TimeProvider clock)
     {
         long started = clock.GetTimestamp();
         while (true)
         {
             long? awaited;
-            long completed = ServiceLookup.Get<IDesktopWindow>().CompletedFrames;
+            long completed = ServiceLookup.Get<IWindowFrames>().CompletedFrames;
             lock (_state)
             {
                 if (pictures.TryTakeFree(completed, out int picture))
@@ -511,11 +546,12 @@ internal sealed class DesktopFrames
 
             // The GPU is at least two frames behind: wait for the oldest retiring picture's frame, holding nothing.
             long frame = awaited ?? throw new InvalidOperationException("Every picture of the layer is in use, and none is retiring.");
-            while (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frame)
+            TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
+            while (ServiceLookup.Get<IWindowFrames>().CompletedFrames <= frame)
             {
-                if (clock.GetElapsedTime(started) > _pictureTimeout)
+                if (clock.GetElapsedTime(started) > timeout)
                 {
-                    throw PictureTimeout(layer, frame, _pictureTimeout);
+                    throw PictureTimeout(layer, frame, timeout);
                 }
 
                 Task.Delay(PictureWaitPoll, clock).GetAwaiter().GetResult();
@@ -539,15 +575,39 @@ internal sealed class DesktopFrames
 
         // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI size = _points;
+        bool anyDown = ServiceLookup.Get<IStatus>().AnyDown;
+        OrbPose pose = _show.Advance(seconds, anyDown);
+        NoteOrbChange();
+
+        // From the moment a part goes Down until the orb is back to normal, the orb keeps the slot it was shown in: the page
+        // reloads after a graphics restart and reports passing slots as it lays out again (the orb in the middle of a page
+        // with no panel yet), which would carry the orb out of its place just as Degraded goes in.
+        SKRect? slot = (anyDown || _show.Degraded) && _shownSlot is { } held ? held : _orbSlot ?? _layout.NoneOrbSlot(size);
+        _shownSlot = slot;
         return new SceneLayout(
             scene,
             size,
             SKRect.Create(_pixels.Width, _pixels.Height),
             _window,
-            _orbSlot ?? _layout.NoneOrbSlot(size),
+            slot,
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,
-            _show.Advance(seconds));
+            pose);
+    }
+
+    /// <summary>
+    /// Writes one run-output line, with its time on the run's clock, each time the orb goes Degraded and each time it has
+    /// come back: <c>orb state=degraded ms=...</c> and <c>orb state=normal ms=...</c>.
+    /// </summary>
+    private void NoteOrbChange()
+    {
+        if (_show.Degraded == _degraded)
+        {
+            return;
+        }
+
+        _degraded = _show.Degraded;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"orb state={(_degraded ? "degraded" : "normal")} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
     }
 }

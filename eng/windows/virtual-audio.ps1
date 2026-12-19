@@ -1,7 +1,7 @@
 # Copyright (c) Denice.ai. All rights reserved.
 # Gives a Windows GPU CI VM a sound device, so Denice's audio output starts there and the diagnostics video carries its
 # sound (Tim: "we need these videos to have sound anyway"; the Azure VM has none). Run as SYSTEM on the VM through
-# `az vm run-command invoke` by eng/windows-gpu-vm.sh start, after the VM is running and before its runner takes a job;
+# `az vm run-command invoke` by eng/gpu-vm.sh start, after the VM is running and before its runner takes a job;
 # the runner itself never gets administrator rights.
 #
 # Idempotent: it starts the Windows Audio services when they are stopped, installs the VB-CABLE virtual sound card only

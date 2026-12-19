@@ -17,26 +17,28 @@ namespace Denice.CrossPlatform.Linux;
 /// <summary>
 /// Registers the Linux desktop's own services: the X11 window and its startup error scope, the CUDA and GStreamer encoder
 /// with its audio input and recording file, the mixer output, the mixing of redirected streams, the CEF host, the browser
-/// audio redirection with its PulseAudio and ALSA sides, page speech, and the helper processes. The Linux platform
-/// services call it.
+/// audio redirection with its PulseAudio and ALSA sides, the Reduce Motion setting,
+/// page speech, and the helper processes. The Linux platform services call it.
 /// </summary>
-internal static class Registration
+public static class Registration
 {
     /// <summary>
     /// Registers this assembly's services.
     /// </summary>
     /// <param name="r">The registrar.</param>
-    internal static void Register(Registrar r)
+    public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
-        r.Shared<IDesktopWindow>(_ => new LinuxDesktopWindow());
-        r.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
+        r.Shared<LinuxDesktopWindow>(_ => new LinuxDesktopWindow());
+        r.Shared<IDesktopWindow>(l => l.Get<LinuxDesktopWindow>());
+        r.Shared<IWindowFrames>(l => l.Get<LinuxDesktopWindow>());
         r.Shared<IVideoEncoder>(_ => new LinuxVideoEncoder());
         r.Shared<AudioInputMaker>(_ => source => new GstAudioInput(source));
         r.Shared<RecordingFileMaker>(_ => LinuxPosixVariant.CreateRecordingFile);
         r.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
         r.Shared<IRedirectedSource>(_ => new LinuxRedirectedSource());
         r.Shared<IChromiumHost>(_ => new LinuxChromiumHost());
+        r.Shared<IReduceMotionSetting>(_ => new LinuxReduceMotion());
         r.Shared<IBrowserAudioRedirection>(_ => new LinuxBrowserAudioRedirection());
         r.Shared<IPulseRedirection>(_ => new PulseRedirection());
         r.Shared<IAlsaRedirection>(_ => new AlsaRedirection());

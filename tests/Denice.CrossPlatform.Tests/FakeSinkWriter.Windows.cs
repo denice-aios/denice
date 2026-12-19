@@ -1,8 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -22,7 +23,7 @@ internal sealed class FakeSinkWriter : ISinkWriter
 
     private readonly FakeGraphicsAdapters _gpu;
     private readonly Queue<int> _retained = new();
-    private SinkWriterState? _state;
+    private Handle? _state;
     private VideoSampleSlots? _slots;
 
     /// <summary>Initializes a new instance of the <see cref="FakeSinkWriter"/> class.</summary>
@@ -36,13 +37,13 @@ internal sealed class FakeSinkWriter : ISinkWriter
     internal VideoSampleSlots Slots => _slots ?? throw new InvalidOperationException("The fake writer has no video input.");
 
     /// <summary>Gets the state the writer service handed out.</summary>
-    internal SinkWriterState State => _state ?? throw new InvalidOperationException("The fake writer was not opened.");
+    internal Handle State => _state ?? throw new InvalidOperationException("The fake writer was not opened.");
 
     /// <summary>Gets the destination the writer was opened for.</summary>
     internal string? Path { get; private set; }
 
     /// <summary>Gets the device the writer was opened on.</summary>
-    internal GpuDeviceState? Device { get; private set; }
+    internal Handle? Device { get; private set; }
 
     /// <summary>Gets or sets the encoder selection reported.</summary>
     internal EncoderSelection Selection { get; set; } = new(true, "fake-hardware-encoder");
@@ -84,28 +85,28 @@ internal sealed class FakeSinkWriter : ISinkWriter
     internal bool IsDisposed { get; private set; }
 
     /// <inheritdoc />
-    public SinkWriterState Create(string path, GpuDeviceState device, int capacity)
+    public Handle Create(string path, Handle device, int capacity)
     {
         Path = path;
         Device = device;
         _retained.Clear();
         _slots = new VideoSampleSlots(capacity);
-        return _state = new SinkWriterState(null!, null, null, _slots, null);
+        return _state = new Mp4Writer(new SinkWriterState(null!, null, null, _slots, null));
     }
 
     /// <inheritdoc />
-    public SinkWriterState CreateForAudio(string path)
+    public Handle CreateForAudio(string path)
     {
         Path = path;
-        _state = new SinkWriterState(null!, null, null, null, null);
+        _state = new Mp4Writer(new SinkWriterState(null!, null, null, null, null));
         return _state;
     }
 
     /// <inheritdoc />
-    public VideoSampleSlots SampleSlots(SinkWriterState writer) => Of(writer).Slots ?? throw new InvalidOperationException("The fake writer has no video input.");
+    public VideoSampleSlots SampleSlots(Handle writer) => Of(writer).Slots ?? throw new InvalidOperationException("The fake writer has no video input.");
 
     /// <inheritdoc />
-    public int AddVideoStream(SinkWriterState writer, uint width, uint height, int framesPerSecond)
+    public int AddVideoStream(Handle writer, uint width, uint height, int framesPerSecond)
     {
         Calls.Add(nameof(AddVideoStream));
         VideoFormat = new VideoStreamFormat(width, height, framesPerSecond);
@@ -113,7 +114,7 @@ internal sealed class FakeSinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public int AddAudioStream(SinkWriterState writer, int sampleRate, int channels)
+    public int AddAudioStream(Handle writer, int sampleRate, int channels)
     {
         Calls.Add(nameof(AddAudioStream));
         AudioFormat = new AudioStreamFormat(sampleRate, channels);
@@ -121,10 +122,10 @@ internal sealed class FakeSinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void BeginWriting(SinkWriterState writer) => Calls.Add(nameof(BeginWriting));
+    public void BeginWriting(Handle writer) => Calls.Add(nameof(BeginWriting));
 
     /// <inheritdoc />
-    public EncoderSelection DescribeEncoder(SinkWriterState writer, int stream)
+    public EncoderSelection DescribeEncoder(Handle writer, int stream)
     {
         Calls.Add(nameof(DescribeEncoder));
         DescribedStream = stream;
@@ -132,7 +133,7 @@ internal sealed class FakeSinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void WriteVideo(SinkWriterState writer, int stream, int slot, GpuTextureState texture, long time, long duration)
+    public void WriteVideo(Handle writer, int stream, int slot, Handle texture, long time, long duration)
     {
         Video.Add(new VideoSample(stream, slot, _gpu.Of<FakeGpuTexture>(texture), time, duration));
         if (RetainsSamples)
@@ -143,7 +144,7 @@ internal sealed class FakeSinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void WriteAudio(SinkWriterState writer, int stream, short[] samples, int count, long time, long duration)
+    public void WriteAudio(Handle writer, int stream, short[] samples, int count, long time, long duration)
     {
         if (AudioFailure is { } failure)
         {
@@ -154,13 +155,13 @@ internal sealed class FakeSinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void EndSegment(SinkWriterState writer, int stream) => EndedSegments.Add(stream);
+    public void EndSegment(Handle writer, int stream) => EndedSegments.Add(stream);
 
     /// <inheritdoc />
-    public void FinalizeFile(SinkWriterState writer) => Finalized = true;
+    public void FinalizeFile(Handle writer) => Finalized = true;
 
     /// <inheritdoc />
-    public void Release(SinkWriterState writer)
+    public void Release(Handle writer)
     {
         _ = Of(writer);
         IsDisposed = true;
@@ -176,8 +177,8 @@ internal sealed class FakeSinkWriter : ISinkWriter
         }
     }
 
-    private SinkWriterState Of(SinkWriterState writer) =>
-        ReferenceEquals(writer, _state) ? writer : throw new InvalidOperationException("The fake writer did not hand out this writer.");
+    private SinkWriterState Of(Handle writer) =>
+        ReferenceEquals(writer, _state) && writer.TryValue<SinkWriterState>(out SinkWriterState? state) ? state : throw new InvalidOperationException("The fake writer did not hand out this writer.");
 
     /// <summary>The video stream's format.</summary>
     /// <param name="Width">The encoded width.</param>

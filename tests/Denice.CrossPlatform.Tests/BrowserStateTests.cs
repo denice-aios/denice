@@ -38,6 +38,7 @@ public sealed class BrowserStateTests
     [InlineData("denice:orb Infinity 2 3")]
     [InlineData("denice:orb 1 -Infinity 3")]
     [InlineData("denice:orb 1 2 3 4")]
+    [InlineData("denice:motion reduce")]
     [InlineData(null)]
     public void AnyOtherConsoleMessageIsLeftToChromiumsLogAndKeepsTheLastSlot(string? message)
     {
@@ -46,32 +47,6 @@ public sealed class BrowserStateTests
         Assert.False(_state.OnConsoleMessage(message!));
 
         Assert.Equal(SKRect.Create(10, 20, 30, 30), _state.OrbSlot);
-    }
-
-    [Fact]
-    public void TheMainPagesMotionReportSetsTheReducedMotionPreferenceAndIsConsumed()
-    {
-        Assert.Null(_state.ReducedMotion);
-
-        Assert.True(_state.OnConsoleMessage("denice:motion reduce"));
-        Assert.True(_state.ReducedMotion);
-
-        Assert.True(_state.OnConsoleMessage("denice:motion full"));
-        Assert.False(_state.ReducedMotion);
-    }
-
-    [Theory]
-    [InlineData("denice:motion")]
-    [InlineData("denice:motion ")]
-    [InlineData("denice:motion reduced")]
-    [InlineData("denice:motion full extra")]
-    public void AMalformedMotionReportIsLeftToChromiumsLogAndKeepsTheLastPreference(string message)
-    {
-        Assert.True(_state.OnConsoleMessage("denice:motion reduce"));
-
-        Assert.False(_state.OnConsoleMessage(message));
-
-        Assert.True(_state.ReducedMotion);
     }
 
     [Fact]

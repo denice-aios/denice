@@ -2,15 +2,17 @@
 // Copyright (c) Denice.ai. All rights reserved.
 //
 // Renders the boot show's data files from the approved design page (denice-design-site design/orb-startup.html), once,
-// into the app: the AAIE mark's points (aaie-mark.json) and the Inviting sound with its reduced-motion form (inviting.wav,
-// inviting-reduced.wav). The design page is the visual spec; the app owns these files and never reads the design site.
+// into the app: the AAIE mark's points (aaie-mark.json) and the Inviting sound (inviting.wav). The design page is the visual
+// spec; the app owns these files and never reads the design site.
 //
 //   node eng/boot-show/render-boot-data.mjs <design-site>/design <chrome-executable>
 //
 // The mark is read from brand/aaie-logo-02-points.js with the light the startup page gives each colour
-// (orb-startup.js: DeniceOrb.readMark(window.AAIE_MARK_POINTS, { n: ..., t: ..., w: ... })).
+// (orb-startup.js: DeniceOrb.readMark(window.AAIE_MARK_POINTS, { n: ..., t: ..., w: ... })), at MARK_POINTS points, one for
+// each of the orb's core points: the trace's own points, each followed by one more along its stroke, half way to its nearest
+// point of the same colour that no other point has already been joined to.
 // The sound is the startup page itself, run in headless Chrome with an OfflineAudioContext in place of its AudioContext and
-// a seeded Math.random, so the page's own invitingSound renders the same samples every time. Each WAV starts LEAD seconds
+// a seeded Math.random, so the page's own invitingSound renders the same samples every time. The WAV starts LEAD seconds
 // before the jitter (invitingSound's surge starts at J - 0.08 s) and carries one cue point at the jitter, which the host
 // lines up with the jitter it draws.
 import { execFileSync } from 'node:child_process';
@@ -33,10 +35,10 @@ const RATE = 48000;   // the mixer's rate (MixerCore.SampleRate)
 const LEAD = 0.08;    // invitingSound's surge starts 0.08 s before the jitter
 const START = 0.05;   // the page starts its sound 0.05 s after Play (start(): audio.currentTime + 0.05)
 const JITTER = 2.0;   // the page's jitter beat (orb-startup.js BEATS: jitter from 2.0)
+const MARK_POINTS = 12000;   // the orb's core points (OrbParticles.CoreCount)
 
 writeMark();
-writeSound(false, 'inviting.wav');
-writeSound(true, 'inviting-reduced.wav');
+writeSound('inviting.wav');
 
 function writeMark() {
   const sandbox = { window: {} };
@@ -49,10 +51,12 @@ function writeMark() {
   }
 
   const colours = vm.runInNewContext('(' + light[1] + ')');
-  const points = [];
+  const traced = [];
   for (let i = 0; i + 7 <= encoded.length; i += 7) {
-    points.push([encoded[i], Number(encoded.substr(i + 1, 3)), Number(encoded.substr(i + 4, 3))]);
+    traced.push([encoded[i], Number(encoded.substr(i + 1, 3)), Number(encoded.substr(i + 4, 3))]);
   }
+
+  const points = alongStrokes(traced, MARK_POINTS);
 
   const head = {
     source: 'denice-design-site design/brand/aaie-logo-02-points.js, traced from brand/aaie-logo-assembled-02.png',
@@ -76,11 +80,39 @@ function writeMark() {
   console.log(`aaie-mark.json: ${points.length} points`);
 }
 
-function writeSound(reduced, name) {
+/** The traced points, each followed by one more half way to its nearest unjoined point of its colour, up to `count`. */
+function alongStrokes(traced, count) {
+  if (count < traced.length || count > traced.length * 2) {
+    throw new Error(`The trace has ${traced.length} points; ${count} cannot be made by adding one along the stroke after each.`);
+  }
+
+  const joined = new Set();
+  const points = [];
+  traced.forEach((p, i) => {
+    points.push(p);
+    if (points.length + traced.length - i - 1 >= count) {
+      return;
+    }
+
+    let best = -1, bestDistance = Infinity;
+    traced.forEach((q, j) => {
+      const d = (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2;
+      if (j !== i && q[0] === p[0] && d > 0 && d < bestDistance && !joined.has(Math.min(i, j) + ':' + Math.max(i, j))) {
+        best = j;
+        bestDistance = d;
+      }
+    });
+    joined.add(Math.min(i, best) + ':' + Math.max(i, best));
+    points.push([p[0], (p[1] + traced[best][1]) / 2, (p[2] + traced[best][2]) / 2]);
+  });
+  return points;
+}
+
+function writeSound(name) {
   const work = mkdtempSync(join(tmpdir(), 'denice-boot-'));
   try {
     const page = readFileSync(join(design, 'orb-startup.html'), 'utf8')
-      .replace('<head>', '<head>\n<base href="' + pathToFileURL(design + '/').href + '">\n<script>' + shim(reduced) + '</script>')
+      .replace('<head>', '<head>\n<base href="' + pathToFileURL(design + '/').href + '">\n<script>' + shim() + '</script>')
       .replace('</body>', '<script>' + drive() + '</script>\n</body>');
     const file = join(work, 'render.html');
     writeFileSync(file, page);
@@ -99,8 +131,8 @@ function writeSound(reduced, name) {
   }
 }
 
-/** Runs before the page: a seeded Math.random, the asked motion preference, and an AudioContext that renders offline. */
-function shim(reduced) {
+/** Runs before the page: a seeded Math.random, no reduced-motion preference, and an AudioContext that renders offline. */
+function shim() {
   return `(function () {
   let a = 1;
   Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -111,7 +143,7 @@ function shim(reduced) {
   }
   window.AudioContext = RenderedContext;
   const media = window.matchMedia.bind(window);
-  window.matchMedia = (q) => (q.includes('prefers-reduced-motion') ? { matches: ${reduced}, addEventListener() {}, removeEventListener() {} } : media(q));
+  window.matchMedia = (q) => (q.includes('prefers-reduced-motion') ? { matches: false, addEventListener() {}, removeEventListener() {} } : media(q));
 })();`;
 }
 

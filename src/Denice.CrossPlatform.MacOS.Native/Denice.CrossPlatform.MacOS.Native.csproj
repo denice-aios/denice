@@ -2,14 +2,21 @@
 
   <!-- The macOS native-owner assembly (core-layering design §2/§3; Tim: "Yes, bottle them up using best practices" and
        the owner table: "Each native library maps to one owner interface in one assembly, and only that owner may call
-       it"). It holds ONLY the non-GPU native owners the hardware and per-OS assemblies reach the operating system
+       it"). It holds ONLY the native owners the per-OS assembly reaches the operating system
        through: the Objective-C runtime (IObjectiveCRuntime), Core Foundation (ICoreFoundation), Core Media (ICoreMedia),
        native-to-native memory copies (INativeMemory), AudioToolbox (IAudioToolbox), the loaded-image patcher
-       (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook) and the Cocoa application
-       (IAppKitApplication). Every unsafe construct of the macOS assemblies lives in these owners (DN0105). Each owner is internal sealed, made only in this assembly's Registration.Register and handed out only as its interface through the service lookup;
+       (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook), the Cocoa application
+       (IAppKitApplication), the kernel's system values (ISystemControl, sysctlbyname), the file systems' configuration
+       (IPathConfiguration, pathconf) and the exit signal of a watched process (MacProcessExits, the shared desktop core's
+       IProcessExits, kqueue); and, under Hardware/ (namespace Denice.CrossPlatform.MacOS.Native.Hardware), the thin owned
+       adapters for the GPU, GPU windowing/presentation and video-encode native calls: Metal, CAMetalLayer, IOSurface
+       import, the Skia Metal context, the AppKit GPU window, and the AVFoundation/Core Video H.264 writer, whose
+       per-window and per-recording native objects are plain state the callers keep and pass back. The hardware adapters
+       reach every Objective-C object through IObjectiveCRuntime and hold no unsafe code. DN0104 allows the GPU/media
+       native libraries and the Skia GPU types only here. Every unsafe construct of the macOS assemblies lives in these owners (DN0105). Each owner is internal sealed, made only in this assembly's Registration.Register and handed out only as its interface through the service lookup;
        its LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced
        here (as in every assembly), so a native use or unsafe code outside an owner class fails the build. It references
-       nothing of the per-OS or hardware assemblies (they reference this one). The [LibraryImport] source generator
+       nothing of the per-OS assembly (it references this one). The [LibraryImport] source generator
        requires unsafe blocks. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.MacOS.Native</RootNamespace>
@@ -17,12 +24,22 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
-  <!-- The owners and their handle type are internal: the hardware assembly (the consumer), the per-OS assembly (which
-       moves onto these owners in step 10) and the tests see them, nothing else. Keyless in source; the signing target
+  <!-- The owners and their handle type are internal, except IAppKitApplication, which is public and hands out its
+       autorelease pool as a Handle, and IMetalWindow, which is public and hands out its window, import side, signals and
+       CEF's borrowed frames as Handles (with the picture and geometry types its signatures need): the test-only proof
+       assembly and the tests (the fakes) see the internals, nothing else; the per-OS assembly (the consumer) uses only
+       the public surface. Keyless in source; the signing target
        injects the public key on a signed build. -->
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <!-- CEF's managed binding only: IMetalWindow.BorrowFrame reads the IOSurface CEF lends a paint callback from its
+         CefAcceleratedPaintInfo, so the raw surface is read and held only here. -->
+    <PackageReference Include="CefGlue.Next.Core" />
+  </ItemGroup>
+
   <ItemGroup>
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
   </ItemGroup>
@@ -33,11 +50,20 @@
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
   </ItemGroup>
 
+  <!-- The shared desktop core's IProcessExits, which the kqueue process-exit owner implements. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Hardware" />
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
+  </ItemGroup>
+
+  <!-- The opaque Handle: IAppKitApplication hands its autorelease pool out as one, and IMetalWindow its window, import
+       side and signals, so neither a pool pointer nor their state appears in a public signature. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
-    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Proof" />
   </ItemGroup>
 
 </Project>

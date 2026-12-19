@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
@@ -8,11 +9,12 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
 /// libcef.dll's WINMM wave-out imports, redirected: every wave-out handle Chromium opens is a DENICE source the mixer
-/// pulls, so Chromium's linear wave-out fallback never reaches a device. A written header is marked done, and the
-/// handle's event signalled, once the source has room for about two more buffers. Expected opens: 0. The replacements
-/// and the WAVEHDR are <see cref="IWaveOutHooks"/>' (Denice.CrossPlatform.Windows.Native); this class is their target,
-/// registered once per process. Each handle's source is made by the registered <see cref="WaveOutSourceMaker"/>; the
-/// started mixer core and the clock come from the lookup.
+/// pulls, so Chromium's linear wave-out fallback never reaches a device. A write returns once the source has room for
+/// about two more buffers; the native owner then marks the header done and signals the handle's event. Expected opens: 0.
+/// The replacements, the handle numbers and the WAVEHDR are the native owner's (<see cref="ICefAudioImports.Redirect"/>);
+/// this class is their target, made once per process with the redirection, and keys each source by the handle the owner
+/// made for it. Each source is made by the registered <see cref="WaveOutSourceMaker"/>; the started mixer core and the
+/// clock come from the lookup.
 /// </summary>
 internal sealed class WaveOutRedirection : IWaveOutTarget
 {
@@ -20,11 +22,8 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     private const uint BadFormat = 32;
     private const uint InvalidHandle = 5;
     private const uint FormatQuery = 0x1;
-    private const uint CallbackTypeMask = 0x70000;
-    private const uint CallbackEvent = 0x50000;
     private readonly Lock _gate = new();
-    private readonly Dictionary<nint, WaveOutSource> _handles = [];
-    private long _lastHandle;
+    private readonly Dictionary<Handle, WaveOutSource> _sources = [];
 
     /// <summary>Initializes a new instance of the <see cref="WaveOutRedirection"/> class.</summary>
     internal WaveOutRedirection()
@@ -39,15 +38,13 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     }
 
     /// <inheritdoc />
-    public uint Open(out nint handle, uint device, nint format, nint callback, uint flags)
+    public uint Open(Handle stream, uint device, WaveFormat format, uint flags)
     {
-        handle = 0;
-        WaveFormat wave = ComNative.ReadFormat(format);
-        AudioTrace.Note($"waveOutOpen device {device} flags 0x{flags:x}: {wave.Describe()}");
-        if (!wave.IsMixable(MixerCore.SampleRate))
+        AudioTrace.Note($"waveOutOpen device {device} flags 0x{flags:x}: {format.Describe()}");
+        if (!format.IsMixable(IMixer.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
-            WindowsAudioRedirection.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
+            RedirectionFailures.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({format.Describe()}); it was refused.");
             return BadFormat;
         }
 
@@ -57,23 +54,20 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
         }
 
         AudioTrace.Count("waveOutOpen (redirected)");
-        WaveOutSource source = ServiceLookup.Get<WaveOutSourceMaker>()(wave.Channels, wave.Bits, (flags & CallbackTypeMask) == CallbackEvent ? callback : 0);
-
-        // A wave-out handle is opaque to its caller: DENICE numbers its own.
-        handle = (nint)Interlocked.Increment(ref _lastHandle);
+        WaveOutSource source = ServiceLookup.Get<WaveOutSourceMaker>()(format.Channels, format.Bits);
         lock (_gate)
         {
-            _handles[handle] = source;
+            _sources[stream] = source;
         }
 
-        _ = ServiceLookup.Get<MixerCore>().Register(source);
+        _ = ServiceLookup.Get<IMixer>().Register(source.MixerHandle);
         return Ok;
     }
 
     /// <inheritdoc />
-    public uint Write(nint handle, ReadOnlySpan<byte> data)
+    public uint Write(Handle stream, ReadOnlySpan<byte> data)
     {
-        if (Find(handle) is not { } source)
+        if (Find(stream) is not { } source)
         {
             return InvalidHandle;
         }
@@ -83,49 +77,39 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     }
 
     /// <inheritdoc />
-    public void Done(nint handle) => Find(handle)?.Signal();
-
-    /// <inheritdoc />
-    public uint Reset(nint handle)
+    public uint Reset(Handle stream)
     {
-        Find(handle)?.Ring.RequestFlush();
+        Find(stream)?.Ring.RequestFlush();
         return Ok;
     }
 
     /// <inheritdoc />
-    public uint Pause(nint handle) => SetPaused(handle, paused: true);
+    public uint Pause(Handle stream) => SetPaused(stream, paused: true);
 
     /// <inheritdoc />
-    public uint Restart(nint handle) => SetPaused(handle, paused: false);
+    public uint Restart(Handle stream) => SetPaused(stream, paused: false);
 
     /// <inheritdoc />
-    public uint Close(nint handle)
+    public uint Close(Handle stream)
     {
-        WaveOutSource? source = null;
-        try
+        WaveOutSource? source;
+        lock (_gate)
         {
-            lock (_gate)
-            {
-                _ = _handles.Remove(handle, out source);
-            }
-
-            if (source is not null)
-            {
-                ServiceLookup.Get<MixerCore>().Unregister(source);
-                AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
-            }
+            _ = _sources.Remove(stream, out source);
         }
-        finally
+
+        if (source is not null)
         {
-            source?.Dispose();
+            ServiceLookup.Get<IMixer>().Unregister(source.MixerHandle);
+            AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
         }
 
         return Ok;
     }
 
-    private uint SetPaused(nint handle, bool paused)
+    private uint SetPaused(Handle stream, bool paused)
     {
-        if (Find(handle) is { } source)
+        if (Find(stream) is { } source)
         {
             source.Paused = paused;
         }
@@ -133,11 +117,11 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
         return Ok;
     }
 
-    private WaveOutSource? Find(nint handle)
+    private WaveOutSource? Find(Handle stream)
     {
         lock (_gate)
         {
-            return _handles.GetValueOrDefault(handle);
+            return _sources.GetValueOrDefault(stream);
         }
     }
 }

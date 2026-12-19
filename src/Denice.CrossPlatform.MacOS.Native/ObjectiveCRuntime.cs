@@ -120,6 +120,10 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
         Message(receiver, Required(selector), first, second, third);
 
     /// <inheritdoc />
+    public nint Send(nint receiver, nint selector, nint first, nint second, nint third, nint fourth) =>
+        Message(receiver, Required(selector), first, second, third, fourth);
+
+    /// <inheritdoc />
     public void Send(nint receiver, nint selector, nint first, CocoaRange range, nint second) =>
         RangeArgumentMessage(receiver, Required(selector), first, range, second);
 
@@ -308,6 +312,10 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial nint Message(nint receiver, nint selector, nint first, nint second, nint third);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint Message(nint receiver, nint selector, nint first, nint second, nint third, nint fourth);
 
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

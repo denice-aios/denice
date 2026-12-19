@@ -2,7 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
-using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.CrossPlatform.Windows.Recording;
 using Xunit;
 

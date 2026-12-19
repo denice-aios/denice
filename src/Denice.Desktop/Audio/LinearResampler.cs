@@ -3,7 +3,7 @@
 namespace Denice.Desktop.Audio;
 
 /// <summary>Converts one mono stream to another rate by linear interpolation, continuously across the buffers it is given.</summary>
-internal sealed class LinearResampler
+public sealed class LinearResampler
 {
     private readonly double _step;
     private float _previous;
@@ -12,7 +12,7 @@ internal sealed class LinearResampler
     /// <summary>Initializes a new instance of the <see cref="LinearResampler"/> class.</summary>
     /// <param name="sourceRate">The input rate.</param>
     /// <param name="targetRate">The output rate.</param>
-    internal LinearResampler(double sourceRate, double targetRate)
+    public LinearResampler(double sourceRate, double targetRate)
     {
         if (sourceRate <= 0 || targetRate <= 0)
         {
@@ -25,7 +25,7 @@ internal sealed class LinearResampler
     /// <summary>Converts the next input buffer.</summary>
     /// <param name="source">The input samples, continuing the previous buffer.</param>
     /// <returns>The output samples this buffer completes.</returns>
-    internal float[] Process(ReadOnlySpan<float> source)
+    public float[] Process(ReadOnlySpan<float> source)
     {
         if (source.IsEmpty)
         {

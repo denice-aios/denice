@@ -129,8 +129,8 @@ public sealed class MixerCoreTests
         using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         var source = new ConstantSource(0.25f, 0.25f);
-        MixerClaim first = core.Register(source);
-        MixerClaim second = core.Register(source);
+        IMixerClaim first = core.Register(source);
+        IMixerClaim second = core.Register(source);
         Assert.Same(first, second);
         Assert.Equal(1, core.RegisteredSources);
         core.Unregister(new ConstantSource(0f, 0f));
@@ -245,31 +245,38 @@ public sealed class MixerCoreTests
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(0.5f, 0.5f));
         using var output = new FakeMixerOutput();
-        output.Start(core, clock);
+        output.Open(core, clock);
         Assert.True(core.Cycles >= 1);
-        Assert.Throws<InvalidOperationException>(() => output.Start(core, clock));
-        output.Stop();
+        Assert.Throws<InvalidOperationException>(() => output.Open(core, clock));
+        output.Close();
         long stopped = core.Cycles;
-        output.Stop();
+        output.Close();
         Assert.Equal(stopped, core.Cycles);
         Assert.Equal(FakeMixerOutput.CycleFrames, core.LastCycleFrames);
     }
 
-    [Fact]
-    public async Task WaitForFirstCycle_FailsAfterThreeSecondsWithoutACycle()
+    [Theory]
+    [InlineData(false, "The audio output produced no render callback within three seconds.")]
+    [InlineData(true, "The audio output produced no render callback within three seconds: the stream never opened.")]
+    public async Task WaitForFirstCycle_FailsAfterThreeSecondsWithoutACycle(bool withCause, string expected)
     {
-        // Time moves only by each pause the wait asks for, so its three seconds pass on the fake clock alone.
+        // Time moves only by each pause the wait asks for, so its three seconds pass on the fake clock alone. An output
+        // that gives its own cause has it appended to the message.
         var time = new FakeTimeProvider();
         var pauses = Channel.CreateUnbounded<TimeSpan>();
         TimeProvider clock = ObservedClock.Create(time, pauses.Writer);
         long before = clock.GetTimestamp();
-        Task wait = DedicatedThread.Run(() => MixerOutputStart.WaitForFirstCycle(() => 0, clock));
+        Action start = withCause
+            ? () => MixerOutputStart.WaitForFirstCycle(() => 0, clock, () => "the stream never opened.")
+            : () => MixerOutputStart.WaitForFirstCycle(() => 0, clock);
+        Task wait = DedicatedThread.Run(start);
         while (await ObservedClock.NextTimerAsync(pauses.Reader, wait).ConfigureAwait(true) is { } pause)
         {
             time.Advance(pause);
         }
 
-        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => wait).ConfigureAwait(true);
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => wait).ConfigureAwait(true);
+        Assert.Equal(expected, failure.Message);
         Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromSeconds(3));
     }
 
@@ -280,8 +287,8 @@ public sealed class MixerCoreTests
     private static TestLayer Begin(TimeProvider clock) =>
         TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<IRedirectedSource>(new TestSourceMixing()).Use(clock);
 
-    /// <summary>A redirected stream's state for these tests: it mixes itself, through <see cref="TestSourceMixing"/>.</summary>
-    private abstract class TestSource : MixerSource
+    /// <summary>A redirected stream's handle for these tests: it mixes itself, through <see cref="TestSourceMixing"/>.</summary>
+    private abstract record TestSource() : Handle<int>(0)
     {
         internal abstract void Mix(Span<float> left, Span<float> right);
     }
@@ -289,40 +296,40 @@ public sealed class MixerCoreTests
     /// <summary>The registered mixing of a redirected source, for the test sources: each mixes itself.</summary>
     private sealed class TestSourceMixing : IRedirectedSource
     {
-        public void MixInto(MixerSource source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle) =>
+        public void MixInto(Handle source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle) =>
             ((TestSource)source).Mix(left, right);
     }
 
-    private sealed class ConstantSource(float leftValue, float rightValue) : TestSource
+    private sealed record ConstantSource(float LeftValue, float RightValue) : TestSource
     {
         internal override void Mix(Span<float> left, Span<float> right)
         {
             for (int frame = 0; frame < left.Length; frame++)
             {
-                left[frame] += leftValue;
-                right[frame] += rightValue;
+                left[frame] += LeftValue;
+                right[frame] += RightValue;
             }
         }
     }
 
-    private sealed class ThrowingSource : TestSource
+    private sealed record ThrowingSource : TestSource
     {
         internal override void Mix(Span<float> left, Span<float> right) => throw new InvalidOperationException("source failed");
     }
 
-    private sealed class FailingSource(Exception failure) : TestSource
+    private sealed record FailingSource(Exception Failure) : TestSource
     {
-        internal override void Mix(Span<float> left, Span<float> right) => throw failure;
+        internal override void Mix(Span<float> left, Span<float> right) => throw Failure;
     }
 
-    private sealed class CountingSource : TestSource
+    private sealed record CountingSource : TestSource
     {
         internal int Calls { get; private set; }
 
         internal override void Mix(Span<float> left, Span<float> right) => Calls++;
     }
 
-    private sealed class BlockingSource : TestSource, IDisposable
+    private sealed record BlockingSource : TestSource, IDisposable
     {
         internal ManualResetEventSlim Entered { get; } = new(false);
 

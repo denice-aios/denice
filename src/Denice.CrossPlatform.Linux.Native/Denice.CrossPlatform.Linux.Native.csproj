@@ -1,19 +1,27 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The Linux native-owner assembly (core-layering design §2/§3, the owner table: "libX11 → IX11Display, libpulse and
-       libc gettimeofday → IPulseAudio, libasound → IAlsaPcm → Linux.Native"). It holds ONLY the non-GPU native owners the
-       per-OS Linux assembly reaches the operating system through: the X11 display and window calls with the error-handler
+       libc gettimeofday → IPulseAudio, libasound → IAlsaPcm → Linux.Native"). It holds ONLY the native owners the per-OS
+       Linux assembly reaches the operating system through: the X11 display and window calls with the error-handler
        callback (IX11Display), DENICE's own PulseAudio client calls with the wall clock libpulse schedules on (IPulseAudio),
-       the ALSA playback PCM (IAlsaPcm), and libc's image family (IImagePatcher: the loaded-image walk, the import-slot
-       rewrite and the redirected dlsym). The browser audio redirection's replacements for Chromium's libpulse and snd_pcm_*
+       the ALSA playback PCM (IAlsaPcm), libc's image family (IImagePatcher: the loaded-image walk, the import-slot
+       rewrite and the redirected dlsym), libc's openat and lseek the recording file is created with (ILibcFileCalls), and
+       the exit signal of a watched process (IProcessExits: pidfd_open through syscall, poll, waitid and close). The browser audio redirection's replacements for Chromium's libpulse and snd_pcm_*
        calls live in IPulseAudio's and IAlsaPcm's classes and only translate arguments for a pointer-free target in the per-OS
-       assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget). Each owner is internal sealed, made only in this assembly's
+       assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget), with the bookkeeping that keeps every pointer here. Under Hardware/ (namespace
+       Denice.CrossPlatform.Linux.Native.Hardware) it holds the thin owned adapters for the GPU, graphics and video-encode
+       native calls: EGL, the GLES functions resolved through eglGetProcAddress, the EGL DMA-BUF image import, the Skia GL
+       context and the orb scene on it, the CUDA driver with GStreamer's CUDA context, and the GStreamer/GObject recording
+       pipeline (its packaged runtime, element and property access, and appsrc buffers). EglGraphics owns libEGL/libGLESv2,
+       CudaDriver owns libcuda/libgstcuda and GstMedia owns the GStreamer, GObject and GLib libraries; GLES and EGL
+       extension functions are called through managed delegates. GstMedia's import resolver serves THIS assembly's
+       GStreamer imports, so every GStreamer declaration lives here. DN0104 allows the Linux GPU/media native libraries
+       and the Skia GPU types only here. Each owner is internal sealed, made only in this assembly's
        Registration.Register and handed out by the service lookup only as its interface; its LibraryImport declarations
        are its own private members. The native owner table (DN0101) and DN0105 are enforced here
        (as in every assembly), so a native use or unsafe code outside an owner class fails the build. Its calls need a
-       display and an audio server, so it is gated like the Linux hardware assembly: counted only on a run with the GPU
-       stage's device-backed coverage. It references nothing of the per-OS or hardware assemblies (the per-OS assembly
-       references this one), only the service lookup (Denice.Composition). The [LibraryImport] source generator requires unsafe blocks. -->
+       display, an audio server and a GPU, so it is counted only on a run with the GPU stage's device-backed coverage. It
+       references nothing of the per-OS assembly (the per-OS assembly references this one), only the service lookup (Denice.Composition), the opaque Handle (Denice.Abstractions) and the shared desktop core's IProcessExits (Denice.Desktop). The [LibraryImport] source generator requires unsafe blocks. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.Linux.Native</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.Linux.Native</AssemblyName>
@@ -26,18 +34,37 @@
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
   </ItemGroup>
 
+  <!-- The shared desktop core, for the one interface an owner here implements: IProcessExits (the exit signal of a watched
+       process, pidfd). -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
+  </ItemGroup>
+
+  <!-- The opaque Handle: the public task interfaces hand out their X11, PulseAudio, ALSA, EGL, GLES, CUDA and GStreamer
+       objects as Handles, so no native pointer appears in a public signature. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+  </ItemGroup>
+
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
   <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
   </ItemGroup>
 
-  <!-- The owners and their value types are internal: the per-OS assembly (the consumer), the test-only proof assembly
-       (the speech sink's module and record calls) and the tests see them, nothing else. Keyless in source; the signing
-       target injects the public key on a signed build. -->
+  <!-- The owners and their value types are internal. The per-OS assembly reaches them only through this assembly's public
+       task interfaces, which take managed values, plain records and the opaque Handle: IX11Window and IX11Settings (the
+       desktop window and its XSETTINGS), IPulseClient (DENICE's own PulseAudio playback), IPulseRedirectionHost with
+       IPulseRedirectionTarget and IAlsaRedirectionTarget (Chromium's redirected audio), ICudaCapture and IGstRecorder (the
+       recording), IAlsaPcm and IEglGraphics; it has no access to the internals. Only the test-only proof assembly (the
+       speech sink's module and record calls) and the tests see them. Keyless in source; the signing target injects the
+       public key on a signed build. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>

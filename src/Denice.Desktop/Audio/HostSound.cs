@@ -13,7 +13,6 @@ namespace Denice.Desktop.Audio;
 internal sealed class HostSound
 {
     private static readonly Lazy<HostSound> EmbeddedInviting = new(() => Read(BootAssets.Read(BootAssets.InvitingSound)));
-    private static readonly Lazy<HostSound> EmbeddedInvitingReduced = new(() => Read(BootAssets.Read(BootAssets.InvitingReducedSound)));
     private readonly float[] _left;
     private readonly float[] _right;
 
@@ -26,9 +25,6 @@ internal sealed class HostSound
 
     /// <summary>Gets the boot show's Inviting sound: the jitter and the opening.</summary>
     internal static HostSound Inviting => EmbeddedInviting.Value;
-
-    /// <summary>Gets the Inviting sound's reduced-motion form: the opening's swell alone.</summary>
-    internal static HostSound InvitingReduced => EmbeddedInvitingReduced.Value;
 
     /// <summary>Gets the sound's length in frames at the mixer's rate.</summary>
     internal int Frames => _left.Length;

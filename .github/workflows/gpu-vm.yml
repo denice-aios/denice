@@ -1,0 +1,50 @@
+# The one job that starts, deallocates or reaps one OS's GPU CI VMs (eng/gpu-vm.sh), called by CI, the first GPU proof
+# and the reaper. It runs in the windows-gpu environment (the Windows and Linux VMs share it), because only its jobs can
+# read the AZURE_* secrets; the caller grants id-token: write and actions: read. The job is named <os>-start or <os>-stop
+# for start and deallocate, the names eng/gpu-vm.sh needed_by_other_run looks for in a run that still needs the VMs.
+name: GPU VM
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: windows | linux
+        required: true
+        type: string
+      command:
+        description: start | deallocate | reap
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  vm:
+    name: ${{ format('{0}-{1}', inputs.os, inputs.command == 'start' && 'start' || inputs.command == 'deallocate' && 'stop' || 'reap') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: windows-gpu
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/gpu-vm
+            eng/gpu-vm.sh
+            eng/windows/virtual-audio.ps1
+      - uses: ./.github/actions/gpu-vm
+        with:
+          os: ${{ inputs.os }}
+          command: ${{ inputs.command }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          resource-group: ${{ inputs.os == 'linux' && vars.DENICE_LINUX_GPU_VM_RESOURCE_GROUP || vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
+          vm-names: ${{ inputs.os == 'linux' && vars.DENICE_LINUX_GPU_VM_NAMES || vars.DENICE_WINDOWS_GPU_VM_NAMES }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ inputs.os == 'linux' && vars.DENICE_LINUX_GPU_RUNNER || vars.DENICE_WINDOWS_GPU_RUNNER }}

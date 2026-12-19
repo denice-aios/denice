@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Desktop.Audio;
 using Denice.TestHelpers;
 using Xunit;
@@ -21,7 +22,7 @@ public sealed class AudioTraceTests
 
         AudioTrace.Note($"event {hole}");
         AudioTrace.Count($"counter {hole}");
-        AudioTrace.Call(1, "call", $"detail {hole}");
+        AudioTrace.Call(new FakeStream(1), "call", $"detail {hole}");
 
         Assert.False(AudioTrace.IsOn);
         Assert.Equal(0, hole.Formatted);
@@ -37,9 +38,9 @@ public sealed class AudioTraceTests
             AudioTrace.Note($"formatted event {1.5:F1} 7a1");
             AudioTrace.Count("plain counter 7a1");
             AudioTrace.Count($"formatted counter {0x2a:x} 7a1", 3);
-            AudioTrace.Call(0x7a1, "writei");
-            AudioTrace.Call(0x7a1, "open", $"device {2} 7a1");
-            AudioTrace.OwnHandle(0x7a1);
+            AudioTrace.Call(new FakeStream(0x7a1), "writei");
+            AudioTrace.Call(new FakeStream(0x7a1), "open", $"device {2} 7a1");
+            AudioTrace.OwnHandle(new FakeStream(0x7a1));
 
             Assert.True(AudioTrace.IsOn);
         }
@@ -84,9 +85,11 @@ public sealed class AudioTraceTests
 
         public void Count(string name, long amount) => Add($"count {name} {amount}");
 
-        public void Call(nint handle, string call, string? detail) => Add($"call {handle} {call} {detail}");
+        public void RecordCall(Handle stream, string name, string? detail) => Add($"call {Pointer(stream)} {name} {detail}");
 
-        public void OwnHandle(nint handle) => Add($"own {handle}");
+        public void OwnHandle(Handle stream) => Add($"own {Pointer(stream)}");
+
+        private static nint Pointer(Handle stream) => stream.TryValue(out nint pointer) ? pointer : 0;
 
         private void Add(string entry)
         {

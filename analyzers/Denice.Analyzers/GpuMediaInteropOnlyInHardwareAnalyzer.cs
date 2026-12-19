@@ -13,20 +13,20 @@ namespace Denice.Analyzers;
 /// <summary>
 /// DN0104 (Option A, Tim: "the new assemblies and rules like the pattern of this codebase demonstrates"): an operating
 /// system's GPU, graphics and video-encode native code may be declared or called only in that OS's
-/// <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> assembly, where thin owned adapters hand it out behind interfaces. The
-/// per-OS assembly keeps the logic and reaches the hardware only through those interfaces, so the logic is unit-tested
-/// with fakes on every machine. Reported outside the hardware assembly:
+/// <c>Denice.CrossPlatform.&lt;OS&gt;.Native</c> assembly, where thin owned adapters (its owner classes per the native owner
+/// table, DN0101) hand it out behind interfaces. The per-OS assembly keeps the logic and reaches the hardware only through
+/// those interfaces, so the logic is unit-tested with fakes on every machine. Reported outside the native assembly:
 /// <list type="bullet">
 /// <item>a <c>[DllImport]</c>/<c>[LibraryImport]</c> declaration naming one of the OS's GPU/media libraries;</item>
-/// <item>a call to such a P/Invoke (including the hardware assembly's own, reached through a friend grant);</item>
+/// <item>a call to such a P/Invoke (including the native assembly's own, reached through a friend grant);</item>
 /// <item>a <c>NativeLibrary.Load</c>/<c>TryLoad</c> of one of those libraries, and a <c>NativeLibrary.GetExport</c>/
 /// <c>TryGetExport</c> on the handle such a load returned;</item>
 /// <item>a written use of one of the OS's managed GPU types (SkiaSharp <c>GR*</c>; on Windows the Vortice Direct3D11, DXGI
 /// and Media Foundation types), and any instance member use of one, within that OS's build;</item>
 /// <item>a call to one of the OS's export resolvers (on Linux, <c>NativeLibrary.GetExport</c> function pointers).</item>
 /// </list>
-/// Each OS is a <see cref="HardwareInteropProfile"/>; only enforced profiles are checked, so macOS and Windows are enforced
-/// now and the Linux build stays untouched until its hardware assembly exists.
+/// Each OS is a <see cref="HardwareInteropProfile"/>; only enforced profiles are checked (macOS, Windows and Linux are all
+/// enforced). Within the native assembly, the native owner table (DN0101) confines each library to its owner class.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
@@ -43,12 +43,12 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "GPU and media native code must live only in the OS's hardware assembly",
-        messageFormat: "GPU/media native code '{0}' is outside {1}; it lives only in that hardware assembly, behind its interfaces",
+        title: "GPU and media native code must live only in the OS's native assembly",
+        messageFormat: "GPU/media native code '{0}' is outside {1}; it lives only in that native assembly, in its owner classes, behind their interfaces",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A P/Invoke declaration or call naming one of an operating system's GPU, graphics or video-encode native libraries (macOS: Metal, QuartzCore, IOSurface, CoreVideo, AVFoundation; Windows: ANGLE's av_libglesv2), a NativeLibrary.Load/TryLoad of one of them or a GetExport/TryGetExport on the handle it returned, a use of that OS's managed GPU types (SkiaSharp GR*; on Windows also the Vortice Direct3D11, DXGI and MediaFoundation types), or a call to its export resolvers is allowed only in that OS's Denice.CrossPlatform.<OS>.Hardware assembly. The adapters there are internal sealed with private constructors and are handed out only as their interfaces; the per-OS assembly keeps the logic and reaches the hardware through those interfaces.");
+        description: "A P/Invoke declaration or call naming one of an operating system's GPU, graphics or video-encode native libraries (macOS: Metal, QuartzCore, IOSurface, CoreVideo, AVFoundation; Windows: ANGLE's av_libglesv2), a NativeLibrary.Load/TryLoad of one of them or a GetExport/TryGetExport on the handle it returned, a use of that OS's managed GPU types (SkiaSharp GR*; on Windows also the Vortice Direct3D11, DXGI and MediaFoundation types), or a call to its export resolvers is allowed only in that OS's Denice.CrossPlatform.<OS>.Native assembly, and there only in its owner classes per the native owner table (DN0101). The adapters there are internal sealed with private constructors and are handed out only as their interfaces; the per-OS assembly keeps the logic and reaches the hardware through those interfaces.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -81,7 +81,7 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // The native libraries are OS-specific names, so they are banned in every compilation but the hardware assembly.
+        // The native libraries are OS-specific names, so they are banned in every compilation but the native assembly.
         // The managed GPU types and resolvers are shared across OSes, so they are banned only within the OS's own build.
         ImmutableArray<HardwareInteropProfile> builtFor = guarding.Where(profile => profile.IsBuiltFor(compilation)).ToImmutableArray();
         context.RegisterSyntaxNodeAction(node => AnalyzeImport(node, guarding), SyntaxKind.Attribute);

@@ -17,16 +17,23 @@ case "$RID" in osx-*) LOADER="Denice.app"; PROGRAM="Denice.app/Contents/MacOS/de
 
 fail() { echo "loader-e2e: FAIL: $*" >&2; exit 1; }
 pass() { echo "loader-e2e: ok: $*"; }
-build() { # build <out>  -> prints the version it built
+# The commit's height and hash: the job's (DENICE_HEIGHT, DENICE_HASH from the CI version job), otherwise computed. A is
+# built at that height and B at the next one, so B is genuinely newer than A (the same commit always computes the same
+# version); eng/compute-build-id.sh makes each version from its height and hash on the dev channel.
+if [ -z "${DENICE_HEIGHT:-}" ] || [ -z "${DENICE_HASH:-}" ]; then
+  id="$(GITHUB_OUTPUT='' "$REPO_ROOT/eng/compute-build-id.sh" dev)"
+  DENICE_HEIGHT="$(sed -n 's/^height=//p' <<< "$id")"; DENICE_HASH="$(sed -n 's/^hash=//p' <<< "$id")"
+fi
+HEIGHT="$DENICE_HEIGHT"; HASH="$DENICE_HASH"
+unset DENICE_HEIGHT DENICE_PATCH DENICE_HASH DENICE_CHANNEL DENICE_TAG DENICE_VERSION
+build() { # build <out> <height>  -> prints the version it built
   local out="$1"
-  "$REPO_ROOT/eng/build-install-layout.sh" "$RID" "$out" dev > "$out.log" 2>&1 || { cat "$out.log" >&2; fail "build of $out"; }
+  DENICE_HEIGHT="$2" DENICE_HASH="$HASH" "$REPO_ROOT/eng/build-install-layout.sh" "$RID" "$out" dev > "$out.log" 2>&1 \
+    || { cat "$out.log" >&2; fail "build of $out"; }
   sed -n 's/^version=//p' "$out.log" | tail -1
 }
 semver_of_run() { sed -n 's/^SemVer: //p' <<< "$1" | tr -d '\r'; }
 hash_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$1" | cut -d' ' -f1; }
-
-# Each build computes its own id, so B is genuinely newer than A even inside a CI job that exports one id.
-unset DENICE_DAY DENICE_TIME DENICE_COMBINED DENICE_HASH DENICE_CHANNEL DENICE_TAG DENICE_VERSION
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -49,16 +56,15 @@ install_from() { # install_from <layout>: the loader into INSTALL, its versions 
 }
 
 # 1. Version A.
-A=$(build "$WORK/A")
+A=$(build "$WORK/A" "$HEIGHT")
 install_from "$WORK/A"
 out=$(run_denice version) || fail "A did not run"
 [ "$(semver_of_run "$out")" = "$A" ] || fail "expected A ($A), got: $out"
 [ -f "$VROOT/versions/$A/.started" ] || fail "A did not record that it started"
 pass "1: the loader started A ($A) and A recorded that it started"
 
-# 2. Version B arrives (built at least 2 s later, so its version is higher).
-sleep 3
-B=$(build "$WORK/B")
+# 2. Version B arrives (the next height, so its version is higher).
+B=$(build "$WORK/B" "$(( HEIGHT + 1 ))")
 cp -R "$WORK/B/versions/$B" "$VROOT/versions/$B"
 out=$(run_denice version) || fail "B did not run"
 [ "$(semver_of_run "$out")" = "$B" ] || fail "expected B ($B), got: $out"

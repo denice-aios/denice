@@ -5,7 +5,7 @@ using Denice.CrossPlatform.Failures;
 namespace Denice.Desktop.Audio;
 
 /// <summary>Fills one output cycle on the device's real-time thread: no locks, no allocation.</summary>
-internal interface IMixerRender
+public interface IMixerRender
 {
     /// <summary>Gets the run's audio recorder, which the output's own native callback reports its failures through.</summary>
     CallbackFailures Failures { get; }

@@ -204,8 +204,6 @@ public sealed class CallbackFailuresTests
         Assert.Same(cause, frames[2].InnerException);
         Assert.Same(cause, devices[2].InnerException);
         Assert.Same(cause, redirections[2].InnerException);
-        Assert.False(CallbackSites.X11Error.Expects(new ObjectDisposedException("display")));
-        Assert.True(CallbackSites.WindowProcedure.Expects(new ObjectDisposedException("window")));
     }
 
     // The test's layer: the product's recorder, which each owner's failures record through.

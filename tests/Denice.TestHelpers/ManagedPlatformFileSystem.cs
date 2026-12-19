@@ -11,7 +11,7 @@ namespace Denice.TestHelpers;
 /// The <see cref="IPlatformFileSystem"/> view over the ONE shared copy-on-write overlay
 /// (<see cref="InMemoryFileSystemStore"/>): its link operations land in and read from the same overlay the filesystem
 /// leaves read, so a symlink created here via <see cref="MakeLinkTarget"/> resolves for <c>IFileReader.Exists</c> with no
-/// real OS symlink created. It makes zero calls into the per-OS <c>PlatformFileSystemShared</c> internals and adds no
+/// real OS symlink created. It makes zero calls into the per-OS <c>PortableFileSystem</c> internals and adds no
 /// <c>InternalsVisibleTo</c> from <c>Denice.CrossPlatform</c> — a pure fake over the overlay, not a double that
 /// reaches into production code. <see cref="MakeLinkTarget"/> mirrors the per-OS refuse-if-a-real-entry-exists and
 /// auto-create-parent behavior, evaluated against the overlay. Its <see cref="DirectorySeparator"/> is the authorized

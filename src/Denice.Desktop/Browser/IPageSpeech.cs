@@ -9,7 +9,7 @@ namespace Denice.Desktop.Browser;
 /// is released: on Linux the speech extension's service; where speech travels with the redirected audio, or no speech
 /// engine is installed, <see cref="NoPageSpeech"/>.
 /// </summary>
-internal interface IPageSpeech
+public interface IPageSpeech
 {
     /// <summary>Gets the speech extension the browser loads while page speech is started, or null for none.</summary>
     string? ExtensionDirectory { get; }
@@ -20,5 +20,5 @@ internal interface IPageSpeech
     void Start(IApplicationSession application, TimeProvider clock);
 
     /// <summary>Stops page speech, closing its connections; called after CEF shutdown.</summary>
-    void Stop();
+    void Shutdown();
 }

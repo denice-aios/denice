@@ -49,10 +49,25 @@ internal static class DiagnosticsSlice
         + " b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));"
         + " return { open, expanded, captions, closed: p.dataset.open, focused: document.activeElement === b }; })()";
 
+    /// <summary>
+    /// What the page's open is waiting for, logged while the open goes unanswered: the display's hidden warm-up (data-warm),
+    /// whether the button is pressed and the display away, and the display's slide (its transition, transform and running
+    /// animations), with the page's visibility and motion preference.
+    /// </summary>
+    private const string OpenWaitScript = "(() => { const s = document.querySelector('.dn-shell'), d = document.querySelector('.dn-display'),"
+        + " b = " + ScreenSlice.Diagnostics + ", c = getComputedStyle(d);"
+        + " return { warm: s.dataset.warm, warming: !!document.querySelector('.is-warming'), animated: s.classList.contains('is-animated'),"
+        + " pressed: b && b.getAttribute('aria-pressed'), away: d.classList.contains('is-away'), transition: c.transition, transform: c.transform,"
+        + " animations: d.getAnimations().map((x) => x.playState), visibility: document.visibilityState,"
+        + " reduce: matchMedia('(prefers-reduced-motion: reduce)').matches }; })()";
+
     /// <summary>The reason the Windows OS card's update revision could not be read, in <see cref="UnreadRevisionScript"/>.</summary>
     private const string UnreadRevision = "The registry has no UBR value.";
 
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long the open may go unanswered before the page's state is logged, and again each time after.</summary>
+    private static readonly TimeSpan OpenReport = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// A Windows OS card whose update revision could not be read, from the machine facts through the wire to the page:
@@ -171,13 +186,13 @@ internal static class DiagnosticsSlice
             JsonNode ready = await ScreenSlice.WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
             seen.Ready = ready;
             await ScreenSlice.ShowDesignedMotionAsync(session, ready, stage).ConfigureAwait(false);
-            await diagnostics.OpenAsync(stop).ConfigureAwait(false);
+            await OpenAsync(diagnostics, session, clock, stage, stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "open").ConfigureAwait(false));
             diagnostics.ShowRun(Snapshot(1));
-            await diagnostics.ShowAsync(DiagnosticsCard.Os, stop).ConfigureAwait(false);
+            await diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "OS card").ConfigureAwait(false));
             diagnostics.ShowRun(Snapshot(2));
-            await diagnostics.ShowAsync(DiagnosticsCard.Cpu, stop).ConfigureAwait(false);
+            await diagnostics.ShowAsync(DiagnosticsCard.Cpu, message: null, stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "CPU card").ConfigureAwait(false));
             seen.Uncaptioned = JsonNode.Parse(await session.EvaluateAsync(UncaptionedScript, Step).ConfigureAwait(false))?.GetValue<string>();
             seen.Revision = JsonNode.Parse(await session.EvaluateAsync(UnreadRevisionScript, Step).ConfigureAwait(false));
@@ -191,6 +206,18 @@ internal static class DiagnosticsSlice
         }
 
         return seen;
+    }
+
+    // Opens Diagnostics, logging what the page's open is waiting for each time it goes unanswered for OpenReport.
+    private static async Task OpenAsync(DiagnosticsScreen diagnostics, DevToolsSession session, TimeProvider clock, Action<string> stage, CancellationToken stop)
+    {
+        Task opening = diagnostics.OpenAsync(stop);
+        while (await Task.WhenAny(opening, Task.Delay(OpenReport, clock, stop)).ConfigureAwait(false) != opening && !stop.IsCancellationRequested)
+        {
+            stage("open unanswered; the page: " + await session.EvaluateAsync(OpenWaitScript, Step).ConfigureAwait(false));
+        }
+
+        await opening.ConfigureAwait(false);
     }
 
     private static async Task<DevToolsSession> AttachAsync(TimeProvider clock, CancellationToken stop)

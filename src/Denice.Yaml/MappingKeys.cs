@@ -33,7 +33,7 @@ internal sealed class MappingKeys
 
         if (!_lineOfKey.TryAdd(key, line))
         {
-            throw new YamlException(line, $"“{key}” is already on line {_lineOfKey[key]}. A key appears once.");
+            throw new YamlException(line, $"{key} is already on line {_lineOfKey[key]}. A key appears once.");
         }
     }
 }

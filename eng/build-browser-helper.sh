@@ -18,11 +18,13 @@ RID="$1"
 OUT="$2"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CARGO="${CARGO:-cargo}"
+# shellcheck source=eng/shipped-roots.conf
+source "$REPO_ROOT/eng/shipped-roots.conf"
 # shellcheck source=eng/rust-target.sh
 source "$REPO_ROOT/eng/rust-target.sh"
 rust_target "$RID" || exit 2
 
-( cd "$REPO_ROOT/rust" && "$CARGO" "$BUILD" --release --locked --target "$TARGET$GLIBC" -p denice-browser-helper --bin denice-browser-helper )
+( cd "$REPO_ROOT/rust" && "$CARGO" "$BUILD" --release --locked --target "$TARGET$GLIBC" -p "$SHIPPED_BROWSER_HELPER_CRATE" --bin denice-browser-helper )
 PROGRAM="$REPO_ROOT/rust/target/$TARGET/release/denice-browser-helper$EXE"
 
 STAGE="$OUT.tmp.$$"

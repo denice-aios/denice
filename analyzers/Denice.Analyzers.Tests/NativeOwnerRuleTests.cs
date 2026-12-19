@@ -213,12 +213,9 @@ public class NativeOwnerRuleTests
     [InlineData("Denice.CrossPlatform.Windows")]
     [InlineData("Denice.CrossPlatform.Linux")]
     [InlineData("Denice.CrossPlatform.Tests")]
-    [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
     [InlineData("Denice.CrossPlatform.Windows.Native")]
     [InlineData("Denice.CrossPlatform.Linux.Native")]
-    [InlineData("Denice.CrossPlatform.Windows.Hardware")]
-    [InlineData("Denice.CrossPlatform.Linux.Hardware")]
     public async Task EveryAssembly_BothRulesReportAFunctionPointerCallAndALoadOutsideAnOwner(string assemblyName)
     {
         // There is no per-assembly switch: the native owner table (DN0101) and DN0105 apply in every assembly.

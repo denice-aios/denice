@@ -10,10 +10,10 @@ namespace Denice.Desktop.Frames;
 /// point in a bar maps to nothing.
 /// </summary>
 /// <param name="FixedScene">The fixed scene's size in points, or empty when the scene follows the window.</param>
-internal readonly record struct SceneFit(SKSizeI FixedScene)
+public readonly record struct SceneFit(SKSizeI FixedScene)
 {
     /// <summary>Gets the fit of a scene that is the window's own content.</summary>
-    internal static SceneFit FollowsWindow => default;
+    public static SceneFit FollowsWindow => default;
 
     /// <summary>Maps a point in a window's own input units, origin at the top left, to the scene in points.</summary>
     /// <param name="x">The horizontal position in the window.</param>
@@ -23,7 +23,7 @@ internal readonly record struct SceneFit(SKSizeI FixedScene)
     /// <param name="windowScene">The window's content in points, the scene when it follows the window.</param>
     /// <param name="point">The scene coordinates, or (-1, -1) when the point maps to nothing.</param>
     /// <returns><see langword="false"/> when there is no area to map between or the point lies in a bar.</returns>
-    internal bool TryToScene(double x, double y, double width, double height, SKSizeI windowScene, out SKPointI point) =>
+    public bool TryToScene(double x, double y, double width, double height, SKSizeI windowScene, out SKPointI point) =>
         FixedScene.IsEmpty
             ? OrbScene.TryToScene(x, y, width, height, windowScene, out point)
             : OrbScene.TryToFittedScene(x, y, width, height, FixedScene, out point);

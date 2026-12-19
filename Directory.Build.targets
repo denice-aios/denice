@@ -1,9 +1,11 @@
 <Project>
 
-  <!-- Shared build-id resolution (one MSBuild copy of the formula). -->
+  <!-- The version of a build with no version supplied (the MSBuild mirror of eng/compute-build-id.sh). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.compute.targets" />
   <!-- The patched CefGlue package, before restore (eng/cefglue/README.md). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/cefglue/cefglue.targets" />
+  <!-- The binary categories file (production, test, analyzer), computed by the build. -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/binary-categories.targets" />
 
   <!-- The SDK adds flattened transitive project references to the application after
        evaluation. They do not inherit Engine's ProjectReference.AdditionalProperties.
@@ -33,6 +35,21 @@
     <RunSettingsFilePath />
   </PropertyGroup>
 
+  <!-- Binary categories (eng/binary-categories.targets): every C# compilation receives the file, so an analyzer can ask
+       the category of the assembly it analyzes. The solution build writes it once before any project builds
+       (Directory.Solution.targets); a build of a single project writes it here, before its compile, when it is missing
+       or a project, Cargo or C# source file has changed since, through the one shared request every project of the build
+       waits on (eng/binary-categories.targets, DeniceWriteBinaryCategoriesOnce). Not in a design-time build, which never compiles. Not in a
+       project that sets DeniceBuildsBeforeBinaryCategories (the analyzers and the located-types pass, which the writing of
+       the file builds and runs, so they compile before it exists). -->
+  <ItemGroup Condition="'$(DeniceBuildsBeforeBinaryCategories)' != 'true'">
+    <AdditionalFiles Include="$(DeniceBinaryCategoriesFile)" Visible="false" />
+  </ItemGroup>
+  <Target Name="DeniceEnsureBinaryCategories"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="DeniceWriteBinaryCategoriesOnce"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(DeniceBuildsBeforeBinaryCategories)' != 'true'" />
+
   <!-- coverlet's in-process collector (.runsettings, issue #30) is named by a relative codebase, which the test host looks
        for only beside the test assembly. coverlet.collector copies its files there only on publish, so an ordinary build
        copies the two the in-process collector needs (coverlet.collector.dll and its coverlet.core.dll) from the package.
@@ -47,28 +64,27 @@
   </ItemGroup>
 
   <!--
-    Stamp the two version forms (decisions 15-17) after the id is resolved, before the SDK turns them into
+    Stamp the two version forms (decisions 15-17) after the version is resolved, before the SDK turns them into
     assembly attributes.
 
-    DeniceResolveVersion (its DependsOn) fills the id when it wasn't supplied as args and the pre-solution
-    target didn't already set it: it reads the shared file another project in THIS build wrote, or writes it
-    once itself — so every project in one build carries the same id (compute-once holds for solution builds,
-    `dotnet test`, and single/multi-project builds alike).
+    DeniceResolveVersion (its DependsOn) computes the version when it wasn't supplied as args. The computation has no
+    clock: the same commit and working-tree state give every project the same version, in this build and the next.
 
-    No placeholder ever: if the id is still incomplete here (e.g. partial CI args), fail loudly.
+    No placeholder ever: if the version is still incomplete here (e.g. partial CI args), fail loudly.
   -->
   <Target Name="DeniceStampVersion"
           BeforeTargets="GetAssemblyVersion;GetAssemblyAttributes;CoreGenerateAssemblyInfo;CoreCompile"
           DependsOnTargets="DeniceResolveVersion"
           Condition="'$(DeniceIsAnalyzerProject)' != 'true' and '$(DesignTimeBuild)' != 'true'">
-    <Error Condition="'$(DeniceDay)' == '' or '$(DeniceTime)' == '' or '$(DeniceCombined)' == '' or '$(DeniceHash)' == '' or '$(DeniceTag)' == '' or '$(DeniceVersion)' == ''"
-           Text="Incomplete Denice build id (need Day, Time, Combined, Hash, Tag, and Version together). This build refuses to stamp a placeholder version." />
-    <!-- Pure consumer of the single assembled id: Tag (=Version, no +hash) and Version (=InformationalVersion,
-         with +hash) come from the one owner (eng/version.compute.targets locally, the `version` job / -p args in
-         CI). This target never re-joins MAJOR.MINOR/Combined or re-applies -pre-release (compute-version-once). -->
+    <Error Condition="'$(DeniceHeight)' == '' or '$(DenicePatch)' == '' or '$(DeniceHash)' == '' or '$(DeniceTag)' == '' or '$(DeniceVersion)' == ''"
+           Text="Incomplete Denice version (need Height, Patch, Hash, Tag, and Version together). This build refuses to stamp a placeholder version." />
+    <!-- Pure consumer of the single assembled version: Patch (the third number), Tag (=Version, no +hash) and Version
+         (=InformationalVersion, with +hash) come from the one owner (eng/compute-build-id.sh through the -p args, or its
+         mirror eng/version.compute.targets). This target never re-joins the string or re-applies a channel
+         (compute-version-once). Every part of AssemblyVersion stays within 65535: Patch is below 20000. -->
     <PropertyGroup>
-      <AssemblyVersion>$(DeniceMajorMinor).$(DeniceDay).$(DeniceTime)</AssemblyVersion>
-      <FileVersion>$(DeniceMajorMinor).$(DeniceDay).$(DeniceTime)</FileVersion>
+      <AssemblyVersion>$(DeniceMajorMinor).$(DenicePatch).0</AssemblyVersion>
+      <FileVersion>$(DeniceMajorMinor).$(DenicePatch).0</FileVersion>
       <Version>$(DeniceTag)</Version>
       <InformationalVersion>$(DeniceVersion)</InformationalVersion>
     </PropertyGroup>

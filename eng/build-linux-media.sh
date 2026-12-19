@@ -100,8 +100,7 @@ case "$(uname -m)" in
   aarch64) jq_asset=jq-linux-arm64; jq_sha=6bc62f25981328edd3cfcfe6fe51b073f2d7e7710d7ef7fcdac28d4e384fc3d4;;
   *) echo 'Unsupported native container architecture.' >&2; exit 1;;
 esac
-curl --fail --location --retry 3 "https://github.com/jqlang/jq/releases/download/jq-1.8.1/$jq_asset" -o /tmp/denice-jq
-printf '%s  %s\n' "$jq_sha" /tmp/denice-jq | sha256sum --check
+bash /repo/eng/download-pinned.sh "jq-1.8.1-${jq_asset#jq-}" "$jq_sha" /tmp/denice-jq "https://github.com/jqlang/jq/releases/download/jq-1.8.1/$jq_asset"
 install -m 0755 /tmp/denice-jq /usr/local/bin/jq
 python3 -m pip install --no-cache-dir --require-hashes -r /dev/stdin <<'REQUIREMENTS'
 distro==1.9.0 --hash=sha256:7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2
@@ -153,13 +152,20 @@ else
   done < <(find /usr/share/doc /usr/share/licenses /opt/rh /opt/_internal -type f \( -name COPYING.RUNTIME -o -name COPYING3 -o -name COPYING3.LIB -o -path '*/libstdc++*/copyright' -o -path '*/libgcc*/copyright' -o -path '*/gcc-*/copyright' \) -print0 2>/dev/null || true)
 fi
 [[ -d "$notices" && -n $(find "$notices" -type f -print -quit) ]] || die 'Compiler runtime notices are missing; supply --toolchain-notices DIR.'
-fetch() {
-  local name=$1 url=$2 checksum=$3 archive="$work/downloads/$1"
+# download <file> <name of our copy> <original url> <sha256>: $work/downloads/<file>, our copy first, then the original
+# (eng/download-pinned.sh), checked again when it was there already.
+download() {
+  local archive="$work/downloads/$1"
   if [[ ! -f "$archive" ]]; then
-    curl --fail --location --retry 3 "$url" -o "$archive.tmp"
-    mv "$archive.tmp" "$archive"
+    bash "$root/eng/download-pinned.sh" "$2" "$4" "$archive" "$3"
   fi
-  echo "$checksum  $archive" | sha256sum --check >&2
+  echo "$4  $archive" | sha256sum --check >&2
+}
+# fetch <name> <name of our copy> <original url> <sha256>: downloads and extracts a source.
+fetch() {
+  local name=$1 copy=$2 url=$3 checksum=$4
+  download "$name" "$copy" "$url" "$checksum"
+  local archive="$work/downloads/$name"
   if [[ ! -d "$build/src/$name" ]]; then
     mkdir -p "$build/src"
     local extracted
@@ -170,7 +176,7 @@ fetch() {
   printf '%s\t%s\t%s\n' "$name" "$checksum" "$url" >> "$build/source-lock.tsv"
 }
 : > "$build/source-lock.tsv"
-fetch cerbero https://codeload.github.com/GStreamer/cerbero/tar.gz/refs/tags/1.28.9 9828ad201be3a6a81ba8478e98c3262df656ea1b4e4fdb66fc25fd474408359b
+fetch cerbero cerbero-1.28.9.tar.gz https://codeload.github.com/GStreamer/cerbero/tar.gz/refs/tags/1.28.9 9828ad201be3a6a81ba8478e98c3262df656ea1b4e4fdb66fc25fd474408359b
 cat > "$build/media.cbc" <<CBC
 home_dir = '$build/home'
 prefix = '$prefix'
@@ -179,8 +185,22 @@ local_sources = '$build/cerbero-downloads'
 # Cerbero injects its mutable Variants object; assigning a new list is ignored.
 variants.override(['nopython', 'nogi', 'norust', 'noqt5', 'noqt6', 'nounwind', 'notestspackage'])
 use_ccache = False
+# When a source's own host fails, Cerbero also tries our copies (eng/download-pinned.sh), each named as its URL's file.
+extra_mirrors = ['$(bash "$root/eng/download-pinned.sh" --mirror)']
 CBC
+# Cerbero's Python packages, pinned: its build-tools venv upgrades to pip 26.2.2 and setuptools 80.10.2, and Meson's
+# install builds with setuptools and wheel. Pip installs only these wheels, each SHA-256 checked, and reads no package
+# index.
+mkdir -p "$work/downloads/wheels"
+for wheel in \
+  'pip-26.2.2-py3-none-any.whl fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f' \
+  'setuptools-80.10.2-py3-none-any.whl 95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173 94/b8/f1f62a5e3c0ad2ff1d189590bfa4c46b4f3b6e49cef6f26c6ee4e575394d' \
+  'wheel-0.45.1-py3-none-any.whl 708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248 0b/2c/87f3254fd8ffd29e4c02732eee68a83a1d3c346ae39bc6822dcbcb697f2b'; do
+  read -r file checksum path <<< "$wheel"
+  download "wheels/$file" "$file" "https://files.pythonhosted.org/packages/$path/$file" "$checksum"
+done
 (
+  export PIP_NO_INDEX=1 PIP_FIND_LINKS="$work/downloads/wheels"
   cd "$build/src/cerbero"
   ./cerbero-uninstalled -c "$build/media.cbc" bootstrap --system=no --toolchains=no
   ./cerbero-uninstalled -c "$build/media.cbc" build glib orc zlib bzip2
@@ -204,23 +224,23 @@ build_meson() {
   meson compile -C "$build/meson-$name"
   meson install -C "$build/meson-$name"
 }
-fetch libdrm https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379
+fetch libdrm libdrm-2.4.124.tar.xz https://dri.freedesktop.org/libdrm/libdrm-2.4.124.tar.xz ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379
 build_meson libdrm "$build/src/libdrm" -Dauto_features=disabled -Dtests=false
-fetch libva https://codeload.github.com/intel/libva/tar.gz/refs/tags/2.22.0 467c418c2640a178c6baad5be2e00d569842123763b80507721ab87eb7af8735
+fetch libva libva-2.22.0.tar.gz https://codeload.github.com/intel/libva/tar.gz/refs/tags/2.22.0 467c418c2640a178c6baad5be2e00d569842123763b80507721ab87eb7af8735
 build_meson libva "$build/src/libva" -Dwith_x11=yes -Dwith_glx=no -Dwith_wayland=no -Dwith_win32=no "-Ddriverdir=/usr/lib/$triplet/dri:/usr/lib64/dri:/usr/lib/dri"
 ffmpeg_source="$build/cerbero-sources/ffmpeg-7.1"
 [[ -d "$ffmpeg_source" ]] || die "Cerbero FFmpeg source was not extracted at $ffmpeg_source"
 build_meson ffmpeg "$ffmpeg_source" -Dauto_features=disabled -Dgpl=disabled -Dnonfree=disabled -Dversion3=disabled -Dprograms=disabled -Dtests=disabled -Dnetwork=disabled -Davdevice=disabled -Dencoders=disabled -Ddecoders=disabled -Dmuxers=disabled -Ddemuxers=disabled -Dparsers=disabled -Dfilters=disabled -Daac_encoder=enabled
 common=(-Dauto_features=disabled -Dtests=disabled -Dexamples=disabled)
-fetch gstreamer https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-1.28.9.tar.xz 6dbf744f583131a34845cc641e803843766a9ba80ce00378a9043fd6d8d5fb38
+fetch gstreamer gstreamer-1.28.9.tar.xz https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-1.28.9.tar.xz 6dbf744f583131a34845cc641e803843766a9ba80ce00378a9043fd6d8d5fb38
 build_meson gstreamer "$build/src/gstreamer" "${common[@]}" -Dintrospection=disabled -Dtools=enabled
-fetch gst-plugins-base https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-1.28.9.tar.xz c1fda668b520e6aef763c0eb962c032c9fe52bce322e8b00c69b4e9e847bddc1
+fetch gst-plugins-base gst-plugins-base-1.28.9.tar.xz https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-1.28.9.tar.xz c1fda668b520e6aef763c0eb962c032c9fe52bce322e8b00c69b4e9e847bddc1
 build_meson base "$build/src/gst-plugins-base" "${common[@]}" -Dintrospection=disabled -Dapp=enabled -Dgl=enabled -Dgl_api=gles2 -Dgl_platform=egl -Dgl_winsys=x11,surfaceless -Dx11=enabled -Ddrm=enabled -Dorc=enabled -Daudioconvert=enabled -Daudioresample=enabled -Dvideoconvertscale=enabled -Dtypefind=enabled -Dvolume=enabled
-fetch gst-plugins-good https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.28.9.tar.xz e518cd97483706a252e95e60312a22d23dec6f5e7673af6f5bde719c3a9ca7f4
+fetch gst-plugins-good gst-plugins-good-1.28.9.tar.xz https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.28.9.tar.xz e518cd97483706a252e95e60312a22d23dec6f5e7673af6f5bde719c3a9ca7f4
 build_meson good "$build/src/gst-plugins-good" "${common[@]}" -Daudioparsers=enabled -Disomp4=enabled
-fetch gst-plugins-bad https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.9.tar.xz 4a4e0b7bf84f868378c48f143a7ac3a98923b488a5b74f1a35ba46bc3c43f6b1
+fetch gst-plugins-bad gst-plugins-bad-1.28.9.tar.xz https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.9.tar.xz 4a4e0b7bf84f868378c48f143a7ac3a98923b488a5b74f1a35ba46bc3c43f6b1
 build_meson bad "$build/src/gst-plugins-bad" "${common[@]}" -Dintrospection=disabled -Dgpl=disabled -Dvideoparsers=enabled -Dcodectimestamper=enabled -Dnvcodec=enabled -Dgl=enabled -Dva=enabled -Ddrm=enabled -Dx11=enabled
-fetch gst-libav https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-1.28.9.tar.xz 4b3df21fa70972a80891d2298cf32c14a62c3db4483d545c7ac018230399186b
+fetch gst-libav gst-libav-1.28.9.tar.xz https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-1.28.9.tar.xz 4b3df21fa70972a80891d2298cf32c14a62c3db4483d545c7ac018230399186b
 build_meson libav "$build/src/gst-libav" -Dauto_features=disabled -Dtests=disabled
 stage=$(mktemp -d "${output}.staging.XXXXXX")
 trap 'rm -rf "$stage"' EXIT

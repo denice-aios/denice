@@ -4,8 +4,8 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using SkiaSharp;
 using Xunit;
 
@@ -49,9 +49,9 @@ public sealed partial class DesktopExecutionTests
     {
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
         cocoa.Start();
-        nint pool = cocoa.CreatePool();
+        Handle pool = cocoa.CreatePool();
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
-        MetalWindowState window = gpu.Open("DENICE frame signal probe", FrameSignalPictureSize, FrameSignalPictureSize);
+        Handle window = gpu.Open("DENICE frame signal probe", FrameSignalPictureSize, FrameSignalPictureSize);
         try
         {
             stage("window open");
@@ -64,16 +64,17 @@ public sealed partial class DesktopExecutionTests
         }
     }
 
-    private static void ProbeImportSide(MetalWindowState window, Action<string> stage)
+    private static void ProbeImportSide(Handle window, Action<string> stage)
     {
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         FrameSignalLog($"Metal device: {ServiceLookup.Get<IMetalRendererProbe>().Read().GpuName}");
-        MetalImportState import = gpu.OpenImport(window);
+        Handle import = gpu.OpenImport(window);
         try
         {
-            FrameSignalLog($"Import queue: {FrameSignalPresence(import.Queue)}; import Skia context: {import.Context is not null}.");
-            Assert.False(import.Queue.IsInvalid, "The device must give a second command queue.");
-            Assert.NotNull(import.Context);
+            MetalImportState opened = ((MetalImport)import).Value;
+            FrameSignalLog($"Import queue: {FrameSignalPresence(opened.Queue)}; import Skia context: {opened.Context is not null}.");
+            Assert.False(opened.Queue.IsInvalid, "The device must give a second command queue.");
+            Assert.NotNull(opened.Context);
             stage("import side open");
             ProbePictures(window, import, stage);
         }
@@ -83,7 +84,7 @@ public sealed partial class DesktopExecutionTests
         }
     }
 
-    private static void ProbePictures(MetalWindowState window, MetalImportState import, Action<string> stage)
+    private static void ProbePictures(Handle window, Handle import, Action<string> stage)
     {
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         MetalPicture first = gpu.CreatePicture(window, FrameSignalPictureSize, FrameSignalPictureSize);
@@ -92,12 +93,13 @@ public sealed partial class DesktopExecutionTests
             MetalPicture second = gpu.CreatePicture(window, FrameSignalPictureSize, FrameSignalPictureSize);
             try
             {
-                MetalSignalState signal = gpu.CreateSignal(window);
+                Handle signal = gpu.CreateSignal(window);
                 try
                 {
-                    FrameSignalLog($"Pictures: {FrameSignalPresence(first.Texture)}, {FrameSignalPresence(second.Texture)}; shared event: {FrameSignalPresence(signal.Event)}.");
+                    RetainedObject sharedEvent = ((MetalSignal)signal).Value.Event;
+                    FrameSignalLog($"Pictures: {FrameSignalPresence(first.Texture)}, {FrameSignalPresence(second.Texture)}; shared event: {FrameSignalPresence(sharedEvent)}.");
                     Assert.False(first.Texture.IsInvalid || second.Texture.IsInvalid, "The device must create both picture textures.");
-                    Assert.False(signal.Event.IsInvalid, "The device must create a shared event.");
+                    Assert.False(sharedEvent.IsInvalid, "The device must create a shared event.");
                     stage("pictures and shared event created");
                     ProbeHandOver(window, import, first, signal, stage);
                     ProbeIndependentWait(window, import, second, stage);
@@ -122,7 +124,7 @@ public sealed partial class DesktopExecutionTests
     /// The import thread clears the picture red and waits for its own copy; the draw thread then reads it on its own
     /// context, and signals 1..N after draw work, which the import thread sees reach N.
     /// </summary>
-    private static void ProbeHandOver(MetalWindowState window, MetalImportState import, MetalPicture picture, MetalSignalState signal, Action<string> stage)
+    private static void ProbeHandOver(Handle window, Handle import, MetalPicture picture, Handle signal, Action<string> stage)
     {
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -164,7 +166,7 @@ public sealed partial class DesktopExecutionTests
     /// one after the other (run 47563989507), and the design promises no overlap for the main thread's copy, only that the
     /// frames thread and the recording never wait for it (coordinator's ruling on option A, 2026-12-05).
     /// </summary>
-    private static void ProbeIndependentWait(MetalWindowState window, MetalImportState import, MetalPicture picture, Action<string> stage)
+    private static void ProbeIndependentWait(Handle window, Handle import, MetalPicture picture, Action<string> stage)
     {
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -197,14 +199,14 @@ public sealed partial class DesktopExecutionTests
         AssertColor(window, picture, target, SKColors.Blue);
     }
 
-    private static Timing TimedImport(MetalImportState import, MetalPicture picture, SKColor color) => TimedImport(import, picture, color, ServiceLookup.Get<TimeProvider>().GetTimestamp());
+    private static Timing TimedImport(Handle import, MetalPicture picture, SKColor color) => TimedImport(import, picture, color, ServiceLookup.Get<TimeProvider>().GetTimestamp());
 
     // Runs on the import thread, in its own autorelease pool: clears the picture and waits for the import side's own work.
-    private static Timing TimedImport(MetalImportState import, MetalPicture picture, SKColor color, long origin)
+    private static Timing TimedImport(Handle import, MetalPicture picture, SKColor color, long origin)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
-        nint pool = cocoa.CreatePool();
+        Handle pool = cocoa.CreatePool();
         try
         {
             TimeSpan start = clock.GetElapsedTime(origin);
@@ -221,7 +223,7 @@ public sealed partial class DesktopExecutionTests
         Task.Factory.StartNew(import, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(FrameSignalBound, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
 
     // Runs on the import thread: polls the shared event without waiting on the GPU until it reaches the last value.
-    private static Observation WatchSignal(MetalSignalState signal, ulong last)
+    private static Observation WatchSignal(Handle signal, ulong last)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
@@ -247,7 +249,7 @@ public sealed partial class DesktopExecutionTests
     }
 
     // On the draw context: draws the picture into the target and reads its centre back.
-    private static void AssertColor(MetalWindowState window, MetalPicture picture, SKSurface target, SKColor expected)
+    private static void AssertColor(Handle window, MetalPicture picture, SKSurface target, SKColor expected)
     {
         using (SKImage image = ServiceLookup.Get<IMetalWindow>().WrapPicture(window, picture))
         {

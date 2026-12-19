@@ -30,7 +30,7 @@ internal sealed class MacRecordingDecoder : IRecordingDecoder
     public float[] DecodeLeftChannel(string recording)
     {
         float[] left = DecodeLeftChannel(recording, out int sampleRate);
-        Assert.Equal(RecordingAudioTimeline.SampleRate, sampleRate);
+        Assert.Equal(IAudioTrackInput.SampleRate, sampleRate);
         return left;
     }
 

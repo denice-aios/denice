@@ -1,0 +1,148 @@
+# Keeps our copy of every pinned cargo tool in the ci-mirror release (Tim, Dec 17: "Cargo tools ... installed as pinned
+# prebuilt programs, hash-checked, mirrored in ci-mirror. For a tool with no published prebuilt build for some OS/CPU,
+# a job builds it once at the pinned version and stores our copy in ci-mirror."), and of every other pinned tool file
+# of eng/dev-tools.json (the .NET and rustup installers, cosign, yq, the Mac runner; eng/download-pinned.sh --tool-plan),
+# copied as a pinned cargo tool is. eng/install-cargo-tool.sh --plan lists each cargo tool and triple:
+#   - pinned (the project publishes a build): the project's archive, checked against its eng/dev-tools.json pin, is
+#     copied to ci-mirror once, so a failing project host never fails an install;
+#   - ours (no build published): it is built once on that triple's own runner at the pinned version and stored.
+# It runs when a pull request or a push to working changes the pins or the install (so a pin change brings its copies
+# with it), and by hand; never for a fork's pull request, whose token cannot write. Nothing stored is ever replaced
+# (eng/ci-mirror-store.sh).
+name: ci-mirror tools
+
+on:
+  push:
+    branches: [working]
+    paths: &paths
+      - eng/dev-tools.json
+      - eng/install-cargo-tool.sh
+      - eng/download-pinned.sh
+      - eng/ci-mirror-store.sh
+      - .github/workflows/ci-mirror-tools.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-mirror-tools
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      copy: ${{ steps.plan.outputs.copy }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: List what ci-mirror lacks
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash eng/ci-mirror-store.sh --stored | cut -d' ' -f1 > "$RUNNER_TEMP/stored"
+          runner() {
+            case "$1" in
+              aarch64-apple-darwin) echo macos-latest ;;
+              x86_64-apple-darwin) echo macos-15-intel ;;
+              x86_64-pc-windows-msvc) echo windows-latest ;;
+              aarch64-pc-windows-msvc) echo windows-11-arm ;;
+              x86_64-unknown-linux-gnu) echo ubuntu-24.04 ;;
+              aarch64-unknown-linux-gnu) echo ubuntu-24.04-arm ;;
+            esac
+          }
+          copy='[]' build='[]'
+          stored() { grep -qxF "$1.sha256" "$RUNNER_TEMP/stored"; }
+          add_copy() { copy=$(jq -c --arg n "$1" --arg s "$2" --arg o "$3" '. + [{name: $n, sha256: $s, original: $o}]' <<< "$copy"); }
+          while read -r tool triple version name sha256 original; do
+            if stored "$name"; then continue; fi
+            if [ "$sha256" = ours ]; then
+              build=$(jq -c --arg t "$tool" --arg x "$triple" --arg v "$version" --arg n "$name" --arg r "$(runner "$triple")" \
+                '. + [{tool: $t, triple: $x, version: $v, name: $n, runner: $r}]' <<< "$build")
+            else
+              add_copy "$name" "$sha256" "$original"
+            fi
+          done < <(bash eng/install-cargo-tool.sh --plan)
+          while read -r name sha256 original; do
+            if ! stored "$name"; then add_copy "$name" "$sha256" "$original"; fi
+          done < <(bash eng/download-pinned.sh --tool-plan)
+          echo "copy=$copy" | tee -a "$GITHUB_OUTPUT"
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
+  copy:
+    needs: plan
+    if: needs.plan.outputs.copy != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Copy each project's archive, checked against its pin, to ci-mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPY: ${{ needs.plan.outputs.copy }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/copies"
+          jq -r '.[] | "\(.name) \(.sha256) \(.original)"' <<< "$COPY" | while read -r name sha256 original; do
+            bash eng/download-pinned.sh "$name" "$sha256" "$RUNNER_TEMP/copies/$name" "$original"
+            bash eng/ci-mirror-store.sh "$RUNNER_TEMP/copies/$name"
+          done
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.build) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Build ${{ matrix.tool }} ${{ matrix.version }} for ${{ matrix.triple }} with the product's pinned toolchain
+        shell: bash
+        env:
+          # libgit2 is built into the program, as in the project's own builds: the runner's Homebrew libgit2 is on no
+          # other machine (our first Intel Mac cargo-dylint needed /usr/local/opt/libgit2/lib/libgit2.1.9.dylib).
+          LIBGIT2_NO_PKG_CONFIG: '1'
+        run: |
+          set -euo pipefail
+          cd rust
+          cargo install '${{ matrix.tool }}' --version '${{ matrix.version }}' --locked --root "$RUNNER_TEMP/tool"
+      - name: Require that it needs only the operating system's own libraries (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          otool -L "$RUNNER_TEMP/tool/bin/${{ matrix.tool }}" | tee "$RUNNER_TEMP/libraries.txt"
+          if tail -n +2 "$RUNNER_TEMP/libraries.txt" | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            echo '::error::It needs a library outside /usr/lib and /System/Library (above), which other Macs lack.'
+            exit 1
+          fi
+      - name: Store it as ${{ matrix.name }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          exe=
+          case '${{ matrix.triple }}' in *-windows-*) exe=.exe ;; esac
+          folder='${{ matrix.tool }}-${{ matrix.triple }}'
+          cd "$RUNNER_TEMP"
+          mkdir -p "pack/$folder"
+          cp "tool/bin/${{ matrix.tool }}$exe" "pack/$folder/"
+          # Relative paths only: Git Bash's tar reads "C:/..." as a remote host.
+          (cd pack && tar -czf '../${{ matrix.name }}' "$folder")
+          bash "$GITHUB_WORKSPACE/eng/ci-mirror-store.sh" '${{ matrix.name }}'

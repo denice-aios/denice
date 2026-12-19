@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
@@ -9,22 +10,22 @@ namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
 /// Chromium's ALSA output, used when no PulseAudio-compatible server answers (windows-linux-audio-proof.md, ALSA stage),
-/// answered with no pointers: the replacements in libcef.so's snd_pcm_* JUMP_SLOTs are the ALSA owner's
-/// (<see cref="IAlsaRedirectionHost"/>). snd_pcm_open for playback returns a DENICE <see cref="AlsaPlaybackStream"/> handle
-/// that never reaches libasound, and the measured sequence (set_params, drop, prepare, avail_update, writei, state, delay,
-/// recover, drain, close) is answered from its queue. Capture handles and every call on a handle DENICE did not open go to
-/// the real libasound; device listing is not patched.
+/// answered with handles and no pointers: the replacements in libcef.so's snd_pcm_* JUMP_SLOTs, the originals and the fake
+/// pcm memory are the native library's ALSA owner's (installed through <see cref="IPulseRedirectionHost"/>). snd_pcm_open
+/// for playback gets a DENICE pcm that never reaches libasound, answered by an <see cref="AlsaPlaybackStream"/>, and the
+/// measured sequence (set_params, drop, prepare, avail_update, writei, state, delay, recover, drain, close) is answered
+/// from its queue. Capture pcms and every call on a pcm DENICE did not open go to the real libasound; device listing is not
+/// patched.
 /// </summary>
 internal sealed class AlsaRedirection : IAlsaRedirection
 {
     private const int Invalid = -22;
     private const int Again = -11;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, nint> _originals = new(StringComparer.Ordinal);
-    private readonly Dictionary<nint, AlsaPlaybackStream> _streams = [];
+    private readonly Dictionary<Handle, AlsaPlaybackStream> _streams = [];
 
     /// <summary>Initializes a new instance of the <see cref="AlsaRedirection"/> class; made only in
-    /// <see cref="Registration.Register"/>. <see cref="Install"/> installs it with the owner.</summary>
+    /// <see cref="Registration.Register"/>. <see cref="LinuxBrowserAudioRedirection.Install"/> installs it with the owner.</summary>
     internal AlsaRedirection()
     {
     }
@@ -42,73 +43,63 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     }
 
     /// <inheritdoc />
-    public nint Original(string name)
+    public void PlaybackOpened(Handle pcm, string device, int mode)
     {
+        var playback = new AlsaPlaybackStream(pcm, device);
         lock (_gate)
         {
-            return _originals[name];
-        }
-    }
-
-    /// <inheritdoc />
-    public nint OpenPlayback(string device, int mode)
-    {
-        var playback = new AlsaPlaybackStream(device);
-        lock (_gate)
-        {
-            _streams[playback.Handle] = playback;
+            _streams[pcm] = playback;
         }
 
-        AudioTrace.OwnHandle(playback.Handle);
-        AudioTrace.Call(playback.Handle, "open", $"{device},playback,mode={mode}");
+        AudioTrace.OwnHandle(pcm);
+        AudioTrace.Call(pcm, "open", $"{device},playback,mode={mode}");
         AudioTrace.Count("redirected ALSA playback opens");
-        AudioTrace.Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle 0x{playback.Handle:x}");
-        return playback.Handle;
+        AudioTrace.Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle {pcm}");
     }
 
     /// <inheritdoc />
-    public void CaptureOpened(string device, int mode, int result, nint pcm)
+    public void CaptureOpened(string device, int mode, int result, Handle? pcm)
     {
         AudioTrace.Note($"snd_pcm_open {device} capture mode={mode} -> {result} (real libasound)");
-        if (result == 0)
+        if (pcm is not null)
         {
-            AudioTrace.Call(pcm, "open", $"{device},capture");
+            Trace(pcm, "open", $"{device},capture");
         }
     }
 
     /// <inheritdoc />
-    public bool Holds(nint pcm) => Find(pcm) is not null;
+    public void PassedThrough(Handle pcm, string callName) => Trace(pcm, callName);
 
     /// <inheritdoc />
-    public int? SetParams(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
+    public int SetParams(Handle pcm, AlsaPcmParams requested)
     {
-        AudioTrace.Call(pcm, "set_params", $"format={format},access={access},channels={channels},rate={rate},resample={resample},latency={latency}us");
+        Trace(pcm, "set_params", $"format={requested.Format},access={requested.Access},channels={requested.Channels},rate={requested.Rate},resample={(requested.Resample ? 1 : 0)},latency={requested.LatencyMicroseconds}us");
         if (Find(pcm) is not { } stream)
         {
-            return null;
-        }
-
-        if (!stream.Configure(format, access, channels, rate, latency))
-        {
-            Report($"A redirected ALSA stream asked for format {format}, access {access}, {channels} channels at {rate} Hz, which DENICE does not convert.");
             return Invalid;
         }
 
-        _ = ServiceLookup.Get<MixerCore>().Register(stream);
-        AudioTrace.Note($"redirected ALSA stream 0x{pcm:x}: buffer {stream.BufferFrames} frames");
+        if (!stream.Configure(requested.Format, requested.Access, requested.Channels, requested.Rate, requested.LatencyMicroseconds))
+        {
+            RedirectionFailures.Report($"A redirected ALSA stream asked for format {requested.Format}, access {requested.Access}, {requested.Channels} channels at {requested.Rate} Hz, which DENICE does not convert.");
+            return Invalid;
+        }
+
+        _ = ServiceLookup.Get<IMixer>().Register(stream.MixerHandle);
+        AudioTrace.Note($"redirected ALSA stream {pcm}: buffer {stream.BufferFrames} frames");
         return 0;
     }
 
     /// <inheritdoc />
-    public int? Control(nint pcm, string call)
+    public int Control(Handle pcm, string callName)
     {
-        AudioTrace.Call(pcm, call);
+        Trace(pcm, callName);
         if (Find(pcm) is not { } stream)
         {
-            return null;
+            return Invalid;
         }
 
-        switch (call)
+        switch (callName)
         {
             case "prepare":
                 stream.State = AlsaPlaybackStream.Prepared;
@@ -130,9 +121,9 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     }
 
     /// <inheritdoc />
-    public int? Close(nint pcm)
+    public int Close(Handle pcm)
     {
-        AudioTrace.Call(pcm, "close", string.Empty);
+        Trace(pcm, "close", string.Empty);
         AlsaPlaybackStream? stream = null;
         try
         {
@@ -143,49 +134,39 @@ internal sealed class AlsaRedirection : IAlsaRedirection
 
             if (stream is null)
             {
-                return null;
+                return Invalid;
             }
 
-            ServiceLookup.Get<MixerCore>().Unregister(stream);
-            AudioTrace.Note($"closed redirected ALSA stream 0x{pcm:x}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
+            ServiceLookup.Get<IMixer>().Unregister(stream.MixerHandle);
+            AudioTrace.Note($"closed redirected ALSA stream {pcm}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
-        catch (Exception error) when (Record(error))
+        catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
         }
-        finally
-        {
-            stream?.Dispose();
-        }
     }
 
     /// <inheritdoc />
-    public long? Available(nint pcm)
+    public long Available(Handle pcm)
     {
-        AudioTrace.Call(pcm, "avail_update");
-        return Find(pcm)?.Available;
+        Trace(pcm, "avail_update");
+        return Find(pcm)?.Available ?? Invalid;
     }
 
     /// <inheritdoc />
-    public int? FrameBytes(nint pcm)
+    public long Write(Handle pcm, ReadOnlySpan<byte> interleaved, long frames)
     {
-        AudioTrace.Call(pcm, "writei");
-        return Find(pcm)?.FrameBytes;
-    }
-
-    /// <inheritdoc />
-    public long Write(nint pcm, ReadOnlySpan<byte> interleaved, long frames)
-    {
+        Trace(pcm, "writei");
         try
         {
-            AlsaPlaybackStream stream = Find(pcm) ?? throw new InvalidOperationException($"DENICE holds no ALSA handle 0x{pcm:x}.");
+            AlsaPlaybackStream stream = Find(pcm) ?? throw new InvalidOperationException($"DENICE holds no ALSA handle {pcm}.");
             long taken = stream.Write(interleaved, frames);
             AudioTrace.Count("alsa frames redirected", taken);
             return taken > 0 ? taken : Again;
         }
-        catch (Exception error) when (Record(error))
+        catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return Invalid;
@@ -193,19 +174,19 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     }
 
     /// <inheritdoc />
-    public long? Delay(nint pcm)
+    public long Delay(Handle pcm)
     {
-        AudioTrace.Call(pcm, "delay");
-        return Find(pcm)?.Delay;
+        Trace(pcm, "delay");
+        return Find(pcm)?.Delay ?? Invalid;
     }
 
     /// <inheritdoc />
-    public int? Recover(nint pcm, int error)
+    public int Recover(Handle pcm, int failure)
     {
-        AudioTrace.Call(pcm, "recover", $"{error}");
+        Trace(pcm, "recover", $"{failure}");
         if (Find(pcm) is not { } stream)
         {
-            return null;
+            return Invalid;
         }
 
         stream.State = AlsaPlaybackStream.Prepared;
@@ -213,49 +194,40 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     }
 
     /// <inheritdoc />
-    public bool TryGetParams(nint pcm, out ulong bufferFrames, out ulong periodFrames)
-    {
-        bufferFrames = 0;
-        periodFrames = 0;
-        if (Find(pcm) is not { } stream)
-        {
-            return false;
-        }
-
-        bufferFrames = (ulong)stream.BufferFrames;
-        periodFrames = AlsaPlaybackStream.PeriodFrames;
-        return true;
-    }
+    public AlsaBufferSizes BufferSizes(Handle pcm) =>
+        Find(pcm) is { } stream ? new AlsaBufferSizes((ulong)stream.BufferFrames, AlsaPlaybackStream.PeriodFrames) : default;
 
     /// <inheritdoc />
-    public int Refuse(nint pcm, string call)
+    public int Refuse(Handle pcm, string callName)
     {
-        // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE handle it is refused, not emulated.
-        AudioTrace.Call(pcm, call + " refused");
-        Report($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
+        // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE pcm it is refused, not emulated.
+        Trace(pcm, callName + " refused");
+        RedirectionFailures.Report($"Chromium called {callName} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
         return Invalid;
     }
 
     /// <inheritdoc />
-    public void Install(ElfJumpSlots cef)
+    public bool Failed(Exception failure) => RedirectionFailures.RecordOwner(failure);
+
+    // Traces one call on a pcm, only when the probe is on.
+    private static void Trace(Handle pcm, string call, string? detail = null)
     {
-        ArgumentNullException.ThrowIfNull(cef);
-        IReadOnlyDictionary<string, nint> replacements = ServiceLookup.Get<IAlsaRedirectionHost>().Redirect(this);
-        foreach (KeyValuePair<string, nint> replacement in replacements.Where(replacement => cef.Slot(replacement.Key) != 0))
+        if (AudioTrace.IsOn)
         {
-            nint original = cef.Patch(replacement.Key, replacement.Value);
-            lock (_gate)
-            {
-                _originals[replacement.Key] = original;
-            }
+            AudioTrace.Call(pcm, call, detail);
         }
     }
 
-    private static bool Record(Exception error) => ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error);
+    // Traces one call on a pcm with its arguments, which are formatted only when the probe is on.
+    private static void Trace(Handle pcm, string call, ref TraceText detail)
+    {
+        if (AudioTrace.IsOn)
+        {
+            AudioTrace.Call(pcm, call, ref detail);
+        }
+    }
 
-    private static void Report(string message) => _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
-
-    private AlsaPlaybackStream? Find(nint pcm)
+    private AlsaPlaybackStream? Find(Handle pcm)
     {
         lock (_gate)
         {

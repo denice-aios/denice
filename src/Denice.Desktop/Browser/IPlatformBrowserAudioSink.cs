@@ -3,7 +3,7 @@
 namespace Denice.Desktop.Browser;
 
 /// <summary>Receives a synchronous capture tap of the browser's sole output channel.</summary>
-internal interface IPlatformBrowserAudioSink
+public interface IPlatformBrowserAudioSink
 {
     /// <summary>Receives the stream format.</summary>
     /// <param name="channels">The channel count.</param>

@@ -173,7 +173,7 @@ public sealed class CodeSignatureSpecTests : IDisposable
             return;
         }
 
-        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        using TestLayer cleanup = TestLookup.BeginReal();
         try
         {
             ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(root, recursive: true);
@@ -214,9 +214,10 @@ public sealed class CodeSignatureSpecTests : IDisposable
     }
 
     // Begins the test's layer over production and makes the test's fresh temporary directory.
+    // It sits directly on production (real-platform-tests): the OS checks the signature of a real file on the real disk.
     private TestLayer Begin()
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        TestLayer layer = TestLookup.BeginReal();
         root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-code-signature-");
         return layer;
     }

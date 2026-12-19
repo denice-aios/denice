@@ -4,7 +4,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// Core Foundation reference counting: the one owner of the <c>CoreFoundation</c> framework in the native owner table.
-/// Core Video buffers and other Core Foundation objects are owned through it, and the code-signature check reads the
+/// Core Video buffers and other Core Foundation objects are owned through it, and <see cref="CodeSigning"/> reads the
 /// Security framework's dictionaries, arrays and data through it.
 /// </summary>
 internal interface ICoreFoundation

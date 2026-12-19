@@ -3,7 +3,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Denice.Analyzers;
@@ -33,37 +32,15 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An unsafe modifier or block, a pointer or function-pointer type, a fixed statement, or an address-of expression is allowed only inside a class the native owner table names as a native library's owner, compiled into a *.Native assembly. The owner hands out a safe surface (spans, SafeHandles, typed methods), so every other class stays free of pointers. Generated LibraryImport code is not analyzed.");
+        description: "An unsafe modifier or block, a pointer or function-pointer type, a fixed statement, or an address-of expression is allowed only inside a class the native owner table names as a native library's owner, compiled into a *.Native assembly, outside its GPU and media code (the <OS>.Native.Hardware namespaces, which stay free of pointer code as they were before the hardware assemblies merged into the native ones). The owner hands out a safe surface (spans, SafeHandles, typed methods), so every other class stays free of pointers. Generated LibraryImport code is not analyzed.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
-    // The constructs that are unsafe wherever they are written.
-    private static readonly ImmutableArray<SyntaxKind> UnsafeConstructs = ImmutableArray.Create(
-        SyntaxKind.UnsafeStatement,
-        SyntaxKind.PointerType,
-        SyntaxKind.FunctionPointerType,
-        SyntaxKind.FixedStatement,
-        SyntaxKind.AddressOfExpression);
-
-    // Every declaration that can carry the unsafe modifier.
-    private static readonly ImmutableArray<SyntaxKind> ModifiedDeclarations = ImmutableArray.Create(
-        SyntaxKind.ClassDeclaration,
-        SyntaxKind.StructDeclaration,
-        SyntaxKind.RecordDeclaration,
-        SyntaxKind.RecordStructDeclaration,
-        SyntaxKind.InterfaceDeclaration,
-        SyntaxKind.DelegateDeclaration,
-        SyntaxKind.MethodDeclaration,
-        SyntaxKind.ConstructorDeclaration,
-        SyntaxKind.DestructorDeclaration,
-        SyntaxKind.OperatorDeclaration,
-        SyntaxKind.ConversionOperatorDeclaration,
-        SyntaxKind.PropertyDeclaration,
-        SyntaxKind.IndexerDeclaration,
-        SyntaxKind.EventDeclaration,
-        SyntaxKind.FieldDeclaration,
-        SyntaxKind.EventFieldDeclaration,
-        SyntaxKind.LocalFunctionStatement);
+    // The per-OS GPU and media namespaces inside the native assemblies.
+    private static readonly ImmutableArray<string> HardwareNamespaces = ImmutableArray.Create(
+        CrossPlatformBoundary.MacOsHardwareNamespace,
+        CrossPlatformBoundary.LinuxHardwareNamespace,
+        CrossPlatformBoundary.WindowsHardwareNamespace);
 
     private readonly NativeOwnerTable table;
 
@@ -98,22 +75,25 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
-    private static Location ModifierLocation(SyntaxTokenList modifiers)
-    {
-        int unsafeModifier = modifiers.IndexOf(SyntaxKind.UnsafeKeyword);
-        return unsafeModifier < 0 ? Location.None : modifiers[unsafeModifier].GetLocation();
-    }
-
     private static void Report(SyntaxNodeAnalysisContext context, Location location, SyntaxKind construct)
     {
         context.ReportDiagnostic(Diagnostic.Create(Rule, location, construct.ToString()));
     }
 
+    // The GPU and media owners that came from the per-OS hardware assemblies stay free of pointer code, as they were
+    // before those assemblies merged into the native ones.
+    private static bool IsInHardwareNamespace(INamedTypeSymbol owner)
+    {
+        string ns = owner.ContainingNamespace.ToDisplayString();
+        return HardwareNamespaces.Any(hardware =>
+            string.Equals(ns, hardware, StringComparison.Ordinal) || ns.StartsWith(hardware + ".", StringComparison.Ordinal));
+    }
+
     private void OnCompilationStart(CompilationStartAnalysisContext context)
     {
         bool nativeAssembly = CrossPlatformBoundary.IsNativeAssembly(context.Compilation.AssemblyName);
-        context.RegisterSyntaxNodeAction(node => AnalyzeConstruct(node, nativeAssembly), UnsafeConstructs);
-        context.RegisterSyntaxNodeAction(node => AnalyzeModifier(node, nativeAssembly), ModifiedDeclarations);
+        context.RegisterSyntaxNodeAction(node => AnalyzeConstruct(node, nativeAssembly), UnsafeSyntax.Constructs);
+        context.RegisterSyntaxNodeAction(node => AnalyzeModifier(node, nativeAssembly), UnsafeSyntax.ModifiedDeclarations);
     }
 
     private void AnalyzeConstruct(SyntaxNodeAnalysisContext context, bool nativeAssembly)
@@ -126,14 +106,7 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
 
     private void AnalyzeModifier(SyntaxNodeAnalysisContext context, bool nativeAssembly)
     {
-        SyntaxTokenList modifiers = context.Node switch
-        {
-            MemberDeclarationSyntax member => member.Modifiers,
-            LocalFunctionStatementSyntax local => local.Modifiers,
-            _ => default,
-        };
-
-        Location location = ModifierLocation(modifiers);
+        Location location = UnsafeSyntax.UnsafeModifier(context.Node);
         if (location != Location.None && !IsNativeOwner(context, nativeAssembly))
         {
             Report(context, location, SyntaxKind.UnsafeKeyword);
@@ -143,5 +116,7 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
     private bool IsNativeOwner(SyntaxNodeAnalysisContext context, bool nativeAssembly) =>
         nativeAssembly
             && context.ContainingSymbol is { } containingSymbol
-            && table.IsAnyOwner(context.Compilation, OwnerClass.EnclosingType(containingSymbol));
+            && OwnerClass.EnclosingType(containingSymbol) is { } owner
+            && !IsInHardwareNamespace(owner)
+            && table.IsAnyOwner(context.Compilation, owner);
 }

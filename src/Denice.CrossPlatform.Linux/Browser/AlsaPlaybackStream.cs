@@ -1,18 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.Composition;
-using Denice.CrossPlatform.Linux.Native;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Audio;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// One Chromium ALSA playback handle opened through libcef.so's redirected snd_pcm_open. The handle is a DENICE token that
-/// never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
+/// One Chromium ALSA playback pcm opened through libcef.so's redirected snd_pcm_open. The pcm is the native owner's token
+/// that never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
 /// and the handle reports free space and delay from that queue, as a device of the requested buffer size would.
 /// </summary>
-internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
+internal sealed class AlsaPlaybackStream : RedirectedStream
 {
     /// <summary>SND_PCM_STATE_SETUP.</summary>
     internal const int Setup = 1;
@@ -32,21 +32,22 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
     /// <summary>The mixer period the delay adds.</summary>
     internal const int PeriodFrames = 240;
 
-    private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2);
+    private readonly RedirectedRing _ring = new(IMixer.SampleRate * 2);
     private LinearResampler? _leftResampler;
     private LinearResampler? _rightResampler;
     private volatile int _state = Setup;
 
     /// <summary>Initializes a new instance of the <see cref="AlsaPlaybackStream"/> class.</summary>
+    /// <param name="pcm">The pcm Chromium holds, as the owner's handle, which the audio trace names it by.</param>
     /// <param name="device">The device name Chromium opened.</param>
-    internal AlsaPlaybackStream(string device)
+    internal AlsaPlaybackStream(Handle pcm, string device)
     {
+        Pcm = pcm;
         Device = device;
-        Handle = ServiceLookup.Get<IAlsaRedirectionHost>().NewHandle();
     }
 
-    /// <summary>Gets the token Chromium holds as its snd_pcm_t*.</summary>
-    internal nint Handle { get; }
+    /// <summary>Gets the pcm Chromium holds, as the owner's handle.</summary>
+    internal Handle Pcm { get; }
 
     /// <summary>Gets the device name Chromium opened.</summary>
     internal string Device { get; }
@@ -86,9 +87,6 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
     internal long Delay => PcmMath.Delay(_ring.Pending, PeriodFrames);
 
     /// <inheritdoc />
-    public void Dispose() => ServiceLookup.Get<IAlsaRedirectionHost>().FreeHandle(Handle);
-
-    /// <inheritdoc />
     internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (_state == Running)
@@ -115,9 +113,9 @@ internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
         Channels = (int)channels;
         Rate = (int)rate;
         BufferFrames = PcmMath.BufferFrames(latencyMicroseconds, rate, PeriodFrames);
-        _ring.PrebufferFrames = (int)Math.Min(BufferFrames / 2, MixerCore.SampleRate / 10);
-        _leftResampler = rate == MixerCore.SampleRate ? null : new LinearResampler(rate, MixerCore.SampleRate);
-        _rightResampler = rate == MixerCore.SampleRate ? null : new LinearResampler(rate, MixerCore.SampleRate);
+        _ring.PrebufferFrames = (int)Math.Min(BufferFrames / 2, IMixer.SampleRate / 10);
+        _leftResampler = rate == IMixer.SampleRate ? null : new LinearResampler(rate, IMixer.SampleRate);
+        _rightResampler = rate == IMixer.SampleRate ? null : new LinearResampler(rate, IMixer.SampleRate);
         State = Prepared;
         return true;
     }

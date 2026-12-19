@@ -6,7 +6,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// The input of an AudioConverter created through <see cref="IAudioToolbox.CreateConverter"/>: the converter's input
 /// procedure, on the render thread.
 /// </summary>
-internal interface IAudioConverterSource
+public interface IAudioConverterSource
 {
     /// <summary>Provides the next input frames as non-interleaved stereo.</summary>
     /// <param name="requested">The frames the converter asks for.</param>

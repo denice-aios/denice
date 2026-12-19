@@ -10,7 +10,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// which requires that alignment and stops the process otherwise (CHECK in AudioBus::SetChannelData). A pinned array's
 /// data is only 8-byte aligned, so each channel is a window into a slightly larger pinned array.
 /// </summary>
-internal sealed class RenderBufferList
+public sealed class RenderBufferList
 {
     private readonly float[][] _storage;
     private readonly int[] _starts;
@@ -18,7 +18,7 @@ internal sealed class RenderBufferList
     /// <summary>Initializes a new instance of the <see cref="RenderBufferList"/> class.</summary>
     /// <param name="channels">The channel count, 1 or more.</param>
     /// <param name="frames">The largest frame count one render may fill.</param>
-    internal RenderBufferList(int channels, int frames)
+    public RenderBufferList(int channels, int frames)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(channels, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(frames, 1);
@@ -36,10 +36,10 @@ internal sealed class RenderBufferList
     }
 
     /// <summary>Gets the channel count.</summary>
-    internal int Channels => _storage.Length;
+    public int Channels => _storage.Length;
 
     /// <summary>Gets the largest frame count one render may fill.</summary>
-    internal int Capacity { get; }
+    public int Capacity { get; }
 
     /// <summary>Gets the pinned AudioBufferList the owner points at the channels.</summary>
     internal long[] Header { get; }
@@ -47,7 +47,7 @@ internal sealed class RenderBufferList
     /// <summary>Gets one channel's samples.</summary>
     /// <param name="channel">The channel index.</param>
     /// <returns>The channel's aligned, pinned samples.</returns>
-    internal Span<float> Channel(int channel) => _storage[channel].AsSpan(_starts[channel], Capacity);
+    public Span<float> Channel(int channel) => _storage[channel].AsSpan(_starts[channel], Capacity);
 
     /// <summary>Gets the pinned array that holds one channel, for the owner to address.</summary>
     /// <param name="channel">The channel index.</param>

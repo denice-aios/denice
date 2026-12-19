@@ -13,7 +13,7 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class RecordingAudioTimelineTests
 {
-    private const int Rate = RecordingAudioTimeline.SampleRate;
+    private const int Rate = IAudioTrackInput.SampleRate;
     private const int Frames = 480;
 
     private readonly FakeTimeProvider _clock = new();

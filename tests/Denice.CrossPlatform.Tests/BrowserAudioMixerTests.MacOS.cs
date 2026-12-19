@@ -6,6 +6,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -142,7 +143,7 @@ public sealed class BrowserAudioMixerTests
         var buffers = new RenderBuffers(Frames);
         var mixer = new MixerCore();
         using RedirectedStream mono = streams.Create(1, streams.EveryChannel);
-        mono.Format = new RedirectedStream.StreamFormat(48000, 0x29, 1, 32);
+        mono.Format = new OutputUnitFormat(48000, 0x29, 1, 32);
         mono.Converter = StreamRateConverter.Create(mono);
         using RedirectedStream failed = streams.Create(2, streams.Failing);
         using RedirectedStream unconnected = streams.Create(3, null);
@@ -387,9 +388,9 @@ public sealed class BrowserAudioMixerTests
 
         internal RedirectedStream Create(nint unit, RenderFunction? render)
         {
-            var stream = new RedirectedStream(unit);
+            var stream = new RedirectedStream(new AudioUnitReference(unit));
             _chromium.Connect(stream, render);
-            stream.Format = new RedirectedStream.StreamFormat(48000, 0x29, 2, 32);
+            stream.Format = new OutputUnitFormat(48000, 0x29, 2, 32);
             return stream;
         }
     }

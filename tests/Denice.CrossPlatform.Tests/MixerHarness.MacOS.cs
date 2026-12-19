@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Concurrent;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -24,7 +25,7 @@ internal static partial class MixerHarness
     /// <param name="channels">The channels to fill.</param>
     /// <param name="frames">The frames to fill.</param>
     /// <returns>The OSStatus.</returns>
-    internal delegate int RenderFunction(AudioRenderTime time, RenderBufferList buffers, int channels, int frames);
+    internal delegate int RenderFunction(AudioCycleTime time, RenderBufferList buffers, int channels, int frames);
 
     /// <summary>
     /// Creates a mixer output that pulls the macOS mixer like the default output device, through the registered Core Audio
@@ -49,12 +50,13 @@ internal static partial class MixerHarness
             .Wrap<IAudioToolbox>(real => new StreamToolbox(real, streams));
 
     /// <summary>
-    /// Fake Chromium streams: each stream's render callback is a managed function, named by the callback's context, which
-    /// the wrapped audio toolbox (<see cref="BeginCoreAudio"/>) calls exactly as the redirection calls Chromium's.
+    /// Fake Chromium streams: each stream's render callback is a managed function, named by a callback handle equal to the
+    /// stream's unit, which the wrapped audio toolbox (<see cref="BeginCoreAudio"/>) calls exactly as the redirection calls
+    /// Chromium's.
     /// </summary>
     internal sealed class FakeChromiumStreams
     {
-        private readonly ConcurrentDictionary<nint, RenderFunction> _renders = new();
+        private readonly ConcurrentDictionary<Handle, RenderFunction> _renders = new();
 
         /// <summary>Gives a stream a fake Chromium render callback, or none.</summary>
         /// <param name="stream">The stream.</param>
@@ -68,15 +70,11 @@ internal static partial class MixerHarness
             }
 
             _renders[stream.Unit] = render;
-            stream.Callback = new AudioRenderCallback(0, stream.Unit);
+            stream.Callback = stream.Unit;
         }
 
         /// <summary>Finds the render function behind a callback.</summary>
-        internal bool TryFind(AudioRenderCallback callback, out RenderFunction render)
-        {
-            render = null!;
-            return callback.Procedure == 0 && _renders.TryGetValue(callback.Context, out render!);
-        }
+        internal bool TryFind(Handle callback, out RenderFunction render) => _renders.TryGetValue(callback, out render!);
     }
 
     /// <summary>The output channels of one Core Audio render cycle, as the mixer's output unit hands them over.</summary>
@@ -106,7 +104,7 @@ internal static partial class MixerHarness
         {
             // The host time is in host ticks; one host-time conversion of a known tick count gives the ratio back.
             double nanosecondsPerTick = ServiceLookup.Get<ICoreMedia>().HostTimeToNanoseconds(1_000_000_000) / 1e9;
-            ServiceLookup.Get<CoreAudioCycle>().Render(render, new AudioRenderTime(0, sampleTime, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
+            ServiceLookup.Get<CoreAudioCycle>().Render(render, new AudioCycleTime(sampleTime, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
         }
 
         /// <summary>Renders one cycle through the registered Core Audio cycle into <see cref="Left"/> and <see cref="Right"/>, as the mixer's output unit does.</summary>
@@ -117,19 +115,22 @@ internal static partial class MixerHarness
     /// <summary>The real audio toolbox, except that a fake Chromium stream's callback runs its managed render function.</summary>
     private sealed class StreamToolbox(IAudioToolbox real, FakeChromiumStreams streams) : IAudioToolbox
     {
-        public AudioOutputUnit StartOutputUnit(IAudioRenderTarget target, double sampleRate) => real.StartOutputUnit(target, sampleRate);
+        public IDisposable StartOutputUnit(IAudioRenderTarget target, double sampleRate) => real.StartOutputUnit(target, sampleRate);
 
-        public int Render(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames) =>
+        public IReadOnlyList<ReboundImport> RedirectOutputUnits(string imageSuffix, IAudioUnitHookTarget target) =>
+            real.RedirectOutputUnits(imageSuffix, target);
+
+        public int Render(Handle callback, AudioCycleTime time, RenderBufferList buffers, int channels, int frames) =>
             streams.TryFind(callback, out RenderFunction render) ? render(time, buffers, channels, frames) : real.Render(callback, time, buffers, channels, frames);
 
-        public int CreateConverter(double sourceRate, double destinationRate, IAudioConverterSource source, out AudioConverterHandle? converter) =>
+        public int CreateConverter(double sourceRate, double destinationRate, IAudioConverterSource source, out OpenedConverter? converter) =>
             real.CreateConverter(sourceRate, destinationRate, source, out converter);
 
-        public int Convert(AudioConverterHandle converter, RenderBufferList output, int frames, out int produced) =>
+        public int Convert(Handle converter, RenderBufferList output, int frames, out int produced) =>
             real.Convert(converter, output, frames, out produced);
 
-        public void ResetConverter(AudioConverterHandle converter) => real.ResetConverter(converter);
+        public void ResetConverter(Handle converter) => real.ResetConverter(converter);
 
-        public IReadOnlyDictionary<string, nint> RedirectionHooks(IAudioUnitHookTarget target) => real.RedirectionHooks(target);
+        public void DisposeConverter(Handle converter) => real.DisposeConverter(converter);
     }
 }

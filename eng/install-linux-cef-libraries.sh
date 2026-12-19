@@ -27,10 +27,11 @@ if [ "${1:-}" = --list ]; then
   exit 0
 fi
 
+apt="$(dirname "${BASH_SOURCE[0]}")/apt-get.sh"   # sudo apt-get that waits for the package lock
 cache=${DENICE_APT_DEB_CACHE:-}
 if [ -z "$cache" ]; then
-  sudo apt-get update -q
-  sudo apt-get install -y -q --no-install-recommends "${packages[@]}" "$@"
+  "$apt" update -q
+  "$apt" install -y -q --no-install-recommends "${packages[@]}" "$@"
   exit 0
 fi
 
@@ -45,15 +46,15 @@ if [ -f "$cache/Packages" ]; then
   echo "deb [trusted=yes] file:$cache ./" > "$state/sources.list"
   local_only=(-o "Dir::Etc::SourceList=$state/sources.list" -o "Dir::Etc::SourceParts=$state/sources.list.d"
     -o "Dir::State::Lists=$state/lists" -o "Dir::Cache::Archives=$state/archives")
-  sudo apt-get update -q "${local_only[@]}"
-  sudo apt-get install -y -q --no-install-recommends "${local_only[@]}" "${packages[@]}" "$@"
+  "$apt" update -q "${local_only[@]}"
+  "$apt" install -y -q --no-install-recommends "${local_only[@]}" "${packages[@]}" "$@"
   exit 0
 fi
 
 echo "No cached .debs in $cache: installing from the mirror and keeping each downloaded .deb there."
 mkdir -p "$cache/partial"
-sudo apt-get update -q
-sudo apt-get install -y -q --no-install-recommends -o "Dir::Cache::Archives=$cache" "${packages[@]}" "$@"
+"$apt" update -q
+"$apt" install -y -q --no-install-recommends -o "Dir::Cache::Archives=$cache" "${packages[@]}" "$@"
 sudo rm -rf "$cache/partial" "$cache/lock"
 sudo chown -R "$(id -u):$(id -g)" "$cache"
 # The Packages index: each .deb's control fields plus the Filename, Size and SHA256 apt needs to read it.

@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Settings;
 using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
@@ -20,6 +21,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     private const int MaxImmediateRuns = 8;
 
     private readonly WorkRequests _work = new();
+    private readonly GraphicsPlacement _graphics = new();
     private readonly Application _application;
     private Client? _client;
 
@@ -27,14 +29,17 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     /// Initializes a new instance of the <see cref="CefChromiumRuntime"/> class: the process's one, made only in the
     /// assembly's Register method.
     /// </summary>
-    internal CefChromiumRuntime() => _application = new Application(_work);
+    internal CefChromiumRuntime() => _application = new Application(_work, _graphics);
 
     /// <inheritdoc />
     public void Load() => ServiceLookup.Get<ICefRuntimeLoader>().Load();
 
     /// <inheritdoc />
-    public void Initialize(string cachePath, int debugPort)
+    public void Initialize(string? graphicsAnnounce)
     {
+        _graphics.Announce = graphicsAnnounce;
+        string cachePath = BrowserSettings.CachePath();
+        int debugPort = ServiceLookup.Get<ISettings>().Read(BrowserSettings.DebugPort);
         var settings = new CefSettings
         {
             RootCachePath = cachePath,
@@ -124,6 +129,56 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         _client = null;
     }
 
+    /// <summary>
+    /// The switches DENICE gives Chromium's command line on every OS, in order, before the OS's host adds its own
+    /// (<see cref="IChromiumHost.ConfigureCommandLine"/>). A switch with no value is a flag.
+    /// </summary>
+    /// <param name="graphicsInProcess">Whether Chromium's graphics run inside this process (no announcement).</param>
+    /// <param name="speechExtension">The bundled speech extension's folder, or <see langword="null"/> when there is none.</param>
+    /// <returns>The switches.</returns>
+    internal static IReadOnlyList<CommandLineSwitch> CommandLineSwitches(bool graphicsInProcess, string? speechExtension)
+    {
+        // The web page (renderer) processes and the web engine's graphics (GPU) process run outside DENICE, started and
+        // managed by CEF from the browser helper (Initialize), so a crash of either cannot bring DENICE down (Tim,
+        // 2026-12-08: "THE PUROSE OF ALL OF TH*IS FUCKNG WORK IS TO TAKE GRAPHICS OUT OF DENICE SO THIS GOD DMAN CRASH
+        // WILL STOP FUCKING B$RINGING US DOWN"). The setting webengine.gpuProcess: in-process keeps the graphics inside.
+        // Sound and network stay inside: the audio service in this process (Chromium's default is out of process on
+        // Windows, macOS and Linux) and the network service in this process. Web page notifications are off, so the
+        // macOS Alerts helper is never used ("THEIR presence is not an authorization of their use").
+        List<CommandLineSwitch> switches = [];
+        if (graphicsInProcess)
+        {
+            switches.Add(new("in-process-gpu", null));
+        }
+
+        switches.Add(new("disable-gpu-sandbox", null));
+        switches.Add(new("enable-features", "NetworkServiceInProcess2"));
+        switches.Add(new("disable-notifications", null));
+
+        // Chrome's AI page-content extraction is off (#250): Gemini in Chrome's contextual cueing, created when either
+        // feature below is on (chrome/browser/glic/suggestions/contextual_cueing_service_factory.cc; both follow the Glic
+        // feature, on by default on Windows and macOS, unless set), watches page content extraction, which then reads
+        // every loaded page on the renderer's main thread about a second after it settles. That read froze the page for
+        // 1.9 s mid orb slide on a Windows GPU run.
+        List<string> disabled = ["AudioServiceOutOfProcess", "ContextualCueing", "GlicZeroStateSuggestions"];
+        if (speechExtension is not null)
+        {
+            // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps
+            // --load-extension honoured should this build gate it.
+            switches.Add(new("load-extension", speechExtension));
+            disabled.Add("DisableLoadExtensionCommandLineSwitch");
+        }
+
+        // One disable-features switch: a second one would replace the first.
+        switches.Add(new("disable-features", string.Join(',', disabled)));
+        return switches;
+    }
+
+    /// <summary>One switch on Chromium's command line: its name, and its value or <see langword="null"/> for a flag.</summary>
+    /// <param name="Name">The switch's name, without the leading dashes.</param>
+    /// <param name="Value">The switch's value, or <see langword="null"/> for a flag.</param>
+    internal sealed record CommandLineSwitch(string Name, string? Value);
+
     /// <summary>CEF's requests for immediate main-thread work, made from any thread and taken by the pump.</summary>
     private sealed class WorkRequests
     {
@@ -134,44 +189,53 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         internal bool TakeImmediate() => Interlocked.Exchange(ref _immediate, 0) == 1;
     }
 
-    private sealed class Application(WorkRequests work) : CefApp
+    /// <summary>
+    /// Where Chromium's graphics run, set before CEF initializes: inside this process (no announcement), or as their own
+    /// process, each started with the announcement switch.
+    /// </summary>
+    private sealed class GraphicsPlacement
     {
-        private readonly Pumping _pumping = new(work);
+        internal string? Announce { get; set; }
+    }
+
+    private sealed class Application(WorkRequests work, GraphicsPlacement graphics) : CefApp
+    {
+        private readonly Pumping _pumping = new(work, graphics);
 
         protected override CefBrowserProcessHandler GetBrowserProcessHandler() => _pumping;
 
         protected override void OnBeforeCommandLineProcessing(string processType, CefCommandLine commandLine)
         {
-            // The minimal multi-process browser (Tim, 2026-12-05: "Okay then I approve the minimal switch."): only the web
-            // page (renderer) processes run outside DENICE, started and managed by CEF from the browser helper
-            // (Initialize). Graphics, sound and network stay inside: the GPU process runs in this process, the audio
-            // service in this process (Chromium's default is out of process on Windows, macOS and Linux), and the network
-            // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
-            // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
-            // proven problem, with its own approval.
-            commandLine.AppendSwitch("in-process-gpu");
-            commandLine.AppendSwitch("disable-gpu-sandbox");
-
-            commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
-            commandLine.AppendSwitch("disable-notifications");
-            List<string> disabled = ["AudioServiceOutOfProcess"];
-            if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
+            foreach ((string name, string? value) in CommandLineSwitches(graphics.Announce is null, ServiceLookup.Get<IPageSpeech>().ExtensionDirectory))
             {
-                // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps
-                // --load-extension honoured should this build gate it.
-                commandLine.AppendSwitch("load-extension", extension);
-                disabled.Add("DisableLoadExtensionCommandLineSwitch");
+                if (value is null)
+                {
+                    commandLine.AppendSwitch(name);
+                }
+                else
+                {
+                    commandLine.AppendSwitch(name, value);
+                }
             }
 
-            // One disable-features switch: a second one would replace the first.
-            commandLine.AppendSwitch("disable-features", string.Join(',', disabled));
             ServiceLookup.Get<IChromiumHost>().ConfigureCommandLine(commandLine);
         }
     }
 
-    /// <summary>Records CEF's requests for immediate main-thread work for the pump.</summary>
-    private sealed class Pumping(WorkRequests work) : CefBrowserProcessHandler
+    /// <summary>
+    /// Records CEF's requests for immediate main-thread work for the pump, and gives each graphics process Chromium starts
+    /// the switch it announces itself with, when Chromium's graphics run as their own process.
+    /// </summary>
+    private sealed class Pumping(WorkRequests work, GraphicsPlacement graphics) : CefBrowserProcessHandler
     {
+        protected override void OnBeforeChildProcessLaunch(CefCommandLine commandLine)
+        {
+            if (graphics.Announce is { } announce && string.Equals(commandLine.GetSwitchValue("type"), "gpu-process", StringComparison.Ordinal))
+            {
+                commandLine.AppendSwitch(GraphicsAnnouncements.Switch, announce);
+            }
+        }
+
         protected override void OnScheduleMessagePumpWork(long delayMs)
         {
             if (delayMs <= 0)
@@ -224,7 +288,16 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
     private sealed class Display(BrowserState state) : CefDisplayHandler
     {
-        protected override bool OnConsoleMessage(CefBrowser browser, CefLogSeverity level, string message, string source, int line) => state.OnConsoleMessage(message);
+        protected override bool OnConsoleMessage(CefBrowser browser, CefLogSeverity level, string message, string source, int line)
+        {
+            if (message is not null && message.StartsWith("denice:probe ", StringComparison.Ordinal))
+            {
+                state.ProbeLine(message["denice:probe ".Length..]);
+                return true;
+            }
+
+            return state.OnConsoleMessage(message!);
+        }
     }
 
     private sealed class Lifetime(BrowserState state) : CefLifeSpanHandler

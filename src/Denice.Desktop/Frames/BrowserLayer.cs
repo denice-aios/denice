@@ -3,7 +3,7 @@
 namespace Denice.Desktop.Frames;
 
 /// <summary>The browser layer an accelerated frame belongs to.</summary>
-internal enum BrowserLayer
+public enum BrowserLayer
 {
     /// <summary>The page, which covers the whole scene.</summary>
     Page,

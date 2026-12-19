@@ -17,7 +17,12 @@ set -euo pipefail
 
 evidence="$1"
 mkdir -p "$evidence"
-sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils > "$evidence/pulseaudio-install.txt" 2>&1
+# The Linux GPU VMs have them already (eng/setup-linux-gpu-vm.sh); a hosted runner installs them.
+if command -v pulseaudio > /dev/null && command -v pactl > /dev/null; then
+  echo "pulseaudio and pactl are installed: $(command -v pulseaudio) $(command -v pactl)" > "$evidence/pulseaudio-install.txt"
+else
+  bash "$(dirname "${BASH_SOURCE[0]}")/apt-get.sh" install -y --no-install-recommends pulseaudio pulseaudio-utils > "$evidence/pulseaudio-install.txt" 2>&1
+fi
 runtime="$RUNNER_TEMP/pulse"
 mkdir -p "$runtime"
 PULSE_RUNTIME_PATH="$runtime" pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit -n \

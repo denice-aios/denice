@@ -77,6 +77,24 @@ internal sealed class FakeLinuxWindow : IX11Display
     }
 
     /// <inheritdoc />
+    public int DefaultScreen(nint display) => 0;
+
+    /// <inheritdoc />
+    public nuint SelectionOwner(nint display, nuint selection) => 0;
+
+    /// <inheritdoc />
+    public int SelectInput(nint display, nuint window, nint mask) => 1;
+
+    /// <inheritdoc />
+    public byte[]? ReadProperty(nint display, nuint window, nuint property) => null;
+
+    /// <inheritdoc />
+    public int GrabServer(nint display) => 1;
+
+    /// <inheritdoc />
+    public int UngrabServer(nint display) => 1;
+
+    /// <inheritdoc />
     public nuint InternAtom(nint display, string name) => (nuint)(0x500 + name.Length);
 
     /// <inheritdoc />

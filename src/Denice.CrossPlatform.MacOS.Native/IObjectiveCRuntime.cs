@@ -170,6 +170,16 @@ internal interface IObjectiveCRuntime
     /// <returns>The result, or an unspecified value for a void method.</returns>
     nint Send(nint receiver, nint selector, nint first, nint second, nint third);
 
+    /// <summary>Sends a message with four pointer-sized arguments (<c>addObserverForName:object:queue:usingBlock:</c>).</summary>
+    /// <param name="receiver">The receiver.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="first">The first argument.</param>
+    /// <param name="second">The second argument.</param>
+    /// <param name="third">The third argument.</param>
+    /// <param name="fourth">The fourth argument.</param>
+    /// <returns>The result, or an unspecified value for a void method.</returns>
+    nint Send(nint receiver, nint selector, nint first, nint second, nint third, nint fourth);
+
     /// <summary>Sends a message whose arguments are an object, a range and an object (a delegate's word-range event).</summary>
     /// <param name="receiver">The receiver.</param>
     /// <param name="selector">The selector.</param>
