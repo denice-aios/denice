@@ -10,7 +10,7 @@
 #   eng/download-pinned.sh <name> <sha256> <destination> ''      a file only we have (one CI built): our copy alone
 #   eng/download-pinned.sh --tool <file> <destination>
 #                                        a pinned tool file of eng/dev-tools.json (an installer, cosign, yq, the Mac
-#                                        runner): its SHA-256 is the pin "<file>-sha256", its version the pin of its
+#                                        runner, Windows' embeddable Python): its SHA-256 is the pin "<file>-sha256", its version the pin of its
 #                                        tool, and our copy's name and its original address come from the table below
 #   eng/download-pinned.sh --tool-plan  one line per pinned tool file: <name of our copy> <sha256> <original url>
 #                                        (.github/workflows/ci-mirror-tools.yml stores the copies ci-mirror lacks)
@@ -43,6 +43,8 @@ pin() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\
 #   rustup          rustup's installer for macOS and Linux, and rustup-init.exe per Windows triple.
 #   cosign, yq      the project's release files.
 #   actions-runner  GitHub's runner for the development Mac (eng/mac-runner/start.sh), per platform.
+#   python-embed    Python's embeddable package for Windows: the Windows GPU job runs eng/rerun-unstable-tests.py with it,
+#                   since that runner has no Python of its own.
 describe_tool() {
   local file=$1 version triple
   case "$file" in
@@ -51,6 +53,7 @@ describe_tool() {
     cosign-*) TOOL=cosign ;;
     yq_*) TOOL=yq ;;
     actions-runner-*) TOOL=actions-runner ;;
+    python-embed-*) TOOL=python-embed ;;
     *) return 1 ;;
   esac
   version=$(pin "$TOOL")
@@ -76,6 +79,9 @@ describe_tool() {
     actions-runner-*)
       COPY="$file-$version.tar.gz"
       ORIGINAL="https://github.com/actions/runner/releases/download/v$version/$COPY" ;;
+    python-embed-*)
+      COPY="python-$version-${file#python-}"
+      ORIGINAL="https://www.python.org/ftp/python/$version/$COPY" ;;
   esac
 }
 if [[ $# -eq 1 && $1 == --tool-plan ]]; then

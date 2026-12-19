@@ -53,10 +53,11 @@ internal sealed partial class OwnershipFacts
     /// <summary>Starts gathering the facts of a compilation and registers what they read.</summary>
     /// <param name="context">The compilation start context.</param>
     /// <param name="onTypeEnd">What to do at each type's end with DN0110's finished view of it, if anything.</param>
+    /// <param name="owners">The native owner table, or null for the production one.</param>
     /// <returns>The facts, or null when the compilation has no <see cref="IDisposable"/> (DN0110 then does not run).</returns>
-    public static OwnershipFacts? Start(CompilationStartAnalysisContext context, System.Action<SymbolAnalysisContext, TypeFieldOwnership>? onTypeEnd = null)
+    public static OwnershipFacts? Start(CompilationStartAnalysisContext context, System.Action<SymbolAnalysisContext, TypeFieldOwnership>? onTypeEnd = null, NativeOwnerTable? owners = null)
     {
-        if (DisposalTypes.Of(context.Compilation) is not { } types)
+        if (DisposalTypes.Of(context.Compilation, owners ?? NativeOwners.Table) is not { } types)
         {
             return null;
         }
@@ -87,6 +88,20 @@ internal sealed partial class OwnershipFacts
     /// <param name="type">The type.</param>
     /// <returns><see langword="true"/> when it is.</returns>
     public bool IsReleasedNative(ITypeSymbol type) => _types.IsReleasedNative(type);
+
+    /// <summary>
+    /// Returns whether a field keeps a library for the whole process: a field of a native owner class
+    /// (<see cref="DisposalTypes.KeepsForProcess"/>) whose every written value is a library handle (<c>NativeLibrary.Load</c>
+    /// or <c>TryLoad</c> made it) or an export looked up in a library (<c>GetExport</c>, <c>TryGetExport</c>). Such a field
+    /// needs no release; DN0110 and DN0113 read it here alone. Call at the compilation's end.
+    /// </summary>
+    /// <param name="field">The field.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public bool IsKeptForProcess(IFieldSymbol field) =>
+        _types.KeepsForProcess(field) && StoredSlot.Of(field) is { } slot && WritesOf(slot) is { Count: > 0 } writes
+        && writes.SelectMany(write => write.Origins).All(origin =>
+            (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
+            || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source)));
 
     /// <summary>Returns every value written to a slot, each read for where it came from. Call at the compilation's end.</summary>
     /// <param name="slot">The slot.</param>

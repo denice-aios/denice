@@ -198,6 +198,29 @@ public class NativeOwnershipTests
         Assert.Equal(native, NativeThings.Of(compilation).IsValueBox(window));
     }
 
+    [Theory]
+    [InlineData("        private nint _library;\n        public void Load(string path) { _library = NativeLibrary.Load(path); }")]
+    [InlineData("        private static nint library;\n        public void Load(string path) { library = NativeLibrary.Load(path); }")]
+    public async Task ALibraryHandleANativeOwnersFieldKeeps_IsKeptForTheProcess_WithNoDispose(string members) =>
+        Assert.Empty(await Dn0110OverFixtureAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members)));
+
+    [Fact]
+    public async Task ALibraryHandleAnotherClasssFieldKeeps_IsReported() =>
+        Assert.Single(await Dn0110OverFixtureAsync(NativeOwnerFixture.Subject(
+            string.Empty,
+            "        private nint _library;\n        public void Load(string path) { _library = NativeLibrary.Load(path); }")));
+
+    [Fact]
+    public async Task ANativeOwnersFieldHoldingAnythingButALibraryHandle_IsReported() =>
+        Assert.Single(await Dn0110OverFixtureAsync(NativeOwnerFixture.Subject(
+            NativeOwnerFixture.AlsaOwner,
+            "        private nint _memory;\n        public void Take() { _memory = Marshal.AllocHGlobal(16); }")));
+
+    private static async Task<Diagnostic[]> Dn0110OverFixtureAsync(string source) =>
+        (await NativeOwnerFixture.RunAsync(new DisposeOwnedFieldsAnalyzer(NativeOwnerFixture.Table), source, NativeOwnerFixture.NativeAssembly).ConfigureAwait(false))
+            .Where(diagnostic => string.Equals(diagnostic.Id, DisposeOwnedFieldsAnalyzer.DiagnosticId, System.StringComparison.Ordinal))
+            .ToArray();
+
     private static async Task<Diagnostic[]> Dn0109OverFixtureAsync(string source) =>
         (await NativeOwnerFixture.RunAsync(new DisposeOwnedObjectsAnalyzer(NativeOwnerFixture.Table), source, NativeOwnerFixture.NativeAssembly).ConfigureAwait(false))
             .Where(diagnostic => string.Equals(diagnostic.Id, DisposeOwnedObjectsAnalyzer.DiagnosticId, System.StringComparison.Ordinal))

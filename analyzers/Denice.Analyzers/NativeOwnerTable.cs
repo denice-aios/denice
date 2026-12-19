@@ -61,15 +61,14 @@ internal sealed class NativeOwnerTable
         Entries.Any(entry => OwnerClass.IsRowOwner(compilation, enclosingType, entry.Owner));
 
     /// <summary>
-    /// Gets a value indicating whether a field may keep a native value for the whole process: a static or function-pointer
-    /// field of a native owner class. Only a library handle (<see cref="NativeThings.IsLibraryLoad(IMethodSymbol)"/>) is
+    /// Gets a value indicating whether a field may keep a native value for the whole process: a field of a native owner
+    /// class (static, or an instance field of the process's one owner service). Only a library handle (<see cref="NativeThings.IsLibraryLoad(IMethodSymbol)"/>) is
     /// kept there; the ownership rules (DN0109, DN0113) read this field test here alone and the value test there.
     /// </summary>
     /// <param name="compilation">The compilation under analysis.</param>
     /// <param name="field">The field.</param>
     /// <returns><see langword="true"/> when it does.</returns>
-    internal bool KeepsForProcess(Compilation compilation, IFieldSymbol field) =>
-        (field.IsStatic || field.Type is IFunctionPointerTypeSymbol) && IsAnyOwner(compilation, field.ContainingType);
+    internal bool KeepsForProcess(Compilation compilation, IFieldSymbol field) => IsAnyOwner(compilation, field.ContainingType);
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="enclosingType"/> is the owner class of an entry whose row carries

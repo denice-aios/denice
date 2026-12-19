@@ -82,13 +82,6 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
-    // Whether every value written to a field is a library handle (NativeLibrary.Load or TryLoad made it) or an export
-    // looked up in a library (GetExport, TryGetExport): what a native owner keeps for the whole process.
-    private static bool IsLibraryHandle(IReadOnlyList<FieldWrite> writes) =>
-        writes.Count > 0 && writes.SelectMany(write => write.Origins).All(origin =>
-            (origin.Kind == ValueOriginKind.Created && NativeThings.IsLibraryLoad(origin.Maker))
-            || (origin.Kind == ValueOriginKind.Handed && NativeThings.IsLibraryExport(origin.Source)));
-
     private static string NameOf(ISymbol member) => member switch
     {
         IParameterSymbol parameter => parameter.Name + "' of '" + parameter.ContainingSymbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat),
@@ -96,60 +89,18 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         _ => member.ContainingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) + "." + member.Name,
     };
 
-    private void OnCompilationStart(CompilationStartAnalysisContext start)
-    {
-        if (BinaryCategories.Read(start.Options, start.CancellationToken).CategoryOf(start.Compilation) != BinaryCategory.Production)
-        {
-            return;
-        }
-
-        OwnershipFacts? facts = OwnershipFacts.Start(start);
-        var found = new ConcurrentQueue<NativeValueAppearance>();
-        start.RegisterSymbolAction(
-            symbol =>
-            {
-                foreach (NativeValueAppearance appearance in NativeValueDeclarations.Of(symbol.Symbol))
-                {
-                    found.Enqueue(appearance);
-                }
-            },
-            SymbolKind.NamedType,
-            SymbolKind.Field,
-            SymbolKind.Property,
-            SymbolKind.Method);
-        start.RegisterCompilationEndAction(end => Report(end, found, facts));
-    }
-
-    private void Report(CompilationAnalysisContext context, IEnumerable<NativeValueAppearance> found, OwnershipFacts? facts)
-    {
-        DisposalTypes? types = DisposalTypes.Of(context.Compilation);
-        foreach (NativeValueAppearance appearance in found)
-        {
-            string? why = appearance.Why ?? WhyNotOwned(context.Compilation, (IFieldSymbol)appearance.Member, facts, types);
-            if (why is not null && appearance.Member.Locations.FirstOrDefault(location => location.IsInSource) is { } location)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    Rule,
-                    location,
-                    appearance.PlaceName,
-                    NameOf(appearance.Member),
-                    appearance.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    why));
-            }
-        }
-    }
-
     // Why a private field of a class is not that class's own native value: it is not created there from a native call, or
     // not released in its Dispose. Null when it is, or when it is a handle kept for the whole process by a native owner.
-    private string? WhyNotOwned(Compilation compilation, IFieldSymbol field, OwnershipFacts? facts, DisposalTypes? types)
+    private static string? WhyNotOwned(IFieldSymbol field, OwnershipFacts? facts, DisposalTypes? types)
     {
         INamedTypeSymbol holder = field.ContainingType;
         bool processLifetime = field.IsStatic || field.Type is IFunctionPointerTypeSymbol;
-        IReadOnlyList<FieldWrite> writes = StoredSlot.Of(field) is { } slot && facts is not null ? facts.WritesOf(slot) : Array.Empty<FieldWrite>();
-        if (_table.KeepsForProcess(compilation, field) && IsLibraryHandle(writes))
+        if (facts?.IsKeptForProcess(field) == true)
         {
             return null;
         }
+
+        IReadOnlyList<FieldWrite> writes = StoredSlot.Of(field) is { } slot && facts is not null ? facts.WritesOf(slot) : Array.Empty<FieldWrite>();
 
         var problems = new List<string>();
         string[] notCreated = writes.SelectMany(write => write.Origins).Where(origin => origin.Kind != ValueOriginKind.Created)
@@ -178,5 +129,48 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         }
 
         return problems.Count == 0 ? null : string.Join("; ", problems);
+    }
+
+    private void OnCompilationStart(CompilationStartAnalysisContext start)
+    {
+        if (BinaryCategories.Read(start.Options, start.CancellationToken).CategoryOf(start.Compilation) != BinaryCategory.Production)
+        {
+            return;
+        }
+
+        OwnershipFacts? facts = OwnershipFacts.Start(start, owners: _table);
+        var found = new ConcurrentQueue<NativeValueAppearance>();
+        start.RegisterSymbolAction(
+            symbol =>
+            {
+                foreach (NativeValueAppearance appearance in NativeValueDeclarations.Of(symbol.Symbol))
+                {
+                    found.Enqueue(appearance);
+                }
+            },
+            SymbolKind.NamedType,
+            SymbolKind.Field,
+            SymbolKind.Property,
+            SymbolKind.Method);
+        start.RegisterCompilationEndAction(end => Report(end, found, facts));
+    }
+
+    private void Report(CompilationAnalysisContext context, IEnumerable<NativeValueAppearance> found, OwnershipFacts? facts)
+    {
+        DisposalTypes? types = DisposalTypes.Of(context.Compilation, _table);
+        foreach (NativeValueAppearance appearance in found)
+        {
+            string? why = appearance.Why ?? WhyNotOwned((IFieldSymbol)appearance.Member, facts, types);
+            if (why is not null && appearance.Member.Locations.FirstOrDefault(location => location.IsInSource) is { } location)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    Rule,
+                    location,
+                    appearance.PlaceName,
+                    NameOf(appearance.Member),
+                    appearance.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    why));
+            }
+        }
     }
 }
