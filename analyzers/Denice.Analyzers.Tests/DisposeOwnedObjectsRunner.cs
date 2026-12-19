@@ -40,12 +40,15 @@ internal static class DisposeOwnedObjectsRunner
     /// <param name="source">The C# source.</param>
     /// <param name="assemblyName">The assembly name, for a rule that turns on it.</param>
     /// <param name="allowUnsafe">Whether unsafe code (pointers) is allowed, as <c>AllowUnsafeBlocks</c> does.</param>
+    /// <param name="referenced">Other compilations the source references (another assembly of the product), or none.</param>
     /// <returns>The compilation.</returns>
-    internal static async Task<Compilation> CompileAsync(string source, string assemblyName = "OwnershipUnderTest", bool allowUnsafe = false)
+    internal static async Task<Compilation> CompileAsync(
+        string source, string assemblyName = "OwnershipUnderTest", bool allowUnsafe = false, IEnumerable<Compilation>? referenced = null)
     {
-        ImmutableArray<MetadataReference> references = await ReferenceAssemblies.Net.Net90
+        ImmutableArray<MetadataReference> references = (await ReferenceAssemblies.Net.Net90
             .ResolveAsync(LanguageNames.CSharp, CancellationToken.None)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false))
+            .AddRange((referenced ?? Enumerable.Empty<Compilation>()).Select(compilation => compilation.ToMetadataReference()));
         string ownership = Path.Combine(RepositoryFiles.FindRepositoryRoot(), "src", "Denice.Abstractions", "Ownership");
         IEnumerable<SyntaxTree> attributes = Directory.GetFiles(ownership, "*.cs")
             .OrderBy(path => path, StringComparer.Ordinal)

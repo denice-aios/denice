@@ -27,6 +27,9 @@ internal sealed class NativeThings
         ("System.Runtime.InteropServices.NativeLibrary", new[] { "Load", "TryLoad" }),
     };
 
+    // The words a native declaration that makes a native name is named with (glGenTextures, glCreateProgram, cuMemAlloc).
+    private static readonly string[] NameCreationWords = { "gen", "create", "alloc", "new" };
+
     // The words a call that ends a native thing is named with (close, free, release...).
     private static readonly string[] ReleaseWords = { "dispose", "close", "release", "free", "destroy", "delete", "unref", "unload", "disconnect", "terminate", "unregister" };
 
@@ -61,12 +64,70 @@ internal sealed class NativeThings
         _ => false,
     };
 
-    /// <summary>Returns whether a type is or carries a raw native value (<see cref="IsRaw"/>): through an array element, a
-    /// pointer target, a generic argument (a tuple's element), or an instance field of a struct. A delegate's signature does
-    /// not count. The native-value confinement rule (DN0113) reads every declaration with it.</summary>
+    /// <summary>Returns whether a type is or carries a raw native value (<see cref="IsRaw"/>), or is a Denice <c>Handle</c>
+    /// (<see cref="IsHandleValue"/>: Tim's ruling, a wrapper holding a raw native value is a raw native value): through an
+    /// array element, a pointer target, a generic argument (a tuple's element), or an instance field of a struct. A
+    /// delegate's signature does not count. The native-value confinement rule (DN0113) reads every declaration with it.</summary>
     /// <param name="type">The type.</param>
     /// <returns><see langword="true"/> when it does.</returns>
     public static bool CarriesRaw(ITypeSymbol type) => CarriesRaw(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    /// <summary>Returns whether a type is an integer (or a nullable one), the type a native name has
+    /// (<see cref="IsNameCreation"/>).</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsInteger(ITypeSymbol? type) => type switch
+    {
+        null => false,
+        INamedTypeSymbol named when named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T => IsInteger(named.TypeArguments[0]),
+        _ => type.SpecialType is SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32
+            or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64,
+    };
+
+    /// <summary>
+    /// Returns whether a call makes a native name: a native resource a library names with an integer, not a native value
+    /// (a GL texture from <c>glGenTextures</c>, a GL program from <c>glCreateProgram</c>, a CUDA device pointer from
+    /// <c>cuMemAlloc</c>). The call is a native declaration (a P/Invoke, read by its entry point, or the Invoke of a
+    /// delegate marked <c>[UnmanagedFunctionPointer]</c>, read by the delegate's name) whose name says it makes something
+    /// (gen, create, alloc, new); its integer out arguments are the names it made, and so is its integer return when it has no out,
+    /// ref or pointer argument (otherwise the return is a status: cuMemAlloc, AudioConverterNew).
+    /// </summary>
+    /// <param name="method">The called method.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool IsNameCreation(IMethodSymbol method)
+    {
+        string? name = NativeNameOf(method);
+        return name is not null && NameCreationWords.Any(word => name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    /// <summary>Returns whether a method is the Invoke of a delegate marked <c>[UnmanagedFunctionPointer]</c>: a call into
+    /// native code, as a P/Invoke is.</summary>
+    /// <param name="method">The method.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsNativeDelegateInvoke(IMethodSymbol method) =>
+        method.MethodKind == MethodKind.DelegateInvoke
+        && method.ContainingType.GetAttributes().Any(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "UnmanagedFunctionPointerAttribute"));
+
+    /// <summary>Returns whether a method is a call into native code: a P/Invoke (<see cref="PInvoke.IsPInvoke"/>) or the
+    /// Invoke of a native delegate (<see cref="IsNativeDelegateInvoke"/>).</summary>
+    /// <param name="method">The method.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsNativeCall(IMethodSymbol method) => PInvoke.IsPInvoke(method) || IsNativeDelegateInvoke(method);
+
+    /// <summary>Returns whether a type is Denice's own <c>Handle</c> (<c>Denice.Abstractions.Contracts.Handle</c>) or a
+    /// record derived from it (every <c>Handle&lt;T&gt;</c>, whatever its <c>T</c>). It is read by name
+    /// (<see cref="HandlesOf"/>), so a compilation that only references the contracts sees it too.</summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsHandleValue(ITypeSymbol? type) => HandlesOf(type).Any(handle => handle.Arity == 0);
+
+    /// <summary>Returns the <c>T</c> of the Denice <c>Handle&lt;T&gt;</c> a type derives from (read by name, as
+    /// <see cref="IsHandleValue"/> reads it), or null when it derives from none. The generic record itself derives from no
+    /// <c>Handle&lt;T&gt;</c>.</summary>
+    /// <param name="type">The type.</param>
+    /// <returns>The boxed type, or null.</returns>
+    public static ITypeSymbol? BoxedTypeOf(INamedTypeSymbol type) =>
+        HandlesOf(type.BaseType).FirstOrDefault(handle => handle.Arity == 1)?.TypeArguments[0];
 
     /// <summary>
     /// Returns whether a call creates a native thing in native code: a P/Invoke (<c>extern</c>, <c>[DllImport]</c> or
@@ -140,6 +201,41 @@ internal sealed class NativeThings
         return false;
     }
 
+    // The name a native declaration is read by: a native delegate's type name, a P/Invoke's entry point; null for any other
+    // method.
+    private static string? NativeNameOf(IMethodSymbol method)
+    {
+        if (method.MethodKind == MethodKind.DelegateInvoke)
+        {
+            return IsNativeDelegateInvoke(method) ? method.ContainingType.Name : null;
+        }
+
+        return PInvoke.IsPInvoke(method) ? EntryPointOf(method) : null;
+    }
+
+    // A P/Invoke's native entry point: [DllImport]'s or [LibraryImport]'s EntryPoint when given, else the method's name.
+    private static string EntryPointOf(IMethodSymbol method) =>
+        method.GetAttributes()
+            .Where(attribute => WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "DllImportAttribute")
+                || WellKnownType.Is(attribute.AttributeClass, KnownNamespaces.SystemRuntimeInteropServices, "LibraryImportAttribute"))
+            .SelectMany(attribute => attribute.NamedArguments)
+            .Where(argument => string.Equals(argument.Key, "EntryPoint", StringComparison.Ordinal))
+            .Select(argument => argument.Value.Value as string)
+            .FirstOrDefault(entry => entry is not null) ?? method.Name;
+
+    // A type and its base types that are Denice's own Handle or Handle<T>, matched by namespace and name: the one way a
+    // Handle is identified.
+    private static IEnumerable<INamedTypeSymbol> HandlesOf(ITypeSymbol? type)
+    {
+        for (INamedTypeSymbol? current = type as INamedTypeSymbol; current is not null && current.IsReferenceType; current = current.BaseType)
+        {
+            if (WellKnownType.Is(current, KnownNamespaces.DeniceAbstractionsContracts, "Handle"))
+            {
+                yield return current;
+            }
+        }
+    }
+
     private static bool CarriesRaw(ITypeSymbol type, HashSet<ITypeSymbol> visited)
     {
         if (!visited.Add(type))
@@ -147,7 +243,7 @@ internal sealed class NativeThings
             return false;
         }
 
-        return IsRaw(type) || type switch
+        return IsRaw(type) || IsHandleValue(type) || type switch
         {
             IArrayTypeSymbol array => CarriesRaw(array.ElementType, visited),
             INamedTypeSymbol { TypeKind: TypeKind.Delegate } => false,

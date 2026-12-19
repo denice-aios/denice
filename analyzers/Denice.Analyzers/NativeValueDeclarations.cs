@@ -60,11 +60,19 @@ internal static class NativeValueDeclarations
             }
         }
 
-        foreach (INamedTypeSymbol inherited in new[] { type.BaseType }.Concat(type.Interfaces).OfType<INamedTypeSymbol>().Where(NativeThings.CarriesRaw))
+        // A record's own IEquatable<itself> is the compiler's equality, not a declaration: its base and members are read.
+        foreach (INamedTypeSymbol inherited in new[] { type.BaseType }.Concat(type.Interfaces).OfType<INamedTypeSymbol>()
+            .Where(inherited => !IsOwnEquality(type, inherited))
+            .Where(NativeThings.CarriesRaw))
         {
             yield return new NativeValueAppearance(type, PlaceIn(type, NativeValuePlace.BaseType), inherited, OnlyAPrivateField);
         }
     }
+
+    private static bool IsOwnEquality(INamedTypeSymbol type, INamedTypeSymbol inherited) =>
+        type.IsRecord
+        && WellKnownType.Is(inherited.OriginalDefinition, "System", "IEquatable")
+        && SymbolEqualityComparer.Default.Equals(inherited.TypeArguments[0], type);
 
     private static IEnumerable<NativeValueAppearance> OfField(IFieldSymbol field)
     {

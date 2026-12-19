@@ -17,6 +17,10 @@ namespace Denice.Analyzers;
 /// another class's field, internal or private, and not in a property, parameter, return type, record or interface." This
 /// analyzer reports every place that rule is broken.
 /// <para>
+/// A Denice <c>Handle</c> (the base record and every record derived from it) counts as a native value: Tim's ruling, a
+/// wrapper holding a raw native value is a raw native value (<see cref="NativeThings.IsHandleValue"/>).
+/// </para>
+/// <para>
 /// Every declaration that carries a native value (<see cref="NativeValueDeclarations"/>) is reported, except a private
 /// field of a class (not a record) that both creates and releases it: every value the class writes to the field comes
 /// from a native creation (<see cref="ValueOrigins"/>: a P/Invoke, a native function pointer call, or .NET's native
@@ -46,7 +50,7 @@ public sealed class NativeValueConfinementAnalyzer : DiagnosticAnalyzer
         category: "Denice.Architecture",
         defaultSeverity: DiagnosticSeverity.Info,
         isEnabledByDefault: true,
-        description: "A native value (nint, nuint, a pointer or a function pointer) may exist only as a private field of the one class that creates it (from the native call that opens or creates it) and releases it in its Dispose. It may not appear in another class's field, a property, a parameter, a return type, a record or an interface. Allowed: P/Invoke declarations, [StructLayout] native structs' fields, locals inside a method, and process-lifetime handles (static or function-pointer fields) in a native owner class. Report only.",
+        description: "A native value (nint, nuint, a pointer or a function pointer, or a Denice Handle, which wraps one) may exist only as a private field of the one class that creates it (from the native call that opens or creates it) and releases it in its Dispose. It may not appear in another class's field, a property, a parameter, a return type, a record or an interface. Allowed: P/Invoke declarations, [StructLayout] native structs' fields, locals inside a method, and process-lifetime handles (static or function-pointer fields) in a native owner class. Report only.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
