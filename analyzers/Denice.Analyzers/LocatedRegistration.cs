@@ -32,6 +32,9 @@ internal sealed class LocatedRegistration
         NoImplementation = noImplementation;
     }
 
+    /// <summary>Gets a value indicating whether the call is <c>Shared</c>: the service is made once for its layer.</summary>
+    internal bool IsShared => string.Equals(Form, "Shared", System.StringComparison.Ordinal);
+
     /// <summary>Gets where the call is written.</summary>
     internal Location Site { get; }
 

@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// synthesizers and utterances cross as handles only this class reads. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
 /// handed out only as its interface.
 /// </summary>
-internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
+internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook, IDisposable
 {
     // AVSpeechSynthesizer lives in AVFAudio (the audio half of AVFoundation); loading it registers the class without
     // reaching the AVFoundation video and encoding API, which belongs to the hardware assembly (DN0104).
@@ -26,7 +26,11 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     private const long Int16CommonFormat = 3;
     private const int BytesPerFrameOffset = 24;
     private const nint WordMark = 1;
+    private const string ProxyClassName = "DeniceSpeechRenderDelegate";
     private const string WillSpeak = "speechSynthesizer:willSpeakRangeOfSpeechString:utterance:";
+
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<nint> AvfAudioLibrary = new(() => NativeLibrary.Load(AVFAudio));
 
     // Native callback slots, read only inside the replacements and blocks below: the target the replaced methods report
     // to, the original speakUtterance: implementation, and whether this thread is inside the hook's own render.
@@ -34,6 +38,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     private static nint originalSpeak;
     [ThreadStatic]
     private static bool writing;
+    private readonly List<ReplacedMethod> _replaced = [];
     private MethodReplacement[] _replacements = [];
     private nint _speechClass;
     private nint _bufferBlock;
@@ -62,7 +67,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         }
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        _ = NativeLibrary.Load(AVFAudio);
+        _ = AvfAudioLibrary.Value;
         nint cls = runtime.Class("AVSpeechSynthesizer");
         if (cls == 0)
         {
@@ -88,7 +93,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
             new(runtime.Selector("continueSpeaking"), (nint)(delegate* unmanaged<nint, nint, byte>)&ContinueSpeaking),
             new(runtime.Selector("isSpeaking"), (nint)(delegate* unmanaged<nint, nint, byte>)&Speaking),
         ];
-        int replaced = runtime.ReplaceMethods(cls, _replacements);
+        int replaced = Replace(runtime);
         if (!DispatchReaches(runtime))
         {
             throw new InvalidOperationException("AVSpeechSynthesizer dispatch does not reach the speech replacement.");
@@ -100,8 +105,28 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         return replaced;
     }
 
+    /// <summary>
+    /// Undoes everything <see cref="Install"/> did, once the speech it rendered has stopped: puts back every method entry it
+    /// replaced, clears the hook's target and the original implementation it kept, releases the render delegate it made,
+    /// and frees the buffer and marker blocks, so the hook can be installed again.
+    /// </summary>
+    public void Dispose()
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        runtime.RestoreMethods([.. _replaced]);
+        _replaced.Clear();
+        _replacements = [];
+        _speechClass = 0;
+        _listener = 0;
+        Volatile.Write(ref originalSpeak, 0);
+        _ = Interlocked.Exchange(ref speechTarget, null);
+        runtime.Release(Interlocked.Exchange(ref _proxy, 0));
+        runtime.FreeGlobalBlock(Interlocked.Exchange(ref _bufferBlock, 0));
+        runtime.FreeGlobalBlock(Interlocked.Exchange(ref _markerBlock, 0));
+    }
+
     /// <inheritdoc />
-    public int ReapplyReplacements() => _speechClass == 0 ? 0 : ServiceLookup.Get<IObjectiveCRuntime>().ReplaceMethods(_speechClass, _replacements);
+    public int ReapplyReplacements() => _speechClass == 0 ? 0 : Replace(ServiceLookup.Get<IObjectiveCRuntime>());
 
     /// <inheritdoc />
     public void Render(Handle synthesizer, Handle utterance)
@@ -221,7 +246,14 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     {
         // While the system renders an utterance, this object is the synthesizer's delegate, so the renderer's own start,
         // word and finish calls do not reach the client early.
-        nint cls = runtime.AllocateClass(runtime.Class("NSObject"), "DeniceSpeechRenderDelegate");
+        // The class is registered once per process; a hook installed again after Dispose makes its delegate from it.
+        nint registered = runtime.Class(ProxyClassName);
+        if (registered != 0)
+        {
+            return runtime.Call(runtime.Call(registered, "alloc"), "init");
+        }
+
+        nint cls = runtime.AllocateClass(runtime.Class("NSObject"), ProxyClassName);
         if (!runtime.AddMethod(
             cls,
             runtime.Selector("speechSynthesizer:willSpeakRangeOfSpeechString:utterance:"),
@@ -327,6 +359,14 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     // Whether the client's delegate, when one was remembered, responds to a delegate method.
     private bool Responds(IObjectiveCRuntime runtime, string selector) =>
         _listener != 0 && runtime.SendBool(_listener, runtime.Selector("respondsToSelector:"), runtime.Selector(selector));
+
+    // Replaces the listed entries that do not yet have their replacement, keeping each one's original for Dispose.
+    private int Replace(IObjectiveCRuntime runtime)
+    {
+        IReadOnlyList<ReplacedMethod> replaced = runtime.ReplaceMethods(_speechClass, _replacements);
+        _replaced.AddRange(replaced);
+        return replaced.Count;
+    }
 
     private bool DispatchReaches(IObjectiveCRuntime runtime) =>
         _replacements.Length > 0 && _replacements.All(entry => runtime.MethodImplementation(_speechClass, entry.Selector) == entry.Implementation);

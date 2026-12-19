@@ -99,6 +99,35 @@ internal static class NativeOwnerFixture
             """;
     }
 
+    /// <summary>
+    /// Builds a fixture source as <see cref="Subject"/> does, in a registration file that registers the subject as
+    /// <paramref name="owner"/>'s service with <c>Registrar.Shared</c> (made once) or <c>Registrar.Each</c> (made per use).
+    /// Run it with <see cref="RunInRegistrationFileAsync"/>.
+    /// </summary>
+    /// <param name="owner">The simple name of the fixture owner interface the subject implements.</param>
+    /// <param name="members">The subject's members.</param>
+    /// <param name="shared">Whether the subject is registered with <c>Shared</c>; <c>Each</c> otherwise.</param>
+    /// <returns>The source.</returns>
+    internal static string RegisteredSubject(string owner, string members, bool shared) =>
+        ServiceRuleSources.Lookup + Subject(owner, members) + $$"""
+
+            namespace Fixture
+            {
+                internal static class Registration
+                {
+                    internal static void Register(Denice.Composition.Registrar r) => r.{{(shared ? "Shared" : "Each")}}<{{OwnersNamespace}}.{{owner}}>(_ => new Subject());
+                }
+            }
+            """;
+
+    /// <summary>Runs <paramref name="analyzer"/> over <paramref name="source"/> as a <c>Registration.cs</c> of the native
+    /// assembly, compiled with unsafe code allowed.</summary>
+    /// <param name="analyzer">The analyzer, built over <see cref="Table"/>.</param>
+    /// <param name="source">The fixture source, from <see cref="RegisteredSubject"/>.</param>
+    /// <returns>The diagnostics the analyzer reported.</returns>
+    internal static Task<ImmutableArray<Diagnostic>> RunInRegistrationFileAsync(DiagnosticAnalyzer analyzer, string source) =>
+        AnalyzerRunner.RunAtPathAsync(analyzer, source, "src/" + NativeAssembly + "/Registration.cs", NativeAssembly, allowUnsafe: true);
+
     /// <summary>Runs <paramref name="analyzer"/> over <paramref name="source"/> compiled with unsafe code allowed.</summary>
     /// <param name="analyzer">The analyzer, built over <see cref="Table"/>.</param>
     /// <param name="source">The fixture source.</param>
