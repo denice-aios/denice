@@ -38,7 +38,7 @@ outputs:
     description: "'true' when at least one test project runs in full here."
     value: ${{ steps.reuse.outputs.run }}
   solution:
-    description: What the leg's `dotnet test` runs (Denice.sln, or a solution filter without the reused test projects).
+    description: What the leg's `dotnet test` runs (Denice.slnx, or a solution filter without the reused test projects).
     value: ${{ steps.reuse.outputs.solution }}
   keys:
     description: JSON object, test unit id -> proof key, for the projects that run here.
