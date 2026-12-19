@@ -38,6 +38,7 @@ EXPECTED = {
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight',
     'Denice.CrossPlatform.Tests.OrbCostTests.ADegradedFrame_CostsLittleMoreThanAnIdleOne',
     'Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart',
+    'Denice.CrossPlatform.Tests.UnstableRerunProofTests.FailsWithItsSignatureFirstAndPassesWhenRerunOnTheGpu',
 }
 # The classes whose Category=GpuHardware tests run here: the fixtures, and the orb's cost measured on the real clock.
 CLASSES = tuple(sorted({name.rsplit('.', 1)[0] + '.' for name in EXPECTED}))
