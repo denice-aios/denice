@@ -42,6 +42,16 @@ identity() { stat -c %i "$1" 2> /dev/null || stat -f %i "$1"; }
 dotnet build "$(native "$repo/eng/located-types/LocatedTypes.csproj")" -c Release -o "$(native "$work/tool")" -nologo -v q > "$work/build.log" 2>&1 \
   || { cat "$work/build.log" >&2; fail "the pass did not build"; }
 
+# The fixtures' own intermediate folders per target RID for a source-only load, as the repository's Directory.Build.props
+# gives its projects, so the pass's loads for the target OSes, which run at once, never write the same file.
+cat > "$work/Directory.Build.props" <<'XML'
+<Project>
+  <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
+    <BaseIntermediateOutputPath>obj/located/$(DenicePlatformRid)/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>
+XML
+
 project() { # project <folder> [<target>]: a library project, with the given target in it
   mkdir -p "$1"
   cat > "$1/$(basename "$1").csproj" <<XML

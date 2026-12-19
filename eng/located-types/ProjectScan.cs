@@ -141,8 +141,8 @@ internal static partial class ProjectScan
     /// <summary>
     /// Restores every project the pass loads, once per target OS, with the same global properties as the load
     /// (<see cref="SourceOnlyProperties"/>), so a build that restored only some projects (a build of one project) still has
-    /// every project restored for the pass, and the source-only restore output (each project's <c>obj/located/&lt;rid&gt;/</c>,
-    /// Directory.Build.props) never replaces the build's own. It writes a solution of exactly <paramref name="projects"/> to
+    /// every project restored for the pass, and the source-only restore and intermediate output (each project's
+    /// <c>obj/located/&lt;rid&gt;/</c>, Directory.Build.props) never replaces the build's own. It writes a solution of exactly <paramref name="projects"/> to
     /// <paramref name="solution"/> and restores it for every one of <paramref name="rids"/> with the <c>dotnet</c> host the
     /// pass runs under.
     /// </summary>
@@ -172,7 +172,11 @@ internal static partial class ProjectScan
                 RedirectStandardError = true,
                 UseShellExecute = false,
             };
-            foreach (string argument in new[] { "restore", full, "-nologo", "-v", "q" }
+
+            // One project at a time (--disable-parallel): restored in parallel, a project referenced by another in the
+            // solution sometimes had its nuget.g.props written twice at once ("The file ... already exists"; 2 of 30
+            // restores of a two-project fixture on macOS, 0 of 50 with the option).
+            foreach (string argument in new[] { "restore", full, "-nologo", "-v", "q", "--disable-parallel" }
                 .Concat(SourceOnlyProperties(rid).Select(property => $"-p:{property.Key}={property.Value}")))
             {
                 start.ArgumentList.Add(argument);
