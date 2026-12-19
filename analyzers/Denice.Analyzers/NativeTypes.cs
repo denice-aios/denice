@@ -9,8 +9,9 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The one reading of what a native type is, for <see cref="NoPublicNativeTypesAnalyzer"/> (DN0108); the COM interface
-/// reading is shared with the Resource and borrow rules (<see cref="NativeThings"/>).
+/// The one reading of what a native type is, for <see cref="NoPublicNativeTypesAnalyzer"/> (DN0108) and
+/// <see cref="NativeCodeOnlyInNativeAssemblyAnalyzer"/> (DN0116); the COM interface reading is shared with the Resource and
+/// borrow rules (<see cref="NativeThings"/>).
 /// </summary>
 internal static class NativeTypes
 {

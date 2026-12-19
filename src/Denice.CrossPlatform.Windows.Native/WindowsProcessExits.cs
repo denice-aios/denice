@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Desktop.Browser;
 
-namespace Denice.CrossPlatform.Windows.Browser;
+namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The Windows <see cref="IProcessExits"/>: the process's handle, opened to be waited on (<c>OpenProcess</c> with

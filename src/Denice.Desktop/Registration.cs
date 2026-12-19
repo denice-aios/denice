@@ -30,6 +30,7 @@ public static class Registration
     public static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
+        Native.Registration.Register(r);
         r.Shared<DesktopRun>(_ => new DesktopRun());
         r.Shared<IPlatformDesktop>(l => l.Get<DesktopRun>());
         r.Shared<IPlatformBrowserFrameSink>(l => l.Get<DesktopRun>());
@@ -47,7 +48,6 @@ public static class Registration
         r.Shared<GraphicsAnnouncements>(_ => new GraphicsAnnouncements());
         r.Shared<GraphicsProcessReporter>(_ => new GraphicsProcessReporter());
         r.Shared<ContainedAudioSinkMaker>(_ => state => new ContainedAudioSink(state));
-        r.Shared<ICefRuntimeLoader>(_ => new CefRuntimeLoader());
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());
         r.Shared<MotionPreference>(_ => new MotionPreference());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());

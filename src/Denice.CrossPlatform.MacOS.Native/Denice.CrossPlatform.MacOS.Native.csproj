@@ -5,8 +5,10 @@
        it"). It holds ONLY the native owners the per-OS assembly reaches the operating system
        through: the Objective-C runtime (IObjectiveCRuntime), Core Foundation (ICoreFoundation), Core Media (ICoreMedia),
        native-to-native memory copies (INativeMemory), AudioToolbox (IAudioToolbox), the loaded-image patcher
-       (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook) and the Cocoa application
-       (IAppKitApplication); and, under Hardware/ (namespace Denice.CrossPlatform.MacOS.Native.Hardware), the thin owned
+       (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook), the Cocoa application
+       (IAppKitApplication), the kernel's system values (ISystemControl, sysctlbyname), the file systems' configuration
+       (IPathConfiguration, pathconf) and the exit signal of a watched process (MacProcessExits, the shared desktop core's
+       IProcessExits, kqueue); and, under Hardware/ (namespace Denice.CrossPlatform.MacOS.Native.Hardware), the thin owned
        adapters for the GPU, GPU windowing/presentation and video-encode native calls: Metal, CAMetalLayer, IOSurface
        import, the Skia Metal context, the AppKit GPU window, and the AVFoundation/Core Video H.264 writer, whose
        per-window and per-recording native objects are plain state the callers keep and pass back. The hardware adapters
@@ -46,6 +48,11 @@
        it uses it. -->
   <ItemGroup>
     <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
+
+  <!-- The shared desktop core's IProcessExits, which the kqueue process-exit owner implements. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
   </ItemGroup>
 
   <!-- The opaque Handle: IAppKitApplication hands its autorelease pool out as one, and IMetalWindow its window, import

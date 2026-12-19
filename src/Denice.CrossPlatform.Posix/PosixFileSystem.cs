@@ -3,10 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.CrossPlatform.Posix.Native;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Posix;
@@ -18,9 +18,9 @@ namespace Denice.CrossPlatform.Posix;
 /// implementation, compiled once into <c>Denice.CrossPlatform.Posix</c> and used by macOS and Linux (core-layering
 /// design, step 13). What differs between the two kernels — the per-user data folder, the native case-sensitivity
 /// query, the code-signature check, and the open/errno constants — comes from the injected <see cref="IPosixVariant"/>
-/// that each POSIX per-OS assembly implements. Its libc bindings are private members of this owner class (the native
-/// owner table's libc file-call row). Only the Windows impl, which needs an in-place reparse re-point, is written
-/// separately. Its
+/// that each POSIX per-OS assembly implements. Its libc file calls (rename, open, flock) are made by their native owner,
+/// <see cref="ILibcFiles"/>, in <c>Denice.CrossPlatform.Posix.Native</c>. Only the Windows impl, which needs an in-place
+/// reparse re-point, is written separately. Its
 /// OS-UNIFORM operations (create a directory, delete a file, existence checks, the case-sensitivity fallback probe) are
 /// NOT authored here — they go through the injected <see cref="IPortableFileSystem"/>, which routes each through an
 /// owned adapter, so this class makes no raw OS-uniform filesystem call. It obtains <c>*Info</c> views through the
@@ -28,7 +28,7 @@ namespace Denice.CrossPlatform.Posix;
 /// guard on each states the impl runs only on POSIX, which lets the managed Unix-mode calls be reached and satisfies the
 /// platform compatibility analyzer without a suppression.
 /// </summary>
-internal sealed partial class PosixFileSystem : IPlatformFileSystem
+internal sealed class PosixFileSystem : IPlatformFileSystem
 {
     /// <summary>open(2) O_RDWR: the same value on macOS and Linux.</summary>
     internal const int OpenReadWrite = 2;
@@ -82,9 +82,9 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
         TryRemoveLink(temporaryPath);
         Directory.CreateSymbolicLink(temporaryPath, relativeTarget);
 
-        if (Rename(temporaryPath, linkPath) != 0)
+        int error = ServiceLookup.Get<ILibcFiles>().Rename(temporaryPath, linkPath);
+        if (error != 0)
         {
-            int error = Marshal.GetLastPInvokeError();
             TryRemoveLink(temporaryPath);
             throw new IOException(
                 $"Failed to atomically point '{linkPath}' at '{relativeTarget}' (errno {error}).");
@@ -171,20 +171,19 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
         CreateFileIfMissing(lockPath);
 
         // open(2) without O_CREAT takes no mode argument, so the variadic call is made with its fixed arguments only.
-        SafeFileHandle handle = Open(lockPath, OpenReadWrite | ServiceLookup.Get<IPosixVariant>().OpenCloseOnExec);
+        SafeFileHandle handle = ServiceLookup.Get<ILibcFiles>().Open(lockPath, OpenReadWrite | ServiceLookup.Get<IPosixVariant>().OpenCloseOnExec, out int openError);
         if (handle.IsInvalid)
         {
-            int openError = Marshal.GetLastPInvokeError();
             handle.Dispose();
             throw new IOException($"Cannot open the lock file '{lockPath}' (errno {openError}).");
         }
 
-        if (Flock(handle, LockExclusive | LockNonBlocking) == 0)
+        int error = ServiceLookup.Get<ILibcFiles>().Lock(handle, LockExclusive | LockNonBlocking);
+        if (error == 0)
         {
             return handle;
         }
 
-        int error = Marshal.GetLastPInvokeError();
         handle.Dispose();
         return error == ServiceLookup.Get<IPosixVariant>().WouldBlockErrno ? null : throw new IOException($"Cannot lock '{lockPath}' (errno {error}).");
     }
@@ -194,25 +193,6 @@ internal sealed partial class PosixFileSystem : IPlatformFileSystem
     // method reaches after this guard passes are proven safe to CA1416 without a suppression.
     [UnsupportedOSPlatformGuard("windows")]
     private static bool IsPosix() => !OperatingSystem.IsWindows();
-
-    // rename(2): atomically replaces an existing symlink with another — how a version pointer is flipped without a window
-    // where it is absent. The managed File.Move/Directory.Move APIs do not replace a directory symlink atomically. The
-    // same libc rename serves macOS and Linux. Zero on success; non-zero with errno set on failure.
-    [LibraryImport("libc", EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int Rename(string oldPath, string newPath);
-
-    // open(2) without O_CREAT, so with no mode argument. The descriptor is closed when disposed; invalid with errno set
-    // on failure.
-    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial SafeFileHandle Open(string path, int flags);
-
-    // flock(2): applies or removes an advisory lock on an open file, the lock Rust's File::lock takes. Zero on success,
-    // minus one with errno set on failure.
-    [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int Flock(SafeFileHandle handle, int operation);
 
     private static void TryRemoveLink(string linkPath)
     {
