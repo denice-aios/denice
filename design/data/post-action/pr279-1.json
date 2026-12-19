@@ -1,0 +1,166 @@
+{
+  "id": "pr279-1",
+  "agent": "one-ownership-tracker worker (PR #279 into working, branch one-ownership-tracker, head 149264f0)",
+  "work": "Merged the separate native ownership tracker into DN0109/DN0110 (ResourceFacts, ValueOrigins, MethodOutputs, PendingWrite, StoredWrite, DisposeReach deleted; OwnershipFacts added). It cleared the 32 native findings: 9 NativeLibrary.Load sites moved into static readonly Lazy<nint> fields, the global-block, ALSA-token and Pulse-buffer fixes, and Dispose methods added to LinuxReduceMotion, LinuxAlsaOutput and SpeechSynthesizerHook. It also fixed the Linux test-host SIGSEGV: Lookup.End now disposes a layer while it is still current. Handle<T> now counts as native when what T holds is native, transitively. CI run 50424983562 green on every leg (Dec 18, 7:24 PM).",
+  "verdict": "problems",
+  "checks": [
+    {
+      "order": 1,
+      "name": "Works in production end to end (shutdown disposal, new disposal order)",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The agent's claim is true, and it hides a defect. Production's layer is never ended, so the shipping app never disposes a single service at shutdown. Several of the 'real releases' this PR adds therefore only ever run in tests: SpeechSynthesizerHook freeing its two blocks, and LinuxReduceMotion closing its X11 connection. Other shared services are never disposed either. That includes NativeReleaseKeeper (Windows), whose Dispose 'reports each one it still holds' (the shutdown leak report), BrowserMixer, GraphicsAnnouncements and ApplicationSupervisor.",
+          "where": "src/Denice.Runtime/Program.cs:131 (Main); src/Denice.Composition/Lookup.cs (Start, End); the registrations in src/*/Registration.cs",
+          "evidence": "Main runs `_ = ServiceLookup.Start(Registration.Register); return new Program(args).Run();` and never ends anything. Lookup has no method that ends the production field: End(Layer) is the only caller of Layer.End(), and it is only reached from test layers. A grep of src for '.End(' finds only Lookup.cs:176 for layers. The disposable shared registrations: SpeechSynthesizerHook (MacOS.Native Registration.cs:34), LinuxReduceMotion (Linux Registration.cs:41), BrowserMixer (Desktop Registration.cs:40), GraphicsAnnouncements (Desktop Registration.cs:47) and NativeReleaseKeeper (Windows.Native Registration.cs:51). The SpeechSynthesizerHook.Dispose doc says 'Its layer disposes it when the layer ends', which never happens in the app.",
+          "fix": "End production's layer at app shutdown (newest first, after CEF shutdown, the order BrowserMixer.Dispose already requires: 'call only after CEF shutdown'). Add a Runtime test that runs Program through a layer and checks every shared disposable is disposed on exit. See decision 1."
+        },
+        {
+          "what": "The new disposal order does not change production, because production never ends. It does change test and fixture layers, including BeginForProcess (the whole-process layer that OS threads read). That layer now stays current all through its disposal. Layer.Keep still adds services to a disposed layer. A service built after the last TakeOwned comes back empty is put in 'owned' and never disposed: by an audio or render thread still resolving through wholeProcess, or by anything before kept.Clear. Before this PR, wholeProcess was cleared before End, so the window was smaller.",
+          "where": "src/Denice.Composition/Layer.cs End() / TakeOwned() / Keep (line ~256); src/Denice.Composition/Lookup.cs End(Layer)",
+          "evidence": "End sets disposed=true, then loops `while (TakeOwned() is { Length: > 0 })`. It then takes Gate again only to clear kept. Keep (kept.Add / owned.Add) never checks disposed. Lookup.End now calls layer.End() before `Interlocked.CompareExchange(ref wholeProcess, null, layer)`.",
+          "fix": "In Keep, dispose a service built on a layer whose disposal has finished, or refuse to build on it. Alternatively, finish the drain and kept.Clear under one Gate hold, so nothing can be added after the last take. Add a test that builds from a second thread during End."
+        },
+        {
+          "what": "SpeechSynthesizerHook.Dispose frees only the two blocks. The class-wide method replacements stay installed, and the static speechTarget stays set, so the hook can never be installed again in the process. The _proxy delegate object (made with alloc/init, a +1 reference) is never released. After Dispose, Render would pass zero blocks to writeUtterance.",
+          "where": "src/Denice.CrossPlatform.MacOS.Native/SpeechSynthesizerHook.cs Dispose, Install, CreateProxyDelegate",
+          "evidence": "Dispose: `runtime.FreeGlobalBlock(Interlocked.Exchange(ref _bufferBlock, 0)); runtime.FreeGlobalBlock(Interlocked.Exchange(ref _markerBlock, 0));`. CreateProxyDelegate: `return runtime.Call(runtime.Call(cls, \"alloc\"), \"init\");`, with no matching release anywhere. The analyzer does not see the proxy because IObjectiveCRuntime.Call is not a creation (see check 2).",
+          "fix": "Make Dispose undo what Install did: restore the original implementations, clear speechTarget, and release _proxy. Alternatively, mark the hook process-lifetime explicitly and drop the partial Dispose."
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "name": "Did what was asked, all and only (all 32 really released; 'kept for process' not abused)",
+      "status": "problems",
+      "findings": [
+        {
+          "what": "The brief said function-pointer calls are not creations unless [return: Owned]. The PR also made every P/Invoke a non-creation unless it is marked [return: Owned] or has an [Owned] out parameter. No production P/Invoke is marked. So DN0109/DN0110 now track no native value made by a P/Invoke: XOpenDisplay, EglCreateContext, PaContextNew, GstNewPipeline and the rest. The old separate tracker counted every P/Invoke as a creation. The 0/0/0 therefore covers only .NET's allocators and Handle-typed fields. The existing analyzer test fixtures were edited to add [return: Owned] so that they still pass.",
+          "where": "analyzers/Denice.Analyzers/NativeThings.cs IsNativeCreation (introduced in commit 2eacb823); analyzers/Denice.Analyzers.Tests/ResourceRuleSources.cs and NativeValueConfinementAnalyzerTests.cs fixtures",
+          "evidence": "Before: `method.IsExtern || DllImport/LibraryImport attribute || allocator`. After: `IInvocationOperation { TargetMethod: var method } when PInvoke.IsPInvoke(method) => (output is null ? method.GetReturnTypeAttributes() : output...GetAttributes()).Any(IsOwnedMark)`. 114 P/Invokes in src return nint, IntPtr, nuint or a pointer. `git grep 'return: Owned' -- src` finds only the attribute's own doc comment. The PR body says 'No production P/Invoke is marked yet.' DECISIONS.md has no ruling on this.",
+          "fix": "See decision 2. Either way, the P/Invoke-made values that then surface must be released."
+        },
+        {
+          "what": "DN0109 never looks at field or property initializers, because AnalyzeBlock returns unless OwningSymbol is a method. This hides a 10th NativeLibrary.Load site, which loses its handle and is not in the PR's 'all 9'. It also means the 9 Lazy<nint> 'fixes' pass because DN0109 never sees them, not because KeepsForProcess recognises them. No test covers the static readonly Lazy<nint> shape.",
+          "where": "analyzers/Denice.Analyzers/DisposeOwnedObjectsAnalyzer.cs AnalyzeBlock (`if (context.OwningSymbol is not IMethodSymbol method ...) return;`); src/Denice.CrossPlatform.MacOS.Native/ObjectiveCRuntime.cs:24",
+          "evidence": "ObjectiveCRuntime.cs:24: `private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(NativeLibrary.Load(Library), \"objc_msgSend_stret\", out _);` loads and drops the handle, with no finding. All 9 new sites are `private static readonly Lazy<nint> X = new(() => NativeLibrary.Load(...))`, which are field initializers. KeepsForProcess matches a field of a native type, and the field here is Lazy<nint>. NativeOwnershipTests has no Lazy case: its process-keep test assigns `library = NativeLibrary.Load(...)` inside a method.",
+          "fix": "Analyze initializer blocks (fields, properties, static constructors) in DN0109. Release or keep the libobjc load at ObjectiveCRuntime.cs:24 the same way as the other 9. Add tests: Lazy<nint> in an owner's static field is kept, the same in a non-owner is reported, and a load dropped inside an initializer is reported."
+        },
+        {
+          "what": "'Kept for the process' is not abused in the code: the new static fields hold only library handles (AppKit, Security, QuartzCore, libSystem, AVFAudio, libcef). The check itself is wider than the brief, though. KeepsForProcess accepts any native value (malloc'd memory or an object, not only a library handle) in any static field of an owner class. It also accepts an instance field, provided it is a function-pointer field.",
+          "where": "analyzers/Denice.Analyzers/NativeOwnerTable.cs KeepsForProcess",
+          "evidence": "`(field.IsStatic || field.Type is IFunctionPointerTypeSymbol) && IsAnyOwner(compilation, field.ContainingType)`. A grep of src static native fields shows nothing besides library handles, resolved function pointers and dlsym/error-handler slots.",
+          "fix": "Optionally narrow it to library handles and resolved function pointers (values from NativeLibrary.Load or GetExport), so that a future static AllocHGlobal in an owner class is still reported."
+        },
+        {
+          "what": "Many of the 32 were cleared by changing the analyzer rather than the code: the Pulse buffer (record constructor or indexer key counts as kept), LinuxCudaContext, MacGpuWindow and LinuxSharedFrame (pattern-variable binding), the four MixerHandle fields (no longer native), and the LinuxImagePatcher lookups (function-pointer rule). Reading the code, each looks like a true false positive, with releases already present.",
+          "where": "PR body section 'The 32 findings'",
+          "evidence": "For example, LinuxCudaContext and MacGpuWindow already release inside `if (x is { } y)` blocks, and the new tests at NativeOwnershipTests.cs:74-75 cover both pattern forms.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "name": "Rule breaks in the diff",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "The input of an existing test was changed, and the old case is no longer checked. A class that releases its field in a method named Close() but not in Dispose used to be reported. The test now names the method Stop(). Under the merged analysis a Close() method seems to count as a Dispose method (CA2213 parity), so the old input would no longer be reported. No test says that.",
+          "where": "analyzers/Denice.Analyzers.Tests/NativeValueConfinementAnalyzerTests.cs (InlineData `public void Close()` changed to `public void Stop()`)",
+          "evidence": "Diff: `- ... public void Close() { Native.Close(_h); } public void Dispose() { } }` / `+ ... public void Stop() { Native.Close(_h); } ...`, with the same expected message.",
+          "fix": "Keep the Stop case, and add the Close case back with whatever result the new rule gives, stated in the test name."
+        },
+        {
+          "what": "DRY: the same field and three-line comment ('A system framework is never unloaded while the process runs...') appears 8 times. AppKitLibrary is declared in both AccessibilityDisplay and AppKitApplication, and LibSystemLibrary in both MacImagePatcher and ObjectiveCRuntime.",
+          "where": "src/Denice.CrossPlatform.MacOS.Native/{AccessibilityDisplay,AppKitApplication,CodeSigning,MacImagePatcher,ObjectiveCRuntime,SpeechSynthesizerHook}.cs, Hardware/Desktop/MetalWindow.cs; src/Denice.Desktop/Browser/CefRuntimeLoader.cs",
+          "evidence": "`git grep 'NativeLibrary.Load(' origin/one-ownership-tracker -- src` lists the 8 Lazy<nint> fields.",
+          "fix": "Give each library one owner whose static field holds its handle, and have the other classes read it from that owner."
+        },
+        {
+          "what": "No warning suppressions, NoWarn or WarningsNotAsErrors changes. No tests deleted. Native code stays in *.Native, except CefRuntimeLoader in Denice.Desktop, whose libcef load was already there and is allowed by the owner table (DN0116 report-only).",
+          "where": "whole diff origin/working...149264f0",
+          "evidence": "A grep of the added lines for pragma/SuppressMessage/NoWarn/WarningsNotAsErrors/Skip finds nothing. The removed-test lines are only fixture edits.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "name": "Claims checked",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Checked: CI run 50424983562 exists for head 149264f0 and succeeded (Dec 18, 7:24 PM). On linux-x64 target-tests, Analyzers.Tests 1512, Denice.Tests 914, Runtime.Tests 48 and CrossPlatform.Tests 871 passed, with no SIGSEGV. The crash cause matches the code: the old Lookup.End reset test.Value/wholeProcess before layer.End(), so a Dispose resolved the layer below.",
+          "where": "gh run 50424983562, job 155589114759 log; src/Denice.Composition/Lookup.cs diff",
+          "evidence": "Lines 'Passed! - Failed: 0, Passed: 1512 / 914 / 48 / 871'. The three new TestLayerTests pass in the macOS log. Read against the old End, they would see 'real' instead of 'fake'.",
+          "fix": "None."
+        },
+        {
+          "what": "The SpeechSynthesizerHook test only shows that Dispose goes through the layer's runtime. It does not show that the blocks Install made are freed. Install never runs, so both FreeGlobalBlock calls receive 0, and the test checks only the method names.",
+          "where": "tests/Denice.CrossPlatform.Tests/SpeechSynthesizerHookTests.MacOS.cs; RecordingObjectiveCRuntime.MacOS.cs",
+          "evidence": "`Assert.Equal([nameof(FreeGlobalBlock), nameof(FreeGlobalBlock)], recording.Calls);`, with no Install call and no argument values recorded.",
+          "fix": "Run Install against the fake, which returns known block values, and assert that those values are freed."
+        },
+        {
+          "what": "The DN0113/DN0114/DN0115 counts (1366x3, 21/23/22, 119/121/119) were not checked. They need a local report-mode build (-p), which this read-only review does not run. DN0109/DN0110 at 0 is backed by the strict builds passing on every RID in CI.",
+          "where": "PR body counts table",
+          "evidence": "CI logs do not print report-mode counts.",
+          "fix": "Run the rule-report build once and attach its output."
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "name": "CI",
+      "status": "ok",
+      "findings": [
+        {
+          "what": "Every leg is green for head 149264f0: macOS arm64 and x64, windows, win-arm64, linux-x64 target tests, linux-media x64 and arm64, gpu-linux, gpu-windows, coverage on all 6 RIDs, and gate.",
+          "where": "gh pr view 279 statusCheckRollup; run 50424983562",
+          "evidence": "All conclusions SUCCESS. The skipped legs are release and probe legs only.",
+          "fix": "None."
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "name": "Leftovers",
+      "status": "minor problems",
+      "findings": [
+        {
+          "what": "Release recognition by name is a lower bound, as the PR says. Issue #281 (replacing the 24 managed-T Handle records with interfaces) is open, and DN0113 is still report-only at 1366 per RID.",
+          "where": "PR body; NativeThings.IsRelease",
+          "evidence": "PR text.",
+          "fix": "Tracked by #281 and the report-only rules."
+        },
+        {
+          "what": "DeviceFrame.Handle now creates a new CudaRecordingFrame record on every read, on the per-frame recording path. Before, there was one per frame. Equality is still correct (record value equality, and nothing compares these handles by reference).",
+          "where": "src/Denice.CrossPlatform.Linux.Native/Hardware/Recording/LinuxCudaContext.cs:576",
+          "evidence": "`internal CudaRecordingFrame Handle => new(this);`",
+          "fix": "Acceptable, or cache it without the analyzer counting a self-handle."
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "question": "When should the app dispose its services at shutdown, now that we know it never does?",
+      "background": "The app never ends its own service layer, so no service's Dispose runs when Denice quits; only tests ever dispose services. As a result, the X11 settings connection is never closed and the speech hook's blocks are never freed in the shipping app. The Windows release keeper's leak report at shutdown also never runs. The OS takes back memory and connections when the process exits, so users see nothing today. The cleanup code exists, but only tests run it. Fixing it changes the app's shutdown order, which has to come after CEF shutdown (the browser mixer requires that).",
+      "options": [
+        "A: Fix it in PR #279 before it merges: end the app's layer after CEF shutdown, with a test that every shared disposable is disposed on exit.",
+        "B: Fix it in its own PR right after #279. #279 merges with its test-layer fix, and the shutdown change gets its own CI proof."
+      ],
+      "recommendation": "B. It changes the production shutdown order and needs its own proof runs. #279 is about the analyzer and the test crash."
+    },
+    {
+      "question": "Which native calls should DN0109/DN0110 treat as making something that must be released?",
+      "background": "You approved: a call through a function pointer makes nothing unless its method is marked [return: Owned]. The PR also applied that rule to every P/Invoke and marked none of them. So the rules now track nothing made by XOpenDisplay, EglCreateContext, PaContextNew, GstNewPipeline or any of the 114 P/Invokes that return a native value. The old tracker counted all of them. The 0/0/0 result partly reflects this.",
+      "options": [
+        "A: Every P/Invoke that returns a native value counts as making it, as the old tracker did. A lookup that hands back something it does not own (a Find or Get) is marked as borrowed.",
+        "B: Keep the marking: only P/Invokes marked [return: Owned] count. Mark every one that makes something, in this PR, and fix what that surfaces."
+      ],
+      "recommendation": "A. Nothing can be missed by forgetting a mark, which fits 'nint and pointers are always native'. The marks are needed only on the few lookups."
+    }
+  ]
+}
