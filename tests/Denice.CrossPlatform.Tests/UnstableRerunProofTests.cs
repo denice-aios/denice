@@ -25,6 +25,10 @@ public sealed class UnstableRerunProofTests
     [Unstable("rerun proof (throwaway)", "https://github.com/denice-aios/denice/pull/276", Signature)]
     public void FailsWithItsSignatureFirstAndPassesWhenRerunOnTheGpu() => FailFirst("gpu");
 
+    [Fact]
+    [Unstable("rerun proof (throwaway)", "https://github.com/denice-aios/denice/pull/276", Signature)]
+    public void FailsWithoutItsSignature() => Assert.Fail("A failure whose output does not carry its cause's signature.");
+
     private static void FailFirst(string name)
     {
         using TestLayer t = TestLookup.BeginReal();
