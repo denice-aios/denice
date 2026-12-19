@@ -1,0 +1,36 @@
+<Project InitialTargets="DeniceTakeBuildSlot">
+
+  <!--
+    Build slots (eng/build-slots/BuildSlots.cs): at most N .NET builds run at once on a machine, N from the machine's
+    count file in the per-user build-slots folder, which eng/devsetup.sh / eng/devsetup.ps1 install writes
+    (max(1, physical cores / 8)); no count file, as on CI, means no limit. Imported by Directory.Build.targets (project
+    builds) and Directory.Solution.targets (solution builds), so every `dotnet build`, `test`, `publish` and `pack` in the
+    repository and its worktrees takes a slot before anything else, restore included.
+
+    InitialTargets runs it first in every project of the build; it takes a slot only in the process that started the build:
+    MSBuild worker nodes skip it, a project of a build whose process already holds a slot skips it, and so does a build
+    started by a process that holds one (a build's own Exec of `dotnet build`, a test that builds), which runs inside that
+    slot. The OS file lock is held until the build process exits, so a killed build frees its slot by itself. Not in a
+    design-time build (an IDE's project load); an IDE that keeps its build process alive holds its slot while it lives.
+  -->
+  <PropertyGroup>
+    <DeniceBuildSlotDirectory Condition="'$(OS)' == 'Windows_NT'">$(LOCALAPPDATA)\Denice\build-slots</DeniceBuildSlotDirectory>
+    <_DeniceStateHome Condition="'$(OS)' != 'Windows_NT'">$(XDG_STATE_HOME)</_DeniceStateHome>
+    <_DeniceStateHome Condition="'$(OS)' != 'Windows_NT' and '$(_DeniceStateHome)' == ''">$(HOME)/.local/state</_DeniceStateHome>
+    <DeniceBuildSlotDirectory Condition="'$(OS)' != 'Windows_NT'">$(_DeniceStateHome)/denice/build-slots</DeniceBuildSlotDirectory>
+  </PropertyGroup>
+
+  <UsingTask TaskName="DeniceTakeBuildSlot" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SlotDirectory ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)BuildSlots.cs" />
+    </Task>
+  </UsingTask>
+
+  <Target Name="DeniceTakeBuildSlot" Condition="'$(DesignTimeBuild)' != 'true'">
+    <DeniceTakeBuildSlot SlotDirectory="$(DeniceBuildSlotDirectory)" />
+  </Target>
+
+</Project>

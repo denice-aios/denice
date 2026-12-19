@@ -13,6 +13,8 @@
 #   7. The installers (dotnet-install.sh, rustup-init.sh) and the cargo tools (their prebuilt programs,
 #      eng/install-cargo-tool.sh) come from our copy first, each kept only when it matches its SHA-256: the
 #      eng/dev-tools.json pin, or for a tool only we build, the SHA-256 stored beside it.
+#   8. install writes the machine's build slots, max(1, physical cores / 8), to the per-user build-slots count file,
+#      and names the IDE caveat; in GitHub Actions it writes none (CI builds have no limit).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -179,8 +181,13 @@ done < <(bash "$fixture/eng/download-pinned.sh" --tool-plan)
 fresh() {
   rm -rf "$work/home" "$tools" "$calls"
   mkdir -p "$work/home" "$tools" "$calls"
-  export HOME="$work/home" CALLS="$calls" FAKES="$fakes" MIRROR="$mirror" PATH="$tools:$base"
-  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME GITHUB_PATH DENICE_DEVSETUP_SYSTEM_ROOT
+  export HOME="$work/home" CALLS="$calls" FAKES="$fakes" MIRROR="$mirror" PATH="$tools:$base" CORES=8
+  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME XDG_STATE_HOME GITHUB_PATH GITHUB_ACTIONS DENICE_DEVSETUP_SYSTEM_ROOT
+  # The machine's physical cores ($CORES), as macOS's sysctl and Linux's lscpu (one line per logical CPU) report them.
+  stub "$tools/sysctl" '[ "$*" = "-n hw.physicalcpu" ] || exit 3; echo "$CORES"'
+  stub "$tools/lscpu" '[ "$*" = "-p=Core,Socket" ] || exit 3
+echo "# The following is the parsable format"
+i=0; while [ "$i" -lt "$CORES" ]; do echo "$i,0"; echo "$i,0"; i=$((i + 1)); done'
 }
 devsetup() { "$fixture/eng/devsetup.sh" "$@"; }
 everything() { # every tool installed in its default place
@@ -345,8 +352,27 @@ out="$(devsetup run gui --flag)" || fail "run failed: $out"
 grep -qx "loader started: gui --flag" <<< "$out" || fail "the loader is not started with the arguments: $out"
 ok "run builds the real app ($rid, .private/local/$rid, channel local) and starts its loader with the arguments"
 
+# 10. Build slots: install writes max(1, physical cores / 8) for every checkout of this machine; never in GitHub Actions.
+fresh
+everything
+slots_file="$HOME/.local/state/denice/build-slots/count"
+out="$(CORES=24 devsetup install)" || fail "install failed: $out"
+[ "$(cat "$slots_file")" = 3 ] || fail "24 physical cores did not give 3 build slots: $(cat "$slots_file" 2>&1)"
+grep -q "^Build slots: at most 3 .NET build(s) at once" <<< "$out" || fail "install does not report the build slots: $out"
+grep -q "An IDE that keeps its build process alive" <<< "$out" || fail "install does not name the IDE caveat: $out"
+out="$(CORES=4 devsetup install)" || fail "install failed: $out"
+[ "$(cat "$slots_file")" = 1 ] || fail "4 physical cores did not give 1 build slot: $(cat "$slots_file")"
+rm "$slots_file"
+out="$(GITHUB_ACTIONS=true devsetup install)" || fail "install failed in GitHub Actions: $out"
+[ ! -e "$slots_file" ] || fail "install wrote build slots in GitHub Actions"
+if grep -q "Build slots" <<< "$out"; then fail "install reported build slots in GitHub Actions: $out"; fi
+export XDG_STATE_HOME="$work/state"
+out="$(devsetup install)" || fail "install failed: $out"
+[ "$(cat "$XDG_STATE_HOME/denice/build-slots/count")" = 1 ] || fail "\$XDG_STATE_HOME is not honoured for the build slots"
+ok "install writes max(1, physical cores / 8) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions"
+
 if [ "$os" = linux ]; then
-  # 10. Zig: the download must match eng/dev-tools.json's SHA-256 for this processor.
+  # 11. Zig: the download must match eng/dev-tools.json's SHA-256 for this processor.
   fresh
   everything
   rm -rf "$HOME/.local/share/denice-dev"
@@ -365,7 +391,7 @@ if [ "$os" = linux ]; then
   cp "$work/dev-tools.json" "$fixture/eng/dev-tools.json"
   ok "Zig comes from our copy, else ziglang.org, and is installed only when it matches eng/dev-tools.json's SHA-256"
 
-  # 11. The CEF libraries: each package of eng/install-linux-cef-libraries.sh --list is asked of dpkg.
+  # 12. The CEF libraries: each package of eng/install-linux-cef-libraries.sh --list is asked of dpkg.
   fresh
   everything
   stub "$tools/dpkg-query" '[ "$3" = libnss3 ] && exit 1; echo installed'

@@ -1,5 +1,7 @@
 <Project>
 
+  <!-- Build slots, before anything else of the build (eng/build-slots/build-slots.targets). -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/build-slots/build-slots.targets" />
   <!-- MAJOR.MINOR + the version computation (for the log line). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.props" />
   <Import Project="$(MSBuildThisFileDirectory)eng/version.compute.targets" />
