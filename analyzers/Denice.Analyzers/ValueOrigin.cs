@@ -28,6 +28,9 @@ internal sealed class ValueOrigin
     /// <summary>Gets the native call that made the value, when a native call made it (directly or through calls).</summary>
     public IMethodSymbol? Maker { get; private set; }
 
+    /// <summary>Gets the method outside this compilation whose call handed the value back, when such a call did.</summary>
+    public IMethodSymbol? Source { get; private set; }
+
     /// <summary>Gets the parameter the value came from, when it came from one.</summary>
     public IParameterSymbol? Parameter { get; }
 
@@ -69,4 +72,10 @@ internal sealed class ValueOrigin
     /// <param name="detail">Where it came from.</param>
     /// <returns>The origin.</returns>
     public static ValueOrigin Handed(string detail) => new(ValueOriginKind.Handed, detail, null);
+
+    /// <summary>Returns the origin of a value a call to a method outside this compilation handed back.</summary>
+    /// <param name="detail">Where it came from.</param>
+    /// <param name="source">The method called.</param>
+    /// <returns>The origin.</returns>
+    public static ValueOrigin HandedBy(string detail, IMethodSymbol source) => new(ValueOriginKind.Handed, detail, null) { Source = source };
 }

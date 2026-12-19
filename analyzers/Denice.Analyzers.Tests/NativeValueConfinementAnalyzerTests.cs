@@ -118,6 +118,10 @@ public class NativeValueConfinementAnalyzerTests
         Assert.Empty(await RunAsync(code));
 
     [Fact]
+    public async Task AFieldReleasedInAPublicClose_IsReleasedInDispose_AsCA2213CountsCloseAsADisposeMethod() =>
+        Assert.Empty(await RunAsync("sealed class C : IDisposable { private nint _h = Native.Open(); public void Close() { Native.Close(_h); } public void Dispose() { } }"));
+
+    [Fact]
     public async Task AValueCreatedThroughAHelper_IsTheFieldsOwnButTheHelpersReturnIsReported()
     {
         string message = Assert.Single(await RunAsync("sealed class C : IDisposable { private nint _h = Open(); public void Dispose() { Native.Close(_h); } private static nint Open() => Native.Open(); }"));
@@ -145,6 +149,17 @@ public class NativeValueConfinementAnalyzerTests
         string source = NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members);
 
         Assert.Empty(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
+    }
+
+    [Fact]
+    public async Task ANativeOwnersStaticFieldHoldingAnythingButALibraryHandleOrExport_IsReported()
+    {
+        const string members = """
+                    private static nint _memory = Marshal.AllocHGlobal(16);
+            """;
+        string source = NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members);
+
+        Assert.Single(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
     }
 
     [Fact]

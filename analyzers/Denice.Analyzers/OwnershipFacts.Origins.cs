@@ -237,7 +237,7 @@ internal sealed partial class OwnershipFacts
             {
                 dispatched || (method.DeclaringSyntaxReferences.Length > 0 && !PInvoke.IsPInvoke(method))
                     ? ValueOrigin.Undecidable(CallTo + name + ", whose implementation is not in this assembly")
-                    : ValueOrigin.Handed(CallTo + name + ", which is not a native creation"),
+                    : ValueOrigin.HandedBy(CallTo + name + ", which is not a native creation", method.OriginalDefinition),
             };
         }
 

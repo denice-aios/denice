@@ -154,6 +154,33 @@ public class NativeOwnershipTests
     }
 
     [Theory]
+    [InlineData("        private static readonly nint Library = NativeLibrary.Load(\"libasound.so.2\");")]
+    [InlineData("        private static readonly System.Lazy<nint> Library = new(() => NativeLibrary.Load(\"libasound.so.2\"));")]
+    public async Task ALibraryHandleAnInitializerKeepsInANativeOwnersStaticField_IsKeptForTheProcess(string member) =>
+        Assert.Empty(await Dn0109OverFixtureAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, member)));
+
+    [Theory]
+    [InlineData("        private static readonly nint Library = NativeLibrary.Load(\"libasound.so.2\");")]
+    [InlineData("        private static readonly System.Lazy<nint> Library = new(() => NativeLibrary.Load(\"libasound.so.2\"));")]
+    [InlineData("        private static readonly bool Found = NativeLibrary.TryGetExport(NativeLibrary.Load(\"libasound.so.2\"), \"snd_pcm_open\", out _);")]
+    [InlineData("        private readonly bool _found = NativeLibrary.TryGetExport(NativeLibrary.Load(\"libasound.so.2\"), \"snd_pcm_open\", out _);")]
+    public async Task ALibraryHandleAnInitializerDropsOrKeepsOutsideANativeOwner_IsReported(string member) =>
+        Assert.Single(await Dn0109OverFixtureAsync(NativeOwnerFixture.Subject(string.Empty, member)));
+
+    [Fact]
+    public async Task ALibraryHandleAnInitializerDropsInANativeOwner_IsReported() =>
+        Assert.Single(await Dn0109OverFixtureAsync(NativeOwnerFixture.Subject(
+            NativeOwnerFixture.AlsaOwner,
+            "        private static readonly bool Found = NativeLibrary.TryGetExport(NativeLibrary.Load(\"libasound.so.2\"), \"snd_pcm_open\", out _);")));
+
+    [Theory]
+    [InlineData("        private static nint memory;\n        public void Take() { memory = System.Runtime.InteropServices.Marshal.AllocHGlobal(16); }")]
+    [InlineData("        private static readonly nint Memory = System.Runtime.InteropServices.Marshal.AllocHGlobal(16);")]
+    [InlineData("        private static readonly System.Lazy<nint> Memory = new(() => System.Runtime.InteropServices.Marshal.AllocHGlobal(16));")]
+    public async Task ANativeValueOtherThanALibraryHandleInANativeOwnersStaticField_IsStillReported(string member) =>
+        Assert.Single(await Dn0109OverFixtureAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, member)));
+
+    [Theory]
     [InlineData("sealed class State(nint display) { public nint Display { get; } = display; }", "new State(Native.Open())", true)]
     [InlineData("sealed class State(Inner inner) { public Inner Inner { get; } = inner; } sealed class Inner(nint display) { public nint Display { get; } = display; }", "new State(new Inner(Native.Open()))", true)]
     [InlineData("sealed class State(Handle unit) { public Handle Unit { get; } = unit; }", "new State(new Device(Native.Open()))", true)]

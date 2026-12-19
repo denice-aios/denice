@@ -24,12 +24,16 @@ internal sealed class NativeThings
 
     private static readonly string[] LibraryNamespaces = { "Vortice", "SharpGen", "SkiaSharp", "Xilium.CefGlue" };
 
+    // .NET's own call that loads a native library and returns its handle: the one value a native owner class may keep for
+    // the whole process in a static field.
+    private static readonly (string Type, string[] Names) LibraryLoader = ("System.Runtime.InteropServices.NativeLibrary", new[] { "Load", "TryLoad" });
+
     // .NET's own calls that allocate native memory or load a native library and return its raw address or handle.
     private static readonly (string Type, string[] Names)[] NativeAllocators =
     {
         ("System.Runtime.InteropServices.Marshal", new[] { "AllocHGlobal", "AllocCoTaskMem", "ReAllocHGlobal", "ReAllocCoTaskMem", "StringToHGlobalAnsi", "StringToHGlobalUni", "StringToHGlobalAuto", "StringToCoTaskMemAnsi", "StringToCoTaskMemUni", "StringToCoTaskMemAuto", "StringToCoTaskMemUTF8" }),
         ("System.Runtime.InteropServices.NativeMemory", new[] { "Alloc", "AllocZeroed", "AlignedAlloc", "Realloc", "AlignedRealloc" }),
-        ("System.Runtime.InteropServices.NativeLibrary", new[] { "Load", "TryLoad" }),
+        (LibraryLoader.Type, LibraryLoader.Names),
     };
 
     // The words a call that ends a native thing is named with (close, free, release...).
@@ -39,6 +43,7 @@ internal sealed class NativeThings
     private readonly INamedTypeSymbol? _criticalHandle;
     private readonly INamedTypeSymbol? _comWrappers;
     private readonly INamedTypeSymbol? _handle;
+    private readonly INamedTypeSymbol? _lazy;
     private readonly ConcurrentDictionary<ITypeSymbol, bool> _boxes = new(SymbolEqualityComparer.Default);
 
     private NativeThings(Compilation compilation)
@@ -47,6 +52,7 @@ internal sealed class NativeThings
         _criticalHandle = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.CriticalHandle");
         _comWrappers = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.ComWrappers");
         _handle = compilation.GetTypeByMetadataName(KnownNamespaces.DeniceAbstractionsContracts + ".Handle");
+        _lazy = compilation.GetTypeByMetadataName("System.Lazy`1");
     }
 
     /// <summary>Resolves the native types of a compilation.</summary>
@@ -99,6 +105,34 @@ internal sealed class NativeThings
     };
 
     /// <summary>
+    /// Returns whether a method is .NET's library loader (<c>NativeLibrary.Load</c> or <c>TryLoad</c>): the only native
+    /// value that is kept for the whole process in a static field of its native owner (<see cref="NativeOwnerTable.KeepsForProcess"/>).
+    /// </summary>
+    /// <param name="method">The method, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public static bool IsLibraryLoad(IMethodSymbol? method) =>
+        method is not null && string.Equals(method.ContainingType?.ToDisplayString(), LibraryLoader.Type, StringComparison.Ordinal)
+        && LibraryLoader.Names.Contains(method.Name, StringComparer.Ordinal);
+
+    /// <summary>Returns whether an operation made a library handle: a library loader's result or its <c>out</c> argument.</summary>
+    /// <param name="creation">The operation that made the value, if known.</param>
+    /// <returns><see langword="true"/> when it did.</returns>
+    public static bool IsLibraryLoad(IOperation? creation) =>
+        (creation?.Parent is IArgumentOperation { Parent: IInvocationOperation filled } ? filled : creation) is IInvocationOperation { TargetMethod: var method }
+        && IsLibraryLoad(method);
+
+    /// <summary>
+    /// Returns whether a method looks up an export of a loaded library (<c>NativeLibrary.GetExport</c> or
+    /// <c>TryGetExport</c>): the address it hands back lives exactly as long as the library, so a native owner keeps it for
+    /// the process alongside the library's handle.
+    /// </summary>
+    /// <param name="method">The method, if known.</param>
+    /// <returns><see langword="true"/> when it does.</returns>
+    public static bool IsLibraryExport(IMethodSymbol? method) =>
+        method is not null && string.Equals(method.ContainingType?.ToDisplayString(), LibraryLoader.Type, StringComparison.Ordinal)
+        && method.Name is "GetExport" or "TryGetExport";
+
+    /// <summary>
     /// Returns whether a call's name says it ends a native thing (close, free, release, destroy, unref...). Recognition by
     /// name is a lower bound: a release named otherwise is not seen.
     /// </summary>
@@ -144,6 +178,16 @@ internal sealed class NativeThings
     public bool IsValueBox(ITypeSymbol? type) =>
         type is INamedTypeSymbol or ITypeParameterSymbol && type.IsReferenceType && TypeFacts.DerivesFrom(type, _handle, baseTypesOnly: true)
         && _boxes.GetOrAdd(type, box => BoxedTypeOf(box) is not { } boxed || HoldsNative(boxed, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { box }));
+
+    /// <summary>
+    /// Returns whether a type is a <c>Lazy&lt;T&gt;</c> of a raw native value: a box whose <c>Value</c> is what its factory
+    /// makes, so the box and that value are one native thing, as a Denice <c>Handle</c> record and its value are.
+    /// </summary>
+    /// <param name="type">The type, if known.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    public bool IsLazyNative(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { IsGenericType: true } named && SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, _lazy)
+        && IsRawValue(named.TypeArguments[0]);
 
     /// <summary>Returns whether a type derives from <c>SafeHandle</c> or <c>CriticalHandle</c>, so it owns the handle it
     /// boxes.</summary>

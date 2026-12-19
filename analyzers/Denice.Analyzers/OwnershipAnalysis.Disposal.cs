@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -24,6 +25,14 @@ internal sealed partial class OwnershipAnalysis
         if (operation.Constructor is { } constructor)
         {
             FollowCall(constructor, null, operation.Arguments, operation, isLambdaOrLocalFunction: false);
+        }
+
+        // A Lazy<T> of a native value is what its factory makes: the factory is followed as if called here.
+        if (_types.Natives.IsLazyNative(operation.Type)
+            && operation.Arguments.Select(factory => factory.Value).OfType<IDelegateCreationOperation>().FirstOrDefault()?.Target is IFlowAnonymousFunctionOperation factoryLambda)
+        {
+            FollowCall(factoryLambda.Symbol, null, ImmutableArray<IArgumentOperation>.Empty, operation, isLambdaOrLocalFunction: true, factoryLambda);
+            return ResultOf(operation, null);
         }
 
         // A Denice Handle record made from a native value is that native value.
