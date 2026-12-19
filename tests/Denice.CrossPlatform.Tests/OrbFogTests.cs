@@ -12,8 +12,7 @@ namespace Denice.CrossPlatform.Tests;
 /// there; its pose repeats every idle ring while every particle moves on along its lane at each keyframe and takes its
 /// whole trip; every lane starts at the core and ends at the crust, on knots that every keyframe falls on; the ring holds
 /// about as many particles as the flow it was baked from; Degraded's shared keyframes fall on the same frames of every
-/// ring and leave the fog as it is; reading the stored knots back is the same many at a time as one by one; and a frame
-/// allocates nothing.
+/// ring and leave the fog as it is; and reading the stored knots back is the same many at a time as one by one.
 /// </summary>
 public sealed class OrbFogTests
 {
