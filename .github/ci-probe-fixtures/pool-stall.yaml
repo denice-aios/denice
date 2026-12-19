@@ -1,0 +1,4 @@
+version: 1
+filters:
+  - 'FullyQualifiedName~Denice.Tests.ProbePoolStallTests'
+  - 'FullyQualifiedName~Denice.CrossPlatform.Tests.Orb'
