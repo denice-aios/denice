@@ -170,10 +170,13 @@ internal sealed class Lookup : Resolver
     /// service's Dispose gets the same services it was built with, and then the flow of work returns to the layer below it.
     /// </summary>
     /// <param name="layer">The layer <see cref="Begin"/> returned.</param>
+    /// <exception cref="AggregateException">
+    /// A service's Dispose threw: every other service was still disposed and the layer still ended; each error is inside.
+    /// </exception>
     internal void End(Layer layer)
     {
         ArgumentNullException.ThrowIfNull(layer);
-        layer.End();
+        ServiceDisposal disposal = layer.End();
         if (ReferenceEquals(test.Value, layer))
         {
             // A test layer below this one (a test that began inside another) becomes current again; production and the
@@ -182,6 +185,52 @@ internal sealed class Lookup : Resolver
         }
 
         _ = Interlocked.CompareExchange(ref wholeProcess, null, layer);
+        if (disposal.Failures.Count > 0)
+        {
+            throw new AggregateException(
+                $"{disposal.Failures.Count} of the {disposal.Disposed} services the test layer disposed threw: {string.Join(", ", disposal.Failures.Select(failure => failure.Service.Name))}.",
+                disposal.Failures.Select(failure => failure.Error));
+        }
+    }
+
+    /// <summary>
+    /// Runs the app, as <see cref="ServiceLookup.Run"/> describes: starts production, runs <paramref name="app"/>, and
+    /// however it ends, returning or throwing, ends production on this thread while it is still current.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <param name="app">The app; returns the exit code.</param>
+    /// <param name="report">Hears production's end, before and after its services are disposed.</param>
+    /// <returns>The exit code <paramref name="report"/> gives once production has ended.</returns>
+    /// <exception cref="InvalidOperationException">Start was already called on this lookup.</exception>
+    /// <exception cref="ServiceRegistrationException">
+    /// Something could not be built; every problem is named, each with the chain that needed it.
+    /// </exception>
+    internal int Run(Action<Registrar> register, Func<int> app, IShutdownReport report)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(report);
+        _ = Start(register);
+        Layer layer = Volatile.Read(ref production)!;
+
+        // An app that throws ends the process with its exception; its services are still disposed first.
+        int exitCode = 1;
+        try
+        {
+            exitCode = app();
+        }
+        finally
+        {
+            try
+            {
+                report.Disposing();
+            }
+            finally
+            {
+                _ = layer.End(disposal => exitCode = report.Disposed(exitCode, disposal));
+            }
+        }
+
+        return exitCode;
     }
 
     /// <summary>

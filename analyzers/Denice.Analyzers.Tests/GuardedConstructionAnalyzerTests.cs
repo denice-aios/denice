@@ -11,7 +11,7 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The consolidated construction rule (<see cref="GuardedConstructionAnalyzer"/>): DN0017 pins starting the service
-/// lookup (<c>ServiceLookup.Start</c>) to <c>Program</c> in Denice.Runtime, and DN0027 pins constructing the shared
+/// lookup (<c>ServiceLookup.Start</c>, and <c>ServiceLookup.Run</c>, which starts it and ends it) to <c>Program</c> in Denice.Runtime, and DN0027 pins constructing the shared
 /// overlay store to <c>FileSystemOverlay</c> in Denice.TestHelpers.
 /// </summary>
 public class GuardedConstructionAnalyzerTests
@@ -32,6 +32,32 @@ public class GuardedConstructionAnalyzerTests
             internal static class Program
             {
                 private static void Main() => _ = ServiceLookup.Start(r => { });
+            }
+        }
+        """;
+
+    // Production's composition point running the app: Program in Denice.Runtime is the one legal caller of Run too.
+    private const string RunFromProgramSource = """
+        using Denice.Composition;
+
+        namespace Denice.Runtime
+        {
+            internal static class Program
+            {
+                private static int Main() => ServiceLookup.Run(r => { }, () => 0, null!);
+            }
+        }
+        """;
+
+    // Running the app deep in the graph starts production just as Start does, so it is reported the same.
+    private const string RunFromDeepClassSource = """
+        using Denice.Composition;
+
+        namespace App
+        {
+            public class Deep
+            {
+                public int Begin() => ServiceLookup.Run(r => { }, () => 0, null!);
             }
         }
         """;
@@ -192,6 +218,23 @@ public class GuardedConstructionAnalyzerTests
         diagnostic.AssertReported(GuardedConstructionAnalyzer.StartDiagnosticId);
         Assert.Equal("ServiceLookup.Start(r => { })", AnalyzerRunner.SpanText(StartFromDeepClassSource, diagnostic));
         Assert.Contains("ServiceLookup.Start", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Run_InRuntimeProgram_IsNotReported()
+    {
+        Assert.Empty(await RunAgainstLookupAsync(RunFromProgramSource, SharedAnalyzerSources.RuntimeAssemblyName));
+    }
+
+    [Fact]
+    public async Task Run_DeepInTheChain_IsReported_NamingTheCall()
+    {
+        Diagnostic diagnostic = Assert.Single(
+            await RunAgainstLookupAsync(RunFromDeepClassSource, ServiceRuleSources.DeniceAssembly));
+
+        diagnostic.AssertReported(GuardedConstructionAnalyzer.StartDiagnosticId);
+        Assert.Equal("ServiceLookup.Run(r => { }, () => 0, null!)", AnalyzerRunner.SpanText(RunFromDeepClassSource, diagnostic));
+        Assert.Contains("ServiceLookup.Run", diagnostic.Message(), StringComparison.Ordinal);
     }
 
     [Fact]

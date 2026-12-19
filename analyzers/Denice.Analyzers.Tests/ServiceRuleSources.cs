@@ -39,6 +39,8 @@ internal static class ServiceRuleSources
             {
                 public static Resolver Start(System.Action<Registrar> register) => null!;
 
+                public static int Run(System.Action<Registrar> register, System.Func<int> app, object report) => 0;
+
                 public static T Get<T>() where T : class => null!;
             }
         }

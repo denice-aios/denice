@@ -36,7 +36,7 @@ DN0008  | Denice.Architecture | Warning | InteropOnlyInCrossPlatformLibrariesAna
 DN0009  | Denice.Architecture | Warning | NoOsBranchingOutsideCrossPlatformAnalyzer
 DN0011  | Denice.Architecture | Warning | RawPrimitiveOnlyInOwnerAnalyzer (folds the former DN0012/0013/0014/0016/0021/0028 and the *Info half of DN0101)
 DN0015  | Denice.Architecture | Warning | TimeMustUseTimeProviderAnalyzer
-DN0017  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (ServiceLookup.Start only in Program in Denice.Runtime)
+DN0017  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (ServiceLookup.Start and ServiceLookup.Run only in Program in Denice.Runtime)
 DN0018  | Denice.Architecture | Warning | TestHelpersOnlyInTestsAnalyzer
 DN0020  | Denice.Architecture | Warning | PathPurityAnalyzer
 DN0023  | Denice.Architecture | Warning | OneDoorIntoCrossPlatformAnalyzer

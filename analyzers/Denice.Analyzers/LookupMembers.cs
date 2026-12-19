@@ -5,8 +5,8 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The service lookup's own members the rules key on, named once: <c>ServiceLookup.Start</c>, which starts production
-/// (DN0017 pins it to <c>Program</c> in Denice.Runtime), and the two ways to get a service, <c>ServiceLookup.Get&lt;T&gt;()</c>
+/// The service lookup's own members the rules key on, named once: <c>ServiceLookup.Start</c> and <c>ServiceLookup.Run</c>,
+/// which start production (DN0017 pins both to <c>Program</c> in Denice.Runtime), and the two ways to get a service, <c>ServiceLookup.Get&lt;T&gt;()</c>
 /// and a factory's <c>Resolver.Get&lt;T&gt;()</c> (DN0042 bans a test getting the clock through either). Each lookup type
 /// is matched by namespace, name AND the lookup's own assembly through <see cref="WellKnownType.IsInAssembly"/>, so a type
 /// merely named <c>ServiceLookup</c> or <c>Resolver</c> elsewhere is never the lookup.
@@ -14,10 +14,11 @@ namespace Denice.Analyzers;
 internal static class LookupMembers
 {
     /// <summary>
-    /// The start method as a diagnostic message spells it, <c>ServiceLookup.Start</c>, held next to
-    /// <see cref="IsStart"/>, the predicate that decides it.
+    /// The two methods that start production as a diagnostic message spells them, <c>ServiceLookup.Start</c> and
+    /// <c>ServiceLookup.Run</c>, held next to <see cref="IsStart"/>, the predicate that decides them.
     /// </summary>
-    internal const string StartDescription = ServiceLookupTypeName + "." + StartMethodName;
+    internal const string StartDescription =
+        ServiceLookupTypeName + "." + StartMethodName + " and " + ServiceLookupTypeName + "." + RunMethodName;
 
     // The lookup's process-wide entry type, Denice.Composition.ServiceLookup.
     private const string ServiceLookupTypeName = "ServiceLookup";
@@ -27,17 +28,22 @@ internal static class LookupMembers
 
     private const string StartMethodName = "Start";
 
+    // Starts production, runs the app and ends production when it returns.
+    private const string RunMethodName = "Run";
+
     private const string GetMethodName = "Get";
 
     /// <summary>
-    /// Gets a value indicating whether <paramref name="member"/> is <c>ServiceLookup.Start</c>, called or captured.
+    /// Gets a value indicating whether <paramref name="member"/> starts production: <c>ServiceLookup.Start</c> or
+    /// <c>ServiceLookup.Run</c>, called or captured.
     /// </summary>
     /// <param name="member">The referenced member.</param>
-    /// <returns><see langword="true"/> when the member is the lookup's <c>Start</c>.</returns>
+    /// <returns><see langword="true"/> when the member is the lookup's <c>Start</c> or <c>Run</c>.</returns>
     internal static bool IsStart(ISymbol member)
     {
         return member is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.Ordinary } method
-            && string.Equals(method.Name, StartMethodName, StringComparison.Ordinal)
+            && (string.Equals(method.Name, StartMethodName, StringComparison.Ordinal)
+                || string.Equals(method.Name, RunMethodName, StringComparison.Ordinal))
             && IsLookupType(method.ContainingType, ServiceLookupTypeName);
     }
 

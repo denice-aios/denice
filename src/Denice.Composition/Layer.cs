@@ -263,34 +263,39 @@ internal sealed class Layer : Registrar
     /// <summary>
     /// Ends the layer: it takes no more registrations, and every disposable service it built and kept is disposed, newest
     /// first, while the layer still answers what it kept, so a service's Dispose gets the same services it was built with
-    /// (a service first built during that disposal is disposed after it). Only then does the layer forget what it kept.
-    /// Ending it twice does nothing.
+    /// (a service first built during that disposal is disposed after it). A service kept under several registrations is
+    /// disposed once. A Dispose that throws does not stop the others: it is listed in what this returns. Once every
+    /// service is disposed, <paramref name="ended"/> hears what was, while the layer still answers what it kept; only then
+    /// does the layer forget it. Ending it twice does nothing.
     /// </summary>
-    internal void End()
+    /// <param name="ended">Hears what was disposed, while the layer still answers what it kept; null for no one.</param>
+    /// <returns>What was disposed, and each Dispose that threw.</returns>
+    internal ServiceDisposal End(Action<ServiceDisposal>? ended = null)
     {
         lock (Gate)
         {
             if (disposed)
             {
-                return;
+                return new ServiceDisposal(0, []);
             }
 
             disposed = true;
             locked = true;
         }
 
-        while (TakeOwned() is { Length: > 0 } toDispose)
+        try
         {
-            for (int index = toDispose.Length - 1; index >= 0; index--)
-            {
-                toDispose[index].Dispose();
-            }
+            ServiceDisposal disposal = DisposeOwned();
+            ended?.Invoke(disposal);
+            return disposal;
         }
-
-        lock (Gate)
+        finally
         {
-            kept.Clear();
-            _ = Interlocked.Increment(ref changes);
+            lock (Gate)
+            {
+                kept.Clear();
+                _ = Interlocked.Increment(ref changes);
+            }
         }
     }
 
@@ -313,6 +318,38 @@ internal sealed class Layer : Registrar
             added.Add(item);
             _ = Interlocked.Increment(ref changes);
         }
+    }
+
+    /// <summary>
+    /// Disposes every disposable service the layer built and kept, newest first, each once, until none is left (a service
+    /// first built while they are disposed is disposed after them); a Dispose that throws is listed, and the rest go on.
+    /// </summary>
+    private ServiceDisposal DisposeOwned()
+    {
+        var done = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+        var failures = new List<DisposeFailure>();
+        while (TakeOwned() is { Length: > 0 } toDispose)
+        {
+            for (int index = toDispose.Length - 1; index >= 0; index--)
+            {
+                IDisposable service = toDispose[index];
+                if (!done.Add(service))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    service.Dispose();
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    failures.Add(new DisposeFailure(service.GetType(), error));
+                }
+            }
+        }
+
+        return new ServiceDisposal(done.Count, failures);
     }
 
     private IDisposable[] TakeOwned()
