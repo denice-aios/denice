@@ -40,12 +40,13 @@
 # whether the run passes or not, and the .txt names each one.
 # On macOS a run whose teardown hangs keeps its stacks the same way: at each of DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES seconds
 # after the run's "diagnostics run state=" line at which Denice is still running, the versioned entry is sampled into
-# teardown-sample-<s>s.txt and teardown-managed-<s>s.txt. Chromium's own teardown watchdog ends a browser whose teardown
-# takes over 30 s with exit code 2 ("Teardown watchdog expired", chrome/browser/shutdown_watchdog_mac.cc; once in run
-# 50405506177), so both marks are before it. A crash dump Chromium writes in the home (*.dmp) is kept as a home file.
+# teardown-sample-<s>s.txt and teardown-managed-<s>s.txt, and the log says how long after the run ended Denice ended.
+# Chromium's own teardown watchdog ends Denice with exit code 2 when CEF's shutdown takes over ten seconds ("Teardown
+# watchdog expired", chrome/browser/shutdown_watchdog_mac.cc; see 84fcabd5; once in run 50405506177), so both marks are
+# before it. A crash dump Chromium writes in the home (*.dmp) is kept as a home file.
 # Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
 # DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
-# "12 18"; empty for none), DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES (seconds after the run ended, default "10 20"; empty for
+# "12 18"; empty for none), DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES (seconds after the run ended, default "3 7"; empty for
 # none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
 # and the step fails when it cannot).
 set -euo pipefail
@@ -60,7 +61,7 @@ TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
 CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
 STALL_SAMPLES="${DENICE_DIAGNOSTICS_STALL_SAMPLES-12 18}"
-TEARDOWN_SAMPLES="${DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES-10 20}"
+TEARDOWN_SAMPLES="${DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES-3 7}"
 COMMIT="${GITHUB_SHA:-}"
 [ -n "$COMMIT" ] || COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
@@ -201,11 +202,11 @@ sample_stall() {
 next_teardown=0
 ended=""
 sample_teardown() {
-  [ "$next_teardown" -lt "${#teardown_marks[@]}" ] || return 0
   if [ -z "$ended" ]; then
     grep -q '^diagnostics run state=' "$LOG" || return 0
     ended="$(date +%s)"
   fi
+  [ "$next_teardown" -lt "${#teardown_marks[@]}" ] || return 0
   local mark="${teardown_marks[$next_teardown]}"
   [ $(( $(date +%s) - ended )) -ge "$mark" ] || return 0
   next_teardown=$(( next_teardown + 1 ))
@@ -244,6 +245,7 @@ while kill -0 "$pid" 2> /dev/null; do
   sleep 1
 done
 if wait "$pid"; then exit_code=0; else exit_code=$?; fi
+[ -z "$ended" ] || echo "run-diagnostics: Denice ended $(( $(date +%s) - ended )) s after the run ended" >> "$LOG"
 set +m
 
 problems=()
