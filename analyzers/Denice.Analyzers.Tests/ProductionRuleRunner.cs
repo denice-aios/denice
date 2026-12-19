@@ -13,6 +13,8 @@ namespace Denice.Analyzers.Tests;
 /// The one runner for the report-only rules that read production assemblies only (DN0113, DN0117): it compiles a fixture
 /// with unsafe code allowed, hands the rule a binary categories file naming the assembly (a test assembly when its name
 /// ends in <c>.Tests</c>, production otherwise), and returns only that rule's Info reports, each as its message, sorted.
+/// PR #299 (native owners report) adds ReportRuleRunner, the same runner with the rule's id given: when both land they
+/// become one, and the DN0113 and DN0119 tests use it.
 /// </summary>
 internal static class ProductionRuleRunner
 {
