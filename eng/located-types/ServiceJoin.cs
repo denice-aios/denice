@@ -31,8 +31,9 @@ internal static class ServiceJoin
     /// <param name="decisionsFile">The temporary decisions file (<see cref="TypeDecisions"/>).</param>
     /// <param name="output">The types file to write (<see cref="TypeTable"/>).</param>
     /// <param name="cancellationToken">Cancels the work.</param>
-    /// <returns>A task that completes when the file is written.</returns>
-    internal static async Task RunAsync(string expectedFile, string projectListFile, string decisionsFile, string output, CancellationToken cancellationToken)
+    /// <returns>The out-of-date production assembly and OS pairs, each as <c>&lt;assembly&gt;: &lt;os&gt; &lt;why&gt;</c>; none
+    /// when the file says <c>complete: true</c>.</returns>
+    internal static async Task<IReadOnlyList<string>> RunAsync(string expectedFile, string projectListFile, string decisionsFile, string output, CancellationToken cancellationToken)
     {
         HashSet<(string Os, string Assembly)> expected = (await File.ReadAllLinesAsync(expectedFile, cancellationToken).ConfigureAwait(false))
             .Select(line => line.Split('\t'))
@@ -87,6 +88,13 @@ internal static class ServiceJoin
             ? $"Denice types written: {output}"
             : $"Denice types written, with {pairs} production assembly and OS pairs out of date (marked in the file): {output}").ConfigureAwait(false);
 
+        await WriteIfChangedAsync(output, text, cancellationToken).ConfigureAwait(false);
+        return outOfDate.OrderBy(pair => pair.Key, StringComparer.Ordinal).SelectMany(pair => pair.Value.Select(mark => $"{pair.Key}: {mark}")).ToArray();
+    }
+
+    // Writes the types file only when its text changes.
+    private static async Task WriteIfChangedAsync(string output, string text, CancellationToken cancellationToken)
+    {
         if (!File.Exists(output) || !string.Equals(await File.ReadAllTextAsync(output, cancellationToken).ConfigureAwait(false), text, StringComparison.Ordinal))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);

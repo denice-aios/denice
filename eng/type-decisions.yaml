@@ -227,18 +227,6 @@ decisions:
     category: Callback
     commit: 1b577196
     reason: "A callback: Called with each block of audio PulseAudio renders."
-  - type: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits
-    category: Interop
-    commit: 1b577196
-    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
-  - type: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits+ChildInfo
-    category: External
-    commit: 1b577196
-    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
-  - type: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits+PollEntry
-    category: External
-    commit: 1b577196
-    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
   - type: Denice.CrossPlatform.Linux.Browser.LinuxSharedFrame
     category: Resource
     commit: 1b577196
@@ -605,6 +593,24 @@ decisions:
     category: Interop
     commit: 1b577196
     reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Native.LinuxProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits
+    movedAt: 604cd8ac
+  - type: Denice.CrossPlatform.Linux.Native.LinuxProcessExits+ChildInfo
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits+ChildInfo
+    movedAt: 604cd8ac
+  - type: Denice.CrossPlatform.Linux.Native.LinuxProcessExits+PollEntry
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits+PollEntry
+    movedAt: 604cd8ac
   - type: Denice.CrossPlatform.Linux.Native.PulseAudio
     category: Interop
     commit: 1b577196
@@ -689,14 +695,6 @@ decisions:
     category: Factory
     commit: 1b577196
     reason: "A maker: registered in the lookup and called to create a new object each time."
-  - type: Denice.CrossPlatform.MacOS.Browser.MacProcessExits
-    category: Interop
-    commit: 1b577196
-    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
-  - type: Denice.CrossPlatform.MacOS.Browser.MacProcessExits+KernelEvent
-    category: External
-    commit: 1b577196
-    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
   - type: Denice.CrossPlatform.MacOS.Browser.RedirectedStream
     category: Resource
     commit: 1b577196
@@ -915,6 +913,18 @@ decisions:
     category: Interop
     commit: 1b577196
     reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.MacProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.MacOS.Browser.MacProcessExits
+    movedAt: 6983657d
+  - type: Denice.CrossPlatform.MacOS.Native.MacProcessExits+KernelEvent
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.MacOS.Browser.MacProcessExits+KernelEvent
+    movedAt: 6983657d
   - type: Denice.CrossPlatform.MacOS.Native.NativeMemoryCopier
     category: Interop
     commit: 1b577196
@@ -999,10 +1009,6 @@ decisions:
     category: Factory
     commit: 1b577196
     reason: "A maker: registered in the lookup and called to create a new object each time."
-  - type: Denice.CrossPlatform.Windows.Browser.WindowsProcessExits
-    category: Interop
-    commit: 1b577196
-    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
   - type: Denice.CrossPlatform.Windows.Desktop.GlPicture
     category: Resource
     commit: 1b577196
@@ -1316,6 +1322,12 @@ decisions:
     category: Interop
     commit: 1b577196
     reason: "The interface of an Interop class: implemented by Win32Window."
+  - type: Denice.CrossPlatform.Windows.Native.Overlapped
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.Overlapped
+    movedAt: ecb1ec40
   - type: Denice.CrossPlatform.Windows.Native.RedirectingDevice
     category: Resource
     commit: 1b577196
@@ -1374,10 +1386,24 @@ decisions:
     category: Interop
     commit: 1b577196
     reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
-  - type: Denice.CrossPlatform.Windows.Overlapped
+  - type: Denice.CrossPlatform.Windows.Native.WindowsProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.WindowsProcessExits
+    movedAt: ecb1ec40
+  - type: Denice.CrossPlatform.Windows.Native.WintrustData
     category: External
     commit: 1b577196
     reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.WintrustData
+    movedAt: ecb1ec40
+  - type: Denice.CrossPlatform.Windows.Native.WintrustFileInfo
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.WintrustFileInfo
+    movedAt: ecb1ec40
   - type: Denice.CrossPlatform.Windows.Recording.MediaSessionMaker
     category: Factory
     commit: 1b577196
@@ -1398,14 +1424,6 @@ decisions:
     category: Interop
     commit: 1b577196
     reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
-  - type: Denice.CrossPlatform.Windows.WintrustData
-    category: External
-    commit: 1b577196
-    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
-  - type: Denice.CrossPlatform.Windows.WintrustFileInfo
-    category: External
-    commit: 1b577196
-    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
   - type: Denice.Desktop.Audio.AudioDeviceException
     category: Exception
     commit: 1b577196
@@ -1446,26 +1464,14 @@ decisions:
     category: Interop
     commit: 1b577196
     reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
-  - type: Denice.Desktop.Browser.CefChromiumRuntime+Renderer
-    category: Interop
-    commit: 1b577196
-    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
   - type: Denice.Desktop.Browser.CefChromiumRuntime+Requests
     category: Interop
     commit: 1b577196
     reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
-  - type: Denice.Desktop.Browser.CefRuntimeLoader
-    category: Interop
-    commit: 1b577196
-    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
   - type: Denice.Desktop.Browser.ContainedAudioSinkMaker
     category: Factory
     commit: 1b577196
     reason: "A maker: registered in the lookup and called to create a new object each time."
-  - type: Denice.Desktop.Browser.ICefRuntimeLoader
-    category: Interop
-    commit: 1b577196
-    reason: "The interface of an Interop class: implemented by CefRuntimeLoader."
   - type: Denice.Desktop.Browser.IProcessExits
     category: Interop
     commit: 1b577196
@@ -1540,6 +1546,18 @@ decisions:
     category: Enum
     commit: 1b577196
     reason: "A C# enum."
+  - type: Denice.Desktop.Native.CefRuntimeLoader
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.Desktop.Browser.CefRuntimeLoader
+    movedAt: 29987f20
+  - type: Denice.Desktop.Native.ICefRuntimeLoader
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by CefRuntimeLoader."
+    movedFrom: Denice.Desktop.Browser.ICefRuntimeLoader
+    movedAt: 29987f20
   - type: Denice.Desktop.Recording.AudioWriteKind
     category: Enum
     commit: 1b577196

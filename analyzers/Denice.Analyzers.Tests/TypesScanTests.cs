@@ -282,6 +282,31 @@ public sealed class TypesScanTests : IDisposable
     }
 
     [Fact]
+    public void Join_RequiringComplete_FailsNamingEachOutOfDateAssemblyAndOs_AndStillWritesTheFile()
+    {
+        Scan("osx-arm64", "production");
+
+        (int exit, string error) = JoinRequiringComplete("osx-arm64", "linux-x64");
+
+        Assert.Equal(3, exit);
+        Assert.Contains("says complete: false; 1 production assembly and OS pair(s) are out of date.", error, StringComparison.Ordinal);
+        Assert.Contains("LocatedTypes: Denice.Sample: linux never built", error, StringComparison.Ordinal);
+        Assert.StartsWith("complete: false\n", File.ReadAllText(Path.Combine(root, "types.yaml")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Join_RequiringComplete_OfACompleteFile_Succeeds()
+    {
+        Scan("osx-arm64", "production");
+
+        (int exit, string error) = JoinRequiringComplete("osx-arm64");
+
+        Assert.Equal(0, exit);
+        Assert.Empty(error);
+        Assert.StartsWith("complete: true\n", File.ReadAllText(Path.Combine(root, "types.yaml")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Join_OfAnAssemblyWithNoFactsAtAll_SaysSo()
     {
         Scan("osx-arm64", "production");
@@ -328,7 +353,8 @@ public sealed class TypesScanTests : IDisposable
             .Concat(SampleFiles.Select(file => "source=" + Path.Combine(project, file)))
             .Concat(platform.Append(composition).Append(libraries).Select(path => "reference=" + path + "|")));
         string facts = Path.Combine(project, "obj", $"{Assembly}.types.{rid}.tsv");
-        Run("scan", list, facts);
+        (int exit, string error) = Run("scan", list, facts);
+        Assert.True(exit == 0, error);
         return facts;
     }
 
@@ -351,17 +377,29 @@ public sealed class TypesScanTests : IDisposable
     // Joins the sample's facts files and decisions against the expected RID and assembly pairs; returns the types file.
     private string Join(params (string Rid, string Assembly)[] pairs)
     {
+        (int exit, string error) = Run(JoinArguments(pairs));
+        Assert.True(exit == 0, error);
+        return File.ReadAllText(Path.Combine(root, "types.yaml"));
+    }
+
+    // Joins as the CI types job does, failing unless the file is complete; returns the exit code and the error output.
+    private (int Exit, string Error) JoinRequiringComplete(params string[] rids) =>
+        Run([.. JoinArguments(rids.Select(rid => (rid, Assembly)).ToArray()), "--require-complete"]);
+
+    // Writes the join's inputs for the expected RID and assembly pairs; returns the join's arguments.
+    private string[] JoinArguments((string Rid, string Assembly)[] pairs)
+    {
         string expected = Path.Combine(root, "expected.txt"), projects = Path.Combine(root, "projects.txt");
         string decisions = Path.Combine(root, "type-decisions.yaml"), types = Path.Combine(root, "types.yaml");
         File.WriteAllLines(expected, pairs.Select(pair => $"{pair.Rid}\t{pair.Assembly}"));
         File.WriteAllLines(projects, [Path.Combine(root, "src", Assembly, Assembly + ".csproj")]);
         File.WriteAllText(decisions, Decisions);
-        Run("join", expected, projects, decisions, types);
-        return File.ReadAllText(types);
+        return ["join", expected, projects, decisions, types];
     }
 
-    // Runs the located-types tool the build built, from the scratch folder (the files it names are relative to it).
-    private void Run(params string[] arguments)
+    // Runs the located-types tool the build built, from the scratch folder (the files it names are relative to it); returns
+    // its exit code and error output.
+    private (int Exit, string Error) Run(params string[] arguments)
     {
         string tool = Path.Combine(RepositoryFiles.FindRepositoryRoot(), "eng", "obj", "located-types", "tool", "LocatedTypes.dll");
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet") { WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -374,6 +412,6 @@ public sealed class TypesScanTests : IDisposable
         string error = process.StandardError.ReadToEnd();
         _ = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
+        return (process.ExitCode, error);
     }
 }

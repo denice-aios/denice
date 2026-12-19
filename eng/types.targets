@@ -102,11 +102,16 @@
           WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" />
   </Target>
 
-  <!-- The join, after a solution build: every project's facts files and the decisions file into eng/obj/types.yaml. -->
+  <!-- The join, after a solution build: every project's facts files and the decisions file into eng/obj/types.yaml. With
+       DeniceTypesRequireComplete=true (the CI types job, which builds every OS) a file that says complete: false fails the
+       build, naming each out-of-date assembly and OS; the file is still written. -->
   <Target Name="DeniceWriteTypes" DependsOnTargets="_DeniceFindBinaryCategoryInputs">
+    <PropertyGroup>
+      <_DeniceTypesJoinOptions Condition="'$(DeniceTypesRequireComplete)' == 'true'"> --require-complete</_DeniceTypesJoinOptions>
+    </PropertyGroup>
     <WriteLinesToFile File="$(_DeniceTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; join &quot;$(_DeniceTypesExpected)&quot; &quot;$(_DeniceTypesProjects)&quot; &quot;$(_DeniceTypeDecisions)&quot; &quot;$(_DeniceTypesFile)&quot;"
-          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="high" />
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; join &quot;$(_DeniceTypesExpected)&quot; &quot;$(_DeniceTypesProjects)&quot; &quot;$(_DeniceTypeDecisions)&quot; &quot;$(_DeniceTypesFile)&quot;$(_DeniceTypesJoinOptions)"
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="high" LogStandardErrorAsError="true" />
   </Target>
 
 </Project>
