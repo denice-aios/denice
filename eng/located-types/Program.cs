@@ -16,16 +16,46 @@ namespace Denice.LocatedTypes;
 /// (<see cref="Fact.Line"/>), sorted so the file is the same on every OS. A question unresolved on one OS but answered on
 /// another (a per-OS project, which loads only for its own OS) is written only as answered. The file is rewritten only when
 /// its text changes, so a build that changed no registration leaves it, and the binary categories file made from it,
-/// untouched. It runs from the repository root, and names each registration's file relative to it. Exit code 0 when done;
-/// 2 for a usage error.
+/// untouched. It runs from the repository root, and names each registration's file relative to it. The same tool also runs
+/// the services scan of one project after its compile (<c>scan</c>, <see cref="ProjectServiceScan"/>) and the join of
+/// every project's facts files into the types file (<c>join</c>, <see cref="ServiceJoin"/>), both from eng/types.targets; with
+/// <c>--require-complete</c> the join exits 3 when the file says <c>complete: false</c>, naming each out-of-date assembly and
+/// OS on its error output. Exit code 0 when done; 2 for a usage error.
 /// </summary>
 internal static class Program
 {
+    // The join's option that fails it when the types file is not complete (eng/types.targets, DeniceTypesRequireComplete).
+    private const string RequireComplete = "--require-complete";
+
     private static async Task<int> Main(string[] args)
     {
+        if (args is ["scan", string scanList, string scanFacts])
+        {
+            await ProjectServiceScan.RunAsync(scanList, scanFacts, CancellationToken.None).ConfigureAwait(false);
+            return 0;
+        }
+
+        if (args is ["join", string joinExpected, string joinProjects, string joinDecisions, string joinTypes, .. var joinOptions]
+            && joinOptions is [] or [RequireComplete])
+        {
+            IReadOnlyList<string> outOfDate = await ServiceJoin.RunAsync(joinExpected, joinProjects, joinDecisions, joinTypes, CancellationToken.None).ConfigureAwait(false);
+            if (joinOptions.Length == 0 || outOfDate.Count == 0)
+            {
+                return 0;
+            }
+
+            await Console.Error.WriteLineAsync($"LocatedTypes: {joinTypes} says complete: false; {outOfDate.Count} production assembly and OS pair(s) are out of date.").ConfigureAwait(false);
+            foreach (string pair in outOfDate)
+            {
+                await Console.Error.WriteLineAsync($"LocatedTypes: {pair}").ConfigureAwait(false);
+            }
+
+            return 3;
+        }
+
         if (args.Length != 3)
         {
-            await Console.Error.WriteLineAsync("usage: LocatedTypes <output file> <rid;rid;...> <project list file>").ConfigureAwait(false);
+            await Console.Error.WriteLineAsync("usage: LocatedTypes <output file> <rid;rid;...> <project list file> | scan <list file> <facts file> | join <expected file> <project list file> <decisions file> <types file> [--require-complete]").ConfigureAwait(false);
             return 2;
         }
 

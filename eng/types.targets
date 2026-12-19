@@ -1,0 +1,117 @@
+<Project>
+
+  <!--
+    Types: every type of production code, with its category and its facts, read by the build's own compile work.
+
+    Each project, right after its own CoreCompile (DeniceScanTypes), rebuilds the compilation the compiler just made from the
+    compiler's own inputs (@(Compile), the files the source generators wrote, @(ReferencePathWithRefAssemblies) with their
+    aliases, DefineConstants, LangVersion, Nullable, AllowUnsafeBlocks, CheckForOverflowUnderflow, OutputType and the
+    strong-name key) and writes its facts file beside its own intermediate files:
+    $(IntermediateOutputPath)<assembly>.types.<rid>.tsv (eng/located-types: ProjectServiceScan, FactFile). The rid is
+    DenicePlatformRid, else RuntimeIdentifier, else the SDK's own. Its input is the assembly the compile wrote, so the step is
+    skipped whenever the project did not recompile. A project the binary categories file does not call production gets a
+    file saying so.
+
+    After a solution build (Directory.Solution.targets), the join (DeniceWriteTypes) reads every project's facts files, no
+    source but to check that each source file a facts file read is unchanged, and the temporary decisions file
+    eng/type-decisions.yaml, and writes eng/obj/types.yaml, which no compilation reads (eng/located-types: ServiceJoin,
+    TypeTable, CategoryRules, ServiceTable):
+
+      complete: true | false        (false when any assembly is out of date for some OS)
+      assemblies:
+        - name: <production .NET assembly>
+          facts: none               (only when no OS has facts for it)
+          outOfDate: [<os> stale (<file> changed since its compile for <rid>), <os> never built, <os> not read (its scan failed)]
+      types:                        (one line per type of production code, sorted)
+        - {type: <metadata name>, assembly: <name>, namespace: <name>,
+           kind: class | sealed | abstract | static | struct | record | record-struct | interface | enum | delegate,
+           at: <file:line>, category: <category>, by: rule | decision,
+           decision: <the decision's category, when a rule decides a type the decisions file also decides>,
+           why: "<the rule's reason, or the decision's>",
+           debt: "<follow-up work>", derives: [<base classes>], implements: [<interfaces>],
+           attributes: [<attribute classes>], native: [<field> <type>: the fields holding a native handle],
+           mark: registered-by-contract | registered-by-class | made-by-maker | unregistered-service-work,
+           made: [<Shared|Each|Add> <new|maker|choice|method-group> <file:line>], under: [<the T of every registration>],
+           getsByClass: <n>, fields: {<service|native|io|delegate|object|contract|sync|other|data>: <n>},
+           holds: [<field> <unlocated service-work class>], base: <class>, baseFields: <n>,
+           staticMutable: [<field>], lookups: <n>, newAt: [<file:line>],
+           io: {<native|file|network|process|thread|environment|console>: <n>}}
+      report:
+        types: <n>
+        byRule: <n>
+        byDecision: <n>
+        uncategorized: <n>
+        decisions: <n>              (the decisions file's entries: outstanding work)
+        decisionsARuleMakes: <n>    (decisions a built rule now makes the same way)
+        orphans:                    (decisions whose type no longer exists)
+          - {type: <name>, category: <category>, commit: <commit>, likely: [<types that most likely replaced it>]}
+        disagreements:              (a built rule and a decision give a type different categories)
+          - {type: <name>, rule: <category>, decision: <category>, ruleWhy: "...", decisionWhy: "..."}
+
+    A type's category comes from the built rules first (CategoryRules: Enum, then Resource, each quoting its written rule),
+    otherwise from the decisions file. A key with nothing to say is left out, and every list is sorted. The marks
+    (mark ... io) are the services facts: a class's mark, first match wins, is registered-by-class (a registration makes it
+    with new and it is itself a registration's T), registered-by-contract (a registration makes it with new), made-by-maker
+    (a registration's maker lambda or choice makes it, so it is not located), unregistered-service-work (any other class
+    or struct, records and Denice.Composition left out, that calls ServiceLookup.Get or All, calls native code, does file,
+    network or process I/O, starts a thread or timer, or holds a native or I/O handle in an instance field).
+
+    For every production assembly of every OS (eng/obj/types/expected.txt, which the binary categories pass writes from the
+    packaged project's closure per OS) the join takes the newest facts file of that OS, preferring one whose source files
+    are unchanged; an assembly without a current one for some OS is marked outOfDate. In CI, the types job builds all three
+    OSes' production projects on one runner and joins them (.github/workflows/ci.yml).
+  -->
+
+  <PropertyGroup>
+    <!-- The compiler writes what the source generators add, so the scan reads exactly what the compiler compiled. -->
+    <EmitCompilerGeneratedFiles Condition="'$(DeniceBuildsBeforeBinaryCategories)' != 'true'">true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath Condition="'$(EmitCompilerGeneratedFiles)' == 'true' and '$(CompilerGeneratedFilesOutputPath)' == ''">$(IntermediateOutputPath)generated</CompilerGeneratedFilesOutputPath>
+    <_DeniceTypesFile>$(MSBuildThisFileDirectory)obj/types.yaml</_DeniceTypesFile>
+    <_DeniceTypesProjects>$(MSBuildThisFileDirectory)obj/types/projects.txt</_DeniceTypesProjects>
+    <_DeniceTypeDecisions>$(MSBuildThisFileDirectory)type-decisions.yaml</_DeniceTypeDecisions>
+  </PropertyGroup>
+
+  <Target Name="_DeniceTypesFactsFile">
+    <PropertyGroup>
+      <_DeniceTypesRid>$(DenicePlatformRid)</_DeniceTypesRid>
+      <_DeniceTypesRid Condition="'$(_DeniceTypesRid)' == ''">$(RuntimeIdentifier)</_DeniceTypesRid>
+      <_DeniceTypesRid Condition="'$(_DeniceTypesRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_DeniceTypesRid>
+      <_DeniceTypesFacts>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(AssemblyName).types.$(_DeniceTypesRid).tsv'))</_DeniceTypesFacts>
+      <_DeniceTypesInputs>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(AssemblyName).types.txt'))</_DeniceTypesInputs>
+      <_DeniceTypesKey Condition="'$(AssemblyOriginatorKeyFile)' != ''">$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(AssemblyOriginatorKeyFile)'))</_DeniceTypesKey>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="DeniceScanTypes"
+          AfterTargets="CoreCompile"
+          DependsOnTargets="_DeniceTypesFactsFile"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(DeniceBuildsBeforeBinaryCategories)' != 'true' and '$(Language)' == 'C#'"
+          Inputs="@(IntermediateAssembly);$(_DeniceLocatedTypesToolDir)LocatedTypes.dll"
+          Outputs="$(_DeniceTypesFacts)">
+    <ItemGroup>
+      <_DeniceTypesGenerated Include="$(CompilerGeneratedFilesOutputPath)/**/*.cs" Condition="'$(CompilerGeneratedFilesOutputPath)' != ''" />
+      <_DeniceTypesInput Include="assembly=$(AssemblyName);rid=$(_DeniceTypesRid);categories=$(DeniceBinaryCategoriesFile)" />
+      <_DeniceTypesInput Include="langversion=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);checked=$(CheckForOverflowUnderflow)" />
+      <_DeniceTypesInput Include="outputtype=$(OutputType);signassembly=$(SignAssembly);keyfile=$(_DeniceTypesKey)" />
+      <_DeniceTypesInput Include="@(Compile->'source=%(FullPath)')" />
+      <_DeniceTypesInput Include="@(_DeniceTypesGenerated->'generated=%(FullPath)')" />
+      <_DeniceTypesInput Include="@(ReferencePathWithRefAssemblies->'reference=%(FullPath)|%(Aliases)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_DeniceTypesInputs)" Lines="defines=$(DefineConstants);@(_DeniceTypesInput)" Overwrite="true" />
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; scan &quot;$(_DeniceTypesInputs)&quot; &quot;$(_DeniceTypesFacts)&quot;"
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="low" />
+  </Target>
+
+  <!-- The join, after a solution build: every project's facts files and the decisions file into eng/obj/types.yaml. With
+       DeniceTypesRequireComplete=true (the CI types job, which builds every OS) a file that says complete: false fails the
+       build, naming each out-of-date assembly and OS; the file is still written. -->
+  <Target Name="DeniceWriteTypes" DependsOnTargets="_DeniceFindBinaryCategoryInputs">
+    <PropertyGroup>
+      <_DeniceTypesJoinOptions Condition="'$(DeniceTypesRequireComplete)' == 'true'"> --require-complete</_DeniceTypesJoinOptions>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_DeniceTypesProjects)" Lines="@(_DeniceDotnetProject->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="&quot;$(_DeniceDotnet)&quot; &quot;$(_DeniceLocatedTypesToolDir)LocatedTypes.dll&quot; join &quot;$(_DeniceTypesExpected)&quot; &quot;$(_DeniceTypesProjects)&quot; &quot;$(_DeniceTypeDecisions)&quot; &quot;$(_DeniceTypesFile)&quot;$(_DeniceTypesJoinOptions)"
+          WorkingDirectory="$(DeniceRepoRoot)" StandardOutputImportance="high" LogStandardErrorAsError="true" />
+  </Target>
+
+</Project>
