@@ -53,6 +53,7 @@ internal sealed class Layer : Registrar
     /// remembered for this layer is trusted only while it is the same. Each layer counts only its own changes, and the
     /// number is their sum down the chain, so a test layer of another test changing never touches it.
     /// </summary>
+    [AllocationFree]
     internal long Changes
     {
         get

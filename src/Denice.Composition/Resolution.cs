@@ -29,6 +29,7 @@ internal sealed class Resolution
     /// Gets the resolver of the factory running on this thread, or null when none is: a constructor that calls
     /// <see cref="ServiceLookup.Get{T}"/> while its factory runs asks through it, so what it needed is recorded.
     /// </summary>
+    [AllocationFree]
     internal static Scope? Building => building;
 
     /// <summary>

@@ -119,6 +119,7 @@ internal sealed class StreamRateConverter : IDisposable
     /// <param name="hostTime">The mixer cycle's host time, in host ticks, which is passed on to Chromium.</param>
     /// <param name="frames">The frames to produce.</param>
     /// <returns>Whether the frames were produced.</returns>
+    [AllocationFree]
     internal bool Pull(ulong hostTime, int frames)
     {
         _hostTime = hostTime;

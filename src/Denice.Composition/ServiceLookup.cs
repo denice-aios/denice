@@ -33,7 +33,7 @@ public static class ServiceLookup
     /// <summary>
     /// Gets a service from the current layer, at the point of use: hold it only in a local variable, never in a field or a
     /// static, so a swapped registration reaches the code on its next call. A shared service already handed out is
-    /// handed back with no lock and nothing allocated.
+    /// handed back with no lock, through the lookup's remembered path, which is [AllocationFree] (DN0118 checks it).
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
     /// <returns>The service.</returns>

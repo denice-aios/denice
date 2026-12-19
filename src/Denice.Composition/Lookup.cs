@@ -29,6 +29,7 @@ internal sealed class Lookup : Resolver
     /// Gets the layer a request starts at: the test layer this flow of work is in, else the test layer for the whole
     /// process (which threads the operating system starts see), else the test process's own layer, else production.
     /// </summary>
+    [AllocationFree]
     private Layer Current
     {
         get
@@ -43,11 +44,13 @@ internal sealed class Lookup : Resolver
     /// Gets the test layer this flow of work is in, else the one for the whole process, else the test process's own layer,
     /// else production; null before production starts.
     /// </summary>
+    [AllocationFree]
     private Layer? TestOrProduction => test.Value ?? Volatile.Read(ref wholeProcess) ?? ProcessTestsOrProduction;
 
     /// <summary>
     /// Gets the test process's own layer on top of production, else production; null before production starts.
     /// </summary>
+    [AllocationFree]
     private Layer? ProcessTestsOrProduction => Volatile.Read(ref processTests) ?? Volatile.Read(ref production);
 
     /// <summary>
@@ -186,7 +189,8 @@ internal sealed class Lookup : Resolver
 
     /// <summary>
     /// Gets a service, fast: a shared service already answered from the current layer, by this thread or the last one to
-    /// ask, with no registration of that layer's chain changed since, is handed back with no lock and nothing allocated.
+    /// ask, with no registration of that layer's chain changed since, is handed back with no lock: the current layer, its
+    /// change count and <see cref="Remembered{T}"/> are [AllocationFree] (DN0118 checks them).
     /// Everything else takes the full path.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
@@ -219,7 +223,8 @@ internal sealed class Lookup : Resolver
     /// Gets every item added for a type, from the current layer: production's first, then each test layer's on top. A
     /// factory that asks while it builds records the need, like <see cref="Fast{T}"/>. Fast in the same way as
     /// <see cref="Fast{T}"/>: the list already handed out for the current layer, with no registration of that layer's chain
-    /// changed since, is handed back with no lock and nothing allocated, so code that reads items every frame costs nothing.
+    /// changed since, is handed back with no lock, through the same [AllocationFree] path, so code that reads items every frame
+    /// allocates nothing.
     /// </summary>
     /// <typeparam name="T">The type the items were added as.</typeparam>
     /// <returns>The items, lowest layer first.</returns>
@@ -253,6 +258,7 @@ internal sealed class Lookup : Resolver
     /// The <typeparamref name="T"/> already answered for <paramref name="layer"/> under <paramref name="changes"/>, by this
     /// thread or the last one to ask, or null when there is none to trust.
     /// </summary>
+    [AllocationFree]
     private static T? Remembered<T>(Layer layer, long changes)
         where T : class
     {

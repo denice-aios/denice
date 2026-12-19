@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
@@ -13,6 +14,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <param name="SampleTime">The sample time, in the pulled source's own frames; <see langword="null"/> when it has none.</param>
 /// <param name="HostTime">The cycle's host time, in host ticks.</param>
 [StructLayout(LayoutKind.Auto)]
+[method: AllocationFree]
 public readonly record struct AudioCycleTime(double? SampleTime, ulong HostTime)
 {
     /// <summary>Gets the output unit whose cycle made this time, or <see langword="null"/> for a time made elsewhere.</summary>
