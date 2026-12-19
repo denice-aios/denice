@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
@@ -22,6 +21,5 @@ internal sealed class ConverterInput : IAudioConverterSource
     internal ConverterInput(StreamRateConverter converter) => _converter = converter;
 
     /// <inheritdoc />
-    [AllocationFree]
     public int Provide(int requested, out RenderBufferList input) => _converter.Provide(requested, out input);
 }

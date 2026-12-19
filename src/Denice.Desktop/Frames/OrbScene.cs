@@ -46,17 +46,6 @@ internal sealed class OrbScene : IDisposable
     /// <summary>The seconds the fog takes to turn once: with the orb, a little slower (Tim: "it shoudl at least move with the orb a bit.").</summary>
     internal const double FogTurnSeconds = 38;
 
-    /// <summary>
-    /// The most cuts a Degraded jerk's slices make in one fog ribbon: past them a strip crosses a slice edge uncut. With
-    /// <see cref="MostLinkCuts"/> it makes each worker's room (OrbStrips) known when it is made. Over 2880 Degraded frames
-    /// (48 episodes, 1.5 s each, at two fog times) a ribbon took at most 53 cuts and a link at most 3; OrbCutsTests keeps
-    /// checking that real Degraded frames stay under both.
-    /// </summary>
-    internal const int MostRibbonCuts = 64;
-
-    /// <summary>The most cuts a Degraded jerk's slices make in one crust link.</summary>
-    internal const int MostLinkCuts = 8;
-
     // The sprites: a square (the active core's points) and a round dot (the crust's), apart so neither bleeds.
     private const int SpriteSize = 8;
     private const int DotSize = 32;
@@ -187,8 +176,8 @@ internal sealed class OrbScene : IDisposable
         _body = OrbBody.Create(_particles, mark, motion);
 
         // Room for each line and ribbon broken into pieces by a Degraded jerk's slices.
-        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken, 2, MostLinkCuts);
-        _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places, MostRibbonCuts);
+        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken);
+        _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places);
         _shapeLines = OrbLines.Create(ShapeStrips, ShapePlaces);
         _painter = new ShapePainter(_shapeLines);
         int places = ((_fog.MostAlive * OrbFog.Places) + Vector<float>.Count - 1) / Vector<float>.Count * Vector<float>.Count;
@@ -204,7 +193,7 @@ internal sealed class OrbScene : IDisposable
         _workers = OrbWorkers.Create(workers);
         int linksEach = ((_particles.CrustLinks.Length / 2) + workers - 1) / workers;
         _shares = [.. Enumerable.Range(0, workers).Select(_ => workers > 1
-            ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count, MostRibbonCuts), OrbStrips.Create(2, linksEach, MostLinkCuts))
+            ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count), OrbStrips.Create(2, linksEach * Broken))
             : new WorkShare(null, null))];
         _sharedPart = SharedPart;
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
@@ -219,12 +208,6 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>Gets the camera's distance from the orb's centre.</summary>
     internal static double CameraZ { get; } = NearestZ + ((SphereMax + Margin) / FitSine);
-
-    /// <summary>Gets the most cuts any fog ribbon has taken in the frames drawn, for the test that its cap is never reached.</summary>
-    internal int MostRibbonCutsTaken => Math.Max(_ribbons.MostCutsTaken, _shares.Max(share => share.Ribbons?.MostCutsTaken ?? 0));
-
-    /// <summary>Gets the most cuts any crust link has taken in the frames drawn, for the test that its cap is never reached.</summary>
-    internal int MostLinkCutsTaken => Math.Max(_lines.MostCutsTaken, _shares.Max(share => share.Links?.MostCutsTaken ?? 0));
 
     /// <summary>Gets the crust's points: x, y and z for each, in the orb's units.</summary>
     internal ReadOnlySpan<double> CrustPoints => _particles.Crust;

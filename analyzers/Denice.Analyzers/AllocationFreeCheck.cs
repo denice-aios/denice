@@ -11,10 +11,9 @@ namespace Denice.Analyzers;
 
 /// <summary>
 /// DN0118's check at the end of a compilation: from each marked member, every fact of everything it reaches is judged:
-/// every method it calls in this assembly, the field initializers every constructor it calls runs, and the static
-/// initialization (static field initializers and static constructor) of every type of this assembly whose members it
-/// uses, which runs once, on first use, so it may run on the marked path itself. Each problem is reported once, where it
-/// is, naming the marked member it was first reached from and where it is.
+/// every method it calls in this assembly, and the instance field initializers every constructor it calls runs. A type's
+/// static initialization is not followed: it runs once, on the type's first use, a one-time allocation the rule allows.
+/// Each problem is reported once, where it is, naming the marked member it was first reached from and where it is.
 /// </summary>
 internal sealed class AllocationFreeCheck
 {
@@ -107,17 +106,6 @@ internal sealed class AllocationFreeCheck
                 {
                     Problem(root, fact.Location, allocation + unit.Where(walk.Start));
                 }
-                else if (fact.Touched is { } type && !IsOurs(type))
-                {
-                    if (!AllocationFreeLibrary.AllowsStatics(type))
-                    {
-                        Problem(root, fact.Location, "reads a static field of " + Name(type) + ", in another assembly, whose static initialization DN0118 cannot see and which is not on the list" + unit.Where(walk.Start));
-                    }
-                }
-                else if (fact.Touched is { } ours)
-                {
-                    Uses(walk, ours);
-                }
                 else if (Follow(fact, root, unit.Where(walk.Start)) is { } next)
                 {
                     walk.Add(Unit.Of(next));
@@ -126,42 +114,21 @@ internal sealed class AllocationFreeCheck
         }
     }
 
-    // What a unit does: a method's body (and for one of this assembly, the static initialization of its type, and for a
-    // constructor, its type's field initializers), or a type's initializers and static constructor.
+    // What a unit does: a method's body (and for a constructor of this assembly, its type's instance field initializers),
+    // or a type's instance field initializers.
     private IEnumerable<AllocationFact> Facts(Unit unit, Walk walk)
     {
         if (unit.Method is { } method)
         {
-            if (IsOurs(method))
+            if (IsOurs(method) && method.MethodKind == MethodKind.Constructor)
             {
-                Uses(walk, method.ContainingType);
-                if (method.MethodKind == MethodKind.Constructor)
-                {
-                    walk.Add(Unit.Initializers(method.ContainingType.OriginalDefinition, isStatic: false));
-                }
+                walk.Add(Unit.Initializers(method.ContainingType.OriginalDefinition));
             }
 
             return _bodies.Methods.TryGetValue(method, out IReadOnlyList<AllocationFact>? facts) ? facts : [];
         }
 
-        INamedTypeSymbol type = unit.Type!;
-        ConcurrentDictionary<INamedTypeSymbol, ConcurrentQueue<AllocationFact>> kind = unit.IsStatic ? _bodies.StaticInitializers : _bodies.InstanceInitializers;
-        IEnumerable<AllocationFact> initializers = kind.TryGetValue(type, out ConcurrentQueue<AllocationFact>? kept) ? kept : [];
-        if (unit.IsStatic && type.StaticConstructors.FirstOrDefault() is { } cctor && _bodies.Methods.TryGetValue(Normalized(cctor), out IReadOnlyList<AllocationFact>? body))
-        {
-            initializers = initializers.Concat(body);
-        }
-
-        return initializers;
-    }
-
-    // A type of this assembly whose member a marked path uses: its static initialization may run there, on first use.
-    private void Uses(Walk walk, INamedTypeSymbol type)
-    {
-        if (IsOurs(type))
-        {
-            walk.Add(Unit.Initializers(type.OriginalDefinition, isStatic: true));
-        }
+        return _bodies.InstanceInitializers.TryGetValue(unit.Type!, out ConcurrentQueue<AllocationFact>? kept) ? kept : [];
     }
 
     private bool IsOurs(ISymbol symbol) => SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _context.Compilation.Assembly);
@@ -216,25 +183,22 @@ internal sealed class AllocationFreeCheck
         return null;
     }
 
-    // One thing to read: a method, or a type's static or instance initializers.
+    // One thing to read: a method, or a type's instance field initializers.
     private sealed class Unit
     {
-        private Unit(IMethodSymbol? method, INamedTypeSymbol? type, bool isStatic)
+        private Unit(IMethodSymbol? method, INamedTypeSymbol? type)
         {
             Method = method;
             Type = type;
-            IsStatic = isStatic;
         }
 
         internal IMethodSymbol? Method { get; }
 
         internal INamedTypeSymbol? Type { get; }
 
-        internal bool IsStatic { get; }
+        internal static Unit Of(IMethodSymbol method) => new(method, null);
 
-        internal static Unit Of(IMethodSymbol method) => new(method, null, false);
-
-        internal static Unit Initializers(INamedTypeSymbol type, bool isStatic) => new(null, type, isStatic);
+        internal static Unit Initializers(INamedTypeSymbol type) => new(null, type);
 
         // Where a problem in it is, as the message says it after what was found.
         internal string Where(IMethodSymbol start)
@@ -244,8 +208,7 @@ internal sealed class AllocationFreeCheck
                 return SymbolEqualityComparer.Default.Equals(method, start) ? string.Empty : " in " + Name(method);
             }
 
-            string where = IsStatic ? " in the static initialization of " : " in the field initializers of ";
-            return where + Name(Type!);
+            return " in the field initializers of " + Name(Type!);
         }
     }
 
@@ -254,7 +217,6 @@ internal sealed class AllocationFreeCheck
     {
         private readonly Stack<Unit> _pending = new();
         private readonly HashSet<ISymbol> _methods = new(SymbolEqualityComparer.Default);
-        private readonly HashSet<ISymbol> _statics = new(SymbolEqualityComparer.Default);
         private readonly HashSet<ISymbol> _instances = new(SymbolEqualityComparer.Default);
 
         internal Walk(IMethodSymbol start)
@@ -267,8 +229,7 @@ internal sealed class AllocationFreeCheck
 
         internal void Add(Unit unit)
         {
-            HashSet<ISymbol> seen = unit.IsStatic ? _statics : _instances;
-            bool fresh = unit.Method is { } method ? _methods.Add(method) : seen.Add(unit.Type!);
+            bool fresh = unit.Method is { } method ? _methods.Add(method) : _instances.Add(unit.Type!);
             if (fresh)
             {
                 _pending.Push(unit);

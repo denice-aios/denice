@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Composition;
-
 namespace Denice.Desktop.Browser;
 
 /// <summary>Receives a synchronous capture tap of the browser's sole output channel.</summary>
@@ -16,7 +14,6 @@ public interface IPlatformBrowserAudioSink
     /// <param name="planarSamples">The borrowed planar float samples, channel by channel: channel c is the <paramref name="frames"/> samples from c × frames.</param>
     /// <param name="frames">The frame consumer or sample count.</param>
     /// <param name="pts">CEF presentation timestamp in milliseconds.</param>
-    [AllocationFree]
     void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts);
 
     /// <summary>
@@ -24,7 +21,6 @@ public interface IPlatformBrowserAudioSink
     /// recording's audio is silence to there. Every packet produced before it has already been delivered.
     /// </summary>
     /// <param name="pts">The end of the silence, in milliseconds on the packets' timestamp base.</param>
-    [AllocationFree]
     void OnAudioSilentThrough(long pts);
 
     /// <summary>Finishes the stream.</summary>

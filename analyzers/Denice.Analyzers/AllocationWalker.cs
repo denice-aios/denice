@@ -149,22 +149,6 @@ internal sealed class AllocationWalker : OperationWalker
     }
 
     /// <inheritdoc />
-    public override void VisitFieldReference(IFieldReferenceOperation operation)
-    {
-        if (operation.Field.GetAttributes().Any(attribute => attribute.AttributeClass is { Name: "ThreadStaticAttribute", ContainingNamespace.Name: "System" }))
-        {
-            // The runtime makes a thread's storage for a type's thread statics, a managed array, on that thread's first use.
-            _facts.Add(AllocationFact.Allocates("reads the [ThreadStatic] field '" + operation.Field.Name + "', whose storage the runtime allocates on each thread's first use", operation.Syntax.GetLocation()));
-        }
-        else if (operation.Field is { IsStatic: true, IsConst: false, ContainingType: { } type })
-        {
-            _facts.Add(AllocationFact.Touches(type, operation.Syntax.GetLocation()));
-        }
-
-        base.VisitFieldReference(operation);
-    }
-
-    /// <inheritdoc />
     public override void VisitInvocation(IInvocationOperation operation)
     {
         // A virtual call on a sealed type or a struct reaches the member it names.

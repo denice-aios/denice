@@ -11,7 +11,9 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// DN0118: code marked <c>[AllocationFree]</c> (Denice.Composition.AllocationFreeAttribute) allocates no managed memory.
+/// DN0118: code marked <c>[AllocationFree]</c> (Denice.Composition.AllocationFreeAttribute), which runs on every audio
+/// cycle or every drawn frame, allocates no managed memory each time it runs; allocation that happens once, on first use
+/// (a type's static initialization, a thread's first thread-static or thread-local storage), is allowed and not followed.
 /// Every method, constructor or property accessor marked so is read with every method it calls, followed through this
 /// assembly's own code, and every heap allocation reached is reported where it is, with the marked member it was reached
 /// from. A call that cannot be followed must reach a member that is itself marked (checked in its own assembly) or one on
@@ -33,12 +35,12 @@ public sealed class AllocationFreeAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Code marked [AllocationFree] allocates no managed memory",
+        title: "Code marked [AllocationFree] allocates no managed memory each time it runs",
         messageFormat: "'{0}' is marked [AllocationFree], but {1}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A method, constructor or property marked [AllocationFree] and every method it calls, followed through the assembly's own code, allocate no managed memory: no new of a class, array or delegate, no lambda, boxing, string concatenation or formatting, params array, allocating collection expression, class enumerator, using, event, await or iterator. A call that cannot be followed (into another assembly, through a virtual or interface member, or through a delegate) must reach a member marked [AllocationFree] or one on the analyzer's list of library members that allocate nothing (a listed virtual member's reason covers every implementation the app runs). An override or implementation of a marked member must be marked. The operand of a throw and a catch's filter and handler are not counted: they run only on the way to or after a throw, which itself allocates.",
+        description: "A method, constructor or property marked [AllocationFree] runs on every audio cycle or every drawn frame: it and every method it calls, followed through the assembly's own code, allocate no managed memory each time they run. Allocation that happens once, on first use (a type's static initialization, a thread's first thread-static or thread-local storage), is allowed. Each run makes no new of a class, array or delegate, no lambda, boxing, string concatenation or formatting, params array, allocating collection expression, class enumerator, using, event, await or iterator. A call that cannot be followed (into another assembly, through a virtual or interface member, or through a delegate) must reach a member marked [AllocationFree] or one on the analyzer's list of library members that allocate nothing (a listed virtual member's reason covers every implementation the app runs). An override or implementation of a marked member must be marked. The operand of a throw and a catch's filter and handler are not counted: they run only on the way to or after a throw, which itself allocates.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);

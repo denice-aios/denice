@@ -76,12 +76,10 @@ internal sealed class MixerCore : IMixer
     internal int LastCycleFrames { get; private set; }
 
     /// <inheritdoc />
-    [AllocationFree]
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds) =>
         RenderCycle(left, right, hostNanoseconds, hostNanoseconds, hostNanoseconds);
 
     /// <inheritdoc />
-    [AllocationFree]
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds)
     {
         // Real-time thread: no locks, no allocation; sources are read from an immutable snapshot.
@@ -98,7 +96,7 @@ internal sealed class MixerCore : IMixer
             MixerClaim[] claims = Volatile.Read(ref _claims);
             if (claims.Length > 0)
             {
-                IRedirectedSource mixing = ServiceLookup.Remembered<IRedirectedSource>();
+                IRedirectedSource mixing = ServiceLookup.Get<IRedirectedSource>();
                 foreach (MixerClaim claim in claims)
                 {
                     MixSource(mixing, claim, mixLeft, mixRight, hostNanoseconds, cycle);
@@ -135,11 +133,6 @@ internal sealed class MixerCore : IMixer
     public IMixerClaim Register(Handle source)
     {
         ArgumentNullException.ThrowIfNull(source);
-
-        // Got here, off the real-time thread, so the render reaches them with ServiceLookup.Remembered and never builds them:
-        // the sources' mixing, and the clock it stamps a mix with.
-        _ = ServiceLookup.Get<IRedirectedSource>();
-        _ = ServiceLookup.Get<TimeProvider>();
         lock (_gate)
         {
             MixerClaim? existing = Array.Find(_claims, claim => ReferenceEquals(claim.Source, source));

@@ -235,7 +235,7 @@ public sealed class TestLayerTests
         StartProduction();
         Layer mine = lookup.Begin(fallsThrough: true);
         IDep first = lookup.Fast<IDep>();
-        Answered<IDep>? kept = mine.Answer<IDep>();
+        Answered<IDep>? kept = Answered<IDep>.Mine;
         var elsewhere = new Lookup();
         int answeredElsewhere = 0;
         for (int index = 0; index < 100; index++)
@@ -252,7 +252,7 @@ public sealed class TestLayerTests
             other.Join();
 
             Assert.Same(first, lookup.Fast<IDep>());
-            Assert.Same(kept, mine.Answer<IDep>());
+            Assert.Same(kept, Answered<IDep>.Mine);
         }
 
         Assert.NotNull(kept);
@@ -263,41 +263,22 @@ public sealed class TestLayerTests
     [Fact]
     public void FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded()
     {
-        // Core Audio's real-time thread first asks for what the starting thread already answered: it must take that answer,
-        // kept on the layer, and not the full path (and the lookup's lock), which would remember a new answer of its own.
+        // Core Audio's real-time thread first asks for what the starting thread already answered: it must take that answer
+        // and not the full path (and the lookup's lock), which would remember a new answer of its own. A type no other test
+        // asks for, so nothing in parallel replaces it.
         lookup.StartForTests(r => r.Shared<IAnsweredElsewhere>(_ => new AnsweredElsewhere()));
-        Layer layer = lookup.Begin(fallsThrough: true);
-        Assert.Null(layer.Answer<IAnsweredElsewhere>());
+        Assert.Null(Answered<IAnsweredElsewhere>.Mine);
         IAnsweredElsewhere? answered = null;
         var starter = new Thread(() => answered = lookup.Fast<IAnsweredElsewhere>());
         starter.Start();
         starter.Join();
-        Answered<IAnsweredElsewhere>? handed = layer.Answer<IAnsweredElsewhere>();
+        Answered<IAnsweredElsewhere>? handed = Answered<IAnsweredElsewhere>.Last;
 
         IAnsweredElsewhere here = lookup.Fast<IAnsweredElsewhere>();
 
         Assert.NotNull(handed);
         Assert.Same(answered, here);
-        Assert.Same(handed, layer.Answer<IAnsweredElsewhere>());
-        lookup.End(layer);
-    }
-
-    [Fact]
-    public void Known_HandsBackTheServiceAlreadyGot_AndRefusesOneNotGotOrChangedSince()
-    {
-        // The hot path's lookup never builds: a service not got from the current layer before, or one whose layer's
-        // registrations changed since, is refused by name instead.
-        StartProduction();
-        Layer test = lookup.Begin(fallsThrough: true);
-        Assert.Throws<InvalidOperationException>(() => lookup.Known<IDep>());
-
-        IDep got = lookup.Fast<IDep>();
-        Assert.Same(got, lookup.Known<IDep>());
-
-        test.Use<IDep>(new Dep("later"));
-        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => lookup.Known<IDep>());
-        Assert.Contains("IDep", refused.Message, StringComparison.Ordinal);
-        lookup.End(test);
+        Assert.Same(handed, Answered<IAnsweredElsewhere>.Mine);
     }
 
     [Fact]

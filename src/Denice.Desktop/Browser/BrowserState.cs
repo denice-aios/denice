@@ -257,8 +257,7 @@ internal sealed class BrowserState
 
     /// <summary>
     /// Contains a managed callback's exception at the native boundary, keeping it for the main loop: the callback is static and
-    /// is handed its argument, so no closure is made for it. Not [AllocationFree]: a delegate's target is not known to
-    /// DN0118, so a path that must never allocate goes through <see cref="Contain{TCall}(in TCall)"/>.
+    /// is handed its argument, so no closure is made for it.
     /// </summary>
     /// <typeparam name="T">The callback's argument.</typeparam>
     /// <param name="callback">The synchronous managed callback.</param>
@@ -278,12 +277,10 @@ internal sealed class BrowserState
 
     /// <summary>
     /// Contains a managed call's exception at the native boundary, keeping it for the main loop: the call carries its own
-    /// arguments (<see cref="IContainedCall"/>), so no closure is made for them, and the call and this are
-    /// [AllocationFree] (DN0118 checks every call's Run): for the browser audio's per-packet calls.
+    /// arguments (<see cref="IContainedCall"/>), so no closure is made for them: for the browser audio's per-packet calls.
     /// </summary>
     /// <typeparam name="TCall">The call's type.</typeparam>
     /// <param name="call">The synchronous managed call.</param>
-    [AllocationFree]
     internal void Contain<TCall>(in TCall call)
         where TCall : IContainedCall, allows ref struct
     {

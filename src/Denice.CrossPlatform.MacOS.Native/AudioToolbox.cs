@@ -299,7 +299,6 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     }
 
     [UnmanagedCallersOnly]
-    [AllocationFree]
     private static int ProvideInput(nint converter, uint* packets, nint data, nint* descriptions, nint context)
     {
         // The converter's input procedure, on the thread converting: the source's next stereo frames.

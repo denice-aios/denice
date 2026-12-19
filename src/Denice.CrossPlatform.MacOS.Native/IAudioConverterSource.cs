@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Composition;
-
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
@@ -14,6 +12,5 @@ public interface IAudioConverterSource
     /// <param name="requested">The frames the converter asks for.</param>
     /// <param name="input">Receives the buffers holding the frames.</param>
     /// <returns>The frames provided, at most <paramref name="requested"/>.</returns>
-    [AllocationFree]
     int Provide(int requested, out RenderBufferList input);
 }

@@ -38,24 +38,13 @@ internal abstract class OrbStripBuilder
     private SKColor _lastColor;
     private double _lastAcross;
     private int _lastSlice;
-    private int _cuts;
-
-    /// <summary>Initializes a new instance of the <see cref="OrbStripBuilder"/> class, cutting a strip wherever it crosses.</summary>
-    /// <param name="places">The most places along a strip, at least 2.</param>
-    protected OrbStripBuilder(int places)
-        : this(places, int.MaxValue)
-    {
-    }
 
     /// <summary>Initializes a new instance of the <see cref="OrbStripBuilder"/> class.</summary>
     /// <param name="places">The most places along a strip, at least 2.</param>
-    /// <param name="mostCuts">The most cuts one strip takes: past them it crosses a slice edge without being cut.</param>
-    protected OrbStripBuilder(int places, int mostCuts)
+    protected OrbStripBuilder(int places)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(places, 2);
-        ArgumentOutOfRangeException.ThrowIfNegative(mostCuts);
         MostPlaces = places;
-        MostCuts = mostCuts;
         _piece = new SKPoint[places + 1];
         _pieceWidths = new float[places + 1];
         _pieceColors = new SKColor[places + 1];
@@ -63,14 +52,8 @@ internal abstract class OrbStripBuilder
         _pieceEdgeColors = new SKColor[(places + 1) * Across];
     }
 
-    /// <summary>Gets the most cuts any strip built here has taken, for the test that the caps are never reached.</summary>
-    internal int MostCutsTaken { get; private set; }
-
     /// <summary>Gets the most places along a strip.</summary>
     protected int MostPlaces { get; }
-
-    /// <summary>Gets the most cuts one strip takes, so the most pieces and places it can make are known when it is made.</summary>
-    protected int MostCuts { get; }
 
     /// <summary>Begins a whole strip, never cut, given place by place (<see cref="Put"/>) and ended (<see cref="End"/>).</summary>
     internal void Begin() => Begin(Whole);
@@ -85,7 +68,6 @@ internal abstract class OrbStripBuilder
         _slices = slices;
         _cutting = slices.Cutting;
         _pieceCount = 0;
-        _cuts = 0;
     }
 
     /// <summary>Gives the strip begun its next place: at most as many as the strips were made with.</summary>
@@ -169,8 +151,7 @@ internal abstract class OrbStripBuilder
 
     /// <summary>
     /// Cuts the strip where it crosses, from its last place to this one, from one slice to another whose shove differs: the
-    /// piece ends on the edge between them, and the next piece starts on it. A strip that has taken its most cuts crosses
-    /// the rest of the edges uncut.
+    /// piece ends on the edge between them, and the next piece starts on it.
     /// </summary>
     private void Cut(SKPoint place, float halfWidth, SKColor color, double across, int to)
     {
@@ -178,10 +159,8 @@ internal abstract class OrbStripBuilder
         while (slice != to)
         {
             int step = to > slice ? 1 : -1;
-            if (_cuts < MostCuts && _slices.Shove(slice) != _slices.Shove(slice + step))
+            if (_slices.Shove(slice) != _slices.Shove(slice + step))
             {
-                _cuts++;
-                MostCutsTaken = Math.Max(MostCutsTaken, _cuts);
                 float t = (float)(((step > 0 ? slice + 1 : slice) - _lastAcross) / (across - _lastAcross));
                 SKPoint edge = _last + new SKPoint((place.X - _last.X) * t, (place.Y - _last.Y) * t);
                 float width = _lastWidth + ((halfWidth - _lastWidth) * t);

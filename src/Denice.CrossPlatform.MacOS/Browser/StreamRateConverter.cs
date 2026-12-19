@@ -33,13 +33,9 @@ internal sealed class StreamRateConverter : IDisposable
         _leftGains = leftGains;
         _rightGains = rightGains;
         double rate = stream.Format.SampleRate;
-
-        // Got here, on the control thread, so the render thread's pulls reach it with ServiceLookup.Remembered and never
-        // build it there.
-        IAudioToolbox toolbox = ServiceLookup.Get<IAudioToolbox>();
         if (Math.Abs(rate - IMixer.SampleRate) > 0.5)
         {
-            int status = toolbox.CreateConverter(rate, IMixer.SampleRate, ServiceLookup.Get<ConverterInputMaker>()(this), out _converter);
+            int status = ServiceLookup.Get<IAudioToolbox>().CreateConverter(rate, IMixer.SampleRate, ServiceLookup.Get<ConverterInputMaker>()(this), out _converter);
             if (status != 0)
             {
                 throw new RedirectionException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
@@ -123,7 +119,6 @@ internal sealed class StreamRateConverter : IDisposable
     /// <param name="hostTime">The mixer cycle's host time, in host ticks, which is passed on to Chromium.</param>
     /// <param name="frames">The frames to produce.</param>
     /// <returns>Whether the frames were produced.</returns>
-    [AllocationFree]
     internal bool Pull(ulong hostTime, int frames)
     {
         _hostTime = hostTime;
@@ -132,7 +127,7 @@ internal sealed class StreamRateConverter : IDisposable
             return Fold(frames, _output);
         }
 
-        int status = ServiceLookup.Remembered<IAudioToolbox>().Convert(_converter.Converter, _output, frames, out int produced);
+        int status = ServiceLookup.Get<IAudioToolbox>().Convert(_converter.Converter, _output, frames, out int produced);
         if (status != 0 || produced < frames)
         {
             Left[produced..frames].Clear();
@@ -199,7 +194,7 @@ internal sealed class StreamRateConverter : IDisposable
         RenderBufferList source = _stream.Buffers;
         int channels = _leftGains.Length;
         int status = _stream.Callback is { } chromium
-            ? ServiceLookup.Remembered<IAudioToolbox>().Render(chromium, new AudioCycleTime(_sampleTime, _hostTime), source, channels, frames)
+            ? ServiceLookup.Get<IAudioToolbox>().Render(chromium, new AudioCycleTime(_sampleTime, _hostTime), source, channels, frames)
             : -1;
         _sampleTime += frames;
         Span<float> left = into.Channel(0)[..frames];

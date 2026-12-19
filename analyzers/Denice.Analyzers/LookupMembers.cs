@@ -29,9 +29,6 @@ internal static class LookupMembers
 
     private const string GetMethodName = "Get";
 
-    // ServiceLookup's lookup of a service already got, for paths that must never allocate.
-    private const string RememberedMethodName = "Remembered";
-
     /// <summary>
     /// Gets a value indicating whether <paramref name="member"/> is <c>ServiceLookup.Start</c>, called or captured.
     /// </summary>
@@ -53,7 +50,7 @@ internal static class LookupMembers
     internal static ITypeSymbol? RequestedType(ISymbol member)
     {
         return member is IMethodSymbol { MethodKind: MethodKind.Ordinary, TypeArguments.Length: 1 } method
-            && (string.Equals(method.Name, GetMethodName, StringComparison.Ordinal) || string.Equals(method.Name, RememberedMethodName, StringComparison.Ordinal))
+            && string.Equals(method.Name, GetMethodName, StringComparison.Ordinal)
             && (IsLookupType(method.ContainingType, ServiceLookupTypeName)
                 || IsLookupType(method.ContainingType, ResolverTypeName))
                 ? method.TypeArguments[0]

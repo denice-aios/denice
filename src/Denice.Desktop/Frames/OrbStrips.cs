@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Composition;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -9,24 +8,22 @@ namespace Denice.Desktop.Frames;
 /// Strips built on one thread and held, in the order they were built, until one thread gathers them all for drawing
 /// (<see cref="OrbLines.Add(OrbStrips)"/>): so many threads can each build their own share of a frame's strips at once,
 /// and the frame's strips, gathered share by share in a fixed order, are the same as if one thread had built them all.
-/// Its room is made once, for the most strips a share builds each cut its most times (<see cref="OrbStripBuilder"/>'s
-/// most cuts), so <see cref="Keep"/> is [AllocationFree] and DN0118 checks it.
+/// Its room grows when a frame needs more, and is kept from frame to frame, so a frame like the last allocates nothing.
 /// </summary>
 internal sealed class OrbStrips : OrbStripBuilder
 {
-    private readonly SKPoint[] _edges;
-    private readonly SKColor[] _colors;
-    private readonly int[] _lengths;
+    private SKPoint[] _edges;
+    private SKColor[] _colors;
+    private int[] _lengths;
     private int _vertices;
     private int _count;
 
-    private OrbStrips(int places, int strips, int mostCuts)
-        : base(places, mostCuts)
+    private OrbStrips(int places, int strips)
+        : base(places)
     {
-        // A cut ends a piece on a slice's edge and starts the next on it: each cut adds one piece and two places.
-        _edges = new SKPoint[strips * (places + (2 * mostCuts)) * Across];
+        _edges = new SKPoint[strips * places * Across];
         _colors = new SKColor[_edges.Length];
-        _lengths = new int[strips * (mostCuts + 1)];
+        _lengths = new int[strips];
     }
 
     /// <summary>Gets each strip held, its vertices one after another.</summary>
@@ -40,13 +37,12 @@ internal sealed class OrbStrips : OrbStripBuilder
 
     /// <summary>Creates room for strips.</summary>
     /// <param name="places">The most places along a strip, at least 2.</param>
-    /// <param name="strips">The most strips one frame builds here.</param>
-    /// <param name="mostCuts">The most cuts one strip takes.</param>
+    /// <param name="strips">The strips of the most places to make room for at first; more room is made when needed.</param>
     /// <returns>The empty strips.</returns>
-    internal static OrbStrips Create(int places, int strips, int mostCuts)
+    internal static OrbStrips Create(int places, int strips)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(strips);
-        return new OrbStrips(places, strips, mostCuts);
+        return new OrbStrips(places, strips);
     }
 
     /// <summary>Empties the strips held, keeping their room.</summary>
@@ -59,13 +55,17 @@ internal sealed class OrbStrips : OrbStripBuilder
     /// <summary>Holds a finished strip after the others.</summary>
     /// <param name="edges">Its vertices.</param>
     /// <param name="colors">Their colours.</param>
-    /// <exception cref="InvalidOperationException">A frame built more strips than the room was made for.</exception>
-    [AllocationFree]
     protected override void Keep(ReadOnlySpan<SKPoint> edges, ReadOnlySpan<SKColor> colors)
     {
-        if (_vertices + edges.Length > _edges.Length || _count == _lengths.Length)
+        if (_vertices + edges.Length > _edges.Length)
         {
-            throw new InvalidOperationException("A frame built more strips than its share's room was made for.");
+            Array.Resize(ref _edges, Math.Max(_edges.Length * 2, _vertices + edges.Length));
+            Array.Resize(ref _colors, _edges.Length);
+        }
+
+        if (_count == _lengths.Length)
+        {
+            Array.Resize(ref _lengths, _lengths.Length * 2);
         }
 
         edges.CopyTo(_edges.AsSpan(_vertices));

@@ -20,18 +20,12 @@ internal sealed class ContainedAudioSink : IPlatformBrowserAudioSink
     internal ContainedAudioSink(BrowserState state) => _state = state ?? throw new ArgumentNullException(nameof(state));
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => _state.Contain(() =>
-    {
-        // Got here, off the per-packet calls, so they reach the sink with ServiceLookup.Remembered and never build it.
-        ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStarted(channels, sampleRate);
-    });
+    public void OnAudioStarted(int channels, int sampleRate) => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStarted(channels, sampleRate));
 
     /// <inheritdoc />
-    [AllocationFree]
     public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _state.Contain(new PacketCall(planarSamples, frames, pts));
 
     /// <inheritdoc />
-    [AllocationFree]
     public void OnAudioSilentThrough(long pts) => _state.Contain(new SilenceCall(pts));
 
     /// <inheritdoc />
@@ -45,14 +39,12 @@ internal sealed class ContainedAudioSink : IPlatformBrowserAudioSink
     {
         private readonly ReadOnlySpan<float> _samples = samples;
 
-        [AllocationFree]
-        public void Run() => ServiceLookup.Remembered<IPlatformBrowserAudioSink>().OnAudioPacket(_samples, frames, pts);
+        public void Run() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioPacket(_samples, frames, pts);
     }
 
     // The end of the mixer's silence.
     private readonly struct SilenceCall(long pts) : IContainedCall
     {
-        [AllocationFree]
-        public void Run() => ServiceLookup.Remembered<IPlatformBrowserAudioSink>().OnAudioSilentThrough(pts);
+        public void Run() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioSilentThrough(pts);
     }
 }
