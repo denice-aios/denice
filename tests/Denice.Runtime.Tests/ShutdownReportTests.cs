@@ -29,10 +29,10 @@ public sealed class ShutdownReportTests
 
         report.Disposing();
         clock.Advance(TimeSpan.FromMilliseconds(42));
-        int exit = report.Disposed(0, new ServiceDisposal(23, []));
+        int exit = report.Disposed(0, new ServiceDisposal(23, [], []));
 
         exit.Should().Be(0);
-        console.Output.Should().Be($"shutdown disposed=23 failed=0 duration-ms=42\n");
+        console.Output.Should().Be($"shutdown disposed=23 kept=0 failed=0 duration-ms=42\n");
         console.Error.Should().BeEmpty();
     }
 
@@ -43,7 +43,7 @@ public sealed class ShutdownReportTests
         var report = new ShutdownReport();
 
         report.Disposing();
-        int exit = report.Disposed(0, new ServiceDisposal(23, []));
+        int exit = report.Disposed(0, new ServiceDisposal(23, [], []));
 
         exit.Should().Be(0);
         console.Output.Should().BeEmpty();
@@ -59,11 +59,25 @@ public sealed class ShutdownReportTests
         var report = new ShutdownReport();
 
         report.Disposing();
-        int exit = report.Disposed(exitCode, new ServiceDisposal(3, [new DisposeFailure(typeof(ShutdownReportTests), new InvalidOperationException("the X11 watch was already closed"))]));
+        int exit = report.Disposed(exitCode, new ServiceDisposal(3, [], [new DisposeFailure(typeof(ShutdownReportTests), new InvalidOperationException("the X11 watch was already closed"))]));
 
         exit.Should().Be(expected);
         console.Error.Should().Be($"DENICE could not dispose ShutdownReportTests at shutdown: the X11 watch was already closed\n");
-        console.Output.Should().Be($"shutdown disposed=3 failed=1 duration-ms=0\n");
+        console.Output.Should().Be($"shutdown disposed=3 kept=0 failed=1 duration-ms=0\n");
+    }
+
+    [Fact]
+    public void AServiceKeptUndisposed_IsNamedWithWhy_AndLeavesTheExitCodeAsItIs()
+    {
+        using TestLayer t = Begin(script: "run.yaml");
+        var report = new ShutdownReport();
+
+        report.Disposing();
+        int exit = report.Disposed(1, new ServiceDisposal(5, [new KeptService(typeof(ShutdownReportTests), "Chromium did not close")], []));
+
+        exit.Should().Be(1);
+        console.Error.Should().Be("DENICE kept ShutdownReportTests undisposed at shutdown: Chromium did not close\n");
+        console.Output.Should().Be("shutdown disposed=5 kept=1 failed=0 duration-ms=0\n");
     }
 
     private TestLayer Begin(string? script)

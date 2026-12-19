@@ -119,7 +119,7 @@ diagnostics run state=Passed stage="Run ended; the recording stopped"
 EOF
 # The recorded run predates the shutdown line, which comes after the frame statistics; the line Denice now writes there
 # is added, so the excerpt meets the rules every run has.
-echo "shutdown disposed=23 failed=0 duration-ms=4" >> "$work/two-crashes.log"
+echo "shutdown disposed=23 kept=0 failed=0 duration-ms=4" >> "$work/two-crashes.log"
 
 # One crash, as diagnostics/graphics-crash.yaml runs it: the message, the OS, 1 s, the crash, the while loop's pauses
 # (lines 7 and 10) while the graphics are down, 1 s, the CPU, 1 s, the end. Times on the run's clock.
@@ -147,7 +147,7 @@ diagnostics step line=12 turn=1 state=Passed start-ms=22402 end-ms=23000 command
 diagnostics step line=13 turn=1 state=Passed start-ms=23000 end-ms=24001 command="pause seconds: 1"
 diagnostics step line=14 turn=1 state=Passed start-ms=24001 end-ms=24700 command="end"
 diagnostics run state=Passed stage="Run ended; the recording stopped"
-shutdown disposed=23 failed=0 duration-ms=4
+shutdown disposed=23 kept=0 failed=0 duration-ms=4
 EOF
 
 # broken <name> <sed program>: the one-crash run with one rule broken.
@@ -201,7 +201,9 @@ expect fail "a run that never ended its services fails" "the run ended its servi
 expect fail "a run that ended its services twice fails" "the run ended its services 2 time(s) at shutdown, not exactly once" \
   "$(broken two-shutdowns '/^shutdown disposed=/p')"
 expect fail "a Dispose that failed at shutdown fails" "1 service(s) failed to dispose at shutdown" \
-  "$(broken dispose-failed 's/^shutdown disposed=23 failed=0/shutdown disposed=23 failed=1/')"
+  "$(broken dispose-failed 's/^shutdown disposed=23 kept=0 failed=0/shutdown disposed=23 kept=0 failed=1/')"
+expect fail "a service kept undisposed at shutdown fails" "1 service(s) kept undisposed at shutdown" \
+  "$(broken kept-shutdown 's/^shutdown disposed=23 kept=0/shutdown disposed=22 kept=1/')"
 expect fail "a disposal over 1000 ms fails" "disposing the services at shutdown took 1001 ms, over 1000 ms" \
   "$(broken slow-shutdown 's/duration-ms=4$/duration-ms=1001/')"
 expect pass "a disposal of exactly 1000 ms passes" "" "$(broken edge-shutdown 's/duration-ms=4$/duration-ms=1000/')"

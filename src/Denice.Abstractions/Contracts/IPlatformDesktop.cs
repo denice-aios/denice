@@ -48,4 +48,13 @@ public interface IPlatformDesktop
     /// </summary>
     /// <returns>1 when the window's native release reported an error, otherwise 0.</returns>
     int Shutdown();
+
+    /// <summary>
+    /// Gets why <paramref name="service"/> is still retained, or null when it is not: after a run whose browser did not close,
+    /// its shutdown released nothing, and Chromium's callbacks may still reach the window, the frames thread and the
+    /// browser mixer with its output, so none of them may be disposed while the process lives.
+    /// </summary>
+    /// <param name="service">A service production is about to dispose at shutdown.</param>
+    /// <returns>Why it is kept, or null.</returns>
+    string? Retains(object service);
 }

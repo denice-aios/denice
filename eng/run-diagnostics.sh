@@ -277,7 +277,7 @@ fi
   [ -z "$killed" ] || echo "killed: $killed"
   echo "recording: diagnostics-$OS.mp4, $size bytes"
   awk '/^(startup event=|browser load ms=|diagnostics (run|step) )/' "$LOG"
-  awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
+  awk '/^DENICE (diagnostics|recording|audio|could|kept)/' "$LOG"
   # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
   awk '/^(Renderer: |Recording drop )/' "$LOG"
   # Production's end: how many services Denice disposed at shutdown, how many failed and how long it took.

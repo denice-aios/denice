@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Denice.Composition;
 using Denice.Updates;
@@ -34,6 +35,18 @@ public sealed class ProductionEndTests
     }
 
     private interface IThrowing
+    {
+    }
+
+    private interface IHeld
+    {
+    }
+
+    private interface IListed
+    {
+    }
+
+    private interface IBroken
     {
     }
 
@@ -110,6 +123,94 @@ public sealed class ProductionEndTests
     }
 
     [Fact]
+    public void AThreadStillRunningAfterProductionEnded_FailsLoudly_NamingWhatItAskedFor()
+    {
+        var report = new RecordedReport(lookup, events);
+        using var ended = new ManualResetEventSlim();
+        InvalidOperationException? asked = null;
+        InvalidOperationException? listed = null;
+        var stillRunning = new Thread(() =>
+        {
+            ended.Wait();
+            asked = Record(() => lookup.Fast<IStill>());
+            listed = Record(() => lookup.AllOf<IListed>());
+        });
+
+        _ = lookup.Run(
+            r =>
+            {
+                Register(r, report);
+                r.Add<IListed>(new Listed());
+            },
+            () =>
+            {
+                stillRunning.Start();
+                return 0;
+            },
+            report);
+        ended.Set();
+        stillRunning.Join();
+
+        Assert.Equal("IStill: asked for after its layer ended (production ends when the app shuts down); an ended layer hands out and builds nothing", Assert.IsType<InvalidOperationException>(asked!).Message);
+        Assert.StartsWith("IListed: asked for after its layer ended", Assert.IsType<InvalidOperationException>(listed!).Message, StringComparison.Ordinal);
+        Assert.StartsWith("IOlder: asked for after its layer ended", Assert.Throws<InvalidOperationException>(() => lookup.Get<IOlder>()).Message, StringComparison.Ordinal);
+        Assert.StartsWith("IStill: asked for after its layer ended", Assert.Throws<InvalidOperationException>(() => lookup.Production<IStill>()).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AStartThatFails_DisposesWhatItAlreadyBuilt_NewestFirst_AndNamesEachDisposeThatThrew()
+    {
+        var report = new RecordedReport(lookup, events);
+
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Run(
+            r =>
+            {
+                r.Shared<IThrowing>(_ => new Throwing(FailToRelease));
+                r.Shared<IOlder>(_ => new Recorded(lookup, events, report, "older"));
+                r.Shared<INewer>(_ => new Recorded(lookup, events, report, "newer"));
+                r.Shared<IBroken>(l => throw new InvalidOperationException("the broken service cannot be built"));
+            },
+            () => Ran(0),
+            report));
+
+        // Newest first: the two recorded services, then the one registered first. Production never became current, so a
+        // Dispose that asks for another service fails too; each is named.
+        Assert.Empty(events);
+        Assert.StartsWith("IBroken: its factory threw InvalidOperationException", failure.Problems[0], StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                "Recorded: could not be disposed after the failed start: ServiceLookup.Start has not completed: call it once at the composition point before getting a service.",
+                "Recorded: could not be disposed after the failed start: ServiceLookup.Start has not completed: call it once at the composition point before getting a service.",
+                "Throwing: could not be disposed after the failed start: the throwing service could not be disposed",
+            ],
+            failure.Problems.Skip(1));
+        Assert.Equal(2, report.Threads.Count);
+    }
+
+    [Fact]
+    public void AServiceAHoldKeeps_IsLeftUndisposed_AndListedWithWhy_WhileTheRestAreDisposed()
+    {
+        var report = new RecordedReport(lookup, events);
+        using var held = new Held();
+
+        _ = lookup.Run(
+            r =>
+            {
+                Register(r, report);
+                r.Shared<IHeld>(_ => held);
+                r.Add<IShutdownHold>(new HoldOf(held, lookup));
+            },
+            () => Ran(0),
+            report);
+
+        Assert.Equal(0, held.Disposals);
+        KeptService kept = Assert.Single(report.Disposal!.Kept);
+        Assert.Equal(typeof(Held), kept.Service);
+        Assert.Equal("its native owner may still use it; production still answers still", kept.Reason);
+        Assert.Equal(["ran", "disposing", "newer disposed, seeing still", "older disposed, seeing still", "reported exit 0: 2 disposed, 0 failed, seeing still"], events);
+    }
+
+    [Fact]
     public void TheAppRunsOnce()
     {
         _ = lookup.Run(r => r.Shared<IStill>(_ => new Still()), () => 0, new RecordedReport(lookup, events));
@@ -138,6 +239,19 @@ public sealed class ProductionEndTests
         Assert.StartsWith("1 of the 3 services the test layer disposed threw: Throwing.", failure.Message, StringComparison.Ordinal);
         Assert.Equal(["newer disposed, seeing still", "older disposed, seeing still"], events);
         Assert.Throws<InvalidOperationException>(() => test.Shared<IStill>(_ => new Still()));
+    }
+
+    private static InvalidOperationException? Record(Action ask)
+    {
+        try
+        {
+            ask();
+            return null;
+        }
+        catch (InvalidOperationException error)
+        {
+            return error;
+        }
     }
 
     private static void FailToRelease() => throw new InvalidOperationException("the throwing service could not be disposed");
@@ -169,6 +283,26 @@ public sealed class ProductionEndTests
             report.Threads.Add(Thread.CurrentThread);
             events.Add($"{name} disposed, seeing {lookup.Fast<IStill>().Name}");
         }
+    }
+
+    /// <summary>An item a still-running thread lists after production ended.</summary>
+    private sealed class Listed : IListed
+    {
+    }
+
+    /// <summary>A service something outside .NET may still use: it counts how often it was disposed.</summary>
+    private sealed class Held : IHeld, IDisposable
+    {
+        public int Disposals { get; private set; }
+
+        public void Dispose() => Disposals++;
+    }
+
+    /// <summary>Keeps one service, asking production while it ends, as the desktop's hold asks its run.</summary>
+    private sealed class HoldOf(object kept, Lookup lookup) : IShutdownHold
+    {
+        public string? Keeps(object service) =>
+            ReferenceEquals(service, kept) ? $"its native owner may still use it; production still answers {lookup.Fast<IStill>().Name}" : null;
     }
 
     /// <summary>A service whose Dispose fails: it runs the release it was given, which throws.</summary>

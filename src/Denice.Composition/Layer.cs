@@ -23,6 +23,7 @@ internal sealed class Layer : Registrar
     private long changes;
     private bool locked;
     private bool disposed;
+    private bool over;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Layer"/> class: the bottom layer, production.
@@ -66,6 +67,12 @@ internal sealed class Layer : Registrar
             return sum;
         }
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the layer has ended: its services are disposed and forgotten, and it hands out and
+    /// builds nothing more.
+    /// </summary>
+    internal bool HasEnded => Volatile.Read(ref over);
 
     /// <summary>
     /// Gets the layer this one sits on, or null for production.
@@ -275,9 +282,10 @@ internal sealed class Layer : Registrar
     /// Ends the layer: it takes no more registrations and keeps no new service (<see cref="Keep"/>), and every disposable
     /// service it built and kept is disposed, newest first, while the layer still answers what it kept, so a service's
     /// Dispose gets the same services it was built with. A service kept under several registrations is disposed once. A
+    /// service a hold the layer reaches keeps (<see cref="IShutdownHold"/>) is not disposed, and is listed with why. A
     /// Dispose that throws does not stop the others: it is listed in what this returns. Once every service is disposed,
     /// <paramref name="ended"/> hears what was, while the layer still answers what it kept; only then does the layer forget
-    /// it. Ending it twice does nothing.
+    /// it and end, handing out and building nothing more (<see cref="HasEnded"/>). Ending it twice does nothing.
     /// </summary>
     /// <param name="ended">Hears what was disposed, while the layer still answers what it kept; null for no one.</param>
     /// <returns>What was disposed, and each Dispose that threw.</returns>
@@ -288,7 +296,7 @@ internal sealed class Layer : Registrar
         {
             if (disposed)
             {
-                return new ServiceDisposal(0, []);
+                return new ServiceDisposal(0, [], []);
             }
 
             disposed = true;
@@ -299,7 +307,7 @@ internal sealed class Layer : Registrar
 
         try
         {
-            ServiceDisposal disposal = DisposeEach(toDispose);
+            ServiceDisposal disposal = DisposeEach(toDispose, [.. All(typeof(IShutdownHold)).Cast<IShutdownHold>()]);
             ended?.Invoke(disposal);
             return disposal;
         }
@@ -308,6 +316,7 @@ internal sealed class Layer : Registrar
             lock (Gate)
             {
                 kept.Clear();
+                Volatile.Write(ref over, true);
                 _ = Interlocked.Increment(ref changes);
             }
         }
@@ -335,21 +344,30 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
-    /// Disposes the services the layer built and kept, newest first, each once; a Dispose that throws is listed, and the
-    /// rest go on.
+    /// Disposes the services the layer built and kept, newest first, each once, but for those a hold keeps; a Dispose that
+    /// throws is listed, and the rest go on.
     /// </summary>
-    private static ServiceDisposal DisposeEach(IDisposable[] toDispose)
+    private static ServiceDisposal DisposeEach(IDisposable[] toDispose, IShutdownHold[] holds)
     {
-        var done = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+        var seen = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+        var keptUndisposed = new List<KeptService>();
         var failures = new List<DisposeFailure>();
+        int disposedCount = 0;
         for (int index = toDispose.Length - 1; index >= 0; index--)
         {
             IDisposable service = toDispose[index];
-            if (!done.Add(service))
+            if (!seen.Add(service))
             {
                 continue;
             }
 
+            if (holds.Select(hold => hold.Keeps(service)).FirstOrDefault(reason => reason is not null) is { } reason)
+            {
+                keptUndisposed.Add(new KeptService(service.GetType(), reason));
+                continue;
+            }
+
+            disposedCount++;
             try
             {
                 service.Dispose();
@@ -360,7 +378,7 @@ internal sealed class Layer : Registrar
             }
         }
 
-        return new ServiceDisposal(done.Count, failures);
+        return new ServiceDisposal(disposedCount, keptUndisposed, failures);
     }
 
     private void ThrowIfLocked(Type type)

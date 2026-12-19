@@ -287,7 +287,7 @@ internal sealed class Lookup : Resolver
             return remembered.All;
         }
 
-        var items = new Items<T>([.. layer.All(typeof(T)).Cast<T>()]);
+        var items = new Items<T>([.. Open(layer, typeof(T)).All(typeof(T)).Cast<T>()]);
         Remember(layer, changes, items);
         return items.All;
     }
@@ -296,7 +296,13 @@ internal sealed class Lookup : Resolver
     protected override object Resolve(Type type) => new Resolution(Current).Answer(type);
 
     /// <inheritdoc />
-    protected override IReadOnlyList<object> ResolveAll(Type type) => Current.All(type);
+    protected override IReadOnlyList<object> ResolveAll(Type type) => Open(Current, type).All(type);
+
+    /// <summary>
+    /// The layer a request for <paramref name="type"/> starts at, once it is known not to have ended.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The layer has ended.</exception>
+    private static Layer Open(Layer layer, Type type) => layer.HasEnded ? throw Problem.Ended(type) : layer;
 
     /// <summary>
     /// The <typeparamref name="T"/> already answered for <paramref name="layer"/> under <paramref name="changes"/>, by this
@@ -333,12 +339,39 @@ internal sealed class Lookup : Resolver
     /// <summary>
     /// Builds production: runs the registrations, locks the layer and runs the startup check.
     /// </summary>
+    /// <remarks>
+    /// A check that fails ends the layer before it throws: whatever the check had built and kept is disposed, newest first,
+    /// as at shutdown. Production never became current, so a Dispose that asks for another service fails; each Dispose that
+    /// throws is added to the problems.
+    /// </remarks>
     private static Layer Build(Action<Registrar> register)
     {
         var layer = new Layer();
         register(layer);
         layer.Lock();
-        Check(layer);
+        try
+        {
+            Check(layer);
+        }
+        catch (ServiceRegistrationException failure)
+        {
+            ServiceDisposal disposal = layer.End();
+            if (disposal.Failures.Count == 0)
+            {
+                throw;
+            }
+
+            List<Exception> causes = [.. disposal.Failures.Select(undisposed => undisposed.Error)];
+            if (failure.InnerException is { } cause)
+            {
+                causes.Insert(0, cause);
+            }
+
+            throw new ServiceRegistrationException(
+                [.. failure.Problems, .. disposal.Failures.Select(undisposed => Problem.About(undisposed.Service, $"could not be disposed after the failed start: {undisposed.Error.Message}"))],
+                new AggregateException(causes));
+        }
+
         return layer;
     }
 

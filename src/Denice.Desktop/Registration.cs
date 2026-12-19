@@ -15,7 +15,8 @@ namespace Denice.Desktop;
 /// the crash of Chromium's graphics a diagnostics script asks of it, and the announcements and reporter of Chromium's
 /// graphics process (the OS's exit signal, IProcessExits, is the OS's own), the one reader of the OS's Reduce Motion
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
-/// the CEF library loader, the page speech of a desktop with none, the redirection's trace probe, and the desktop's
+/// the CEF library loader, the hold that keeps what a run whose browser did not close still retains undisposed at
+/// shutdown, the page speech of a desktop with none, the redirection's trace probe, and the desktop's
 /// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, and the run settings run.record, run.duration, run.diagnosticsScript). Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), encoder (IVideoEncoder), mixer output
 /// (IMixerOutput), redirected-source mixing (IRedirectedSource), CEF host (IChromiumHost), audio redirection
@@ -52,5 +53,6 @@ public static class Registration
         r.Shared<MotionPreference>(_ => new MotionPreference());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
         r.Add<ISettingDeclarations>(new DesktopSettingDeclarations());
+        r.Add<IShutdownHold>(new DesktopShutdownHold());
     }
 }
