@@ -379,8 +379,12 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
-    /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
-    private static int Main(string[] args) => UnstableTests.Listed(args, typeof(DesktopGpuTests).Assembly) ? 0 : FixtureChildProcess.RunMain(() => RunFixture(args));
+    /// <remarks>
+    /// A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>. A
+    /// case of the locator's life (<see cref="LocatorLife"/>) is handed over first, before anything starts the locator.
+    /// </remarks>
+    private static int Main(string[] args) =>
+        UnstableTests.Listed(args, typeof(DesktopGpuTests).Assembly) || LocatorLife.Ran(args) ? 0 : FixtureChildProcess.RunMain(() => RunFixture(args));
 
     /// <summary>The fixture child's Main body.</summary>
     private static int RunFixture(string[] args)
