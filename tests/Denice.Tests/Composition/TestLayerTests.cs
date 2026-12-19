@@ -34,6 +34,14 @@ public sealed class TestLayerTests
     {
     }
 
+    private interface ISecond
+    {
+    }
+
+    private interface IDisposesOnEnd
+    {
+    }
+
     [Fact]
     public void AFake_IsAnsweredFirst_AndWhatTheTestDidNotFake_FallsThroughToProduction()
     {
@@ -362,8 +370,8 @@ public sealed class TestLayerTests
         Layer test = lookup.Begin(fallsThrough: true);
         test.Use<IDep>(new Dep("fake"));
         string? seen = null;
-        test.Shared<IMeasured>(_ => new SeesOnDispose(() => seen = lookup.Fast<IDep>().Name));
-        _ = lookup.Fast<IMeasured>();
+        test.Shared<IDisposesOnEnd>(_ => new SeesOnDispose(() => seen = lookup.Fast<IDep>().Name));
+        _ = lookup.Fast<IDisposesOnEnd>();
 
         lookup.End(test);
 
@@ -377,11 +385,11 @@ public sealed class TestLayerTests
         Layer test = lookup.Begin(fallsThrough: true);
         var order = new List<string>();
         test.Shared<IDep>(_ => new Dep("fake"));
-        test.Shared<IMeasured>(_ => new SeesOnDispose(() => order.Add("first")));
-        test.Shared<IAnsweredElsewhere>(_ => new DisposedAs(() => order.Add("second, then builds the late one"), () => lookup.Fast<ILate>()));
+        test.Shared<IDisposesOnEnd>(_ => new SeesOnDispose(() => order.Add("first")));
+        test.Shared<ISecond>(_ => new DisposedAs(() => order.Add("second, then builds the late one"), () => lookup.Fast<ILate>()));
         test.Shared<ILate>(_ => new Late(() => order.Add("late")));
-        _ = lookup.Fast<IMeasured>();
-        _ = lookup.Fast<IAnsweredElsewhere>();
+        _ = lookup.Fast<IDisposesOnEnd>();
+        _ = lookup.Fast<ISecond>();
 
         lookup.End(test);
 
@@ -398,8 +406,8 @@ public sealed class TestLayerTests
         Layer inner = lookup.Begin(fallsThrough: true);
         inner.Use<IDep>(new Dep("inner"));
         string? seen = null;
-        inner.Shared<IMeasured>(_ => new SeesOnDispose(() => seen = lookup.Fast<IDep>().Name));
-        _ = lookup.Fast<IMeasured>();
+        inner.Shared<IDisposesOnEnd>(_ => new SeesOnDispose(() => seen = lookup.Fast<IDep>().Name));
+        _ = lookup.Fast<IDisposesOnEnd>();
 
         lookup.End(inner);
 
@@ -433,12 +441,12 @@ public sealed class TestLayerTests
     {
     }
 
-    private sealed class SeesOnDispose(Action onDispose) : IMeasured, IDisposable
+    private sealed class SeesOnDispose(Action onDispose) : IDisposesOnEnd, IDisposable
     {
         public void Dispose() => onDispose();
     }
 
-    private sealed class DisposedAs(Action onDispose, Func<ILate> buildLate) : IAnsweredElsewhere, IDisposable
+    private sealed class DisposedAs(Action onDispose, Func<ILate> buildLate) : ISecond, IDisposable
     {
         public void Dispose()
         {
