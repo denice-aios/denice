@@ -36,6 +36,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 {
     private const int RecordingAudioChannels = 2;
 
+    // The browser audio's marks in the recording's queue, in order with its packets.
+    private const int AudioSilentThroughMark = 1;
+    private const int AudioStartedMark = 2;
+    private const int AudioStoppedMark = 3;
+
     private static readonly TimeSpan BrowserCloseTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
 
@@ -53,8 +58,6 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private bool _browserStarted;
     private DesktopFrames? _frames;
     private SKSizeI _viewport;
-    private long _recordingSilentThrough = long.MinValue;
-    private long _recordingSilenceHanded = long.MinValue;
     private long _recordingDropsReported;
 
     /// <summary>
@@ -182,11 +185,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _frames?.Popup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => OnRecordingThread(() =>
+    public void OnAudioStarted(int channels, int sampleRate)
     {
-        DrainRecordingAudio();
-        _recording.AudioStarted(channels, sampleRate);
-    });
+        // The format travels in the queue, ahead of the stream's packets: the channels above the rate's 32 bits.
+        _ = _recordingAudio.TryMark(AudioStartedMark, ((long)channels << 32) | (uint)sampleRate);
+        OnRecordingThread(_drainRecordingAudio);
+    }
 
     /// <inheritdoc />
     [AllocationFree]
@@ -198,14 +202,14 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
     /// <inheritdoc />
     [AllocationFree]
-    public void OnAudioSilentThrough(long pts) => Volatile.Write(ref _recordingSilentThrough, pts);
+    public void OnAudioSilentThrough(long pts) => _ = _recordingAudio.TryMark(AudioSilentThroughMark, pts);
 
     /// <inheritdoc />
-    public void OnAudioStopped() => OnRecordingThread(() =>
+    public void OnAudioStopped()
     {
-        DrainRecordingAudio();
-        _recording.AudioStopped();
-    });
+        _ = _recordingAudio.TryMark(AudioStoppedMark, 0);
+        OnRecordingThread(_drainRecordingAudio);
+    }
 
     /// <inheritdoc />
     public void OnAudioError(string message) => OnRecordingThread(() =>
@@ -258,24 +262,30 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// The recording's thread: hands the browser's queued audio to the recording in order, then the end of any later
-    /// silence, and reports packets the queue dropped. The silence's end is read before the queue is drained: a packet
-    /// queued before it was written is drained below, so the silence never runs past audio not yet handed over.
+    /// The recording's thread: hands the browser's queued audio to the recording in the order it came, the stream's start,
+    /// stop and ends of silence among its packets, and reports packets the queue dropped.
     /// </summary>
     private void DrainRecordingAudio()
     {
-        long silentThrough = Volatile.Read(ref _recordingSilentThrough);
-        while (_recordingAudio.TryRead(_recordingBlock, out int channels, out int frames, out long pts))
+        while (_recordingAudio.TryRead(_recordingBlock, out int mark, out int channels, out int frames, out long stamp))
         {
-            _frames?.AudioArrived(frames);
-            _recording.AudioPacket(_recordingBlock.AsSpan(0, channels * frames), frames, pts);
-        }
-
-        if (silentThrough > _recordingSilenceHanded)
-        {
-            _recordingSilenceHanded = silentThrough;
-            _frames?.SilenceMarked(silentThrough);
-            _recording.AudioSilentThrough(silentThrough);
+            switch (mark)
+            {
+                case AudioStartedMark:
+                    _recording.AudioStarted((int)(stamp >> 32), (int)(uint)stamp);
+                    break;
+                case AudioStoppedMark:
+                    _recording.AudioStopped();
+                    break;
+                case AudioSilentThroughMark:
+                    _frames?.SilenceMarked(stamp);
+                    _recording.AudioSilentThrough(stamp);
+                    break;
+                default:
+                    _frames?.AudioArrived(frames);
+                    _recording.AudioPacket(_recordingBlock.AsSpan(0, channels * frames), frames, stamp);
+                    break;
+            }
         }
 
         long dropped = _recordingAudio.Dropped;

@@ -89,4 +89,30 @@ public sealed class AudioBlockQueueTests
         Assert.Equal([5f, 6f], planar[..2]);
         Assert.Equal(1, queue.Dropped);
     }
+
+    [Fact]
+    public void AudioBlockQueue_KeepsMarksInOrderWithTheBlocks_AndPlainReadsPassThem()
+    {
+        var queue = new AudioBlockQueue(32, 8);
+        Assert.True(queue.TryMark(2, 48_000));
+        Assert.True(queue.TryWrite([1f], [-1f], 10));
+        Assert.True(queue.TryMark(1, 20));
+        Assert.True(queue.TryWrite([2f], [-2f], 30));
+        var planar = new float[8];
+
+        Assert.True(queue.TryRead(planar, out int mark, out _, out _, out long stamp));
+        Assert.Equal((2, 48_000L), (mark, stamp));
+        Assert.True(queue.TryRead(planar, out mark, out _, out int frames, out stamp));
+        Assert.Equal((0, 1, 10L), (mark, frames, stamp));
+        Assert.True(queue.TryRead(planar, out mark, out _, out _, out stamp));
+        Assert.Equal((1, 20L), (mark, stamp));
+        Assert.True(queue.TryRead(planar, out _, out _, out _, out stamp));
+        Assert.Equal(30, stamp);
+
+        Assert.True(queue.TryMark(3, 0));
+        Assert.True(queue.TryWrite([4f], [-4f], 40));
+        Assert.True(queue.TryRead(planar, out int channels, out frames, out stamp));
+        Assert.Equal((2, 1, 40L), (channels, frames, stamp));
+        Assert.Equal([4f, -4f], planar[..2]);
+    }
 }

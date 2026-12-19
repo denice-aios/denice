@@ -8,11 +8,13 @@ namespace Denice.Desktop.Audio;
 /// Hands planar audio blocks (each channel's frames, one channel after another) from one thread to another: the mixer's
 /// render thread to the main thread, and the main thread to the recording's thread. One writer and one reader; its room is
 /// made once, so the writer never blocks or allocates ([AllocationFree], which DN0118 checks), and drops a block it has no
-/// room for, counting it.
+/// room for, counting it. A writer may also queue a mark, a block with no samples and a number of its own, so what it
+/// marks (a stream's start, stop or end of silence) comes out in order with the audio around it.
 /// </summary>
 internal sealed class AudioBlockQueue
 {
     private readonly float[] _samples;
+    private readonly int[] _blockMarks;
     private readonly int[] _blockChannels;
     private readonly int[] _blockFrames;
     private readonly long[] _blockStart;
@@ -31,6 +33,7 @@ internal sealed class AudioBlockQueue
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacitySamples);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacityBlocks);
         _samples = new float[capacitySamples];
+        _blockMarks = new int[capacityBlocks];
         _blockChannels = new int[capacityBlocks];
         _blockFrames = new int[capacityBlocks];
         _blockStart = new long[capacityBlocks];
@@ -47,7 +50,7 @@ internal sealed class AudioBlockQueue
     /// <param name="stamp">The block's time, in the writer's own units.</param>
     /// <returns>Whether the block was queued.</returns>
     [AllocationFree]
-    internal bool TryWrite(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long stamp) => TryWrite(left, right, 2, left.Length, stamp);
+    internal bool TryWrite(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long stamp) => TryWrite(left, right, 0, 2, left.Length, stamp);
 
     /// <summary>Copies one planar block in; called only by the writer.</summary>
     /// <param name="planar">Each channel's frames, one channel after another.</param>
@@ -56,9 +59,17 @@ internal sealed class AudioBlockQueue
     /// <returns>Whether the block was queued.</returns>
     [AllocationFree]
     internal bool TryWrite(ReadOnlySpan<float> planar, int frames, long stamp) =>
-        frames > 0 && planar.Length % frames == 0 ? TryWrite(planar, [], planar.Length / frames, frames, stamp) : throw new ArgumentException("A planar block holds whole channels of its frames.", nameof(planar));
+        frames > 0 && planar.Length % frames == 0 ? TryWrite(planar, [], 0, planar.Length / frames, frames, stamp) : throw new ArgumentException("A planar block holds whole channels of its frames.", nameof(planar));
 
-    /// <summary>Copies the oldest block out; called only by the reader. A block longer than the reader's room is dropped and counted.</summary>
+    /// <summary>Queues a mark, in order with the blocks; called only by the writer.</summary>
+    /// <param name="mark">The mark's number, above 0; audio blocks read as mark 0.</param>
+    /// <param name="stamp">The mark's value.</param>
+    /// <returns>Whether the mark was queued.</returns>
+    [AllocationFree]
+    internal bool TryMark(int mark, long stamp) =>
+        mark > 0 ? TryWrite([], [], mark, 0, 0, stamp) : throw new ArgumentOutOfRangeException(nameof(mark), mark, "A mark's number is above 0.");
+
+    /// <summary>Copies the oldest audio block out, passing any mark; called only by the reader.</summary>
     /// <param name="planar">Receives the block's channels, one after another.</param>
     /// <param name="channels">The block's channel count.</param>
     /// <param name="frames">The block's frames per channel.</param>
@@ -67,9 +78,34 @@ internal sealed class AudioBlockQueue
     [AllocationFree]
     internal bool TryRead(Span<float> planar, out int channels, out int frames, out long stamp)
     {
+        while (TryRead(planar, out int mark, out channels, out frames, out stamp))
+        {
+            if (mark == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Copies the oldest block or mark out; called only by the reader. A block longer than the reader's room is dropped and
+    /// counted.
+    /// </summary>
+    /// <param name="planar">Receives the block's channels, one after another.</param>
+    /// <param name="mark">The mark's number, or 0 for an audio block.</param>
+    /// <param name="channels">The block's channel count.</param>
+    /// <param name="frames">The block's frames per channel.</param>
+    /// <param name="stamp">The block's time, or the mark's value.</param>
+    /// <returns>Whether a block or a mark was read.</returns>
+    [AllocationFree]
+    internal bool TryRead(Span<float> planar, out int mark, out int channels, out int frames, out long stamp)
+    {
         for (long blocks = Volatile.Read(ref _blocksRead); blocks != Volatile.Read(ref _blocksWritten); blocks++)
         {
             int slot = (int)(blocks % _blockFrames.Length);
+            mark = _blockMarks[slot];
             channels = _blockChannels[slot];
             frames = _blockFrames[slot];
             stamp = _blockStamp[slot];
@@ -93,6 +129,7 @@ internal sealed class AudioBlockQueue
             }
         }
 
+        mark = 0;
         channels = 0;
         frames = 0;
         stamp = 0;
@@ -117,9 +154,10 @@ internal sealed class AudioBlockQueue
         ring.AsSpan(0, destination.Length - first).CopyTo(destination[first..]);
     }
 
-    // Copies a block in as two parts one after another (a stereo block's channels, or a planar block and nothing).
+    // Copies a block in as two parts one after another (a stereo block's channels, a planar block and nothing, or a mark's
+    // nothing).
     [AllocationFree]
-    private bool TryWrite(ReadOnlySpan<float> first, ReadOnlySpan<float> second, int channels, int frames, long stamp)
+    private bool TryWrite(ReadOnlySpan<float> first, ReadOnlySpan<float> second, int mark, int channels, int frames, long stamp)
     {
         int samples = first.Length + second.Length;
         long blocks = Volatile.Read(ref _blocksWritten);
@@ -133,6 +171,7 @@ internal sealed class AudioBlockQueue
         Copy(first, _samples, start);
         Copy(second, _samples, start + first.Length);
         int slot = (int)(blocks % _blockFrames.Length);
+        _blockMarks[slot] = mark;
         _blockChannels[slot] = channels;
         _blockFrames[slot] = frames;
         _blockStart[slot] = start;
