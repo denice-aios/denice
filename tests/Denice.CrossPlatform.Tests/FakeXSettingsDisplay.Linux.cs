@@ -40,11 +40,11 @@ internal sealed class FakeXSettingsDisplay : IX11Display
     /// <summary>Gets how many times the connection was flushed.</summary>
     internal int Flushes { get; private set; }
 
-    /// <inheritdoc />
-    public nint OpenDefaultDisplay() => Opens ? Connection : 0;
-
     /// <summary>Gets the connections closed, in order.</summary>
     internal List<nint> Closed { get; } = [];
+
+    /// <inheritdoc />
+    public nint OpenDefaultDisplay() => Opens ? Connection : 0;
 
     /// <inheritdoc />
     public int CloseDisplay(nint display)
