@@ -1,0 +1,330 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Native type: research for cases 6 to 9, and the one class</title>
+<style>
+body{font:20px/1.5 -apple-system,system-ui,sans-serif;margin:0;background:#f6f6f4;color:#1b1b1b}
+main{max-width:1180px;margin:0 auto;padding:28px 32px 60px}
+h1{font-size:32px;margin:0 0 10px}
+h3{font-size:21px;margin:18px 0 6px}
+.intro{margin:0 0 22px}
+.card{background:#fff;border:1px solid #ddd;border-radius:12px;padding:22px 26px;margin:0 0 22px}
+.card h2{font-size:24px;margin:0 0 12px;line-height:1.3}
+.n{display:inline-block;min-width:38px;text-align:center;background:#1b1b1b;color:#fff;border-radius:8px;margin-right:8px;padding:0 6px}
+.problems{border:2px solid #b3261e}
+.problems h2{color:#b3261e}
+.ask{background:#fff4e5;border-left:6px solid #c77700;padding:12px 16px;border-radius:6px;margin:10px 0}
+.ans{background:#eef6ee;border-left:6px solid #3a7d44;padding:12px 16px;border-radius:6px;margin:10px 0}
+.src{font-size:17px;color:#444}
+code{font-size:18px;background:#f0f0ee;padding:0 4px;border-radius:4px}
+pre.code{background:#1e1e1e;color:#e8e8e8;font:17px/1.45 ui-monospace,Menlo,monospace;padding:14px 16px;border-radius:8px;overflow-x:auto;margin:8px 0;white-space:pre}
+pre.code .c{color:#8fbf7f}
+table{border-collapse:collapse;width:100%;font-size:18px;margin:10px 0}
+th,td{border:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#f2f2f2}
+td.y{background:#fbeaea;font-weight:600}
+td.no{background:#eef6ee}
+ol li,ul li{margin:4px 0}
+a{color:#1a4f9c}
+.fold{border-top:3px dashed #999;margin:30px 0 20px;padding-top:8px;color:#555;font-size:18px}
+</style></head><body><main>
+<h1>Native type: research for cases 6 to 9, and the one class</h1>
+<p class="intro">Research for your answers on <a href="native-definition-differences.html">native-definition-differences</a>. Denice code is quoted at <code>origin/working</code> commit <code>08b80163</code>. CefGlue is the exact upstream commit Denice builds (<code>Deon-Berlin/CefGlue@7b75d2f</code>, per <code>eng/cefglue/README.md</code>). SharpGen.Runtime is <code>2.4.2-beta</code> (<code>SharpGenTools@6990bca</code>). No Denice code was changed.</p>
+
+<section class="card problems" id="problems">
+<h2>Problems found</h2>
+<h3>analyzer-cannot-see-private-library-fields</h3>
+<p>The checks below read a library type's private fields (CefGlue's <code>_self</code>, SharpGen's <code>_thisHandle</code>, SkiaSharp's handle). Denice's rules are Roslyn analyzers, and a compilation imports only public and protected members of referenced assemblies by default (<a href="https://github.com/dotnet/roslyn/blob/main/src/Compilers/CSharp/Portable/CSharpCompilationOptions.cs#L142">CSharpCompilationOptions.cs:142</a>, <code>MetadataImportOptions.Public</code>: "Only import public and protected symbols", <a href="https://learn.microsoft.com/en-us/dotnet/api/microsoft.codeanalysis.metadataimportoptions">docs</a>). So through <code>ITypeSymbol</code> those fields are invisible, and a field-based check would answer "nothing native" for every CefGlue, SharpGen and Skia type. The class below therefore reads library types through the referenced assembly's own metadata (<a href="https://learn.microsoft.com/en-us/dotnet/api/microsoft.codeanalysis.modulemetadata.getmetadatareader">ModuleMetadata.GetMetadataReader</a>, reached from <code>Compilation.GetMetadataReference</code>), which lists private fields. This is part of the class's design you would be signing off.</p>
+<h3>cefglue-leaks-two-native-blocks</h3>
+<p>Two CefGlue types Denice calls allocate native memory that nothing ever frees, and they give Denice no way to free it:</p>
+<ul>
+<li><code>CefMainArgs</code> allocates the argv block with <code>Marshal.AllocHGlobal</code> (<a href="https://github.com/Deon-Berlin/CefGlue/blob/7b75d2f3cb1da982bad84daceb7cdad8e72219d5/CefGlue/Structs/CefMainArgs.cs#L52-L91">CefMainArgs.cs:52-91</a>). <code>FreeArgcArgvBlock</code> (line 93) is never called, and upstream marks it at line 59: "TODO: check this, and reimplement CefMainArgs to do not leak memory". Denice makes one at <code>src/Denice.Desktop/Browser/CefChromiumRuntime.cs:78</code>, once per process.</li>
+<li><code>CefBrowserSettings</code> allocates its native struct in its constructor (<a href="https://github.com/Deon-Berlin/CefGlue/blob/7b75d2f3cb1da982bad84daceb7cdad8e72219d5/CefGlue/Structs/CefBrowserSettings.cs#L18-L31">CefBrowserSettings.cs:18-31</a>). It has no finalizer, and its only <code>Dispose</code> is internal and just sets the pointer to null. <code>CreateBrowserSync</code> never frees it (<a href="https://github.com/Deon-Berlin/CefGlue/blob/7b75d2f3cb1da982bad84daceb7cdad8e72219d5/CefGlue/Classes.Proxies/CefBrowserHost.cs#L57-L76">CefBrowserHost.cs:57-76</a>). Denice makes one per browser at <code>CefChromiumRuntime.cs:95</code>.</li>
+</ul>
+<p>Denice already ships a patched CefGlue (<code>eng/cefglue/</code>), so the fix is a second patch there. Nothing was changed for this page.</p>
+<h3>field-list-source</h3>
+<p>The per-type list in case 9 comes from a scanner I wrote for this research, not from the repo's rule code: the repo has no rule that lists library-typed fields yet. It loads the built <code>origin/working</code> assemblies and the exact library packages with <code>MetadataLoadContext</code> and applies the checks proposed below. It covers the 13 source assemblies that reference a library or are referenced by one. The others (Engine, Runtime, Scripting, Settings, Updates, Yaml, Boundaries) reference no CEF, SharpGen, Skia or Vortice package.</p>
+<h3>row-13-reading</h3>
+<p>On pointers you wrote: "NO, not exactly like an nint from an allocation and disposability standpoint but YES from other standpoints." I mapped that as: a pointer or function pointer is native for boundary crossing and is not native for resource disposability. If you meant something else, the two composed questions below change in one place each.</p>
+<h3>plain-handle-has-no-answer-from-its-type</h3>
+<p>Your row 2 answer says the plain <code>Handle</code> base must be decided case by case. A field declared as plain <code>Handle</code> shows nothing about what it holds, so the class answers "decided by what is assigned to it" for that type, and the rule then follows the assignment (DN0114 already tracks where a value was created). The same answer comes back for an interface or abstract class with no concrete implementer in its own assembly.</p>
+</section>
+
+<section class="card" id="case6">
+<h2><span class="n">6</span>Denice classes derived from a library object</h2>
+<p class="ask"><b>Your question:</b> "IS this managed by the Runtime in any way differently that would affect our ownership of managed/native boundry that I need to know when making this decison?"</p>
+<p class="ans"><b>Answer:</b> No. The .NET runtime treats our <code>CefClient</code> subclass as an ordinary managed object. It knows nothing about CEF. CefGlue does all of the native side in its own C# code: it allocates a native struct, counts CEF's references itself, and keeps our object alive while CEF holds any reference. Denice has nothing to dispose, and nothing needs pinning. The one duty on Denice is to keep the object reachable until it has been handed to CEF. For the SharpGen COM callback the answer is different, and it is case 8.</p>
+<p>Denice's ten classes of this kind, found by the scan: <code>Application : CefApp</code> (CefChromiumRuntime.cs:217), <code>Pumping : CefBrowserProcessHandler</code> (:245), <code>Client : CefClient</code> (:264), <code>Requests : CefRequestHandler</code> (:296), <code>Display : CefDisplayHandler</code> (:305), <code>Lifetime : CefLifeSpanHandler</code> (:319), <code>Loading : CefLoadHandler</code> (:326), <code>CefPaintHandler : CefRenderHandler</code> (src/Denice.Desktop.Native/CefPaintHandler.cs:13), <code>CefPlanarAudioHandler : CefAudioHandler</code> (src/Denice.Desktop.Native/CefPlanarAudioHandler.cs:13), and <code>SampleRelease : CallbackBase</code> (case 8).</p>
+<h3>How CefGlue creates the native side</h3>
+<p>Every CefGlue handler base is generated from one template. <code>CefClient</code> is typical (<a href="https://github.com/Deon-Berlin/CefGlue/blob/7b75d2f3cb1da982bad84daceb7cdad8e72219d5/CefGlue/Classes.g/CefClient.g.cs">CefClient.g.cs</a>):</p>
+<pre class="code"><span class="c">// CefClient.g.cs:16-19: a static registry, CEF's reference count, and the native struct</span>
+private static Dictionary&lt;IntPtr, CefClient&gt; _roots = new Dictionary&lt;IntPtr, CefClient&gt;();
+private int _refct;
+private cef_client_t* _self;
+
+<span class="c">// CefClient.g.cs:67-72: the constructor allocates the native struct and fills it with function pointers</span>
+protected CefClient()
+{
+    _self = cef_client_t.Alloc();                       <span class="c">// Marshal.AllocHGlobal, cef_client_t.g.cs:181-187</span>
+    _ds0 = new cef_client_t.add_ref_delegate(add_ref);  <span class="c">// each delegate is kept in an instance field (_ds0.._ds16)</span>
+    _self-&gt;_base._add_ref = Marshal.GetFunctionPointerForDelegate(_ds0);
+    ...</pre>
+<ul>
+<li>The struct CEF points at is unmanaged memory from <code>Marshal.AllocHGlobal</code>. The garbage collector never moves it, so nothing is pinned.</li>
+<li>CEF calls back through function pointers made from delegates. Microsoft's rule is that the delegate must stay alive while native code holds the pointer: "If native code stores the function pointer beyond the duration of the call, root the delegate for its entire lifetime" (<a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.marshal.getfunctionpointerfordelegate">GetFunctionPointerForDelegate</a>). CefGlue meets it by keeping each delegate in a field of the handler (CefClient.g.cs:43-65), so the delegates live as long as our object.</li>
+<li>When CEF calls back, CefGlue finds our object by looking the native pointer up in <code>_roots</code> (<code>FromNativeOrNull</code>, CefClient.g.cs:23-34). Native code never holds the address of our managed object.</li>
+</ul>
+<h3>Who holds the native reference, and when it is released</h3>
+<pre class="code"><span class="c">// CefClient.g.cs:133-157</span>
+private void add_ref(cef_client_t* self)   { if (++_refct == 1) _roots.Add((IntPtr)_self, this); }   <span class="c">// CEF's first reference roots our object</span>
+private int  release(cef_client_t* self)   { if (--_refct == 0) { _roots.Remove((IntPtr)_self); return 1; } return 0; }
+
+<span class="c">// CefClient.g.cs:119-131: the native struct is freed only by the finalizer</span>
+~CefClient() { Dispose(false); }
+protected virtual void Dispose(bool disposing) { if (_self != null) { cef_client_t.Free(_self); _self = null; } }</pre>
+<ol>
+<li>Before CEF has it, only Denice's own reference keeps the object alive. <code>ToNative()</code> (CefClient.g.cs:169-173) adds CEF's first reference at the moment it is handed over.</li>
+<li>While CEF holds one or more references, CefGlue's static <code>_roots</code> keeps our object alive. Denice's field is not needed during that time.</li>
+<li>When CEF drops its last reference, <code>release</code> removes our object from <code>_roots</code>. It becomes collectable as soon as Denice also lets go.</li>
+<li>When the collector finalizes it, the finalizer frees the native struct.</li>
+</ol>
+<h3>What Denice's code must do</h3>
+<ul>
+<li>Hold the handler until it is passed to CEF. Denice holds <code>_application</code> and <code>_client</code> in fields (CefChromiumRuntime.cs:27-28), and the client holds its six handlers (:266-271). <code>Shutdown</code> also calls <code>GC.KeepAlive</code> on both (:143-144).</li>
+<li>Nothing to dispose. The handler bases are not <code>IDisposable</code>. <code>Dispose(bool)</code> is protected and only the finalizer calls it.</li>
+<li>No pinning.</li>
+</ul>
+<h3>What this means for the two questions</h3>
+<p>Resource disposability: no. The holder owns nothing it can or must release. Boundary crossing: yes. CEF calls the object on its own threads, and the object must stay reachable until CEF has it.</p>
+</section>
+
+<section class="card" id="case7">
+<h2><span class="n">7</span>ComWrappers</h2>
+<p class="ask"><b>Your question:</b> "Need to know more about how the runtime expects us to manage and treat this."</p>
+<p class="ans"><b>Answer:</b> The runtime treats a <code>ComWrappers</code> instance as a factory and a cache. It maps managed objects to the COM pointers made for them, and COM pointers to the managed wrappers made for them. The instance owns nothing native and is not <code>IDisposable</code>; Denice keeps one for the whole process. What must be released is what it hands back: each COM pointer, and each wrapper of a native COM object. The runtime does no pinning; it dispatches through its own structure.</p>
+<p class="src">Sources: <a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.comwrappers">ComWrappers class</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/tutorial-comwrappers">Using the ComWrappers API</a>, <a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/comwrappers-source-generation">ComWrappers source generation</a>.</p>
+<h3>The two objects it creates, and who owns each</h3>
+<table>
+<tr><th>Call</th><th>What it creates</th><th>Who keeps what alive</th><th>What must be released, and how</th></tr>
+<tr><td><code>GetOrCreateComInterfaceForObject(obj)</code></td><td>A COM pointer for a managed object (Microsoft calls it a Managed Object Wrapper). Denice's objects are <code>[GeneratedComClass]</code> classes.</td><td>The pointer starts with a reference count of 1. While the count is above 0, the runtime keeps the managed object alive: the docs' diagram shows the native proxy holding a "Strong reference to object".</td><td>The caller owns that one reference. Native code releases it, or the caller calls <code>Release</code> on the pointer. "the Managed Object Wrapper ... is controlled by calls to its AddRef() and Release() methods."</td></tr>
+<tr><td><code>GetOrCreateObjectForComInstance(ptr, flags)</code></td><td>A managed wrapper of a native COM object: <code>ComObject</code> from <code>StrategyBasedComWrappers</code>.</td><td>The wrapper takes its own reference on the native object (<code>Marshal.AddRef</code> in <a href="https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Runtime.InteropServices/src/System/Runtime/InteropServices/Marshalling/FreeThreadedStrategy.cs#L13-L17">FreeThreadedStrategy.cs:13-17</a>). The caller's own pointer still carries the caller's reference.</td><td>The caller releases its own pointer. The wrapper releases its reference in its finalizer (<a href="https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Runtime.InteropServices/src/System/Runtime/InteropServices/Marshalling/ComObject.cs#L54-L58">ComObject.cs:54-58</a>), or at once through <code>FinalRelease()</code> when it was made with <code>UniqueInstance</code> (ComObject.cs:84-92; <a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.marshalling.comobject.finalrelease">docs</a>: "This method does nothing if the ComObject was not created with UniqueInstance").</td></tr>
+</table>
+<h3>How Denice uses it today</h3>
+<ul>
+<li><code>src/Denice.CrossPlatform.Windows.Native/ComRuntime.cs:26</code>: one <code>static readonly StrategyBasedComWrappers Wrappers</code> for the process.</li>
+<li><code>ComRuntime.Expose</code> (ComRuntime.cs:72-79) calls <code>GetOrCreateComInterfaceForObject</code>, queries the asked interface (one more reference), then releases the <code>IUnknown</code>. The caller gets exactly one reference on the returned pointer.</li>
+<li><code>ComRuntime.Wrap</code> (ComRuntime.cs:82-87) calls <code>GetOrCreateObjectForComInstance(pointer, CreateObjectFlags.UniqueInstance)</code>. <code>ComNative.Take</code> (ComNative.cs:83-90) then releases the caller's reference, leaving the wrapper's own. <code>ComNative.FinalRelease</code> (ComNative.cs:71-77) releases the wrapper's reference at once.</li>
+<li><code>DefaultDeviceWatch.Dispose</code> (DefaultDeviceWatch.cs:27-38) shows both together: unregister the callback, <code>Release</code> the exposed pointer, <code>FinalRelease</code> the enumerator wrapper.</li>
+<li>Objects exposed: <code>RedirectingEnumerator</code>, <code>SapiOutputStream</code> (CefActivation.cs:76, :96), <code>RedirectedAudioClient</code> (RedirectedAudioClient.cs:177, RedirectingDevice.cs:98), <code>RedirectingDevice</code> (RedirectingEnumerator.cs:84), <code>DefaultDeviceNotifications</code> (RenderEndpoint.cs:42).</li>
+</ul>
+<h3>What this means for the two questions</h3>
+<p>The <code>ComWrappers</code> field itself: resource disposability no, boundary crossing no. It is never handed to native code and owns nothing. What it returns is judged by its own type: the <code>nint</code> it returns is a raw value, a field of a generated COM interface type holds a <code>ComObject</code> (yes on both), and a <code>[GeneratedComClass]</code> object is seen by native code (boundary yes, disposability no: it has no release of its own).</p>
+</section>
+
+<section class="card" id="case8">
+<h2><span class="n">8</span>SharpGen COM callback (CallbackBase)</h2>
+<p class="ask"><b>Your questions:</b> "does this need to be pined? IS this somethign that dotnet COM manages for us?" Plus: who keeps it alive, how is it released, what Denice does today.</p>
+<p class="ans"><b>Answer:</b> It does not need pinning. .NET's COM support does not manage it: SharpGen builds its own COM object in its own code and does not use <code>ComWrappers</code> or built-in COM. Unlike CefGlue, SharpGen does not keep our object alive while native code holds it. Only Denice's own references keep it alive. If Denice lets go while native code still holds the pointer, the collector finalizes our object, the finalizer frees the native memory, and native code calls into freed memory. Denice's <code>NativeReleaseKeeper</code> exists to prevent that.</p>
+<h3>How SharpGen builds the native side</h3>
+<ol>
+<li>When the callback is first passed to native code, <code>CallbackBase.Find</code> (<a href="https://github.com/SharpGenTools/SharpGenTools/blob/6990bcafe124a4c22515ad19cee5a081da8db67b/SharpGen.Runtime/CallbackBase.cs#L134-L144">CallbackBase.cs:134-144</a>) creates the COM object. It is a 2-pointer block from <code>Marshal.AllocHGlobal</code> holding the vtable pointer and a <code>GCHandle</code> (<a href="https://github.com/SharpGenTools/SharpGenTools/blob/6990bcafe124a4c22515ad19cee5a081da8db67b/SharpGen.Runtime/CppObjectCallableWrapper.cs#L18-L28">CppObjectCallableWrapper.cs:18-28</a>).</li>
+<li>That handle is a <code>Normal</code> handle to a shadow object (<a href="https://github.com/SharpGenTools/SharpGenTools/blob/6990bcafe124a4c22515ad19cee5a081da8db67b/SharpGen.Runtime/CallbackBase.ReflectionImpl.cs#L17-L29">CallbackBase.ReflectionImpl.cs:17-29</a>). The shadow reaches our callback only through <code>ThisHandle</code>, a <code>WeakTrackResurrection</code> handle (CallbackBase.cs:148-152; CppObjectShadow.cs:52-59). A weak handle does not keep an object alive: "used to track an object, but allow it to be collected" (<a href="https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.gchandletype">GCHandleType</a>).</li>
+<li>Native <code>AddRef</code> and <code>Release</code> go to <code>CallbackBase.AddRef</code> and <code>Release</code> (ComObjectVtbl.cs:87-97, CallbackBase.cs:81-103). They change a counter that starts at 1 for Denice's own reference (CallbackBase.cs:44). The counter does not root anything.</li>
+<li>When the counter reaches 0, <code>DisposeCallableWrappers</code> frees the native block and the handles (CallbackBase.cs:97-101, 178-197).</li>
+<li><code>CallbackBase</code> derives from <code>DisposeBase</code>, which has a finalizer (DisposeBase.cs:22). If our object is collected, the finalizer runs <code>Dispose(false)</code>, which frees the native block whatever the counter says (CallbackBase.cs:54-66).</li>
+</ol>
+<h3>Does it need pinning?</h3>
+<p>No. Native code holds the address of the <code>AllocHGlobal</code> block, which never moves. That block reaches our object through a <code>GCHandle</code>, which follows the object wherever the collector moves it. Microsoft: "Pinning isn't the default for GCHandle", and passing an object through native code and back is done with a non-pinned handle (<a href="https://learn.microsoft.com/en-us/dotnet/standard/native-interop/best-practices#keeping-managed-objects-alive">best practices, Keeping managed objects alive</a>). Pinning would not fix the lifetime problem; a strong reference held until native code lets go fixes it.</p>
+<h3>What Denice does today</h3>
+<ul>
+<li><code>SampleRelease : CallbackBase, IMFAsyncCallback</code> (src/Denice.CrossPlatform.Windows.Native/Hardware/Recording/SampleRelease.cs:15) is Denice's only <code>CallbackBase</code> subclass. One is made per slot (SinkWriter.cs:58) and held in <code>SinkWriterState.Releases</code> (SinkWriterState.cs:42).</li>
+<li>Each video sample hands it to Media Foundation with <code>allocation.SetAllocator(release, null!)</code> (SinkWriter.cs:148). Media Foundation adds a reference and releases it when the sample is freed.</li>
+<li>When the writer is released, <code>SinkWriter.Release</code> gives every <code>SampleRelease</code> to the keeper (SinkWriter.cs:203-217).</li>
+<li><code>NativeReleaseKeeper</code> (NativeReleaseKeeper.cs:19-115) holds each callback in <code>_kept</code> (:24). Every 100 ms it adds a reference and releases it; a result of 1 means only Denice's reference is left (:72-76). It then disposes the callback (:97), which releases Denice's reference and frees the native block. At shutdown it reports each callback native code still holds (:45-48) and keeps checking until each is released. It is made once in <code>Registration.Register</code> (Registration.cs:51).</li>
+</ul>
+<h3>What this means for the two questions</h3>
+<p>Resource disposability: yes. It is <code>IDisposable</code>, and <code>Dispose</code> releases Denice's reference; it must only be called once native code has let go, which is the keeper's job. Boundary crossing: yes.</p>
+</section>
+
+<section class="card" id="case9">
+<h2><span class="n">9</span>Library classes that aren't native objects</h2>
+<p class="ask"><b>Your ask:</b> "We need a clear way to figure this out by scanning their types. Rather than by guessing."</p>
+<p class="ans"><b>Answer:</b> Read each type's own shape, in a fixed order: first what kind of type it is, then what it declares, then what its fields hold, including private and inherited fields. Never its name, namespace or assembly. Applied to the 31 library types Denice holds in a field, 26 are native for boundary crossing, 24 of those are also native for resource disposability, and 5 are not native. The types you named (<code>CefSettings</code>, <code>CefMainArgs</code>, <code>SharpGenException</code>) are not held in any field; their results are at the end of the table.</p>
+<h3>The checks, in the order they are asked</h3>
+<ol>
+<li><b>What kind of type is it?</b> A delegate, an exception (derives from <code>System.Exception</code>), <code>nint</code>/<code>nuint</code>, a pointer or function pointer, a struct, <code>SafeHandle</code>/<code>CriticalHandle</code>, <code>GCHandle</code>, Denice's <code>Handle</code>, <code>ComWrappers</code>, or a COM interface (<code>[ComImport]</code> or <code>[GeneratedComInterface]</code>). Delegates, exceptions and structs stop here as not native. The order matters: <code>SharpGenException</code> has two <code>nint</code> fields, <code>_ipForWatsonBuckets</code> and <code>_xptrs</code>, which are <code>System.Exception</code>'s own runtime fields; a field check asked first would call every exception native.</li>
+<li><b>Does it have a raw native field?</b> An instance field, its own or inherited, that is <code>nint</code>, <code>nuint</code>, a pointer or a function pointer.</li>
+<li><b>Is it a managed object that native code calls?</b> It shows <code>[GeneratedComClass]</code>; or it has a <code>GCHandle</code> field (SharpGen's callback); or it has both a static registry of its own instances and fields of <code>[UnmanagedFunctionPointer]</code> delegates (CefGlue's handlers).</li>
+<li><b>Does it show a release?</b> It implements <code>IDisposable</code>, and whether it has a finalizer. A raw field with a public release is a native proxy the holder disposes. A raw field with only a finalizer is released by the library. A raw field with neither is never released.</li>
+<li><b>For an interface or abstract class:</b> the same checks on its concrete implementers in its own assembly. <code>IMFByteStream</code> has one, <code>MFByteStream : ComObject</code>.</li>
+<li><b>For an array, a collection or a generic type:</b> the answer of what it holds (row 5).</li>
+</ol>
+<h3>Every library type Denice holds in a field</h3>
+<table>
+<tr><th>Library type</th><th>Fields, first one</th><th>What the checks found</th><th>Kind</th><th>Dispos&shy;ability</th><th>Boundary</th></tr>
+<tr><td><code>SharpGen.Runtime.CallbackBase</code></td><td>1, NativeReleaseKeeper.cs:24</td><td>raw fields <code>_guidPtr</code>, <code>_guids</code>; <code>GCHandle</code> field; finalizer; <code>IDisposable</code></td><td>managed, seen by native</td><td class="y">yes</td><td class="y">yes</td></tr>
+<tr><td><code>Xilium.CefGlue.CefRenderHandler</code></td><td>1, CefChromiumRuntime.cs:266</td><td>raw <code>_self</code>; static registry of itself; unmanaged delegate fields; finalizer; not <code>IDisposable</code></td><td>managed, seen by native</td><td class="no">no</td><td class="y">yes</td></tr>
+<tr><td><code>Xilium.CefGlue.CefAudioHandler</code></td><td>1, CefChromiumRuntime.cs:268</td><td>same as above</td><td>managed, seen by native</td><td class="no">no</td><td class="y">yes</td></tr>
+<tr><td><code>Xilium.CefGlue.CefBrowser</code></td><td>1, BrowserHandle.cs:12</td><td>raw <code>_self</code>; finalizer; <code>IDisposable</code>. Denice disposes it at CefBrowserView.cs:57.</td><td>native proxy</td><td class="y">yes</td><td class="y">yes</td></tr>
+<tr><td><code>Vortice.DXGI.IDXGIFactory1</code></td><td>1, GraphicsAdaptersState.cs:22</td><td rowspan="13">raw <code>_nativePointer</code> (from SharpGen <code>CppObject</code>); finalizer; <code>IDisposable</code></td><td rowspan="13">native proxy</td><td class="y" rowspan="13">yes</td><td class="y" rowspan="13">yes</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11Device</code></td><td>1, GpuDeviceState.cs:24</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11DeviceContext</code></td><td>3, GpuDeviceState.cs:27</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11Fence</code></td><td>1, GpuSharedFenceState.cs:27</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11Query</code></td><td>1, GpuFenceState.cs:26</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11Texture2D</code></td><td>1, GpuTextureState.cs:22</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11VideoContext</code></td><td>1, VideoProcessorState.cs:27</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11VideoDevice</code></td><td>1, VideoProcessorState.cs:24</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11VideoProcessor</code></td><td>1, VideoProcessorState.cs:33</td></tr>
+<tr><td><code>Vortice.Direct3D11.ID3D11VideoProcessorEnumerator</code></td><td>1, VideoProcessorState.cs:30</td></tr>
+<tr><td><code>Vortice.MediaFoundation.IMFDXGIDeviceManager</code></td><td>1, SinkWriterState.cs:36</td></tr>
+<tr><td><code>Vortice.MediaFoundation.IMFSinkWriter</code></td><td>1, SinkWriterState.cs:30</td></tr>
+<tr><td><code>Vortice.MediaFoundation.IMFSourceReader</code></td><td>1, MediaReaderState.cs:21</td></tr>
+<tr><td><code>Vortice.MediaFoundation.IMFByteStream</code> (interface)</td><td>1, SinkWriterState.cs:33</td><td>interface, <code>IDisposable</code>; its one implementer <code>MFByteStream : ComObject</code> has the shape above</td><td>native proxy</td><td class="y">yes</td><td class="y">yes</td></tr>
+<tr><td><code>SkiaSharp.GRContext</code></td><td>5, EglGraphics.cs:36</td><td rowspan="8">raw <code>Handle</code> backing field (from <code>SKNativeObject</code>); finalizer; <code>IDisposable</code></td><td rowspan="8">native proxy</td><td class="y" rowspan="8">yes</td><td class="y" rowspan="8">yes</td></tr>
+<tr><td><code>SkiaSharp.GRGlInterface</code></td><td>3, EglGraphics.cs:35</td></tr>
+<tr><td><code>SkiaSharp.GRBackendTexture</code></td><td>1, GpuTexture.cs:40</td></tr>
+<tr><td><code>SkiaSharp.SKSurface</code></td><td>3, GpuTexture.cs:37</td></tr>
+<tr><td><code>SkiaSharp.SKImage</code></td><td>1, OrbScene.cs:108</td></tr>
+<tr><td><code>SkiaSharp.SKPaint</code></td><td>1, ShapePainter.cs:20</td></tr>
+<tr><td><code>SkiaSharp.SKPath</code></td><td>1, ShapeBase.cs:39</td></tr>
+<tr><td><code>SkiaSharp.SKShader</code></td><td>1 static, OrbLines.cs:34</td></tr>
+<tr><td><code>SkiaSharp.SKColor</code></td><td>19, OrbAmber.cs:18</td><td rowspan="5">struct, sequential layout, no raw field</td><td rowspan="5">struct (a copy)</td><td class="no" rowspan="5">no</td><td class="no" rowspan="5">no</td></tr>
+<tr><td><code>SkiaSharp.SKPoint</code></td><td>21, OrbLines.cs:41</td></tr>
+<tr><td><code>SkiaSharp.SKRect</code></td><td>11, BrowserState.cs:55</td></tr>
+<tr><td><code>SkiaSharp.SKRotationScaleMatrix</code></td><td>2, OrbScene.cs:145</td></tr>
+<tr><td><code>SkiaSharp.SKSizeI</code></td><td>16, LinuxDesktopWindow.cs:36</td></tr>
+<tr><th colspan="6">Named on the differences page but held in no field (used as locals or callback arguments)</th></tr>
+<tr><td><code>Xilium.CefGlue.CefSettings</code></td><td>0</td><td>no raw field; copied into native memory only for the call and freed by CefGlue (CefRuntime.cs:214-233)</td><td>plain data</td><td class="no">no</td><td class="no">no</td></tr>
+<tr><td><code>SharpGen.Runtime.SharpGenException</code></td><td>0</td><td>derives from <code>System.Exception</code>; its two <code>nint</code> fields are Exception's own</td><td>exception</td><td class="no">no</td><td class="no">no</td></tr>
+<tr><td><code>SharpGen.Runtime.Result</code></td><td>0</td><td>struct, no raw field</td><td>struct (a copy)</td><td class="no">no</td><td class="no">no</td></tr>
+<tr><td><code>Xilium.CefGlue.CefColor</code></td><td>0</td><td>struct, no raw field</td><td>struct (a copy)</td><td class="no">no</td><td class="no">no</td></tr>
+<tr><td><code>Xilium.CefGlue.CefMainArgs</code></td><td>0</td><td>raw <code>_argcArgvBlock</code>; no finalizer; no release</td><td>native, never released (cefglue-leaks-two-native-blocks)</td><td class="no">no</td><td class="y">yes</td></tr>
+<tr><td><code>Xilium.CefGlue.CefBrowserSettings</code></td><td>0</td><td>raw <code>_self</code>; no finalizer; internal <code>Dispose</code> only</td><td>native, never released (cefglue-leaks-two-native-blocks)</td><td class="no">no</td><td class="y">yes</td></tr>
+<tr><td><code>Xilium.CefGlue.CefWindowInfo</code> (abstract)</td><td>0</td><td>its implementers (e.g. <code>CefWindowInfoMacImpl</code>) hold raw <code>_self</code>; the base's finalizer frees it (CefWindowInfo.cs:66); internal <code>Dispose</code> only</td><td>native, released by the library</td><td class="no">no</td><td class="y">yes</td></tr>
+<tr><td><code>Xilium.CefGlue.CefCommandLine</code>, <code>CefFrame</code></td><td>0</td><td>raw <code>_self</code>; finalizer; <code>IDisposable</code></td><td>native proxy</td><td class="y">yes</td><td class="y">yes</td></tr>
+</table>
+<p class="src">Disposability means "must whoever holds it release it". Boundary means "native code sees or calls it, so it must stay alive and reachable while native code has it". Paths shortened; all are under <code>src/</code> at <code>08b80163</code>.</p>
+</section>
+
+<section class="card" id="class">
+<h2><span class="n">C</span>The class: small checks, composed into named questions</h2>
+<p>New file <code>analyzers/Denice.Analyzers/NativeDefinition.cs</code>. It replaces the "is it native" readings in <code>NativeThings.IsNative</code> and <code>IsLibraryObject</code> (NativeThings.cs:225-232, 256-268, which match by namespace through <code>LibraryNamespaces</code>, :25) and the type tests in <code>NativeTypes</code>. The research shows a third question is needed: the kind of type has to be settled first, or exceptions read as native and delegates and layout structs get asked questions they can never answer yes to.</p>
+<pre class="code"><span class="c">// analyzers/Denice.Analyzers/NativeDefinition.cs (new)</span>
+namespace Denice.Analyzers;
+
+<span class="c">/// &lt;summary&gt;Denice's one definition of "native": small checks read from a type's own shape, composed into three
+/// named questions. No check reads a name, a namespace or an assembly; well-known runtime types are matched by symbol.
+/// A referenced library type's private and inherited fields are read from its assembly's metadata.&lt;/summary&gt;</span>
+internal sealed class NativeDefinition
+{
+    <span class="c">/// &lt;summary&gt;Resolves the runtime's well-known types and the metadata of the compilation's references.&lt;/summary&gt;</span>
+    public static NativeDefinition Of(Compilation compilation);
+
+    <span class="c">// ---- Is it this: what the type is ----</span>
+    <span class="c">/// &lt;summary&gt;Whether the type is nint or nuint.&lt;/summary&gt;</span>
+    public static bool IsRawValue(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type is a pointer or a function pointer.&lt;/summary&gt;</span>
+    public static bool IsPointer(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type is a delegate.&lt;/summary&gt;</span>
+    public static bool IsDelegate(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type is a struct other than nint, nuint and GCHandle: a copy.&lt;/summary&gt;</span>
+    public bool IsCopyStruct(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type derives from System.Exception.&lt;/summary&gt;</span>
+    public bool IsException(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type derives from SafeHandle or CriticalHandle.&lt;/summary&gt;</span>
+    public bool IsSafeHandle(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type is GCHandle or GCHandle&amp;lt;T&amp;gt;.&lt;/summary&gt;</span>
+    public bool IsGcHandle(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type derives from Denice's Handle.&lt;/summary&gt;</span>
+    public bool IsHandle(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type derives from ComWrappers.&lt;/summary&gt;</span>
+    public bool IsComWrappers(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type is an interface declared [ComImport] or [GeneratedComInterface].&lt;/summary&gt;</span>
+    public static bool IsComInterface(ITypeSymbol type);
+
+    <span class="c">// ---- Does it show this: what it declares ----</span>
+    <span class="c">/// &lt;summary&gt;Whether the type declares [StructLayout(Sequential or Explicit)]. Reported only; never makes a type native.&lt;/summary&gt;</span>
+    public static bool ShowsFixedLayout(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the class is declared [GeneratedComClass].&lt;/summary&gt;</span>
+    public static bool ShowsGeneratedComClass(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type declares or inherits a finalizer other than object's.&lt;/summary&gt;</span>
+    public bool ShowsFinalizer(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type implements IDisposable: a release its holder can call.&lt;/summary&gt;</span>
+    public bool ShowsPublicRelease(INamedTypeSymbol type);
+
+    <span class="c">// ---- Does it have this: what its fields hold, private and inherited included ----</span>
+    <span class="c">/// &lt;summary&gt;Whether the type has an instance field, its own or inherited, that is nint, nuint, a pointer or a function pointer.&lt;/summary&gt;</span>
+    public bool HasRawField(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type has an instance field, its own or inherited, that is a GCHandle.&lt;/summary&gt;</span>
+    public bool HasGcHandleField(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type has a static field whose type argument is the type itself: a registry of its own instances.&lt;/summary&gt;</span>
+    public bool HasSelfRegistry(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether the type has an instance field of a delegate type declared [UnmanagedFunctionPointer].&lt;/summary&gt;</span>
+    public bool HasUnmanagedCallbackField(INamedTypeSymbol type);
+    <span class="c">/// &lt;summary&gt;The T of the Handle&amp;lt;T&amp;gt; the type derives from, or null for the plain Handle.&lt;/summary&gt;</span>
+    public ITypeSymbol? BoxedType(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;The types a value of the type holds: an array's element type and a generic type's arguments.&lt;/summary&gt;</span>
+    public IReadOnlyList&lt;ITypeSymbol&gt; HeldTypes(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;The type itself, or for an interface or abstract class its concrete implementers in its own assembly.&lt;/summary&gt;</span>
+    public IReadOnlyList&lt;INamedTypeSymbol&gt; ConcreteShapes(INamedTypeSymbol type);
+
+    <span class="c">// ---- The three questions ----</span>
+    <span class="c">/// &lt;summary&gt;What kind of type it is, from the checks above in a fixed order; asked before either other question.&lt;/summary&gt;</span>
+    public NativeKind KindOf(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether whoever holds a value of the type must release it (the Resource and borrow rules).&lt;/summary&gt;</span>
+    public NativeAnswer IsNativeForResourceDisposability(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Whether native code sees or calls a value of the type, so it must stay alive and reachable while native code has it.&lt;/summary&gt;</span>
+    public NativeAnswer IsNativeForBoundaryCrossing(ITypeSymbol type);
+    <span class="c">/// &lt;summary&gt;Every check asked for the type, its result, and the field or attribute it was read from.&lt;/summary&gt;</span>
+    public NativeReading Explain(ITypeSymbol type);
+}
+
+<span class="c">/// &lt;summary&gt;What kind of type a type is, for the native questions.&lt;/summary&gt;</span>
+internal enum NativeKind
+{
+    PlainData, Delegate, Exception, CopyStruct, RawValue, Pointer, SafeHandle, GcHandle, HandleBox,
+    ComWrappers, ComInterface, ManagedSeenByNative, NativeProxy, NativeReleasedByLibrary, NativeNeverReleased,
+}
+
+<span class="c">/// &lt;summary&gt;An answer to a native question: yes, no, or decided by what is assigned (plain Handle, an interface with no implementer in its assembly).&lt;/summary&gt;</span>
+internal enum NativeAnswer { No, Yes, ByWhatIsAssigned }</pre>
+<h3>How the questions are composed</h3>
+<table>
+<tr><th>Kind (first check that matches, in this order)</th><th>Dispos&shy;ability</th><th>Boundary</th></tr>
+<tr><td>Delegate: <code>IsDelegate</code></td><td>No</td><td>No</td></tr>
+<tr><td>Exception: <code>IsException</code></td><td>No</td><td>No</td></tr>
+<tr><td>RawValue: <code>IsRawValue</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Pointer: <code>IsPointer</code></td><td>No</td><td>Yes</td></tr>
+<tr><td>GcHandle: <code>IsGcHandle</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>CopyStruct: <code>IsCopyStruct</code></td><td>No</td><td>No</td></tr>
+<tr><td>SafeHandle: <code>IsSafeHandle</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>HandleBox: <code>IsHandle</code></td><td colspan="2">The answer for <code>BoxedType</code>; a type parameter is Yes; the plain <code>Handle</code> is ByWhatIsAssigned</td></tr>
+<tr><td>ComWrappers: <code>IsComWrappers</code></td><td>No</td><td>No</td></tr>
+<tr><td>ComInterface: <code>IsComInterface</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>ManagedSeenByNative: <code>ShowsGeneratedComClass</code>, or <code>HasGcHandleField</code>, or <code>HasSelfRegistry</code> and <code>HasUnmanagedCallbackField</code></td><td><code>ShowsPublicRelease</code></td><td>Yes</td></tr>
+<tr><td>NativeProxy: <code>HasRawField</code> and <code>ShowsPublicRelease</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>NativeReleasedByLibrary: <code>HasRawField</code>, no public release, <code>ShowsFinalizer</code></td><td>No</td><td>Yes</td></tr>
+<tr><td>NativeNeverReleased: <code>HasRawField</code>, no public release, no finalizer</td><td>No, and reported as a library defect</td><td>Yes</td></tr>
+<tr><td>Interface or abstract class: the kinds of <code>ConcreteShapes</code>; none found is ByWhatIsAssigned</td><td colspan="2">Yes if any shape is Yes</td></tr>
+<tr><td>PlainData, after <code>HeldTypes</code>: an array or generic type answers Yes if any held type does (row 5)</td><td colspan="2">otherwise No</td></tr>
+</table>
+<h3>Tests, mapped to the 15 cases and your answers</h3>
+<table>
+<tr><th>Case and your answer</th><th>Tests</th></tr>
+<tr><td>1 GCHandle. "Count it."</td><td><code>IsGcHandle_GCHandle_True</code>, <code>IsGcHandle_GenericGCHandle_True</code>, <code>IsCopyStruct_GCHandle_False</code>, <code>HasGcHandleField_PrivateField_True</code>, <code>Disposability_GcHandleField_Yes</code>, <code>Boundary_GcHandleField_Yes</code></td></tr>
+<tr><td>2 Plain Handle. "over generalization ... case by case."</td><td><code>BoxedType_PlainHandle_Null</code>, <code>Disposability_PlainHandle_ByWhatIsAssigned</code>, <code>Boundary_PlainHandle_ByWhatIsAssigned</code></td></tr>
+<tr><td>3 Handle around a native value. "Count it."</td><td><code>BoxedType_HandleOfNint_Nint</code>, <code>Disposability_HandleOfNint_Yes</code>, <code>Disposability_HandleOfClassWithRawField_Yes</code>, <code>Disposability_HandleOfTypeParameter_Yes</code></td></tr>
+<tr><td>4 Handle around a managed object. "Don't count it."</td><td><code>Disposability_HandleOfPlainClass_No</code>, <code>Boundary_HandleOfPlainClass_No</code>, <code>Disposability_HandleOfItsOwnHolder_No</code></td></tr>
+<tr><td>5 nint in a collection. "Count it." Generics with an nint argument are always native.</td><td><code>HeldTypes_DictionaryOfNint_ContainsNint</code>, <code>Disposability_DictionaryNintKey_Yes</code>, <code>Disposability_NintArray_Yes</code>, <code>Disposability_NullableNint_Yes</code>, <code>Disposability_AnyGenericWithNintArgument_Yes</code></td></tr>
+<tr><td>6 Class derived from a library object. Research above.</td><td><code>HasSelfRegistry_StaticDictionaryOfItself_True</code>, <code>HasUnmanagedCallbackField_UnmanagedFunctionPointerDelegate_True</code>, <code>KindOf_CefStyleHandler_ManagedSeenByNative</code>, <code>Disposability_CefStyleHandler_No</code>, <code>Boundary_CefStyleHandler_Yes</code>, <code>Boundary_ClassDerivedFromCefStyleHandler_Yes</code></td></tr>
+<tr><td>7 ComWrappers. Research above.</td><td><code>IsComWrappers_StrategyBasedComWrappers_True</code>, <code>Disposability_ComWrappers_No</code>, <code>Boundary_ComWrappers_No</code>, <code>ShowsGeneratedComClass_True</code>, <code>Disposability_GeneratedComClass_No</code>, <code>Boundary_GeneratedComClass_Yes</code>, <code>Disposability_GeneratedComInterfaceField_Yes</code></td></tr>
+<tr><td>8 SharpGen CallbackBase. Research above.</td><td><code>KindOf_CallbackBaseShape_ManagedSeenByNative</code>, <code>Disposability_CallbackBaseShape_Yes</code>, <code>Boundary_CallbackBaseShape_Yes</code></td></tr>
+<tr><td>9 Library classes that aren't native. "scanning their types ... rather than by guessing."</td><td><code>HasRawField_PrivateFieldInReferencedAssembly_True</code>, <code>HasRawField_InheritedFromBaseInReferencedAssembly_True</code>, <code>KindOf_ExceptionWithRuntimeNintFields_Exception</code>, <code>KindOf_RawFieldPublicRelease_NativeProxy</code>, <code>KindOf_RawFieldFinalizerOnly_NativeReleasedByLibrary</code>, <code>KindOf_RawFieldNoRelease_NativeNeverReleased</code>, <code>KindOf_SettingsClassNoRawField_PlainData</code>, <code>ConcreteShapes_InterfaceWithOneComObjectImplementer_ThatImplementer</code>, <code>Disposability_InterfaceNoImplementerInAssembly_ByWhatIsAssigned</code></td></tr>
+<tr><td>10 Library delegates. "Don't count it ... CAN NEVER be anything other than that category."</td><td><code>KindOf_Delegate_Delegate</code>, <code>Disposability_DelegateWithNintParameter_No</code>, <code>Boundary_UnmanagedFunctionPointerDelegate_No</code></td></tr>
+<tr><td>11 Class in a *.Native assembly. "don't over generalize by assembly name or namespace."</td><td><code>Answers_SameTypeInRenamedNamespace_Unchanged</code>, <code>Answers_SameTypeInRenamedAssembly_Unchanged</code>, <code>Answers_TypeInNativeNamedAssemblyWithNoNativeShape_No</code></td></tr>
+<tr><td>12 Struct holding a native handle. "formating rules ... should never imply native."</td><td><code>ShowsFixedLayout_Sequential_True</code>, <code>ShowsFixedLayout_Explicit_True</code>, <code>KindOf_FixedLayoutStructWithNintField_CopyStruct</code>, <code>Disposability_FixedLayoutStruct_No</code>, <code>Boundary_FixedLayoutStruct_No</code></td></tr>
+<tr><td>13 Pointers and function pointers. "not exactly like an nint from an allocation and disposability standpoint but YES from other standpoints."</td><td><code>IsPointer_BytePointer_True</code>, <code>IsPointer_FunctionPointer_True</code>, <code>IsRawValue_Pointer_False</code>, <code>Disposability_Pointer_No</code>, <code>Boundary_Pointer_Yes</code></td></tr>
+<tr><td>14 MemoryManager&lt;T&gt;. You agreed with "only if it holds native memory; its fields show that".</td><td><code>Disposability_MemoryManagerOverArray_No</code>, <code>Disposability_MemoryManagerWithNintField_Yes</code></td></tr>
+<tr><td>15 NativeRelease. "probably we should just remove it."</td><td>No check for it. <code>Answers_ClassNamedNativeRelease_DecidedByShapeOnly</code> covers the removal.</td></tr>
+<tr><td>Every case: one place, readable</td><td><code>Explain_ListsEveryCheckWithItsSource</code>, <code>Explain_LibraryFieldNamesTheFieldItWasReadFrom</code></td></tr>
+</table>
+<p>Fixtures: each library shape (a CefGlue-style handler, a CallbackBase-style callback, a Vortice-style <code>CppObject</code>, a Skia-style object, an exception) is compiled into its own referenced assembly with private fields, so the tests exercise the metadata path in analyzer-cannot-see-private-library-fields rather than source symbols.</p>
+</section>
+</main></body></html>
