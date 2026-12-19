@@ -54,8 +54,8 @@ namespace Denice.Build.Slots
             /// <summary>An MSBuild worker node (or task host, or server) process: only the process that started the build takes a slot.</summary>
             WorkerNode,
 
-            /// <summary>This process already holds a slot (a nested project build in the same build).</summary>
-            AlreadyHeld,
+            /// <summary>This process already holds a slot or already found it runs nested (another project of the same build).</summary>
+            AlreadySettled,
 
             /// <summary>No count file on this machine (CI): no limit.</summary>
             Unlimited,
@@ -112,18 +112,18 @@ namespace Denice.Build.Slots
         /// <summary>Takes a slot for this process, waiting for one when all are in use.</summary>
         /// <param name="commandLine">This process's command line (an MSBuild worker node's carries /nodemode).</param>
         /// <param name="processId">This process's id.</param>
-        /// <param name="processHoldsSlot">Whether this process already holds a slot.</param>
+        /// <param name="processSettled">Whether this process already holds a slot or already found it runs nested.</param>
         /// <returns>What happened, with the held lock when a slot was taken.</returns>
-        internal Result Take(string commandLine, int processId, bool processHoldsSlot)
+        internal Result Take(string commandLine, int processId, bool processSettled)
         {
             if (IsWorkerNode(commandLine))
             {
                 return new Result(Outcome.WorkerNode, -1, null);
             }
 
-            if (processHoldsSlot)
+            if (processSettled)
             {
-                return new Result(Outcome.AlreadyHeld, -1, null);
+                return new Result(Outcome.AlreadySettled, -1, null);
             }
 
             var count = _files.ReadCount();
@@ -318,21 +318,35 @@ namespace Denice.Build.Slots
             {
                 try
                 {
-                    return int.TryParse(File.ReadAllText(SlotPath(index, "pid")).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var processId)
+                    using var reader = new StreamReader(OpenHolder(index, FileMode.Open, FileAccess.Read));
+                    return int.TryParse(reader.ReadToEnd().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var processId)
                         ? processId
                         : null;
                 }
                 catch (IOException)
                 {
-                    // None recorded yet (FileNotFoundException), or being rewritten by a new holder at this moment: either
-                    // way not this process's ancestor.
+                    // None recorded yet (FileNotFoundException), or unreadable at this moment: either way not this
+                    // process's ancestor.
                     return null;
                 }
             }
 
             /// <inheritdoc/>
-            public void WriteHolder(int index, int processId) =>
-                File.WriteAllText(SlotPath(index, "pid"), processId.ToString(CultureInfo.InvariantCulture));
+            public void WriteHolder(int index, int processId)
+            {
+                using var writer = new StreamWriter(OpenHolder(index, FileMode.Create, FileAccess.Write));
+                writer.Write(processId.ToString(CultureInfo.InvariantCulture));
+            }
+
+            /// <summary>Opens slot <paramref name="index"/>'s holder file, shared for reading and writing, so another
+            /// build reading it never makes this build's write fail (Windows refuses a write to a file another process
+            /// opened sharing only reading), and the other way round.</summary>
+            /// <param name="index">The slot, from 0.</param>
+            /// <param name="mode">How to open it.</param>
+            /// <param name="access">Reading or writing.</param>
+            /// <returns>The open file.</returns>
+            internal FileStream OpenHolder(int index, FileMode mode, FileAccess access) =>
+                new(SlotPath(index, "pid"), mode, access, FileShare.ReadWrite | FileShare.Delete);
 
             private string SlotPath(int index, string extension) =>
                 Path.Combine(_directory, string.Format(CultureInfo.InvariantCulture, "slot-{0}.{1}", index, extension));
@@ -403,9 +417,10 @@ namespace Denice.Build.Slots
     /// <summary>The MSBuild task: takes a slot for the process that started the build (eng/build-slots/build-slots.targets).</summary>
     public sealed class DeniceTakeBuildSlot : Microsoft.Build.Utilities.Task, Microsoft.Build.Framework.ICancelableTask
     {
-        // The held lock, process-wide (every project of the build, whichever compilation of this task runs it), and so
-        // kept alive, and its lock held, until the process exits.
-        private const string HeldSlotKey = "Denice.BuildSlots.HeldSlot";
+        // What this process settled, process-wide (every project of the build, whichever compilation of this task runs
+        // it): the held lock, so kept alive, and its lock held, until the process exits; or that it runs nested, so the
+        // other projects do not list the machine's processes again.
+        private const string SettledKey = "Denice.BuildSlots.Settled";
 
         private readonly BuildSlots.Wait _wait = new BuildSlots.Wait();
 
@@ -426,7 +441,7 @@ namespace Denice.Build.Slots
                         new BuildSlots.Processes(),
                         _wait,
                         line => Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High, line))
-                    .Take(Environment.CommandLine, current.Id, domain.GetData(HeldSlotKey) is not null);
+                    .Take(Environment.CommandLine, current.Id, domain.GetData(SettledKey) is not null);
             }
             catch (InvalidDataException exception)
             {
@@ -436,7 +451,7 @@ namespace Denice.Build.Slots
 
             if (result.Outcome == BuildSlots.Outcome.Taken)
             {
-                domain.SetData(HeldSlotKey, result.Slot);
+                domain.SetData(SettledKey, result.Slot);
                 Log.LogMessage(
                     Microsoft.Build.Framework.MessageImportance.Normal,
                     string.Format(CultureInfo.InvariantCulture, "Build slot {0} taken ({1}), held until this build process exits.", result.SlotIndex, SlotDirectory));
@@ -444,6 +459,7 @@ namespace Denice.Build.Slots
 
             if (result.Outcome == BuildSlots.Outcome.Nested)
             {
+                domain.SetData(SettledKey, nameof(BuildSlots.Outcome.Nested));
                 Log.LogMessage(Microsoft.Build.Framework.MessageImportance.Normal, "Build started by a build: it runs inside that build's slot.");
             }
 

@@ -17,8 +17,17 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal static class TraceSummary
 {
-    /// <summary>The trace categories the screen fixtures record: the frame pipeline's, Dawn's and CEF's.</summary>
-    internal const string Categories = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames";
+    /// <summary>
+    /// The trace categories the screen fixtures record: the frame pipeline's, Dawn's and CEF's, and the page's user timing,
+    /// which carries the <see cref="MotionMark"/> a move's samples are timed from.
+    /// </summary>
+    internal const string Categories = "toplevel,cc,gpu,viz,benchmark,blink,blink.user_timing,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames";
+
+    /// <summary>
+    /// The performance mark the screen page sets where a move's sampling starts: its samples' times count from it, so a
+    /// sample's time is a time of the trace (<see cref="JumpCause"/>).
+    /// </summary>
+    internal const string MotionMark = "denice-motion";
 
     /// <summary>
     /// The trace categories of a press followed through the pipeline (<see cref="PressPath"/>): <see cref="Categories"/> and
@@ -26,7 +35,22 @@ internal static class TraceSummary
     /// </summary>
     internal const string PressCategories = Categories + ",devtools.timeline";
 
+    /// <summary>
+    /// What <see cref="JumpCause"/> says when Chromium's GPU process stalled through a jump (#250). No Unstable flag uses it
+    /// yet: neither #250 failure in CI was this stall, so the flag waits for a proven cause.
+    /// </summary>
+    internal const string GpuProcessStalled = "Chromium's GPU process stalled";
+
     private const double Microseconds = 1000;
+
+    /// <summary>The shortest GPU-process main-thread task that is a #250 stall, in milliseconds.</summary>
+    private const double StallShortest = 200;
+
+    /// <summary>The longest GPU-process main-thread task that is a #250 stall, in milliseconds.</summary>
+    private const double StallLongest = 450;
+
+    /// <summary>The shortest wait between the host's frame requests that is the host's gap, in milliseconds.</summary>
+    private const double HostGap = 100;
 
     /// <summary>How long after a press its frames are listed (<see cref="PressFrames"/>), in milliseconds.</summary>
     private const double PressWindowMilliseconds = 400;
@@ -69,6 +93,58 @@ internal static class TraceSummary
     ];
 
     private static readonly string[] FrameWords = ["frame", "commit", "activat", "draw", "submit", "swap", "present", "paint", "capture", "vsync", "deadline"];
+
+    /// <summary>
+    /// Gets the cause of a column's jump during a move, from the trace of the move: when a task of
+    /// <see cref="StallShortest"/> to <see cref="StallLongest"/> ms on Chromium's GPU-process main thread (CrGpuMain)
+    /// overlapping a Dawn worker task overlaps the jump, Chromium's GPU process stalled (#250, <see cref="GpuProcessStalled"/>);
+    /// otherwise, when the host sent no frame request (a begin frame Chromium's display compositor received) for
+    /// <see cref="HostGap"/> ms or more through the jump, the host's gap; otherwise no cause found.
+    /// </summary>
+    /// <param name="events">The protocol events the session read.</param>
+    /// <param name="move">Which move of the trace, from 0: the move whose sampling set the trace's <paramref name="move"/>-th <see cref="MotionMark"/>.</param>
+    /// <param name="from">When the column left its first value, in ms from the move's mark.</param>
+    /// <param name="to">When the column reached its last value, in ms from the move's mark.</param>
+    /// <returns>The cause, as the failure names it.</returns>
+    internal static string JumpCause(IEnumerable<JsonNode> events, int move, double from, double to)
+    {
+        (JsonNode[] slices, Span[] spans) = Read(events);
+        double[] marks = [.. slices
+            .Where(slice => string.Equals((string?)slice["name"], MotionMark, StringComparison.Ordinal) && slice["ts"] is not null)
+            .Select(slice => (double)slice["ts"]!)
+            .Order()];
+        if (move >= marks.Length)
+        {
+            return "no cause found: the trace has no mark of the move's start";
+        }
+
+        double start = marks[move] + (from * Microseconds);
+        double end = marks[move] + (to * Microseconds);
+        Span[] dawn = [.. spans.Where(span => span.Milliseconds is not null && span.Thread.StartsWith("ThreadPoolForegroundWorker", StringComparison.Ordinal) && string.Equals(span.Name, "DawnPlatformImpl::RunWorkerTask", StringComparison.Ordinal))];
+        Span? stall = spans
+            .Where(span => span.PostedFrom is not null && string.Equals(span.Thread, "CrGpuMain", StringComparison.Ordinal)
+                && span.Milliseconds is >= StallShortest and <= StallLongest
+                && span.Start < end && start < End(span)
+                && dawn.Any(worker => worker.Start < End(span) && span.Start < End(worker)))
+            .MaxBy(span => span.Milliseconds);
+        if (stall is not null)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{GpuProcessStalled} {stall.Milliseconds:F0} ms (CrGpuMain task alongside a Dawn worker task, posted from {stall.PostedFrom})");
+        }
+
+        double[] begins = [.. spans
+            .Where(span => span.Thread.StartsWith("VizCompositor", StringComparison.Ordinal) && string.Equals(span.Name, "ExternalBeginFrameSource::OnBeginFrame", StringComparison.Ordinal))
+            .Select(span => span.Start)
+            .Order()];
+        double gap = begins.Zip(begins.Skip(1), (before, after) => (Before: before, After: after))
+            .Where(pair => pair.Before < end && start < pair.After)
+            .Select(pair => (pair.After - pair.Before) / Microseconds)
+            .DefaultIfEmpty(0)
+            .Max();
+        return gap >= HostGap
+            ? string.Create(CultureInfo.InvariantCulture, $"our host sent no frame requests for {gap:F0} ms")
+            : string.Create(CultureInfo.InvariantCulture, $"no cause found in the trace (the longest wait between the host's frame requests through it was {gap:F0} ms)");
+    }
 
     /// <summary>Gets the summary lines: the slices with the most total time, the longest single slices, the longest thread
     /// tasks with the code that posted them, then the frame pipeline (each frame step's count, typical gap and typical
@@ -322,6 +398,8 @@ internal static class TraceSummary
     private static string Key(JsonNode slice) => Phase(slice) is "B" or "E"
         ? "thread " + ThreadId(slice)
         : string.Create(CultureInfo.InvariantCulture, $"async {(string?)slice["cat"]} {(slice["id"] ?? slice["id2"])?.ToJsonString()} {(string?)slice["name"]}");
+
+    private static double End(Span span) => span.Start + (span.Milliseconds!.Value * Microseconds);
 
     private static double Median(double[] values)
     {
