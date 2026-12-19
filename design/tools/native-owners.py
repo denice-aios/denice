@@ -78,8 +78,13 @@ AREAS = [
     ('linux-recording', 'Linux', 'Linux recording (CUDA, GStreamer)', [rf'^{L}\.Native/Hardware/Recording/', rf'^{L}/Recording/']),
     ('linux-x11', 'Linux', 'Linux X11 windows and settings', [
         rf'^{L}\.Native/(I?X11\w*|LinuxWindowEvent\w*)\.cs', rf'^{L}/Desktop/(LinuxWindow|LinuxReduceMotion|XSettings|LinuxDesktopWindow)\.cs']),
-    ('linux-audio', 'Linux', 'Linux audio (PulseAudio, ALSA, browser audio redirection)', [
-        rf'^{L}\.Native/I?(Pulse|Alsa)\w*(\.\w+)?\.cs', rf'^{L}/Browser/']),
+    # The redirection's trace (AudioTrace.Call/OwnHandle, IRedirectionProbe, NoRedirectionProbe) takes the intercepted
+    # Linux stream as a Handle; step 9's stand-ins replace it, so these files are the Linux audio area's (review pr302-1).
+    # The macOS NoCoreAudioProbe's two trace members change with them in step 9 (its file also holds the macOS
+    # OnControl(unit), so it stays in the macOS audio area).
+    ('linux-audio', 'Linux', 'Linux audio (PulseAudio, ALSA, browser audio redirection and its trace)', [
+        rf'^{L}\.Native/I?(Pulse|Alsa)\w*(\.\w+)?\.cs', rf'^{L}/Browser/',
+        r'^src/Denice\.Desktop/Audio/(AudioTrace|IRedirectionProbe|NoRedirectionProbe)\.cs$']),
     ('linux-patching', 'Linux', 'Linux image patching (ELF, symbol lookup)', [
         rf'^{L}\.Native/(Elf\w*|LinuxImagePatcher|LoadedImage|PatchedImage|IImagePatcher|ISymbolLookupTarget|OwnHandles|MadeHere|I?LibcFileCalls|LinuxProcessExits)\.cs']),
     ('mac-metal', 'macOS', 'macOS Metal GPU window', [rf'^{M}\.Native/Hardware/Desktop/', rf'^{M}/Desktop/']),
@@ -109,7 +114,7 @@ AREAS = [
     # DesktopFrames.Import) moved from step 1 to step 18 with IBrowserFrame, so its files are the CEF area's. The CEF
     # library's native code (CefRuntimeLoader, the paint and audio handlers) moved to Denice.Desktop.Native in #290.
     ('cef', 'all', 'CEF runtime and browser-frame hand-off (shared Denice.Desktop)', [r'^src/Denice\.Desktop\.Native/', r'^src/Denice\.Desktop/Browser/', r'^src/Denice\.Desktop/(DesktopRun|Frames/DesktopFrames|Frames/IWindowFrames)\.cs$']),
-    ('desktop-shared', 'all', 'Shared desktop mixer, audio trace and orb drawing (Denice.Desktop)', [r'^src/Denice\.Desktop/']),
+    ('desktop-shared', 'all', 'Shared desktop mixer and orb drawing (Denice.Desktop)', [r'^src/Denice\.Desktop/']),
     ('posix', 'all', 'POSIX files (Denice.CrossPlatform.Posix)', [r'^src/Denice\.CrossPlatform\.Posix']),
     ('abstractions-handle', 'all', 'The Handle contract (Denice.Abstractions, Denice.CrossPlatform)', [r'^src/Denice\.Abstractions/', r'^src/Denice\.CrossPlatform/']),
 ]
@@ -177,7 +182,7 @@ PLAN = [
      'owners': [['PulseMainloop / PulseContext / PulseStream (classes)', 'pa_threaded_mainloop_new / pa_context_new / pa_stream_new', 'pa_threaded_mainloop_free / pa_context_unref / pa_stream_unref'],
                 ['AlsaPcm (owner object per PCM)', 'snd_pcm_open', 'snd_pcm_close'],
                 ['RedirectedPulseStream / RedirectedAlsaPcm', 'the managed stand-in for one intercepted native stream, made when the hook sees it', 'removed from the hook\'s table when the native side frees it']],
-     'removes': 'PulseEngineStreamState, AlsaEnginePcmState, PulseClientPlayback behind PulseClientStream, PulseAudio._streamHandles/WriteBuffers, the Dictionary<nint,...> fields, PulseConnection.Mainloop/Context, Handle<nint> AlsaEnginePcm/AlsaPlayback/PulseEngine* as values.',
+     'removes': 'PulseEngineStreamState, AlsaEnginePcmState, PulseClientPlayback behind PulseClientStream, PulseAudio._streamHandles/WriteBuffers, the Dictionary<nint,...> fields, PulseConnection.Mainloop/Context, Handle<nint> AlsaEnginePcm/AlsaPlayback/PulseEngine* as values. The trace\'s Handle parameters (moved here from step 1 by review pr302-1): AudioTrace.Call (both overloads) and AudioTrace.OwnHandle, IRedirectionProbe.RecordCall/OwnHandle, NoRedirectionProbe and the macOS NoCoreAudioProbe take the stand-in (RedirectedAlsaPcm / RedirectedPulseStream) instead of a Handle.',
      'fit': 'Mostly. The intercepted streams belong to Chromium, not to us: our object is a stand-in whose lifetime the native side drives, so the native pointer is the lookup key inside the hook class only (callbacks convert it to the stand-in first).'},
     {'area': 'mac-metal', 'order': 10, 'after': ['mac-appkit'],
      'shape': 'IMetalWindow (24 members) is handle-first over MetalWindowState/MetalImportState/MetalSignalState behind OpenMetalWindow/MetalImport/MetalSignal; MetalPicture keeps a texture and raw handle it was handed.',

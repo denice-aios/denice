@@ -67,7 +67,7 @@
   },
   "linux-audio": {
    "os": "Linux",
-   "name": "Linux audio (PulseAudio, ALSA, browser audio redirection)"
+   "name": "Linux audio (PulseAudio, ALSA, browser audio redirection and its trace)"
   },
   "linux-patching": {
    "os": "Linux",
@@ -123,7 +123,7 @@
   },
   "desktop-shared": {
    "os": "all",
-   "name": "Shared desktop mixer, audio trace and orb drawing (Denice.Desktop)"
+   "name": "Shared desktop mixer and orb drawing (Denice.Desktop)"
   },
   "posix": {
    "os": "all",
@@ -159,8 +159,8 @@
   "byArea": {
    "abstractions-handle": 1,
    "cef": 16,
-   "desktop-shared": 17,
-   "linux-audio": 568,
+   "desktop-shared": 10,
+   "linux-audio": 575,
    "linux-egl": 74,
    "linux-patching": 61,
    "linux-recording": 221,
@@ -223,7 +223,7 @@
     "handle-wrapper": 4,
     "borrowed-field": 18,
     "callback-raw": 98,
-    "signature": 273,
+    "signature": 280,
     "callback-signature": 142,
     "handle-native": 4,
     "not-disposable": 1,
@@ -321,7 +321,7 @@
    },
    "desktop-shared": {
     "borrowed-field": 3,
-    "signature": 14
+    "signature": 7
    },
    "abstractions-handle": {
     "signature": 1
@@ -354,7 +354,8 @@
    "byArea": {
     "abstractions-handle": 1,
     "cef": 16,
-    "desktop-shared": 17,
+    "desktop-shared": 10,
+    "linux-audio": 7,
     "mac-appkit": 288,
     "mac-audio": 171,
     "mac-metal": 99,
@@ -371,6 +372,9 @@
     "service-interface": 180
    },
    "byAreaPattern": {
+    "linux-audio": {
+     "signature": 7
+    },
     "mac-metal": {
      "service-held": 4,
      "state-split": 8,
@@ -414,7 +418,7 @@
     },
     "desktop-shared": {
      "borrowed-field": 3,
-     "signature": 14
+     "signature": 7
     },
     "abstractions-handle": {
      "signature": 1
@@ -446,7 +450,8 @@
    "byArea": {
     "abstractions-handle": 1,
     "cef": 16,
-    "desktop-shared": 17,
+    "desktop-shared": 10,
+    "linux-audio": 7,
     "win-audio": 160,
     "win-com": 84,
     "win-d3d": 274,
@@ -464,6 +469,9 @@
     "service-interface": 164
    },
    "byAreaPattern": {
+    "linux-audio": {
+     "signature": 7
+    },
     "win-d3d": {
      "state-split": 10,
      "handle-wrapper": 6,
@@ -515,7 +523,7 @@
     },
     "desktop-shared": {
      "borrowed-field": 3,
-     "signature": 14
+     "signature": 7
     },
     "abstractions-handle": {
      "signature": 1
@@ -547,8 +555,8 @@
    "byArea": {
     "abstractions-handle": 1,
     "cef": 16,
-    "desktop-shared": 17,
-    "linux-audio": 568,
+    "desktop-shared": 10,
+    "linux-audio": 575,
     "linux-egl": 74,
     "linux-patching": 61,
     "linux-recording": 221,
@@ -600,7 +608,7 @@
      "handle-wrapper": 4,
      "borrowed-field": 18,
      "callback-raw": 98,
-     "signature": 273,
+     "signature": 280,
      "callback-signature": 142,
      "handle-native": 4,
      "not-disposable": 1,
@@ -620,7 +628,7 @@
     },
     "desktop-shared": {
      "borrowed-field": 3,
-     "signature": 14
+     "signature": 7
     },
     "abstractions-handle": {
      "signature": 1
@@ -853,7 +861,7 @@
    }
   },
   "linux-audio": {
-   "findings": 568,
+   "findings": 575,
    "typesWithFindings": [
     "Denice.CrossPlatform.Linux.Browser.AlsaPlaybackStream",
     "Denice.CrossPlatform.Linux.Browser.AlsaRedirection",
@@ -887,7 +895,10 @@
     "Denice.CrossPlatform.Linux.Native.PulseEngineContext",
     "Denice.CrossPlatform.Linux.Native.PulseEngineRedirection",
     "Denice.CrossPlatform.Linux.Native.PulseEngineStream",
-    "Denice.CrossPlatform.Linux.Native.PulseEngineStreamState"
+    "Denice.CrossPlatform.Linux.Native.PulseEngineStreamState",
+    "Denice.Desktop.Audio.AudioTrace",
+    "Denice.Desktop.Audio.IRedirectionProbe",
+    "Denice.Desktop.Audio.NoRedirectionProbe"
    ],
    "goesAway": [
     "Denice.CrossPlatform.Linux.Browser.LinuxMixerStream",
@@ -912,7 +923,15 @@
     "Denice.CrossPlatform.Linux.Native.PulsePlayback",
     "Denice.CrossPlatform.Linux.Native.PulseStreamFormat",
     "Denice.CrossPlatform.Linux.Native.Registration",
-    "Denice.CrossPlatform.Linux.Registration"
+    "Denice.CrossPlatform.Linux.Registration",
+    "Denice.CrossPlatform.MacOS.Browser.AudioOutputRedirection",
+    "Denice.CrossPlatform.MacOS.Browser.ICoreAudioProbe",
+    "Denice.CrossPlatform.MacOS.Browser.SpeechRedirection",
+    "Denice.CrossPlatform.Windows.Browser.CefAudioSink",
+    "Denice.CrossPlatform.Windows.Browser.IWindowsRedirectionProbe",
+    "Denice.CrossPlatform.Windows.Browser.WaveOutRedirection",
+    "Denice.Desktop.Audio.TraceText",
+    "Denice.Desktop.Registration"
    ],
    "filesWithFindings": [
     "src/Denice.CrossPlatform.Linux.Native/AlsaEnginePcm.cs",
@@ -948,7 +967,10 @@
     "src/Denice.CrossPlatform.Linux/Browser/LinuxRedirectedSource.cs",
     "src/Denice.CrossPlatform.Linux/Browser/PulsePlaybackStream.cs",
     "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs",
-    "src/Denice.CrossPlatform.Linux/Browser/RedirectedStream.cs"
+    "src/Denice.CrossPlatform.Linux/Browser/RedirectedStream.cs",
+    "src/Denice.Desktop/Audio/AudioTrace.cs",
+    "src/Denice.Desktop/Audio/IRedirectionProbe.cs",
+    "src/Denice.Desktop/Audio/NoRedirectionProbe.cs"
    ],
    "callerFiles": [
     "src/Denice.CrossPlatform.Linux.Native/AlsaBufferSizes.cs",
@@ -965,14 +987,22 @@
     "src/Denice.CrossPlatform.Linux/Browser/IPulseRedirection.cs",
     "src/Denice.CrossPlatform.Linux/Browser/LinuxBrowserAudioRedirection.cs",
     "src/Denice.CrossPlatform.Linux/Browser/LinuxMixerOutput.cs",
-    "src/Denice.CrossPlatform.Linux/Registration.cs"
+    "src/Denice.CrossPlatform.Linux/Registration.cs",
+    "src/Denice.CrossPlatform.MacOS/Browser/AudioOutputRedirection.cs",
+    "src/Denice.CrossPlatform.MacOS/Browser/ICoreAudioProbe.cs",
+    "src/Denice.CrossPlatform.MacOS/Browser/SpeechRedirection.cs",
+    "src/Denice.CrossPlatform.Windows/Browser/CefAudioSink.cs",
+    "src/Denice.CrossPlatform.Windows/Browser/IWindowsRedirectionProbe.cs",
+    "src/Denice.CrossPlatform.Windows/Browser/WaveOutRedirection.cs",
+    "src/Denice.Desktop/Audio/TraceText.cs",
+    "src/Denice.Desktop/Registration.cs"
    ],
-   "files": 49,
-   "types": 48,
+   "files": 60,
+   "types": 59,
    "uses": {
     "linux-patching": 16,
     "abstractions-handle": 11,
-    "desktop-shared": 27
+    "desktop-shared": 16
    }
   },
   "linux-patching": {
@@ -1250,7 +1280,8 @@
     "abstractions-handle": 8,
     "mac-appkit": 19,
     "mac-patching": 13,
-    "desktop-shared": 22
+    "desktop-shared": 17,
+    "linux-audio": 5
    }
   },
   "mac-patching": {
@@ -1753,7 +1784,8 @@
    "uses": {
     "abstractions-handle": 7,
     "win-com": 48,
-    "desktop-shared": 12
+    "desktop-shared": 9,
+    "linux-audio": 3
    }
   },
   "win-com": {
@@ -1967,15 +1999,12 @@
    }
   },
   "desktop-shared": {
-   "findings": 17,
+   "findings": 10,
    "typesWithFindings": [
-    "Denice.Desktop.Audio.AudioTrace",
     "Denice.Desktop.Audio.IMixer",
     "Denice.Desktop.Audio.IRedirectedSource",
-    "Denice.Desktop.Audio.IRedirectionProbe",
     "Denice.Desktop.Audio.MixerClaim",
     "Denice.Desktop.Audio.MixerCore",
-    "Denice.Desktop.Audio.NoRedirectionProbe",
     "Denice.Desktop.Frames.OrbScene",
     "Denice.Desktop.Frames.ShapeBase"
    ],
@@ -2006,7 +2035,6 @@
     "Denice.CrossPlatform.MacOS.Browser.StreamRateConverter",
     "Denice.CrossPlatform.PlatformServices",
     "Denice.CrossPlatform.Windows.Browser.CefAudioSink",
-    "Denice.CrossPlatform.Windows.Browser.IWindowsRedirectionProbe",
     "Denice.CrossPlatform.Windows.Browser.RedirectedClientSource",
     "Denice.CrossPlatform.Windows.Browser.RedirectionFailures",
     "Denice.CrossPlatform.Windows.Browser.WasapiMixerOutput",
@@ -2019,7 +2047,6 @@
     "Denice.Desktop.Audio.HostSound",
     "Denice.Desktop.Audio.HostSoundQueue",
     "Denice.Desktop.Audio.IMixerClaim",
-    "Denice.Desktop.Audio.TraceText",
     "Denice.Desktop.Browser.IBrowserAudioRedirection",
     "Denice.Desktop.Browser.RedirectedBrowserAudio",
     "Denice.Desktop.Frames.DesktopFrames",
@@ -2041,13 +2068,10 @@
     "Denice.Desktop.Registration"
    ],
    "filesWithFindings": [
-    "src/Denice.Desktop/Audio/AudioTrace.cs",
     "src/Denice.Desktop/Audio/IMixer.cs",
     "src/Denice.Desktop/Audio/IRedirectedSource.cs",
-    "src/Denice.Desktop/Audio/IRedirectionProbe.cs",
     "src/Denice.Desktop/Audio/MixerClaim.cs",
     "src/Denice.Desktop/Audio/MixerCore.cs",
-    "src/Denice.Desktop/Audio/NoRedirectionProbe.cs",
     "src/Denice.Desktop/Frames/OrbScene.cs",
     "src/Denice.Desktop/Frames/ShapeBase.cs"
    ],
@@ -2077,7 +2101,6 @@
     "src/Denice.CrossPlatform.MacOS/Browser/StreamRateConverter.cs",
     "src/Denice.CrossPlatform.MacOS/PlatformServices.cs",
     "src/Denice.CrossPlatform.Windows/Browser/CefAudioSink.cs",
-    "src/Denice.CrossPlatform.Windows/Browser/IWindowsRedirectionProbe.cs",
     "src/Denice.CrossPlatform.Windows/Browser/RedirectedClientSource.cs",
     "src/Denice.CrossPlatform.Windows/Browser/RedirectionFailures.cs",
     "src/Denice.CrossPlatform.Windows/Browser/WasapiMixerOutput.cs",
@@ -2091,7 +2114,6 @@
     "src/Denice.Desktop/Audio/HostSound.cs",
     "src/Denice.Desktop/Audio/HostSoundQueue.cs",
     "src/Denice.Desktop/Audio/IMixerClaim.cs",
-    "src/Denice.Desktop/Audio/TraceText.cs",
     "src/Denice.Desktop/Browser/IBrowserAudioRedirection.cs",
     "src/Denice.Desktop/Browser/RedirectedBrowserAudio.cs",
     "src/Denice.Desktop/Frames/DesktopFrames.cs",
@@ -2107,8 +2129,8 @@
     "src/Denice.Desktop/Frames/ShapePainter.cs",
     "src/Denice.Desktop/Registration.cs"
    ],
-   "files": 63,
-   "types": 67,
+   "files": 58,
+   "types": 62,
    "uses": {
     "cef": 2
    }
@@ -6182,7 +6204,7 @@
     "other": 13
    },
    "linux-audio": {
-    "into-service": 36,
+    "into-service": 38,
     "other": 135,
     "owner-to-owner": 6
    },
@@ -6245,7 +6267,7 @@
     "other": 1
    },
    "desktop-shared": {
-    "into-service": 3,
+    "into-service": 1,
     "other": 1
    }
   },
@@ -6300,36 +6322,6 @@
     "callee": "Denice.Desktop.Audio.IRedirectedSource::MixInto",
     "crosses": "argument 'source' (Handle)",
     "fileLine": "src/Denice.Desktop/Audio/MixerCore.cs:247",
-    "os": [
-     "Linux",
-     "Windows",
-     "macOS"
-    ],
-    "kind": "into-service",
-    "area": "desktop-shared",
-    "handle": true,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.Desktop.Audio.AudioTrace",
-    "callee": "Denice.Desktop.Audio.IRedirectionProbe::OwnHandle",
-    "crosses": "argument 'stream' (Handle)",
-    "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
-    "os": [
-     "Linux",
-     "Windows",
-     "macOS"
-    ],
-    "kind": "into-service",
-    "area": "desktop-shared",
-    "handle": true,
-    "nativeName": false
-   },
-   {
-    "caller": "Denice.Desktop.Audio.AudioTrace",
-    "callee": "Denice.Desktop.Audio.IRedirectionProbe::RecordCall",
-    "crosses": "argument 'stream' (Handle)",
-    "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
     "os": [
      "Linux",
      "Windows",
@@ -6802,6 +6794,36 @@
     "fileLine": "src/Denice.CrossPlatform.Linux/Browser/PulseRedirection.cs:234",
     "os": [
      "Linux"
+    ],
+    "kind": "into-service",
+    "area": "linux-audio",
+    "handle": true,
+    "nativeName": false
+   },
+   {
+    "caller": "Denice.Desktop.Audio.AudioTrace",
+    "callee": "Denice.Desktop.Audio.IRedirectionProbe::OwnHandle",
+    "crosses": "argument 'stream' (Handle)",
+    "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
+    "os": [
+     "Linux",
+     "Windows",
+     "macOS"
+    ],
+    "kind": "into-service",
+    "area": "linux-audio",
+    "handle": true,
+    "nativeName": false
+   },
+   {
+    "caller": "Denice.Desktop.Audio.AudioTrace",
+    "callee": "Denice.Desktop.Audio.IRedirectionProbe::RecordCall",
+    "crosses": "argument 'stream' (Handle)",
+    "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
+    "os": [
+     "Linux",
+     "Windows",
+     "macOS"
     ],
     "kind": "into-service",
     "area": "linux-audio",
@@ -21568,7 +21590,7 @@
      "removed from the hook's table when the native side frees it"
     ]
    ],
-   "removes": "PulseEngineStreamState, AlsaEnginePcmState, PulseClientPlayback behind PulseClientStream, PulseAudio._streamHandles/WriteBuffers, the Dictionary<nint,...> fields, PulseConnection.Mainloop/Context, Handle<nint> AlsaEnginePcm/AlsaPlayback/PulseEngine* as values.",
+   "removes": "PulseEngineStreamState, AlsaEnginePcmState, PulseClientPlayback behind PulseClientStream, PulseAudio._streamHandles/WriteBuffers, the Dictionary<nint,...> fields, PulseConnection.Mainloop/Context, Handle<nint> AlsaEnginePcm/AlsaPlayback/PulseEngine* as values. The trace's Handle parameters (moved here from step 1 by review pr302-1): AudioTrace.Call (both overloads) and AudioTrace.OwnHandle, IRedirectionProbe.RecordCall/OwnHandle, NoRedirectionProbe and the macOS NoCoreAudioProbe take the stand-in (RedirectedAlsaPcm / RedirectedPulseStream) instead of a Handle.",
    "fit": "Mostly. The intercepted streams belong to Chromium, not to us: our object is a stand-in whose lifetime the native side drives, so the native pointer is the lookup key inside the hook class only (callbacks convert it to the stand-in first)."
   },
   {
@@ -22889,159 +22911,6 @@
    "os": "Linux",
    "rid": "linux-x64",
    "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
-   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.Call(Handle, string, string?) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
-   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.Call(Handle, string, string?) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
-   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.Call(Handle, string, string?) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:59",
-   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, ref TraceText)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.Call(Handle, string, ref TraceText) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:59",
-   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, ref TraceText)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.Call(Handle, string, ref TraceText) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:59",
-   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, ref TraceText)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.Call(Handle, string, ref TraceText) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
-   "message": "parameter 'stream' of 'AudioTrace.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.OwnHandle(Handle) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
-   "message": "parameter 'stream' of 'AudioTrace.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.OwnHandle(Handle) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
-   "message": "parameter 'stream' of 'AudioTrace.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "AudioTrace.OwnHandle(Handle) parameter 'stream'",
-   "class": "AudioTrace",
-   "pattern": "signature",
-   "detail": "non-private member of another class, struct or record",
-   "site": "other-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.AudioTrace"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
    "fileLine": "src/Denice.Desktop/Audio/IMixer.cs:37",
    "message": "interface member 'source' of 'IMixer.Register(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
    "place": "interface member",
@@ -23189,108 +23058,6 @@
    "site": "service-interface",
    "area": "desktop-shared",
    "holderType": "Denice.Desktop.Audio.IRedirectedSource"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:31",
-   "message": "interface member 'stream' of 'IRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
-   "class": "IRedirectionProbe",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:31",
-   "message": "interface member 'stream' of 'IRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
-   "class": "IRedirectionProbe",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:31",
-   "message": "interface member 'stream' of 'IRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
-   "class": "IRedirectionProbe",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:35",
-   "message": "interface member 'stream' of 'IRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
-   "class": "IRedirectionProbe",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:35",
-   "message": "interface member 'stream' of 'IRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
-   "class": "IRedirectionProbe",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:35",
-   "message": "interface member 'stream' of 'IRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "interface member",
-   "nativeType": "Handle",
-   "member": "IRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
-   "class": "IRedirectionProbe",
-   "pattern": "signature",
-   "detail": "member of a located service interface: callers hold the native value",
-   "site": "service-interface",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
   },
   {
    "rule": "DN0113",
@@ -23495,108 +23262,6 @@
    "site": "service-class",
    "area": "desktop-shared",
    "holderType": "Denice.Desktop.Audio.MixerCore"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:33",
-   "message": "parameter 'stream' of 'NoRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "NoRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
-   "class": "NoRedirectionProbe",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:33",
-   "message": "parameter 'stream' of 'NoRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "NoRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
-   "class": "NoRedirectionProbe",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:33",
-   "message": "parameter 'stream' of 'NoRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "NoRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
-   "class": "NoRedirectionProbe",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Linux",
-   "rid": "linux-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:39",
-   "message": "parameter 'stream' of 'NoRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "NoRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
-   "class": "NoRedirectionProbe",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "macOS",
-   "rid": "osx-arm64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:39",
-   "message": "parameter 'stream' of 'NoRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "NoRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
-   "class": "NoRedirectionProbe",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
-  },
-  {
-   "rule": "DN0113",
-   "os": "Windows",
-   "rid": "win-x64",
-   "assembly": "Denice.Desktop",
-   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:39",
-   "message": "parameter 'stream' of 'NoRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
-   "place": "parameter",
-   "nativeType": "Handle",
-   "member": "NoRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
-   "class": "NoRedirectionProbe",
-   "pattern": "signature",
-   "detail": "non-private member of a located service class",
-   "site": "service-class",
-   "area": "desktop-shared",
-   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
   },
   {
    "rule": "DN0115",
@@ -32845,6 +32510,363 @@
    "site": "other-class",
    "area": "linux-audio",
    "holderType": "Denice.CrossPlatform.Linux.Native.PulseAudio.WriteBuffer"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
+   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.Call(Handle, string, string?) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
+   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.Call(Handle, string, string?) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:53",
+   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.Call(Handle, string, string?) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:59",
+   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, ref TraceText)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.Call(Handle, string, ref TraceText) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:59",
+   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, ref TraceText)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.Call(Handle, string, ref TraceText) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:59",
+   "message": "parameter 'stream' of 'AudioTrace.Call(Handle, string, ref TraceText)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.Call(Handle, string, ref TraceText) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
+   "message": "parameter 'stream' of 'AudioTrace.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.OwnHandle(Handle) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
+   "message": "parameter 'stream' of 'AudioTrace.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.OwnHandle(Handle) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/AudioTrace.cs:69",
+   "message": "parameter 'stream' of 'AudioTrace.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "AudioTrace.OwnHandle(Handle) parameter 'stream'",
+   "class": "AudioTrace",
+   "pattern": "signature",
+   "detail": "non-private member of another class, struct or record",
+   "site": "other-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.AudioTrace"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:31",
+   "message": "interface member 'stream' of 'IRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
+   "class": "IRedirectionProbe",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:31",
+   "message": "interface member 'stream' of 'IRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
+   "class": "IRedirectionProbe",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:31",
+   "message": "interface member 'stream' of 'IRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
+   "class": "IRedirectionProbe",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:35",
+   "message": "interface member 'stream' of 'IRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
+   "class": "IRedirectionProbe",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:35",
+   "message": "interface member 'stream' of 'IRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
+   "class": "IRedirectionProbe",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/IRedirectionProbe.cs:35",
+   "message": "interface member 'stream' of 'IRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "interface member",
+   "nativeType": "Handle",
+   "member": "IRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
+   "class": "IRedirectionProbe",
+   "pattern": "signature",
+   "detail": "member of a located service interface: callers hold the native value",
+   "site": "service-interface",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.IRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:33",
+   "message": "parameter 'stream' of 'NoRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "NoRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
+   "class": "NoRedirectionProbe",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:33",
+   "message": "parameter 'stream' of 'NoRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "NoRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
+   "class": "NoRedirectionProbe",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:33",
+   "message": "parameter 'stream' of 'NoRedirectionProbe.RecordCall(Handle, string, string?)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "NoRedirectionProbe.RecordCall(Handle, string, string?) parameter 'stream'",
+   "class": "NoRedirectionProbe",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Linux",
+   "rid": "linux-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:39",
+   "message": "parameter 'stream' of 'NoRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "NoRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
+   "class": "NoRedirectionProbe",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "macOS",
+   "rid": "osx-arm64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:39",
+   "message": "parameter 'stream' of 'NoRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "NoRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
+   "class": "NoRedirectionProbe",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
+  },
+  {
+   "rule": "DN0113",
+   "os": "Windows",
+   "rid": "win-x64",
+   "assembly": "Denice.Desktop",
+   "fileLine": "src/Denice.Desktop/Audio/NoRedirectionProbe.cs:39",
+   "message": "parameter 'stream' of 'NoRedirectionProbe.OwnHandle(Handle)' carries the native value 'Handle': only a private field of the one class that creates and releases it may hold a native value",
+   "place": "parameter",
+   "nativeType": "Handle",
+   "member": "NoRedirectionProbe.OwnHandle(Handle) parameter 'stream'",
+   "class": "NoRedirectionProbe",
+   "pattern": "signature",
+   "detail": "non-private member of a located service class",
+   "site": "service-class",
+   "area": "linux-audio",
+   "holderType": "Denice.Desktop.Audio.NoRedirectionProbe"
   },
   {
    "rule": "DN0113",
