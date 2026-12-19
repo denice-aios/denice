@@ -85,6 +85,9 @@ public class NativeOwnersReportAnalyzerTests
 
                 [DllImport("cuda", EntryPoint = "cuMemAlloc_v2")]
                 internal static extern int MemAlloc(out ulong pointer, nuint bytes);
+
+                [DllImport("audio", EntryPoint = "AudioConverterNew")]
+                internal static extern unsafe int ConverterNew(nint* converter);
             }
 
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -138,6 +141,11 @@ public class NativeOwnersReportAnalyzerTests
                     int status = Gl.MemAlloc(out ulong pointer, 8);
                     cuda.Use(pointer);
                     cuda.Result(status);
+                    nint converter;
+                    unsafe
+                    {
+                        cuda.Result(Gl.ConverterNew(&converter));
+                    }
                 }
             }
         }
@@ -198,6 +206,7 @@ public class NativeOwnersReportAnalyzerTests
         Assert.Contains("name|Denice.Product.Texture::Name", records);
         Assert.Contains("name|Denice.Product.Textures::Make", records);
         Assert.DoesNotContain(records, record => record.Contains("Error", StringComparison.Ordinal) && record.StartsWith("name|", StringComparison.Ordinal));
+        Assert.DoesNotContain(records, record => record.Contains("Result", StringComparison.Ordinal) && !record.StartsWith("reference|", StringComparison.Ordinal));
     }
 
     [Fact]

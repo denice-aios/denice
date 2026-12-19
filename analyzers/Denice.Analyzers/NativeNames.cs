@@ -215,7 +215,7 @@ internal sealed class NativeNames
         IConversionOperation conversion => IsSeed(conversion.Operand),
         IParenthesizedOperation parenthesized => IsSeed(parenthesized.Operand),
         IInvocationOperation invocation => NativeThings.IsNameCreation(invocation.TargetMethod) && IsInteger(invocation.TargetMethod.ReturnType)
-            && !invocation.TargetMethod.Parameters.Any(parameter => parameter.RefKind is RefKind.Out or RefKind.Ref),
+            && !invocation.TargetMethod.Parameters.Any(parameter => parameter.RefKind is RefKind.Out or RefKind.Ref || parameter.Type is IPointerTypeSymbol),
         _ => false,
     };
 

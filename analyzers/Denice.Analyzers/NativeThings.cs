@@ -89,7 +89,8 @@ internal sealed class NativeThings
     /// (a GL texture from <c>glGenTextures</c>, a GL program from <c>glCreateProgram</c>, a CUDA device pointer from
     /// <c>cuMemAlloc</c>). The call is a native declaration (a P/Invoke, read by its entry point, or the Invoke of a
     /// delegate marked <c>[UnmanagedFunctionPointer]</c>, read by the delegate's name) whose name says it makes something
-    /// (gen, create, alloc, new); its integer out arguments and its integer return are the names it made.
+    /// (gen, create, alloc, new); its integer out arguments are the names it made, and so is its integer return when it has no out,
+    /// ref or pointer argument (otherwise the return is a status: cuMemAlloc, AudioConverterNew).
     /// </summary>
     /// <param name="method">The called method.</param>
     /// <returns><see langword="true"/> when it does.</returns>
