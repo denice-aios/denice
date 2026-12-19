@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Denice: P/Invoke ownership markings (quick)</title>
+<link rel="stylesheet" href="components.css">
+<style>
+  body { margin: 0; padding: 14px 18px; font: 14px/1.35 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  .rule { margin: 0 0 6px; }
+  .bar { display: flex; gap: 14px; align-items: center; margin: 4px 0 10px; color: #555; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  th { font-size: 12px; color: #555; font-weight: 600; position: sticky; top: 0; background: #fff; }
+  code { font-size: 12.5px; }
+  td.rec { white-space: nowrap; font-weight: 600; }
+  .opts button { font: inherit; font-size: 12.5px; margin: 0 4px 2px 0; padding: 2px 7px; border: 1px solid #aaa; border-radius: 4px; background: #fff; cursor: pointer; }
+  .opts button.on { background: #2d6cdf; border-color: #2d6cdf; color: #fff; }
+  .opts button.rec::after { content: " ★"; }
+  tr.done td { color: #888; }
+  .grp { display: flex; gap: 10px; align-items: baseline; }
+  .grp button { font-size: 12.5px; }
+  a { color: #2d6cdf; }
+</style>
+</head>
+<body>
+<h1>P/Invoke ownership markings: quick review</h1>
+<p class="rule"><b>Rule:</b> a P/Invoke counts as creating something we own only if its declaration is marked <code>[return: Owned]</code> (or <code>[Owned] out</code>). Unmarked means borrowed, or not a handle. ★ = recommended. Answers are shared with the <a href="pinvoke-markings.html">full page</a>.</p>
+<div class="bar"><span id="progress"></span><button id="export">Export answers</button></div>
+
+<h2>Decide (10)</h2>
+<table id="decide"><thead><tr><th>#</th><th>What</th><th>Fact</th><th>Choose</th></tr></thead><tbody></tbody></table>
+
+<h2>The rest: agree or change (<span id="restCount"></span>)</h2>
+<div id="rest"></div>
+
+<script>
+(async function () {
+  "use strict";
+  const KEY = "denice.pinvoke-markings.answers";
+  const answers = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+  const save = () => { localStorage.setItem(KEY, JSON.stringify(answers)); progress(); };
+  const all = (await fetch("data/pinvoke-markings.json", { cache: "no-store" }).then(r => r.json())).markings;
+  const idOf = m => `${m.class}.${m.method}|${m.entryPoint}`;
+  const find = (ep, method) => all.find(m => m.entryPoint === ep && (!method || m.method === method));
+  const MARKS = ["Owned", "Not owned", "Not a handle", "Kept for the process"];
+  const h = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const k of kids) e.append(k); return e; };
+  const code = t => h("code", null, t);
+
+  // A row decision: key = the row id; the answer is a marking.
+  const row = (ep, method, fact) => ({ key: idOf(find(ep, method)), what: [code(ep)], fact, options: MARKS, rec: find(ep, method).proposed, rows: [find(ep, method)] });
+  const decisions = [
+    { key: "decision:pulse-leak", what: [code("pa_context_get_module_info_list"), " + ", code("pa_context_unload_module"), " (Linux proof code)"],
+      fact: "Leak: the operations are unref'd only after the 5 s wait succeeds; on timeout it throws and they leak.",
+      options: ["Fix: release in a finally block", "Leave it"], rec: "Fix: release in a finally block" },
+    { key: "decision:objc-message", what: [code("objc_msgSend"), " declared as ", code("Message")],
+      fact: "One declaration serves alloc/new results (owned) and plain lookups (borrowed). No single marking is right.",
+      options: ["Split into two declarations", "Mark it Owned", "Leave unmarked"], rec: "Split into two declarations" },
+    { key: "decision:egl-display", what: [code("eglGetDisplay"), " + ", code("EGL_GetPlatformDisplayEXT")],
+      fact: "Every call returns the same display. eglTerminate undoes eglInitialize, not the lookup.",
+      options: ["Not owned", "Owned"], rec: "Not owned" },
+    row("gst_plugin_get_filename", null, "Returns const gchar*, owned by the plugin; we copy it at once."),
+    row("gst_object_ref_sink", null, "Returns its argument; sinks the floating ref. We release through the argument."),
+    row("CMClockGetHostTimeClock", null, "A singleton; \"Get\" in the name means not owned (Core Foundation Get rule)."),
+    row("MTLCreateSystemDefaultDevice", null, "The SDK header marks it NS_RETURNS_RETAINED, so the caller owns it."),
+    row("WTHelperProvDataFromStateData", null, "Points into the WinVerifyTrust state; freed when we close the state."),
+    row("WTHelperGetProvSignerFromChain", null, "Points into the WinVerifyTrust state; freed when we close the state."),
+    row("WTHelperGetProvCertFromChain", null, "Points into the WinVerifyTrust state; freed when we close the state."),
+  ];
+  // Problem decisions also cover their rows; those rows don't appear again below.
+  const covered = new Set(decisions.flatMap(d => d.rows ? d.rows.map(idOf) : []));
+  for (const ep of ["pa_context_get_module_info_list", "pa_context_unload_module", "eglGetDisplay", "EGL_GetPlatformDisplayEXT"]) all.filter(m => m.entryPoint === ep).forEach(m => covered.add(idOf(m)));
+  covered.add(idOf(find("objc_msgSend", "Message")));
+
+  const choose = (key, label, rec, isRow) => {
+    if (answers[key]?.marking === label) delete answers[key];
+    else answers[key] = { answer: isRow ? (label === rec ? "agree" : "change") : (label === rec ? "agree" : "change"), marking: label, note: answers[key]?.note ?? "" };
+    save(); render();
+  };
+  const buttons = (key, options, rec, isRow) => {
+    const d = h("div", "opts");
+    for (const o of options) { const b = h("button", (o === rec ? "rec " : "") + (answers[key]?.marking === o ? "on" : ""), o); b.onclick = () => choose(key, o, rec, isRow); d.append(b); }
+    return d;
+  };
+
+  const rest = all.filter(m => !covered.has(idOf(m)));
+  document.getElementById("restCount").textContent = rest.length;
+  const groups = ["Owned", "Not owned", "Not a handle"].map(g => [g, rest.filter(m => m.proposed === g)]).filter(([, r]) => r.length);
+  const shortLib = l => l.replace(/^.*\//, "");
+  const shortRel = t => (t || "").replace(/,?\s*src\/\S+/g, "").replace(/\s*\(.*$/, "").trim();
+
+  function render() {
+    const tb = document.querySelector("#decide tbody"); tb.replaceChildren();
+    decisions.forEach((d, i) => {
+      const tr = h("tr", answers[d.key] ? "done" : null, h("td", null, String(i + 1)), h("td", null, ...d.what), h("td", null, d.fact), h("td", null, buttons(d.key, d.options, d.rec, !!d.rows)));
+      tb.append(tr);
+    });
+    const host = document.getElementById("rest"); host.replaceChildren();
+    for (const [g, rows] of groups) {
+      const all1 = h("button", null, `Agree to all ${rows.length}`);
+      all1.onclick = () => { for (const m of rows) if (!answers[idOf(m)]) answers[idOf(m)] = { answer: "agree", marking: g, note: "" }; save(); render(); };
+      host.append(h("div", "grp", h("h2", null, `Proposed: ${g} (${rows.length})`), all1));
+      const t = h("table", null, h("thead", null, h("tr", null, ...["OS", "Function", "Library", "Hands back", "Released by", "Choose"].map(x => h("th", null, x)))));
+      const body = h("tbody");
+      for (const m of rows) body.append(h("tr", answers[idOf(m)] ? "done" : null, h("td", null, m.os), h("td", null, code(m.entryPoint)), h("td", null, shortLib(m.library)), h("td", null, m.handsBack.replace(/^returns /, "")), h("td", null, g === "Owned" ? code(m.releaseFunction.replace(/\s*\(.*$/, "")) : "—"), h("td", null, buttons(idOf(m), MARKS, g, true))));
+      t.append(body); host.append(t);
+    }
+    progress();
+  }
+  function progress() {
+    const d = decisions.filter(x => answers[x.key]).length, r = rest.filter(m => answers[idOf(m)]).length;
+    document.getElementById("progress").textContent = `Decided ${d} of ${decisions.length} · rest ${r} of ${rest.length}`;
+  }
+  document.getElementById("export").onclick = () => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(answers, null, 1)], { type: "application/json" }));
+    a.download = "pinvoke-markings-answers.json"; a.click();
+  };
+  render();
+})();
+</script>
+</body>
+</html>
