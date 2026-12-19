@@ -212,14 +212,16 @@ public class NativeValueConfinementAnalyzerTests
     }
 
     [Theory]
-    [InlineData("(nint)(-1)")]
-    [InlineData("-1")]
-    [InlineData("new IntPtr(-1)")]
-    public async Task ALibraryHandleFieldAlsoResetToAConstantSentinel_IsKeptForTheProcess(string sentinel)
+    [InlineData("_library = (nint)(-1)")]
+    [InlineData("_library = -1")]
+    [InlineData("_library = new IntPtr(-1)")]
+    [InlineData("_ = System.Threading.Interlocked.Exchange(ref _library, (nint)(-1))")]
+    [InlineData("System.Threading.Volatile.Write(ref _library, (nint)(-1))")]
+    public async Task ALibraryHandleFieldAlsoResetToAConstantSentinel_IsKeptForTheProcess(string reset)
     {
         string members = $$"""
                     private static nint _library = NativeLibrary.Load("libasound.so.2");
-                    public void Forget() { _library = {{sentinel}}; }
+                    public void Forget() { {{reset}}; }
             """;
 
         Assert.Empty(await RunAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members), NativeOwnerFixture.NativeAssembly));

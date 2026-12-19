@@ -512,7 +512,7 @@ internal sealed partial class OwnershipFacts
                     if (parameter.RefKind == RefKind.Ref && argument.Parent is IInvocationOperation call
                         && call.Arguments.FirstOrDefault(other => string.Equals(other.Parameter?.Name, "value", System.StringComparison.Ordinal)) is { } value)
                     {
-                        Store(body, slot, body.ValueOf(value.Value), null);
+                        Store(body, slot, value.Value, null);
                     }
                     else
                     {
