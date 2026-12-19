@@ -47,7 +47,7 @@ public sealed class PulseRedirectionTests
     {
         // Released without a disconnect, the stream leaves the mixer in its own Dispose; that leave fails here.
         using TestLayer t = Install();
-        t.Wrap<IMixer>(real => new LeaveFailingMixer(real));
+        t.Use<IMixer>(new LeaveFailingMixer(_core));
         nint stream = NewStream(Context, PulsePlaybackStream.Float32, MixerCore.SampleRate, 2);
         Assert.Equal(0, _engine.ConnectPlayback(stream, "denice_explicit", null, StartCorked));
         Assert.Equal(1, _core.RegisteredSources);
