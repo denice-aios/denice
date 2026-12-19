@@ -2222,7 +2222,8 @@ jobs:
 
   # Tests the developer setup (eng/devsetup.sh on macOS and Linux, eng/devsetup.ps1 on Windows) without the network:
   # each tool found in its installer's default place even off PATH, the pins read from the files CI reads, install adding
-  # only what is missing with no profile edits, administrator tools checked only, and run building the real app.
+  # only what is missing with no profile edits, administrator tools checked only, and run building the real app. Also
+  # the build slots end to end with real builds (eng/test-build-slots.sh).
   devsetup-checks:
     needs: plan
     if: contains(needs.plan.outputs.run, '"devsetup-checks"')
@@ -2259,6 +2260,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/ci-rerun.ps1 --help
+      # The build slots end to end with real builds (eng/test-build-slots.sh): a second build waits for the one slot, a
+      # build started by a build runs inside its slot, and a killed holder frees it. Git Bash on Windows.
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Build slots end to end (eng/test-build-slots.sh)
+        shell: bash
+        run: eng/test-build-slots.sh
+      # The same test with 2 slots, a broken limit for its checks, must fail, and for that reason: the second build
+      # finishes without waiting. Proves the test catches a limit that does not hold.
+      - name: Build slots end to end catches a broken limit (eng/test-build-slots.sh 2 must fail)
+        shell: bash
+        run: |
+          if eng/test-build-slots.sh 2 > broken-limit.log 2>&1; then
+            cat broken-limit.log
+            echo "::error::eng/test-build-slots.sh passed with 2 slots, so it does not catch a broken limit"
+            exit 1
+          fi
+          grep -F "FAIL second finished without waiting for the slot" broken-limit.log \
+            || { cat broken-limit.log; echo "::error::eng/test-build-slots.sh 2 failed for another reason"; exit 1; }
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:
