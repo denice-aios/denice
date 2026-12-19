@@ -149,6 +149,10 @@ internal sealed partial class OwnershipFacts
                 return body.ContentsOf(made, _types).SelectMany(element => OriginsOf(body.ValueOf(element), body, holder, followAll, depth, visited));
             case IConversionOperation conversion:
                 return ConvertedOrigins(conversion.Operand, body, holder, followAll, depth, visited);
+            case IObjectCreationOperation { Type.SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr } constant
+                when constant.Arguments.All(argument => argument.Value.ConstantValue.HasValue):
+                // A raw value made from a constant (a sentinel such as new IntPtr(-1)) is no native thing to release.
+                return Enumerable.Empty<ValueOrigin>();
             case IObjectCreationOperation { Type: INamedTypeSymbol handle } when _natives.IsHandleBox(handle) && !_natives.OwnsItsHandle(handle) && !_natives.IsValueBox(handle):
                 // A Handle to one of this process's own objects boxes no native value.
                 return Enumerable.Empty<ValueOrigin>();

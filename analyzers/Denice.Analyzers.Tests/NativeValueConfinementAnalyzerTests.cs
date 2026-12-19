@@ -152,6 +152,17 @@ public class NativeValueConfinementAnalyzerTests
     }
 
     [Fact]
+    public async Task ANativeOwnersStaticFieldHoldingAConstantSentinel_IsNotReported()
+    {
+        const string members = """
+                    private static readonly IntPtr NoUser = new(-1);
+            """;
+        string source = NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members);
+
+        Assert.Empty(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
+    }
+
+    [Fact]
     public async Task ANativeOwnersStaticFieldHoldingAnythingButALibraryHandleOrExport_IsReported()
     {
         const string members = """
