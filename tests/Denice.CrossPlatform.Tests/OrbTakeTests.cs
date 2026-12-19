@@ -63,7 +63,8 @@ public sealed class OrbTakeTests
     {
         // Tim: "we need the logo really split up into it's parts to provide a 3D (think coin) shape.  That way it can
         // rotate."
-        IReadOnlyList<ShapeObject> parts = OrbCoin.Aaie.Parts;
+        using OrbCoin coin = OrbCoin.Load();
+        IReadOnlyList<ShapeObject> parts = coin.Parts;
         parts.Should().HaveCountGreaterThanOrEqualTo(12, "the body, the spine, the crown, the five leaves and the five icons");
         parts.Should().AllSatisfy(part => part.Depth.Kind.Should().Be(ShapeDepthKind.Extrude));
         parts.Where(part => !string.Equals(part.Name, "coin-body", StringComparison.Ordinal)).Should().AllSatisfy(part => part.Base.Kind.Should().Be(ShapeKind.Symbol, "each part is its curve outlines, with their holes"));

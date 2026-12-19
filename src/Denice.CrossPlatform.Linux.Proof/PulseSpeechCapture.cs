@@ -21,7 +21,7 @@ namespace Denice.CrossPlatform.Linux.Proof;
 /// so Chromium's libspeechd, which reads the native environment, connects to the private daemon. Every libpulse call is
 /// IPulseAudio's; the captured fragments arrive as spans.
 /// </summary>
-internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader
+internal sealed class PulseSpeechCapture : MixerSource, IPulseStreamReader
 {
     private const string SinkPrefix = "denice_speech_";
     private const int OperationRunning = 0;

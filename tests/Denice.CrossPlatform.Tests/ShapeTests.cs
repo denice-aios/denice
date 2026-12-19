@@ -35,19 +35,25 @@ public sealed class ShapeTests
             """{"kind": "curveOutline", "svg": "M0 0 C1 0 1 1 0 1 Z"}""",
             """{"kind": "symbol", "svg": "M-1 -1 H1 V1 H-1 Z M-0.5 -0.5 H0.5 V0.5 H-0.5 Z"}""",
         ];
-        ShapeKind[] kinds = [.. data.Select(entry => ShapeBase.FromData(JsonDocument.Parse(entry).RootElement, SKMatrix.Identity).Kind)];
+        ShapeKind[] kinds = [.. data.Select(KindOf)];
 
         kinds.Should().Equal(Enum.GetValues<ShapeKind>());
-        ShapeBase.FromData(JsonDocument.Parse(data[8]).RootElement, SKMatrix.Identity).Rings.Should().HaveCount(2, "a symbol keeps its holes");
-        ShapeBase.Rectangle(2, 1).Rings[0].Should().HaveCount(4, "a straight run is kept as its ends only");
+        using (ShapeBase symbol = ShapeBase.FromData(JsonDocument.Parse(data[8]).RootElement, SKMatrix.Identity))
+        {
+            symbol.Rings.Should().HaveCount(2, "a symbol keeps its holes");
+        }
+
+        using ShapeBase rectangle = ShapeBase.Rectangle(2, 1);
+        rectangle.Rings[0].Should().HaveCount(4, "a straight run is kept as its ends only");
         FluentActions.Invoking(() => ShapeBase.FromData(JsonDocument.Parse("""{"kind": "torus"}""").RootElement, SKMatrix.Identity)).Should().Throw<InvalidDataException>();
     }
 
     [Fact]
-    public void EachBase_DrawsItsCurvesExactlyAsThePathItWasMadeFrom_AndKeepsNoPath()
+    public void EachBase_DrawsItsCurvesExactlyAsThePathItWasMadeFrom_FromOnePathMadeInItsConstructorAndReleasedInDispose()
     {
-        // The base keeps only the tracing of its curves and makes the path inside its drawing: the same pixels, and the
-        // same points handed to Skia, as the path made directly. The arc parses to conics, the symbol fills even-odd.
+        // The base makes its path once, in its constructor, from the tracing of its curves: the same pixels, and the same
+        // points handed to Skia, as the path made directly. The arc parses to conics, the symbol fills even-odd. Drawing
+        // makes nothing: the same path is drawn every time, until the base's Dispose releases it.
         const string Arcs = "M-1 0 A1 1 0 0 1 1 0 Q0 1 -1 0 Z";
         const string Holed = "M-1 -1 H1 V1 H-1 Z M-0.5 -0.5 H0.5 V0.5 H-0.5 Z";
         var units = new SKMatrix(0.9f, 0.1f, 0.05f, -0.2f, -0.8f, 0.1f, 0, 0, 1);
@@ -62,19 +68,32 @@ public sealed class ShapeTests
         ];
 
         using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White, Style = SKPaintStyle.Fill };
-        foreach ((ShapeBase shape, Func<SKPath> made) in cases)
+        try
         {
-            using SKPath path = made();
-            Drawn(canvas => shape.DrawCurves(canvas, paint), canvas => canvas.DrawPath(path, paint)).Should().Be(0, $"a {shape.Kind} is drawn from its tracing as from the path it was made from");
-            Drawn(canvas => shape.DrawCurves(canvas, paint), _ => { }).Should().BePositive($"a {shape.Kind} draws something");
-            shape.CurvePoints.Should().Be(path.PointCount);
+            foreach ((ShapeBase shape, Func<SKPath> made) in cases)
+            {
+                using SKPath path = made();
+                SKPath kept = Curves(shape);
+                Drawn(canvas => shape.DrawCurves(canvas, paint), canvas => canvas.DrawPath(path, paint)).Should().Be(0, $"a {shape.Kind} is drawn from its curves as from the path it was made from");
+                Drawn(canvas => shape.DrawCurves(canvas, paint), _ => { }).Should().BePositive($"a {shape.Kind} draws something");
+                shape.CurvePoints.Should().Be(path.PointCount);
+                Curves(shape).Should().BeSameAs(kept, $"drawing a {shape.Kind} makes no path");
+                shape.Dispose();
+                kept.Handle.Should().Be(0, $"a {shape.Kind}'s Dispose releases its path");
+            }
+        }
+        finally
+        {
+            foreach ((ShapeBase shape, _) in cases)
+            {
+                shape.Dispose();
+            }
         }
 
-        typeof(ShapeBase).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
-            .Should().NotContain(field => typeof(SKNativeObject).IsAssignableFrom(field.FieldType), "a base keeps no Skia object");
+        using ShapeBase point = ShapeBase.Point();
         using var pixel = new SKBitmap(1, 1);
         using var onPixel = new SKCanvas(pixel);
-        FluentActions.Invoking(() => ShapeBase.Point().DrawCurves(onPixel, paint)).Should().Throw<InvalidOperationException>("a point has no curves");
+        FluentActions.Invoking(() => point.DrawCurves(onPixel, paint)).Should().Throw<InvalidOperationException>("a point has no curves");
     }
 
     [Fact]
@@ -89,10 +108,10 @@ public sealed class ShapeTests
         turned[^1].Should().Be(turned[0], "a revolution comes round to where it began");
         new ShapeDepth(ShapeDepthKind.Sweep, Path: [Vector3.Zero, Vector3.UnitZ, 2 * Vector3.UnitZ]).Placements().Should().HaveCount(3);
 
-        var square = new ShapeObject("square", ShapeBase.Rectangle(1, 1), ShapeDepth.Extrude(1), Material(ShapeMaterialKind.Solid, 1), ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.Turns);
+        using var square = new ShapeObject("square", ShapeBase.Rectangle(1, 1), ShapeDepth.Extrude(1), Material(ShapeMaterialKind.Solid, 1), ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.Turns);
         square.Faces.Should().Equal([0, 1], "an extruded outline has a front face and a back face");
-        new ShapeObject("vase", ShapeBase.Rectangle(1, 1), new ShapeDepth(ShapeDepthKind.Revolve, Steps: 6), Material(ShapeMaterialKind.Glass, 1), ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None)
-            .Faces.Should().BeEmpty("a revolution closes on itself");
+        using var vase = new ShapeObject("vase", ShapeBase.Rectangle(1, 1), new ShapeDepth(ShapeDepthKind.Revolve, Steps: 6), Material(ShapeMaterialKind.Glass, 1), ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None);
+        vase.Faces.Should().BeEmpty("a revolution closes on itself");
     }
 
     [Fact]
@@ -161,7 +180,7 @@ public sealed class ShapeTests
 
     private static SKBitmap Draw(ShapeMaterial material, OrbJerk? jerk = null)
     {
-        var shape = new ShapeObject("tile", ShapeBase.Rectangle(1.2f, 1.2f), ShapeDepth.Extrude(0.3f), material, ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None);
+        using var shape = new ShapeObject("tile", ShapeBase.Rectangle(1.2f, 1.2f), ShapeDepth.Extrude(0.3f), material, ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None);
         var bitmap = new SKBitmap(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(Ground);
@@ -177,6 +196,16 @@ public sealed class ShapeTests
         canvas.Flush();
         return bitmap;
     }
+
+    private static ShapeKind KindOf(string data)
+    {
+        using ShapeBase shapeBase = ShapeBase.FromData(JsonDocument.Parse(data).RootElement, SKMatrix.Identity);
+        return shapeBase.Kind;
+    }
+
+    // The path a base made in its constructor and keeps.
+    private static SKPath Curves(ShapeBase shapeBase) =>
+        (SKPath)typeof(ShapeBase).GetField("_curves", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(shapeBase)!;
 
     private static SKPath Built(Action<SKPathBuilder> trace)
     {

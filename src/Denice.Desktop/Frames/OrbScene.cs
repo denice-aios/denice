@@ -162,7 +162,7 @@ internal sealed class OrbScene : IDisposable
         _sprite = sprite;
         _mark = mark;
         _motion = motion;
-        _coin = OrbCoin.Aaie;
+        _coin = OrbCoin.Load();
         _coinOrder = _coin.NewOrder();
         _map = OrbCrustMap.Create(Blue);
         _fogField = OrbRigField.Create(motion.Core, OrbParticles.CrustRadius + 2);
@@ -243,6 +243,9 @@ internal sealed class OrbScene : IDisposable
         _workers.Dispose();
         _sprite.Dispose();
         _painter.Dispose();
+        _coin.Dispose();
+        _map.Dispose();
+        _heart.Dispose();
     }
 
     /// <summary>

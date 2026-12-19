@@ -12,10 +12,10 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples, as plain
 /// state. Chromium's render callback is kept as the handle the redirection was given and pulled through
 /// <see cref="IAudioToolbox.Render"/> into the stream's pinned channel buffers, so the stream holds no pointers. It is the
-/// <see cref="IMixerSource"/> the registered mixer pulls: it joins and leaves the mixer itself, and its Dispose leaves it if
-/// it is still in.
+/// <see cref="IMixerSource"/> the registered mixer pulls: it joins and leaves the mixer itself (<see cref="MixerSource"/>),
+/// keeping its <see cref="State"/> as it does.
 /// </summary>
-internal sealed class RedirectedStream : IMixerSource, IDisposable
+internal sealed class RedirectedStream : MixerSource
 {
     private const int MaximumFrames = 4096;
     private const int MaximumChannels = 8;
@@ -58,31 +58,8 @@ internal sealed class RedirectedStream : IMixerSource, IDisposable
     /// <summary>Gets or sets where the stream is in its lifetime.</summary>
     internal StreamState State { get; set; }
 
-    /// <summary>Gets or sets the stream's latest registration in the mixer.</summary>
-    internal IMixerClaim? Claim { get; set; }
-
-    /// <summary>Gets a value indicating whether the render thread is inside this stream's Chromium callback.</summary>
-    internal bool InCallback => Claim?.InCallback ?? false;
-
     /// <summary>Gets the preallocated non-interleaved channel buffers Chromium's render callback fills.</summary>
     internal RenderBufferList Buffers { get; } = new(MaximumChannels, MaximumFrames);
-
-    /// <inheritdoc />
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        if (State == StreamState.Registered)
-        {
-            Leave();
-        }
-
-        Converter?.Dispose();
-    }
 
     /// <summary>
     /// Render thread, with the stream's claim held so Chromium has not freed the callback's context: pulls the stream's
@@ -93,7 +70,7 @@ internal sealed class RedirectedStream : IMixerSource, IDisposable
     /// <param name="right">The right mix.</param>
     /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
     /// <param name="cycle">The mixer cycle.</param>
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (Callback is not { } callback || ServiceLookup.Get<CoreAudioCycle>().Time is not { } time)
         {
@@ -121,9 +98,9 @@ internal sealed class RedirectedStream : IMixerSource, IDisposable
     /// Joins the registered mixer: the stream is added to the snapshot the render callback reads, on the registered Core
     /// Audio cycle. Joining while joined changes nothing.
     /// </summary>
-    internal void Join()
+    public override void Join()
     {
-        Claim = ServiceLookup.Get<IMixer>().Register(this);
+        base.Join();
         State = StreamState.Registered;
     }
 
@@ -133,14 +110,28 @@ internal sealed class RedirectedStream : IMixerSource, IDisposable
     /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="IMixer.Unregister"/>). A
     /// stream that has not joined only takes the state.
     /// </summary>
-    internal void Leave()
+    public override void Leave()
     {
-        if (State == StreamState.Registered)
+        base.Leave();
+        State = StreamState.Unregistered;
+    }
+
+    /// <summary>Leaves the mixer, then is disposed: its converter is released.</summary>
+    /// <param name="disposing">Whether this is a call from Dispose.</param>
+    protected override void Dispose(bool disposing)
+    {
+        if (_disposed)
         {
-            ServiceLookup.Get<IMixer>().Unregister(this);
+            return;
         }
 
-        State = StreamState.Unregistered;
+        _disposed = true;
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            State = StreamState.Disposed;
+            Converter?.Dispose();
+        }
     }
 
     private void Add(Span<float> left, Span<float> right, ReadOnlySpan<float> first, ReadOnlySpan<float> second, int frames, long cycle)

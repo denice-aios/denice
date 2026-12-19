@@ -220,22 +220,22 @@ internal sealed class PulseRedirection : IPulseRedirection
     /// <inheritdoc />
     public void Release(Handle stream)
     {
-        PulsePlaybackStream? playback = null;
         try
         {
+            PulsePlaybackStream? playback;
             lock (_gate)
             {
                 _ = _playback.Remove(stream, out playback);
                 _ = _pending.Remove(stream);
             }
+
+            // Disposed inside the guard: leaving the mixer can fail, and that must be recorded, never thrown into the
+            // pa_stream_unref hook Chromium called.
+            playback?.Dispose();
         }
         catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
-        }
-        finally
-        {
-            playback?.Dispose();
         }
     }
 

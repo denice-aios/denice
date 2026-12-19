@@ -264,7 +264,6 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             }
 
             // Unregister has returned, so the render thread is not inside this stream's callback and never enters it again.
-            stream.State = StreamState.Disposed;
             stream.Dispose();
         }
         catch (Exception error) when (Record(error))

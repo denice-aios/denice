@@ -124,32 +124,32 @@ internal sealed class AlsaRedirection : IAlsaRedirection
     public int Close(Handle pcm)
     {
         Trace(pcm, "close", string.Empty);
-        AlsaPlaybackStream? stream = null;
         try
         {
+            AlsaPlaybackStream? removed;
             lock (_gate)
             {
-                _ = _streams.Remove(pcm, out stream);
+                _ = _streams.Remove(pcm, out removed);
             }
 
-            if (stream is null)
+            // Disposed inside the guard, so a failure leaving the mixer is recorded, never thrown into Chromium.
+            using (removed)
             {
-                return Invalid;
-            }
+                if (removed is null)
+                {
+                    return Invalid;
+                }
 
-            // Out of the mix first, so the counts noted are final.
-            stream.Leave();
-            AudioTrace.Note($"closed redirected ALSA stream {pcm}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
-            return 0;
+                // Out of the mix first, so the counts noted are final.
+                removed.Leave();
+                AudioTrace.Note($"closed redirected ALSA stream {pcm}: frames written {removed.FramesWritten}, mixed {removed.Ring.Mixed}, underruns {removed.Ring.Underruns}");
+                return 0;
+            }
         }
         catch (Exception error) when (RedirectionFailures.Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
-        }
-        finally
-        {
-            stream?.Dispose();
         }
     }
 

@@ -92,27 +92,23 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     /// <inheritdoc />
     public uint Close(Handle stream)
     {
-        WaveOutSource? source = null;
-        try
+        WaveOutSource? removed;
+        lock (_gate)
         {
-            lock (_gate)
-            {
-                _ = _sources.Remove(stream, out source);
-            }
+            _ = _sources.Remove(stream, out removed);
+        }
 
-            if (source is not null)
+        using (removed)
+        {
+            if (removed is not null)
             {
                 // Out of the mix first, so the count noted is final.
-                source.Leave();
-                AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
+                removed.Leave();
+                AudioTrace.Note($"waveOutClose: frames mixed {removed.Ring.Mixed}");
             }
+        }
 
-            return Ok;
-        }
-        finally
-        {
-            source?.Dispose();
-        }
+        return Ok;
     }
 
     private uint SetPaused(Handle stream, bool paused)

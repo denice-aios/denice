@@ -11,13 +11,12 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// in the registered mixer while Chromium has the client started, mixed on the render thread, after which the client's
 /// clock is stamped and Chromium's event signalled. The client writes its queue, start flag and event on Chromium's
 /// threads; the render thread reads them and stamps the QPC time of each mixed cycle. It joins and leaves the mixer
-/// itself, and its Dispose leaves it if it is still in.
+/// itself (<see cref="MixerSource"/>).
 /// </summary>
-internal sealed class RedirectedClientSource : IMixerSource, IDisposable
+internal sealed class RedirectedClientSource : MixerSource
 {
     private volatile bool _started;
     private long _counter;
-    private IMixerClaim? _claim;
 
     /// <summary>Initializes a new instance of the <see cref="RedirectedClientSource"/> class.</summary>
     internal RedirectedClientSource()
@@ -44,7 +43,7 @@ internal sealed class RedirectedClientSource : IMixerSource, IDisposable
     internal long Counter => Interlocked.Read(ref _counter);
 
     /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!Started)
         {
@@ -54,24 +53,6 @@ internal sealed class RedirectedClientSource : IMixerSource, IDisposable
         _ = Ring.MixInto(left, right);
         _ = Interlocked.Exchange(ref _counter, Counter100ns());
         Event?.Set();
-    }
-
-    /// <inheritdoc />
-    public void Dispose() => Leave();
-
-    /// <summary>Joins the registered mixer; joining while joined changes nothing.</summary>
-    internal void Join() => Volatile.Write(ref _claim, ServiceLookup.Get<IMixer>().Register(this));
-
-    /// <summary>
-    /// Leaves the registered mixer, returning only when the render thread is not inside this client's mix and can never
-    /// enter it again, so no cycle signals the event after it returns; leaving a client that is not in changes nothing.
-    /// </summary>
-    internal void Leave()
-    {
-        if (Interlocked.Exchange(ref _claim, null) is not null)
-        {
-            ServiceLookup.Get<IMixer>().Unregister(this);
-        }
     }
 
     // The QPC time in 100 ns units from the lookup's clock (on Windows its timestamps are QPC ticks).

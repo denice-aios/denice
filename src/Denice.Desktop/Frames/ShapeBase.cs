@@ -9,14 +9,14 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// The base of an object (<see cref="ShapeKind"/>): a point, a path or a 2D outline, in its own units, y up. A path or an
-/// outline is kept as its curves, as plain data that traces them into Skia's path builder, so the base holds no Skia path:
-/// one is made only inside <see cref="DrawCurves"/>, which draws a face whole, curves and holes and all, and released
-/// there. It is also kept as its rings: each
+/// outline owns its curves, Skia's path, made once in its constructor and released in its Dispose: a face is drawn whole
+/// from it (<see cref="DrawCurves"/>), curves and holes and all, with nothing made per frame. Whoever makes a base owns it.
+/// It is also kept as its rings: each
 /// of its contours flattened to points and thinned, as the fog's ribbons are, to its corners and the ends of its straight
 /// runs (<see cref="OrbRibbonPlaces"/>), so no point is drawn that does not show. A string's points are moved each frame,
 /// so it keeps only how many it has. Bases are data (<see cref="FromData"/>): a new shape is a new entry, never new code.
 /// </summary>
-internal sealed class ShapeBase
+internal sealed class ShapeBase : IDisposable
 {
     /// <summary>How far a base's rings may pass from its curves, as a share of its size.</summary>
     internal const float Flatness = 0.002f;
@@ -24,27 +24,41 @@ internal sealed class ShapeBase
     // The points a curve is sampled at before thinning: about this many along a contour as long as the base is wide.
     private const int Samples = 160;
 
-    // Traces the curves into a path builder; null for a point or a string.
-    private readonly Action<SKPathBuilder>? _trace;
-    private readonly SKPathFillType _fill;
+    // The curves; null for a point or a string.
+    private readonly SKPath? _curves;
 
-    private ShapeBase(ShapeKind kind, Curves? curves, Vector2[][] rings, bool closed, int stringPoints, ShapeSurface surface)
+    // A point or a string: no curves.
+    private ShapeBase(ShapeKind kind, Vector2[][] rings, int stringPoints)
     {
         Kind = kind;
-        _trace = curves?.Tracing;
-        _fill = curves?.Fill ?? SKPathFillType.Winding;
-        CurvePoints = curves?.PointCount ?? 0;
+        Rings = rings;
+        StringPoints = stringPoints;
+        Surface = ShapeSurface.Plane;
+    }
+
+    // A path or an outline: its curves made from their tracing, and its rings flattened from them.
+    private ShapeBase(ShapeKind kind, Action<SKPathBuilder> trace, SKPathFillType fill, ShapeSurface surface)
+    {
+        Kind = kind;
+        Surface = surface;
+        SKPath curves = Path(trace, fill);
+        Vector2[][] rings = Flatten(curves, out bool closed);
+        if (rings.Length == 0)
+        {
+            curves.Dispose();
+            throw new InvalidDataException("A shape's curves have no contour.");
+        }
+
+        _curves = curves;
         Rings = rings;
         Closed = closed;
-        StringPoints = stringPoints;
-        Surface = surface;
     }
 
     /// <summary>Gets the kind.</summary>
     internal ShapeKind Kind { get; }
 
     /// <summary>Gets the points of the base's curves, which a face hands to Skia each time it is drawn; 0 for a point or a string.</summary>
-    internal int CurvePoints { get; }
+    internal int CurvePoints => _curves?.PointCount ?? 0;
 
     /// <summary>Gets each contour flattened and thinned: the points it is drawn through.</summary>
     internal IReadOnlyList<Vector2[]> Rings { get; }
@@ -66,9 +80,12 @@ internal sealed class ShapeBase
         _ => 2,
     };
 
+    /// <inheritdoc />
+    public void Dispose() => _curves?.Dispose();
+
     /// <summary>Gets a point.</summary>
     /// <returns>The base.</returns>
-    internal static ShapeBase Point() => new(ShapeKind.Point, null, [[Vector2.Zero]], false, 0, ShapeSurface.Plane);
+    internal static ShapeBase Point() => new(ShapeKind.Point, [[Vector2.Zero]], 0);
 
     /// <summary>Gets a straight path through points.</summary>
     /// <param name="points">The points, at least 2.</param>
@@ -79,12 +96,12 @@ internal sealed class ShapeBase
     /// <param name="points">The points, at least 2.</param>
     /// <param name="surface">Where it lies.</param>
     /// <returns>The base.</returns>
-    internal static ShapeBase Line(Vector2[] points, ShapeSurface surface) => Of(ShapeKind.Line, Polyline(points, close: false), SKPathFillType.Winding, surface);
+    internal static ShapeBase Line(Vector2[] points, ShapeSurface surface) => new(ShapeKind.Line, Polyline(points, close: false), SKPathFillType.Winding, surface);
 
     /// <summary>Gets a curved path with handles.</summary>
     /// <param name="svg">Its SVG path data.</param>
     /// <returns>The base.</returns>
-    internal static ShapeBase Curve(string svg) => Of(ShapeKind.Curve, Parse(svg, SKMatrix.Identity), SKPathFillType.Winding, ShapeSurface.Plane);
+    internal static ShapeBase Curve(string svg) => new(ShapeKind.Curve, Parse(svg, SKMatrix.Identity), SKPathFillType.Winding, ShapeSurface.Plane);
 
     /// <summary>Gets a path able to move: its points are given each frame.</summary>
     /// <param name="points">How many points it moves through, at least 2.</param>
@@ -92,39 +109,39 @@ internal sealed class ShapeBase
     internal static ShapeBase String(int points)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(points, 2);
-        return new ShapeBase(ShapeKind.String, null, [], false, points, ShapeSurface.Plane);
+        return new ShapeBase(ShapeKind.String, [], points);
     }
 
     /// <summary>Gets a circle.</summary>
     /// <param name="radius">Its radius.</param>
     /// <returns>The base.</returns>
     internal static ShapeBase Circle(float radius) =>
-        Of(ShapeKind.Circle, path => path.AddCircle(0, 0, radius, SKPathDirection.Clockwise), SKPathFillType.Winding, ShapeSurface.Plane);
+        new(ShapeKind.Circle, path => path.AddCircle(0, 0, radius, SKPathDirection.Clockwise), SKPathFillType.Winding, ShapeSurface.Plane);
 
     /// <summary>Gets a rectangle about the centre.</summary>
     /// <param name="width">Its width.</param>
     /// <param name="height">Its height.</param>
     /// <returns>The base.</returns>
     internal static ShapeBase Rectangle(float width, float height) =>
-        Of(ShapeKind.Rectangle, path => path.AddRect(SKRect.Create(-width / 2, -height / 2, width, height), SKPathDirection.Clockwise), SKPathFillType.Winding, ShapeSurface.Plane);
+        new(ShapeKind.Rectangle, path => path.AddRect(SKRect.Create(-width / 2, -height / 2, width, height), SKPathDirection.Clockwise), SKPathFillType.Winding, ShapeSurface.Plane);
 
     /// <summary>Gets a polygon through its corners.</summary>
     /// <param name="corners">The corners, at least 3.</param>
     /// <param name="surface">Where it lies.</param>
     /// <returns>The base.</returns>
-    internal static ShapeBase Polygon(Vector2[] corners, ShapeSurface surface = ShapeSurface.Plane) => Of(ShapeKind.Polygon, Polyline(corners, close: true), SKPathFillType.Winding, surface);
+    internal static ShapeBase Polygon(Vector2[] corners, ShapeSurface surface = ShapeSurface.Plane) => new(ShapeKind.Polygon, Polyline(corners, close: true), SKPathFillType.Winding, surface);
 
     /// <summary>Gets closed curves with handles.</summary>
     /// <param name="svg">Their SVG path data.</param>
     /// <param name="units">The transform from the data's units to the base's, y up.</param>
     /// <returns>The base.</returns>
-    internal static ShapeBase CurveOutline(string svg, SKMatrix units) => Of(ShapeKind.CurveOutline, Parse(svg, units), SKPathFillType.Winding, ShapeSurface.Plane);
+    internal static ShapeBase CurveOutline(string svg, SKMatrix units) => new(ShapeKind.CurveOutline, Parse(svg, units), SKPathFillType.Winding, ShapeSurface.Plane);
 
     /// <summary>Gets a symbol's art: closed curves, holes by the even-odd rule.</summary>
     /// <param name="svg">Its SVG path data.</param>
     /// <param name="units">The transform from the data's units to the base's, y up.</param>
     /// <returns>The base.</returns>
-    internal static ShapeBase Symbol(string svg, SKMatrix units) => Of(ShapeKind.Symbol, Parse(svg, units), SKPathFillType.EvenOdd, ShapeSurface.Plane);
+    internal static ShapeBase Symbol(string svg, SKMatrix units) => new(ShapeKind.Symbol, Parse(svg, units), SKPathFillType.EvenOdd, ShapeSurface.Plane);
 
     /// <summary>
     /// Reads a base from its data: <c>{"kind": "circle", "radius": 1}</c>, <c>{"kind": "rectangle", "width": 2, "height": 1}</c>,
@@ -161,28 +178,14 @@ internal sealed class ShapeBase
         }
     }
 
-    /// <summary>
-    /// Draws the base's curves whole with a paint, in the canvas's current transform: the path is made here from the base's
-    /// tracing and released once drawn.
-    /// </summary>
+    /// <summary>Draws the base's curves whole with a paint, in the canvas's current transform.</summary>
     /// <param name="canvas">The canvas.</param>
     /// <param name="paint">The paint.</param>
     /// <exception cref="InvalidOperationException">The base is a point or a string, which has no curves.</exception>
     internal void DrawCurves(SKCanvas canvas, SKPaint paint)
     {
         ArgumentNullException.ThrowIfNull(canvas);
-        using SKPath path = Path(_trace ?? throw new InvalidOperationException($"A {Kind} base has no curves."), _fill);
-        canvas.DrawPath(path, paint);
-    }
-
-    /// <summary>The base of a kind over its curves: its rings flattened from them, and what it needs to trace them again.</summary>
-    private static ShapeBase Of(ShapeKind kind, Action<SKPathBuilder> trace, SKPathFillType fill, ShapeSurface surface)
-    {
-        using SKPath curves = Path(trace, fill);
-        Vector2[][] rings = Flatten(curves, out bool closed);
-        return rings.Length > 0
-            ? new ShapeBase(kind, new Curves(trace, fill, curves.PointCount), rings, closed, 0, surface)
-            : throw new InvalidDataException("A shape's curves have no contour.");
+        canvas.DrawPath(_curves ?? throw new InvalidOperationException($"A {Kind} base has no curves."), paint);
     }
 
     /// <summary>Makes a path from a tracing, with its fill rule; the caller releases it.</summary>
@@ -202,8 +205,8 @@ internal sealed class ShapeBase
     }
 
     /// <summary>
-    /// Parses SVG path data into the base's units, read once into its verbs, points and conic weights, and returns their
-    /// tracing: the same path traced again, segment by segment.
+    /// Parses SVG path data into the base's units, read into its verbs, points and conic weights, and returns their
+    /// tracing: the same path traced segment by segment into the base's own.
     /// </summary>
     private static Action<SKPathBuilder> Parse(string svg, SKMatrix units)
     {
@@ -326,7 +329,4 @@ internal sealed class ShapeBase
 
         return [.. rings];
     }
-
-    /// <summary>What a base needs to trace its curves again: the tracing, its fill rule, and how many points the path has.</summary>
-    private sealed record Curves(Action<SKPathBuilder> Tracing, SKPathFillType Fill, int PointCount);
 }

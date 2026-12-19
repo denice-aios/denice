@@ -261,7 +261,7 @@ public sealed class BrowserAudioMixerTests
         }
 
         Assert.Equal(0, mixer.RegisteredSources);
-        Assert.Equal(StreamState.Unregistered, stream.State);
+        Assert.Equal(StreamState.Disposed, stream.State);
     }
 
     [Theory]
