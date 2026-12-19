@@ -909,7 +909,7 @@ public sealed class WindowsBrowserAudioTests
 
         string message = await TimedOutStartAsync(output, new ConstantRender(0, 0), () => client.FullPolls >= 3, "the output never woke to a full device buffer").ConfigureAwait(true);
 
-        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: (?<wakes>\d+) \((?<full>\d+) with the device buffer full\); reopen attempts: 0 \(0 opened\); no stream failure recorded\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: (?<wakes>\d+) \((?<full>\d+) with the device buffer full\); reopen attempts: 0 \(0 opened\); no stream failure recorded\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         Assert.True(account.Success, message);
         int full = int.Parse(account.Groups["full"].Value, CultureInfo.InvariantCulture);
         Assert.InRange(full, 3, int.Parse(account.Groups["wakes"].Value, CultureInfo.InvariantCulture));
@@ -934,7 +934,7 @@ public sealed class WindowsBrowserAudioTests
 
         string message = await TimedOutStartAsync(output, render, () => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint").ConfigureAwait(true);
 
-        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: 1 \(0 with the device buffer full\); reopen attempts: (?<attempts>\d+) \(0 opened\); last stream failure: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: 1 \(0 with the device buffer full\); reopen attempts: (?<attempts>\d+) \(0 opened\); last stream failure: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         Assert.True(account.Success, message);
         Assert.True(int.Parse(account.Groups["attempts"].Value, CultureInfo.InvariantCulture) >= 2, message);
         Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", render.Failures.First?.Message, StringComparison.Ordinal);
