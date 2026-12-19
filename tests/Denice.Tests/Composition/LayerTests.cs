@@ -22,12 +22,12 @@ public sealed class LayerTests
     private readonly Counter consumers = new();
     private readonly Layer production = Layer.TestHookCreateIsolatedLayer();
 
-    public LayerTests()
+    public LayerTests() => _ = production.StartForTests(r =>
     {
-        production.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
-        production.Shared<IConsumer>(l => consumers.Made(new Consumer(l.Get<IDep>())));
-        production.Shared<IDep>(_ => new Dep("real"));
-    }
+        r.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
+        r.Shared<IConsumer>(l => consumers.Made(new Consumer(l.Get<IDep>())));
+        r.Shared<IDep>(_ => new Dep("real"));
+    });
 
     [Fact]
     public void AHigherLayer_AnswersFirst_AndFallsThroughForTheRest()
@@ -123,13 +123,12 @@ public sealed class LayerTests
     public async Task TwoThreadsAskingForOneSharedService_GetOneInstance_BuiltOnce()
     {
         var builds = new Counter();
-        Layer layer = Layer.TestHookCreateIsolatedLayer();
+        Layer layer = Layer.TestHookCreateIsolatedLayer(production, fallsThrough: true);
         layer.Shared<IDep>(_ =>
         {
             Thread.SpinWait(100_000);
             return builds.Made(new Dep("once"));
         });
-        layer.Lock();
         using var go = new ManualResetEventSlim();
 
         Task<IDep>[] askers = Enumerable.Range(0, 16)

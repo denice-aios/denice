@@ -14,6 +14,10 @@ namespace Denice.Composition;
 /// </summary>
 internal sealed class Layer : Registrar
 {
+    private const int NotStarted = 0;
+    private const int StartedByTheApp = 1;
+    private const int StartedForTests = 2;
+
     private readonly Dictionary<Type, Registration> registrations = [];
     private readonly Dictionary<Type, List<object>> items = [];
     private readonly List<Registration> inOrder = [];
@@ -23,6 +27,7 @@ internal sealed class Layer : Registrar
     private long changes;
     private bool locked;
     private bool disposed;
+    private int started;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Layer"/> class: the bottom layer, production.
@@ -31,6 +36,7 @@ internal sealed class Layer : Registrar
     {
         Gate = new Lock();
         FallsThrough = true;
+        Bottom = this;
     }
 
     /// <summary>
@@ -40,8 +46,24 @@ internal sealed class Layer : Registrar
     /// <param name="fallsThrough">
     /// Whether a type this layer does not register is answered from <paramref name="below"/>; when false, it fails by name.
     /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// Production below was started by the app, which runs no tests; or the layer falls through and production below has
+    /// not started for tests.
+    /// </exception>
     internal Layer(Layer below, bool fallsThrough)
     {
+        Bottom = below.Bottom;
+        int production = Volatile.Read(ref Bottom.started);
+        if (production == StartedByTheApp)
+        {
+            throw new InvalidOperationException("A test layer cannot begin in a process the app started.");
+        }
+
+        if (fallsThrough && production == NotStarted)
+        {
+            throw new InvalidOperationException("Production has not started for tests, so there is nothing to fall through to.");
+        }
+
         Below = below;
         Depth = below.Depth + 1;
         Gate = below.Gate;
@@ -95,10 +117,15 @@ internal sealed class Layer : Registrar
     internal IReadOnlyList<string> Problems => problems;
 
     /// <summary>
+    /// Gets the bottom layer of this one's chain: production.
+    /// </summary>
+    private Layer Bottom { get; }
+
+    /// <summary>
     /// Makes an isolated layer for the locator's own tests, as Landorphan's
     /// <c>IocContainer.TestHookCreateIsolatedContainer</c> makes an isolated container: the bottom layer, in no locator,
-    /// so a test drives the container behaviours (registration, the startup check, Shared and Each, locking) on it
-    /// without a second locator. DN0120 lets only the locator's own test folder call it.
+    /// so a test drives the container behaviours (registration, starting once as the app or for tests, the startup check,
+    /// Shared and Each, locking) on it without a second locator. DN0120 lets only the locator's own test folder call it.
     /// </summary>
     /// <returns>A new bottom layer.</returns>
     internal static Layer TestHookCreateIsolatedLayer() => new();
@@ -113,45 +140,49 @@ internal sealed class Layer : Registrar
     internal static Layer TestHookCreateIsolatedLayer(Layer below, bool fallsThrough) => new(below, fallsThrough);
 
     /// <summary>
-    /// Makes this bottom layer production: runs <paramref name="register"/> on it, locks it, and runs the startup check
-    /// (DI design A.4 rule 8), which builds every registration once, in registration order. A
-    /// <see cref="Registrar.Shared{T}"/> is kept; an <see cref="Registrar.Each{T}"/> is disposed if it is disposable.
-    /// Every problem is collected, not only the first, and thrown together. Each problem's chain starts at the
-    /// registration being checked, so no two registrations report the same text.
+    /// Starts this bottom layer as the app's production, once (<c>ServiceLookup.Start</c> hands its registrations here):
+    /// see <see cref="Build"/>. Production answers nothing before it starts.
     /// </summary>
-    /// <param name="register">Registers every production service.</param>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <exception cref="InvalidOperationException">Production was already started, as the app or for tests.</exception>
     /// <exception cref="ServiceRegistrationException">Something could not be built; every problem is named.</exception>
-    internal void BuildAsProduction(Action<Registrar> register)
+    internal void Start(Action<Registrar> register)
     {
         ArgumentNullException.ThrowIfNull(register);
-        register(this);
-        Lock();
-        var found = new List<string>(problems);
-        var causes = new List<Exception>();
-        foreach (Registration registration in inOrder)
+        if (Interlocked.CompareExchange(ref started, StartedByTheApp, NotStarted) != NotStarted)
         {
-            try
-            {
-                object built = new Resolution(this).Answer(registration.Type);
-                if (!registration.IsShared)
-                {
-                    (built as IDisposable)?.Dispose();
-                }
-            }
-            catch (ServiceRegistrationException failure)
-            {
-                found.AddRange(failure.Problems);
-                if (failure.InnerException is not null)
-                {
-                    causes.Add(failure.InnerException);
-                }
-            }
+            throw new InvalidOperationException(
+                "ServiceLookup.Start was already called: production starts once, at the composition point.");
         }
 
-        if (found.Count > 0)
+        Build(register);
+    }
+
+    /// <summary>
+    /// Starts this bottom layer as production for a test process, once: the same registrations and startup check the app
+    /// runs (<see cref="Build"/>), so a test that falls through gets exactly what the app would. Later calls do nothing.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <returns>Whether this call started it.</returns>
+    /// <exception cref="InvalidOperationException">The app already started production: a process that runs the app runs no tests.</exception>
+    /// <exception cref="ServiceRegistrationException">Something could not be built; every problem is named.</exception>
+    internal bool StartForTests(Action<Registrar> register)
+    {
+        ArgumentNullException.ThrowIfNull(register);
+        int was = Interlocked.CompareExchange(ref started, StartedForTests, NotStarted);
+        if (was == StartedByTheApp)
         {
-            throw new ServiceRegistrationException(found, causes.Count == 0 ? null : new AggregateException(causes));
+            throw new InvalidOperationException(
+                "ServiceLookup.Start already started production as the app: a process that runs the app cannot run tests.");
         }
+
+        if (was != NotStarted)
+        {
+            return false;
+        }
+
+        Build(register);
+        return true;
     }
 
     /// <summary>
@@ -214,6 +245,7 @@ internal sealed class Layer : Registrar
         {
             for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
+                layer.ThrowIfProductionNotStarted();
                 if (layer.registrations.TryGetValue(type, out Registration? registration))
                 {
                     return registration;
@@ -237,6 +269,7 @@ internal sealed class Layer : Registrar
             var reached = new List<Layer>();
             for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
+                layer.ThrowIfProductionNotStarted();
                 reached.Add(layer);
             }
 
@@ -266,6 +299,7 @@ internal sealed class Layer : Registrar
         {
             for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
+                layer.ThrowIfProductionNotStarted();
                 if (layer.registrations.ContainsKey(type) || layer.items.ContainsKey(type))
                 {
                     return layer;
@@ -413,6 +447,59 @@ internal sealed class Layer : Registrar
 
             inOrder.Add(registration);
             _ = Interlocked.Increment(ref changes);
+        }
+    }
+
+    /// <summary>
+    /// Builds production: runs <paramref name="register"/> on this layer, locks it, and runs the startup check (DI design
+    /// A.4 rule 8), which builds every registration once, in registration order. A <see cref="Registrar.Shared{T}"/> is
+    /// kept; an <see cref="Registrar.Each{T}"/> is disposed if it is disposable. Every problem is collected, not only the
+    /// first, and thrown together. Each problem's chain starts at the registration being checked, so no two registrations
+    /// report the same text.
+    /// </summary>
+    private void Build(Action<Registrar> register)
+    {
+        register(this);
+        Lock();
+        var found = new List<string>(problems);
+        var causes = new List<Exception>();
+        foreach (Registration registration in inOrder)
+        {
+            try
+            {
+                object built = new Resolution(this).Answer(registration.Type);
+                if (!registration.IsShared)
+                {
+                    (built as IDisposable)?.Dispose();
+                }
+            }
+            catch (ServiceRegistrationException failure)
+            {
+                found.AddRange(failure.Problems);
+                if (failure.InnerException is not null)
+                {
+                    causes.Add(failure.InnerException);
+                }
+            }
+        }
+
+        if (found.Count > 0)
+        {
+            throw new ServiceRegistrationException(found, causes.Count == 0 ? null : new AggregateException(causes));
+        }
+    }
+
+    /// <summary>
+    /// Refuses to answer from production before it has started: a request that reaches this layer as the bottom of its
+    /// chain needs production's registrations, and production has none until <see cref="Start"/> or
+    /// <see cref="StartForTests"/>.
+    /// </summary>
+    private void ThrowIfProductionNotStarted()
+    {
+        if (Below is null && Volatile.Read(ref started) == NotStarted)
+        {
+            throw new InvalidOperationException(
+                "ServiceLookup.Start has not completed: call it once at the composition point before getting a service.");
         }
     }
 }

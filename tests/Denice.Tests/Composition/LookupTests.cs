@@ -9,7 +9,8 @@ namespace Denice.Tests.Composition;
 
 /// <summary>
 /// Production as a container: the two lifetimes, the startup check that names every problem with the chain that needed it,
-/// cycles, and the lock after startup. As Landorphan's tests drive an isolated container, each test builds an isolated
+/// cycles, the lock after startup, starting once (as the app or for tests, never both), answering nothing before it starts,
+/// and where a test layer may begin on it. As Landorphan's tests drive an isolated container, each test builds an isolated
 /// production layer (<see cref="Layer.TestHookCreateIsolatedLayer()"/>) and starts it as the locator starts production;
 /// no second locator is made.
 /// </summary>
@@ -219,9 +220,79 @@ public sealed class LookupTests
     }
 
     [Fact]
+    public void Start_RunsOnce_AndProductionAnswersOnlyOnceStarted()
+    {
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+        InvalidOperationException early = Assert.Throws<InvalidOperationException>(() => Answer<IDep>(production));
+        production.Start(r => r.Shared<IDep>(_ => new Dep("first")));
+
+        InvalidOperationException again = Assert.Throws<InvalidOperationException>(
+            () => production.Start(r => r.Shared<IDep>(_ => new Dep("second"))));
+
+        Assert.StartsWith("ServiceLookup.Start has not completed", early.Message, StringComparison.Ordinal);
+        Assert.Contains("already called", again.Message, StringComparison.Ordinal);
+        Assert.Equal("first", Answer<IDep>(production).Name);
+    }
+
+    [Fact]
+    public void Get_BeforeStart_SaysToCallStart()
+    {
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Answer<IDep>(production));
+
+        Assert.StartsWith("ServiceLookup.Start has not completed", failure.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => production.All(typeof(IDep)));
+    }
+
+    [Fact]
+    public void AProcessTheAppStarted_CannotRunTests_AndProductionForTestsStartsOnce()
+    {
+        Layer app = Production(r => r.Shared<IDep>(_ => new Dep("app")));
+
+        Assert.Throws<InvalidOperationException>(() => Layer.TestHookCreateIsolatedLayer(app, fallsThrough: false));
+        Assert.Throws<InvalidOperationException>(() => app.StartForTests(_ => { }));
+
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+        Assert.True(production.StartForTests(r => r.Shared<IDep>(_ => new Dep("real"))));
+        Assert.False(production.StartForTests(r => r.Shared<IDep>(_ => new Dep("second"))));
+
+        Assert.Equal("real", Answer<IDep>(production).Name);
+        Assert.Throws<InvalidOperationException>(() => production.Start(_ => { }));
+    }
+
+    [Fact]
+    public void ATestLayer_CannotBeginOnProductionTheAppStarted_OrFallThroughBeforeProductionStarts()
+    {
+        // The same for a test layer of one flow of work and one for the whole process: both are a layer on production.
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+
+        InvalidOperationException early = Assert.Throws<InvalidOperationException>(
+            () => Layer.TestHookCreateIsolatedLayer(production, fallsThrough: true));
+        production.Start(r => r.Shared<IDep>(_ => new Dep("app")));
+        InvalidOperationException app = Assert.Throws<InvalidOperationException>(
+            () => Layer.TestHookCreateIsolatedLayer(production, fallsThrough: false));
+
+        Assert.StartsWith("Production has not started for tests", early.Message, StringComparison.Ordinal);
+        Assert.StartsWith("A test layer cannot begin in a process the app started", app.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATestThatFailsWhatItDidNotFake_NeedsNoProduction()
+    {
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+        Layer test = Layer.TestHookCreateIsolatedLayer(production, fallsThrough: false);
+        test.Use<IDep>(new Dep("alone"));
+
+        Assert.Equal("alone", Answer<IDep>(test).Name);
+        Assert.Throws<ServiceRegistrationException>(() => Answer<ITop>(test));
+    }
+
+    [Fact]
     public void NullArguments_AreRejected()
     {
         Assert.Throws<ArgumentNullException>(() => Production(null!));
+        Assert.Throws<ArgumentNullException>(() => Layer.TestHookCreateIsolatedLayer().StartForTests(null!));
         Assert.Throws<ArgumentNullException>(() => Production(r => r.Shared<IDep>(null!)));
         Assert.Throws<ArgumentNullException>(() => Production(r => r.Each<IDep>(null!)));
         Assert.Throws<ArgumentNullException>(() => Locator().StartForTests(null!));

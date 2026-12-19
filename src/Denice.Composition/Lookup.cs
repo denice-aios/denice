@@ -19,13 +19,8 @@ namespace Denice.Composition;
 /// </summary>
 internal sealed class Lookup : ILocator
 {
-    private const int NotStarted = 0;
-    private const int StartedByTheApp = 1;
-    private const int StartedForTests = 2;
-
     private readonly AsyncLocal<Layer?> test = new();
-    private int started;
-    private Layer? production;
+    private readonly Layer production = new();
     private Layer? processTests;
     private Layer? wholeProcess;
     private bool testing;
@@ -33,48 +28,25 @@ internal sealed class Lookup : ILocator
     /// <summary>
     /// Gets the layer a request starts at: the test layer this flow of work is in, else the test layer for the whole
     /// process (which threads the operating system starts see), else the test process's own layer, else production.
+    /// Production answers only once it has started (<see cref="Layer.Start"/>).
     /// </summary>
-    private Layer Current
-    {
-        get
-        {
-            Layer? layer = Volatile.Read(ref testing) ? TestOrProduction : Volatile.Read(ref production);
-            return layer ?? throw new InvalidOperationException(
-                "ServiceLookup.Start has not completed: call it once at the composition point before getting a service.");
-        }
-    }
+    private Layer Current => Volatile.Read(ref testing) ? TestOrProduction : production;
 
     /// <summary>
     /// Gets the test layer this flow of work is in, else the one for the whole process, else the test process's own layer,
-    /// else production; null before production starts.
+    /// else production.
     /// </summary>
-    private Layer? TestOrProduction => test.Value ?? Volatile.Read(ref wholeProcess) ?? ProcessTestsOrProduction;
-
-    /// <summary>
-    /// Gets the test process's own layer on top of production, else production; null before production starts.
-    /// </summary>
-    private Layer? ProcessTestsOrProduction => Volatile.Read(ref processTests) ?? Volatile.Read(ref production);
+    private Layer TestOrProduction => test.Value ?? Volatile.Read(ref wholeProcess) ?? Volatile.Read(ref processTests) ?? production;
 
     /// <inheritdoc />
     IServiceLookup IServiceLookupManager.Start(Action<Registrar> registrations)
     {
-        ArgumentNullException.ThrowIfNull(registrations);
-        if (Interlocked.CompareExchange(ref started, StartedByTheApp, NotStarted) != NotStarted)
-        {
-            throw new InvalidOperationException(
-                "ServiceLookup.Start was already called: production starts once, at the composition point.");
-        }
-
-        Volatile.Write(ref production, Build(registrations));
+        production.Start(registrations);
         return this;
     }
 
     /// <inheritdoc />
-    void ITestLayers.StartForTests(Action<Registrar> register)
-    {
-        ArgumentNullException.ThrowIfNull(register);
-        StartOnce(register, prepare: null);
-    }
+    void ITestLayers.StartForTests(Action<Registrar> register) => StartOnce(register, prepare: null);
 
     /// <inheritdoc />
     void ITestLayers.StartForTests(Action<Registrar> register, Action<Layer> prepare)
@@ -85,9 +57,7 @@ internal sealed class Lookup : ILocator
     }
 
     /// <inheritdoc />
-    T ITestLayers.Production<T>() =>
-        (T)new Resolution(Volatile.Read(ref production) ?? throw new InvalidOperationException(
-            "Production has not started, so there is no real service to read.")).Answer(typeof(T));
+    T ITestLayers.Production<T>() => (T)new Resolution(production).Answer(typeof(T));
 
     /// <inheritdoc />
     Layer ITestLayers.Begin(bool fallsThrough)
@@ -100,7 +70,7 @@ internal sealed class Lookup : ILocator
     /// <inheritdoc />
     Layer ITestLayers.BeginReal()
     {
-        Layer layer = NewTestLayer(Volatile.Read(ref production), fallsThrough: true);
+        Layer layer = NewTestLayer(production, fallsThrough: true);
         test.Value = layer;
         return layer;
     }
@@ -108,7 +78,7 @@ internal sealed class Lookup : ILocator
     /// <inheritdoc />
     Layer ITestLayers.BeginForProcess(bool fallsThrough)
     {
-        Layer layer = NewTestLayer(Volatile.Read(ref production), fallsThrough);
+        Layer layer = NewTestLayer(production, fallsThrough);
         return Interlocked.CompareExchange(ref wholeProcess, layer, null) is null
             ? layer
             : throw new InvalidOperationException("A test layer for the whole process is already current; end it first.");
@@ -219,64 +189,36 @@ internal sealed class Lookup : ILocator
     }
 
     /// <summary>
-    /// Builds production: a layer of its own, made production by <see cref="Layer.BuildAsProduction"/>.
-    /// </summary>
-    private static Layer Build(Action<Registrar> register)
-    {
-        var layer = new Layer();
-        layer.BuildAsProduction(register);
-        return layer;
-    }
-
-    /// <summary>
-    /// Starts production for a test process once and, when <paramref name="prepare"/> is given, the test process's own
-    /// layer on top of it.
+    /// Starts production for a test process once (<see cref="Layer.StartForTests"/>) and, the first time, when
+    /// <paramref name="prepare"/> is given, the test process's own layer on top of it. Callers wait for the one that
+    /// starts it.
     /// </summary>
     private void StartOnce(Action<Registrar> register, Action<Layer>? prepare)
     {
         lock (test)
         {
-            int was = Interlocked.CompareExchange(ref started, StartedForTests, NotStarted);
-            if (was == StartedByTheApp)
-            {
-                throw new InvalidOperationException(
-                    "ServiceLookup.Start already started production as the app: a process that runs the app cannot run tests.");
-            }
-
-            if (was != NotStarted)
+            if (!production.StartForTests(register) || prepare is null)
             {
                 return;
             }
 
-            Layer built = Build(register);
-            Volatile.Write(ref production, built);
-            if (prepare is not null)
-            {
-                var layer = new Layer(built, fallsThrough: true);
-                prepare(layer);
-                Volatile.Write(ref processTests, layer);
-                Volatile.Write(ref testing, true);
-            }
+            var layer = new Layer(production, fallsThrough: true);
+            prepare(layer);
+            Volatile.Write(ref processTests, layer);
+            Volatile.Write(ref testing, true);
         }
     }
 
     /// <summary>
-    /// Makes a test layer on top of <paramref name="below"/>, after checking a test layer may begin here.
+    /// Makes a test layer on top of <paramref name="below"/>; the layer itself refuses to begin where a test layer may
+    /// not (<see cref="Layer(Layer, bool)"/>).
     /// </summary>
-    /// <param name="below">The layer below, or null when production has not started.</param>
+    /// <param name="below">The layer below.</param>
     /// <param name="fallsThrough">Whether a type the layer does not register is answered from below.</param>
     /// <returns>The test layer.</returns>
-    private Layer NewTestLayer(Layer? below, bool fallsThrough)
+    private Layer NewTestLayer(Layer below, bool fallsThrough)
     {
-        if (Volatile.Read(ref started) == StartedByTheApp)
-        {
-            throw new InvalidOperationException("A test layer cannot begin in a process the app started.");
-        }
-
-        Layer under = below ?? (fallsThrough
-            ? throw new InvalidOperationException("Production has not started for tests, so there is nothing to fall through to.")
-            : new Layer());
-        var layer = new Layer(under, fallsThrough);
+        var layer = new Layer(below, fallsThrough);
         Volatile.Write(ref testing, true);
         return layer;
     }

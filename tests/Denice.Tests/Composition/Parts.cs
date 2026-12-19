@@ -44,15 +44,15 @@ internal static class Parts
     }
 
     /// <summary>
-    /// Builds an isolated production layer (<see cref="Layer.TestHookCreateIsolatedLayer()"/>): runs
-    /// <paramref name="register"/> on it, locks it, and runs the startup check, as the locator's start does.
+    /// Starts an isolated production layer (<see cref="Layer.TestHookCreateIsolatedLayer()"/>) as the app starts the
+    /// locator's (<see cref="Layer.Start"/>): runs <paramref name="register"/> on it, locks it, and runs the startup check.
     /// </summary>
     /// <param name="register">The registrations.</param>
     /// <returns>The isolated production layer.</returns>
     internal static Layer Production(Action<Registrar> register)
     {
         Layer layer = Layer.TestHookCreateIsolatedLayer();
-        layer.BuildAsProduction(register);
+        layer.Start(register);
         return layer;
     }
 
