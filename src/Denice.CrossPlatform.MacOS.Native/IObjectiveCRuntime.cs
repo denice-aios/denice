@@ -313,8 +313,12 @@ internal interface IObjectiveCRuntime
     /// </summary>
     /// <param name="cls">The class.</param>
     /// <param name="replacements">Each selector and its replacement implementation.</param>
-    /// <returns>The entries replaced.</returns>
-    int ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements);
+    /// <returns>Each entry replaced, with the implementation it had before.</returns>
+    IReadOnlyList<ReplacedMethod> ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements);
+
+    /// <summary>Puts back the implementation each entry had before <see cref="ReplaceMethods"/> replaced it.</summary>
+    /// <param name="replaced">The entries <see cref="ReplaceMethods"/> returned.</param>
+    void RestoreMethods(IReadOnlyList<ReplacedMethod> replaced);
 
     /// <summary>
     /// Creates a global block (one Objective-C never copies or releases) whose invoke function is <paramref name="invoke"/>.

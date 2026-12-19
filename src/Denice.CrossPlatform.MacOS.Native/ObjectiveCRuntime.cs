@@ -18,13 +18,15 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     private const int BlockSize = 32;
     private const int DescriptorSize = 3 * 8;
 
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<nint> LibObjCLibrary = new(() => NativeLibrary.Load(Library));
+
     // x86_64 returns a 32-byte CGRect through hidden memory and requires objc_msgSend_stret; arm64 has no
     // objc_msgSend_stret and returns CGRect, a homogeneous aggregate of four doubles, in registers through objc_msgSend.
     // The runtime exports objc_msgSend_stret exactly where the indirect convention applies.
-    private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(NativeLibrary.Load(Library), "objc_msgSend_stret", out _);
+    private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(LibObjCLibrary.Value, "objc_msgSend_stret", out _);
 
-    // libSystem is never unloaded while the process runs: it is loaded once, on first use, and its handle kept for the process
-    // here, in its owner.
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
     private static readonly Lazy<nint> LibSystemLibrary = new(() => NativeLibrary.Load(LibSystem));
 
     /// <summary>
@@ -205,22 +207,21 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     public nint MethodImplementation(nint cls, nint selector) => GetMethodImplementation(Required(cls), Required(selector));
 
     /// <inheritdoc />
-    public int ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements)
+    public IReadOnlyList<ReplacedMethod> ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements)
     {
         ArgumentNullException.ThrowIfNull(replacements);
         nint list = CopyMethodList(Required(cls), out uint count);
         try
         {
             var methods = new ReadOnlySpan<nint>((void*)list, (int)count);
-            int replaced = 0;
+            var replaced = new List<ReplacedMethod>();
             foreach (MethodReplacement replacement in replacements)
             {
                 foreach (nint method in methods)
                 {
                     if (MethodName(method) == replacement.Selector && GetImplementation(method) != replacement.Implementation)
                     {
-                        _ = SetImplementation(method, replacement.Implementation);
-                        replaced++;
+                        replaced.Add(new ReplacedMethod(method, SetImplementation(method, replacement.Implementation)));
                     }
                 }
             }
@@ -230,6 +231,16 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
         finally
         {
             Free(list);
+        }
+    }
+
+    /// <inheritdoc />
+    public void RestoreMethods(IReadOnlyList<ReplacedMethod> replaced)
+    {
+        ArgumentNullException.ThrowIfNull(replaced);
+        for (int index = replaced.Count - 1; index >= 0; index--)
+        {
+            _ = SetImplementation(replaced[index].Method, replaced[index].Original);
         }
     }
 

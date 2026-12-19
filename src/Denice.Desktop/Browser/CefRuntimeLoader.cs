@@ -14,9 +14,8 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
 {
-    // CEF cannot be unloaded while the process runs (its threads and static state live until exit): it is loaded once, on
-    // first use, from where CefRuntimeLocator finds it, and its handle kept for the process here, in its owner; the
-    // binding's imports resolve to it.
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded (CEF's threads and
+    // static state live until exit); the binding's imports resolve to it.
     private static readonly Lazy<nint> CefLibrary = new(() => NativeLibrary.Load(
         CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.")));
 
