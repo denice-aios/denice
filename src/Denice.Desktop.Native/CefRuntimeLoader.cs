@@ -13,6 +13,11 @@ namespace Denice.Desktop.Native;
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
 {
+    // The loaded libcef, kept for the process like the other owners' library handles: the CEF binding's imports resolve to
+    // it for as long as the process runs, so it is never freed. An instance field of the process's one owner (a shared
+    // service), because its path is known only at Load and a mutable static is DN0024's.
+    private nint _libcef;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="CefRuntimeLoader"/> class. Made only in the assembly's Register method.
     /// </summary>
@@ -24,8 +29,8 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
     public void Load(string library)
     {
         ArgumentException.ThrowIfNullOrEmpty(library);
-        nint nativeHandle = NativeLibrary.Load(library);
-        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
+        _libcef = NativeLibrary.Load(library);
+        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? _libcef : nint.Zero);
         CefRuntime.Load();
     }
 
