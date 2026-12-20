@@ -193,6 +193,6 @@ public sealed partial class DiagnosticsScreenTests
         new OsFacts(CardFact.Known("macOS 26"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0"), LogoBrand.Apple, Release: CardFact.Known("Tahoe")),
         new CpuFacts(CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), CardFact.Known("8"), CardFact.Known("16"), CardFact.Known("x64"), LogoBrand.Intel));
 
-    [GeneratedRegex(@"^    (?<key>\w+): \{ src: ICON_PATH \+ '(?<src>[^']+)', caption: '(?<caption>[^']*)'", RegexOptions.Multiline | RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"^    (?<key>\w+): \{ src: ICON_PATH \+ '(?<src>[^']+)', caption: '(?<caption>[^']*)'", RegexOptions.Multiline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex BrandLine();
 }
