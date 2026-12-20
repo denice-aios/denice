@@ -14,6 +14,15 @@ namespace Denice.Composition;
 internal static class Problem
 {
     /// <summary>
+    /// A service, or the items of a type, asked for from a layer that has ended: production ends when the app shuts down,
+    /// and an ended layer hands out and builds nothing, so a thread still running then fails here, by name.
+    /// </summary>
+    /// <param name="type">The service, or the type of the items, asked for.</param>
+    /// <returns>The exception naming it.</returns>
+    internal static InvalidOperationException Ended(Type type) =>
+        new(About(type, "asked for after its layer ended (production ends when the app shuts down); an ended layer hands out and builds nothing"));
+
+    /// <summary>
     /// A service nobody registered.
     /// </summary>
     /// <param name="type">The service asked for.</param>

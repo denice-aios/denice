@@ -5,7 +5,10 @@
 #
 # Usage: eng/check-diagnostics-log.sh <log> [--part-crash <part> [--after-up <command>]]
 #
-# Every run: the run lists its steps (diagnostics step lines) and every step Passed.
+# Every run: the run lists its steps (diagnostics step lines) and every step Passed, and Denice ended its services at
+# shutdown: exactly one "shutdown disposed=<n> kept=<k> failed=<f> duration-ms=<ms>" line (Program.Main's ServiceLookup.Run, after
+# CEF shutdown), with no service kept undisposed and no Dispose that failed, in at most 1000 ms, well inside the 10 s teardown watchdog of our CEF build
+# (#283).
 #
 # --part-crash <part>: the script forces a crash of <part> once (the step whose command is <part>.crash), as
 # diagnostics/graphics-crash.yaml does with webengine.graphics (Tim's script: force the crash once, wait while the part
@@ -51,11 +54,18 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
     if (index($0, "command=\"end\"") > 0) { end_ms = field("start-ms") + 0; ended = 1 }
     next
   }
+  /^shutdown disposed=/ { shutdowns++; disposal_failed = field("failed") + 0; disposal_kept = field("kept") + 0; disposal_ms = field("duration-ms") + 0; next }
   part != "" && index($0, "status part=" part " ") == 1 { statuses++; state[statuses] = field("state"); at[statuses] = field("ms") + 0 }
   part != "" && /^orb state=/ { orbs++; orb[orbs] = field("state"); orb_at[orbs] = field("ms") + 0 }
   END {
     if (steps == 0) { print "the run lists no steps" }
     if (failed > 0) { print failed " step(s) did not pass" }
+    if (shutdowns != 1) { print "the run ended its services " shutdowns + 0 " time(s) at shutdown, not exactly once" }
+    else {
+      if (disposal_kept > 0) { print disposal_kept " service(s) kept undisposed at shutdown" }
+      if (disposal_failed > 0) { print disposal_failed " service(s) failed to dispose at shutdown" }
+      if (disposal_ms > 1000) { print "disposing the services at shutdown took " disposal_ms " ms, over 1000 ms" }
+    }
     if (part == "") { exit }
     if (crashes != 1) { print "the run forced " crashes + 0 " crash(es) of " part ", not exactly one"; if (crashes == 0) { exit } }
     if (!ended) { print "the run has no end step" }

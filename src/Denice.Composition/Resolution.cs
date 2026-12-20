@@ -36,7 +36,8 @@ internal sealed class Resolution
     /// </summary>
     /// <param name="type">The service type asked for.</param>
     /// <returns>The service.</returns>
-    internal object Answer(Type type) => Resolve(type, []);
+    /// <exception cref="InvalidOperationException">The layer the request starts at has ended.</exception>
+    internal object Answer(Type type) => start.HasEnded ? throw Problem.Ended(type) : Resolve(type, []);
 
     /// <summary>
     /// Resolves one service for whoever is being built, and records what it needed into <paramref name="needs"/>.

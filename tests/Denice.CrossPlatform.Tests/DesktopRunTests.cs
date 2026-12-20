@@ -2,7 +2,9 @@
 
 using System.Drawing;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -192,6 +194,36 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.Closes.Should().Be(0);
         Action again = () => Run(host, recordingPath: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*");
+    }
+
+    [Fact]
+    public void WhatABrowserThatDidNotCloseLeavesRetained_IsKeptUndisposedAtShutdown_WithWhy()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.ClosesAfterPumps = null;
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(10));
+        Action run = () => Run(host, recordingPath: null);
+        run.Should().Throw<IOException>();
+        var hold = new DesktopShutdownHold();
+
+        object[] retained = [ServiceLookup.Get<IDesktopWindow>(), ServiceLookup.Get<IFrameRunner>(), ServiceLookup.Get<BrowserMixer>(), ServiceLookup.Get<IMixerOutput>()];
+
+        retained.Select(hold.Keeps).Should().AllBe(
+            "Chromium did not close, so its callbacks may still reach it; the process's exit reclaims it",
+            "the window, frames thread, mixer and its output stay retained while Chromium may call them");
+        hold.Keeps(ServiceLookup.Get<IVideoEncoder>()).Should().BeNull("the recording was finished before the browser was asked to close");
+        host.Window.Closes.Should().Be(0);
+    }
+
+    [Fact]
+    public void AfterABrowserThatClosed_NothingIsKeptAtShutdown()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
+
+        Run(host, recordingPath: null).Should().Be(0);
+
+        new DesktopShutdownHold().Keeps(ServiceLookup.Get<IDesktopWindow>()).Should().BeNull("the desktop released everything once the browser closed");
     }
 
     [Fact]

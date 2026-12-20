@@ -31,6 +31,25 @@ public static class ServiceLookup
     public static Resolver Start(Action<Registrar> register) => Process.Start(register);
 
     /// <summary>
+    /// Runs the app. Called once, only by the composition point (<c>Program.Main</c>). Starts production as
+    /// <see cref="Start"/> does, runs <paramref name="app"/>, and however it ends, returning or throwing, ends production
+    /// on this thread (the app's main thread): every service production built and kept is disposed, newest first, each
+    /// once, while production is still current, so a service's Dispose gets the same services it was built with. A Dispose
+    /// that throws does not stop the others. <paramref name="report"/> hears just before the disposal and, with what was
+    /// disposed and each Dispose that threw, once it is over; both while production still answers.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <param name="app">The app; returns the exit code.</param>
+    /// <param name="report">Hears production's end, before and after its services are disposed.</param>
+    /// <returns>The exit code <paramref name="report"/> gives once production has ended.</returns>
+    /// <exception cref="InvalidOperationException">Start or Run was already called in this process.</exception>
+    /// <exception cref="ServiceRegistrationException">
+    /// Something could not be built; every problem is named, each with the chain that needed it.
+    /// </exception>
+    public static int Run(Action<Registrar> register, Func<int> app, IShutdownReport report) =>
+        Process.Run(register, app, report);
+
+    /// <summary>
     /// Gets a service from the current layer, at the point of use: hold it only in a local variable, never in a field or a
     /// static, so a swapped registration reaches the code on its next call. A shared service already handed out is
     /// handed back with no lock and nothing allocated.
