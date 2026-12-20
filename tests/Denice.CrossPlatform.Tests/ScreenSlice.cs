@@ -70,6 +70,9 @@ internal static class ScreenSlice
     /// <summary>The fewest frames a move must show between its two ends to be a glide rather than a jump.</summary>
     private const int GlideFrames = 4;
 
+    /// <summary>The states the slide is checked in: None, Golden Right and None again.</summary>
+    private const int SlideStates = 3;
+
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2.5);
 
@@ -114,10 +117,8 @@ internal static class ScreenSlice
         using var stop = new CancellationTokenSource();
         var flash = new StrongBox<AvSync.Flash?>();
 
-        // Each move's jumps and their causes, held beside the states, never in them: the states are printed by other checks'
-        // failures, which must not carry a jump's cause.
-        var jumps = new List<IReadOnlyDictionary<int, string>>();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, jumps, stop.Token));
+        var slideTrace = new StrongBox<IReadOnlyList<JsonNode>?>();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, slideTrace, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
@@ -127,6 +128,28 @@ internal static class ScreenSlice
         {
             state["host"] = HostFrames((long)state["pressedAt"]!);
             stage(state["press"] + " press: " + state["host"]);
+        }
+
+        // Chromium's trace of the two slides is summarized only now, once the run is over: summarizing it takes seconds on
+        // a busy runner (4 s for 140,000-180,000 trace events on the macOS runner), which inside the run held back the
+        // flash until the run's end had nearly come.
+        if (slideTrace.Value is { } trace)
+        {
+            long summarizing = clock.GetTimestamp();
+            foreach (string line in TraceSummary.Lines(trace, 25))
+            {
+                stage(line);
+            }
+
+            stage(string.Create(CultureInfo.InvariantCulture, $"trace summarized in {clock.GetElapsedTime(summarizing).TotalMilliseconds:F0} ms, after the run"));
+        }
+
+        // Each move's jumps and their causes, explained from the trace after the run like its summary, and held beside the
+        // states, never in them: the states are printed by other checks' failures, which must not carry a jump's cause.
+        var jumps = new List<IReadOnlyDictionary<int, string>>();
+        for (int move = 0; move + 1 < states.Count; move++)
+        {
+            jumps.Add(ExplainJumps(states[move + 1], slideTrace.Value ?? [], move));
         }
 
         string? flashEvidence = null;
@@ -310,7 +333,7 @@ internal static class ScreenSlice
     /// </summary>
     private static void AssertSlice(List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps)
     {
-        Assert.True(states.Count == 3, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
+        Assert.True(states.Count == SlideStates, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
         JsonNode none = states[0];
         JsonNode open = states[1];
         JsonNode closed = states[2];
@@ -405,7 +428,7 @@ internal static class ScreenSlice
     /// the run's end stops it.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, List<IReadOnlyDictionary<int, string>> jumps, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, StrongBox<IReadOnlyList<JsonNode>?> slideTrace, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -422,14 +445,19 @@ internal static class ScreenSlice
                 {
                     try
                     {
-                        await StepThroughAsync(session, clock, stage, states, jumps, stop).ConfigureAwait(false);
+                        slideTrace.Value = await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
                         flash.Value = await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), stage, clock, stop).ConfigureAwait(false);
                     }
-                    catch (WebSocketException)
+                    catch (WebSocketException) when (states.Count < SlideStates)
                     {
                         // The page navigated or the browser closed the session; start again while the run lasts.
                         states.Clear();
-                        jumps.Clear();
+                    }
+                    catch (WebSocketException)
+                    {
+                        // The run's end closed the session after every state was read: the states are kept, and a flash
+                        // that did not happen is reported as such.
+                        return states;
                     }
                 }
             }
@@ -442,7 +470,7 @@ internal static class ScreenSlice
         return states;
     }
 
-    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps, CancellationToken stop)
+    private static async Task<IReadOnlyList<JsonNode>?> StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
     {
         JsonNode ready = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
         stage("ready: " + ready.ToJsonString());
@@ -466,10 +494,10 @@ internal static class ScreenSlice
         states.Add(none);
         stage("None: " + none.ToJsonString());
 
-        // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
-        // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
-        // that hands a frame to the host. A run that ends before the trace arrives keeps the three states.
-        IReadOnlyList<JsonNode>? trace = await TraceSummary.RecordAsync(
+        // Chromium's own trace of both moves, summarized into the log after the run: where its threads spent the time between
+        // frames, and how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the
+        // capture that hands a frame to the host. A run that ends before the trace arrives keeps the three states.
+        return await TraceSummary.RecordAsync(
             session,
             TraceSummary.Categories,
             async () =>
@@ -478,17 +506,8 @@ internal static class ScreenSlice
                 states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
             },
             stage,
+            clock,
             Step).ConfigureAwait(false);
-        foreach (string line in TraceSummary.Lines(trace ?? [], 25))
-        {
-            stage(line);
-        }
-
-        // Each move's jumps, explained from the trace while it is at hand: the glide check names the cause it fails with.
-        for (int move = 0; move + 1 < states.Count; move++)
-        {
-            jumps.Add(ExplainJumps(states[move + 1], trace ?? [], move));
-        }
     }
 
     /// <summary>Presses Diagnostics while sampling the move on every frame, waits for it to settle and reads the state.</summary>

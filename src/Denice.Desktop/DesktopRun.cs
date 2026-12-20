@@ -370,12 +370,14 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     break;
                 }
 
-                // One frame clock: each tick the frames thread rendered asks the browser for its next frame. The pump of a
-                // later iteration delivers that frame and the orb slot its page reported in it, both shown on a later tick.
-                if (frameThread.TakeRendered())
+                // One frame clock, two paces kept apart: the frame runner renders its slots, and this tick asks the browser
+                // for the frame of each new slot whether or not it has been drawn, so a slow present or recording never
+                // holds back the page's frames. The pump of a later iteration delivers that frame and the orb slot its page
+                // reported in it, both shown in a later slot.
+                frameThread.Tick();
+                if (frames.TakeBrowserFrameRequest())
                 {
                     ServiceLookup.Get<IPlatformBrowser>().BeginFrame();
-                    frames.BrowserFrameAsked();
                 }
             }
 

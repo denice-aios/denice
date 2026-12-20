@@ -26,6 +26,12 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
     /// </summary>
     internal bool HoldsPostedWork { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the runner is held after the first frame, as a frames thread held in a slow
+    /// present or recording: its ticks render nothing.
+    /// </summary>
+    internal bool Held { get; set; }
+
     private DesktopFrames Frames => _frames ?? throw new InvalidOperationException("The inline frame runner is not open.");
 
     /// <inheritdoc />
@@ -85,10 +91,13 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
     public void Every(Action pass) => _every = pass;
 
     /// <inheritdoc />
-    public bool TakeRendered()
+    public void Tick()
     {
         Pass();
-        return _rendering && Frames.Render();
+        if (_rendering && !Held)
+        {
+            _ = Frames.Render();
+        }
     }
 
     /// <inheritdoc />

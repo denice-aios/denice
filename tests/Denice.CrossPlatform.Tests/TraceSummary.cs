@@ -186,26 +186,43 @@ internal static class TraceSummary
 
     /// <summary>
     /// Records Chromium's trace of the given categories while an action runs, and returns the events that trace sent. A
-    /// session the run's end closes before the trace arrives gives no events, and says so in the log.
+    /// session the run's end closes before the trace arrives gives no events, and says so in the log. The log also says how
+    /// long the trace took to come back once it was ended: until its first data, and from there until it was complete, with
+    /// how many trace events it held, so a readback that holds up the steps after it is measured.
     /// </summary>
     /// <param name="session">The page's debugging session.</param>
     /// <param name="categories">The trace categories (<see cref="Categories"/> or <see cref="PressCategories"/>).</param>
     /// <param name="during">The action traced.</param>
     /// <param name="stage">Logs a fixture stage.</param>
+    /// <param name="clock">The fixture's real clock, which times the readback.</param>
     /// <param name="timeout">The bound on each protocol step.</param>
     /// <returns>The trace's events, or null when it was not collected.</returns>
-    internal static async Task<IReadOnlyList<JsonNode>?> RecordAsync(DevToolsSession session, string categories, Func<Task> during, Action<string> stage, TimeSpan timeout)
+    internal static async Task<IReadOnlyList<JsonNode>?> RecordAsync(DevToolsSession session, string categories, Func<Task> during, Action<string> stage, TimeProvider clock, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(during);
         ArgumentNullException.ThrowIfNull(stage);
+        ArgumentNullException.ThrowIfNull(clock);
         int before = session.Events.Count;
         _ = await session.SendAsync("Tracing.start", new JsonObject { ["categories"] = categories, ["transferMode"] = "ReportEvents" }, timeout).ConfigureAwait(false);
         await during().ConfigureAwait(false);
+        long ended = clock.GetTimestamp();
+        long? firstData = null;
+        int traceEvents = 0;
         try
         {
             _ = await session.SendAsync("Tracing.end", [], timeout).ConfigureAwait(false);
-            await session.WaitForEventAsync("Tracing.tracingComplete", timeout).ConfigureAwait(false);
+            await session.WaitForEventAsync("Tracing.tracingComplete", timeout, message =>
+            {
+                if (string.Equals((string?)message["method"], "Tracing.dataCollected", StringComparison.Ordinal))
+                {
+                    firstData ??= clock.GetTimestamp();
+                    traceEvents += message["params"]?["value"]?.AsArray().Count ?? 0;
+                }
+            }).ConfigureAwait(false);
+            double total = clock.GetElapsedTime(ended).TotalMilliseconds;
+            double waited = firstData is { } first ? clock.GetElapsedTime(ended, first).TotalMilliseconds : total;
+            stage(string.Create(CultureInfo.InvariantCulture, $"trace read back in {total:F0} ms after its end: {waited:F0} ms until its first data, {total - waited:F0} ms for {traceEvents} trace events"));
             return [.. session.Events.Skip(before)];
         }
         catch (Exception error) when (error is WebSocketException or OperationCanceledException)

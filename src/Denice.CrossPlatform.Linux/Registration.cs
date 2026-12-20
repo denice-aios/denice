@@ -38,6 +38,7 @@ public static class Registration
         r.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
         r.Shared<IChromiumHost>(_ => new LinuxChromiumHost());
         r.Shared<IReduceMotionSetting>(_ => new LinuxReduceMotion());
+        r.Shared<IDisplayThreadPriority>(_ => new LinuxDisplayThreadPriority());
         r.Shared<IBrowserAudioRedirection>(_ => new LinuxBrowserAudioRedirection());
         r.Shared<IPulseRedirection>(_ => new PulseRedirection());
         r.Shared<IAlsaRedirection>(_ => new AlsaRedirection());
