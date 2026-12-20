@@ -3,18 +3,109 @@
 <title>Compiling Denice across operating systems</title>
 <style>
 *{box-sizing:border-box}body{margin:auto;padding:2rem 5vw 5rem;max-width:1240px;background:#faf9f5;color:#192f34;font:20px/1.52 system-ui,sans-serif}h1,h2,h3{line-height:1.15;letter-spacing:-.025em}h1{font-size:clamp(36px,4.4vw,62px);max-width:25ch;margin:.42em 0}h2{margin:2em 0 .75em;border-top:2px solid #9bb2ad;padding-top:.7em;font-size:1.7em}h3{margin:1.45em 0 .5em}p,li{max-width:82ch}p{margin:.6em 0 1em}a,summary,header{color:#006456}header,nav{font-weight:650}nav{display:flex;flex-wrap:wrap;gap:1em;margin:1.4em 0}strong{color:#873710}code,pre{font: .94em/1.52 ui-monospace,monospace;overflow-wrap:anywhere}pre{background:#142f36;color:#f1f7ed;white-space:pre-wrap;padding:1em;border-radius:8px}table{width:100%;border-collapse:collapse}th,td{padding:.8em .65em;border-bottom:1px solid #adc3bd;text-align:left;vertical-align:top}th,aside{background:#dfede8}aside{padding:1em 1.3em;border-left:5px solid #007960}summary{cursor:pointer;font-weight:650}details{margin:1em 0}section{overflow:auto}td,th{overflow-wrap:anywhere}td:first-child{font-weight:650;width:24%}footer{margin-top:3em;border-top:1px solid;padding-top:1em}@media(max-width:730px){tr,td,th{display:block}td:first-child{width:auto}thead{display:none}}@media print{pre{color:black;background:white}details>*{display:block}}
+#review{margin-top:.6em}h1{max-width:32ch;font-size:clamp(34px,3.5vw,48px)}nav{gap:.5em 1.15em}th,td{padding:.65em .55em}pre{tab-size:2} @media(max-width:730px){td:before{display:block;font-weight:650;content:attr(data-label);color:#006456}}
 </style></head><body>
 <header>DENICE &nbsp; / &nbsp; BUILD RESEARCH &nbsp; · &nbsp; a8411c3f &nbsp; · &nbsp; Intel Mac &nbsp; · &nbsp; SDK 10.0.400</header>
 <h1>Compiling Denice across operating systems</h1>
-<p><strong>The first compile needs facts from later projects.</strong> Linux registers <code>IPlatformSystem</code> in <code>src/Denice.CrossPlatform.Linux/PlatformServices.cs</code>. The contract lives in Denice.Abstractions, which compiles first. A generator running in Linux arrives too late for the analyzer in Abstractions.</p>
-<p><strong>Restore can undo a previous restore.</strong> The Linux experiment lost its <code>net10.0/linux-x64</code> target when the registration scan used the same directory. After a fresh restore, C# produced the DLL and the build failed copying the CEF license.</p>
-<p><strong>Still unknown.</strong> This Mac had all six CEF packages cached. The experiments excluded CEF and used missing paths. Skia still pulled native packages transitively. An empty-cache run, Windows file locking, runnable layouts and the proposed registration collector remain untested.</p>
-<nav><a href="#evidence">Build evidence</a><a href="#map">File map</a><a href="#options">Options</a><a href="#design">Recommendation</a><a href="#cost">Cost and checks</a></nav>
+<h2 id="review">Review against the goal</h2>
+<p><strong>The proposed generator replaces the pre-pass.</strong> It trades three workspace loads for up to three managed builds, then reads generated metadata and merges it before the ordinary build can start. It adds a tool and still makes the first project wait.</p>
+<p><strong>Checking only the registering project misses violations.</strong> Linux registers <code>IPlatformSystem</code>. A private field in Denice.Abstractions can store it. The compiler for Linux never analyzes that field’s declaration. Building Abstractions alone never compiles Linux.</p>
+<aside><b>Recommendation</b> &nbsp; Keep the existing source scan and run the rules in each original compilation. Remove foreign runtime packages, copying and validation from ordinary compilation. Keep host builds runnable. The scan still costs three restores when its inputs change.</aside>
+<nav><a href="#design">Recommendation</a><a href="#options">Rule coverage</a><a href="#counts">Build counts</a><a href="#cost">Risks</a><a href="#evidence">Mac builds</a><a href="#map">File map</a></nav>
+<h2 id="design">Recommendation</h2>
+<p>Make the platform library decide whether to prepare runnable files when MSBuild evaluates the project. The platform name already selects the code. A Mac can compile the Linux library with its default Linux RID. To compile the Windows application graph, select Windows with <code>DenicePlatformRid</code>. Reserve the SDK’s <code>-r</code> for runnable output in these commands.</p>
+<pre>dotnet build src/Denice.CrossPlatform.Linux
+dotnet build src/Denice.Runtime -p:DenicePlatformRid=win-x64</pre>
+<p>These are proposed commands. The <a href="#evidence">measured builds</a> used temporary switches. Use ordinary restore and output paths. Restore again when changing the platform or packaging settings. Keep <code>DeniceSourceOnlyLoad</code> private to the scanner. Reusing it for a build let the scanner overwrite the Linux assets file.</p>
+<h3>Put the native files behind one condition</h3>
+<p>In <code>eng/desktop-native.targets</code>, insert this property after the existing host check. Replace the package group with these two groups. Apply the second group’s condition to the existing Content group as well. Keep its file names, notices and copy metadata intact.</p>
+<pre>&lt;PropertyGroup&gt;
+  &lt;_DenicePayload Condition="'$(DeniceSourceOnlyLoad)' != 'true' and
+      ('$(_DeniceBrowserHelperBuildable)' == 'true' or
+       '$(DenicePackage)' == 'true')"&gt;true&lt;/_DenicePayload&gt;
+&lt;/PropertyGroup&gt;
+&lt;ItemGroup&gt;
+  &lt;PackageReference Include="CefGlue.Next.Core" /&gt;
+  &lt;PackageReference Include="SkiaSharp" /&gt;
+&lt;/ItemGroup&gt;
+&lt;ItemGroup Condition="'$(_DenicePayload)' == 'true'"&gt;
+  &lt;PackageReference Include="cef.runtime.$(DeniceDesktopRid)"
+                    ExcludeAssets="build;buildTransitive" /&gt;
+  &lt;PackageReference Include="SkiaSharp.NativeAssets.Linux"
+                    Condition="'$(DeniceDesktopPlatform)' == 'linux'" /&gt;
+  &lt;PackageReference Include="Avalonia.Angle.Windows.Natives"
+                    GeneratePathProperty="true"
+                    Condition="'$(DeniceDesktopPlatform)' == 'win'" /&gt;
+&lt;/ItemGroup&gt;</pre>
+<p>In <code>DeniceValidateDesktopNativeAssets</code>, leave the RID mismatch error unconditional with respect to packaging. Replace the source-only test on the CEF and media errors with the first expression below. Use the second expression on <code>DeniceBuildBrowserHelper</code>. It keeps the Rust build on its own OS.</p>
+<pre>'$(_DenicePayload)' == 'true'
+
+'$(_DenicePayload)' == 'true' and '$(_DeniceBrowserHelperBuildable)' == 'true'</pre>
+<p>In <code>src/Denice.CrossPlatform.Linux/Denice.CrossPlatform.Linux.csproj</code>, move the speech extension group below the import of <code>desktop-native.targets</code> and give it the same payload condition. Keep Vortice in Windows.Native. Keep the patched CefGlue feed and all managed project references.</p>
+<h3>Make packaging explicit</h3>
+<p>Append the following argument to the existing publish commands in <code>eng/build-install-layout.sh</code> and <code>eng/check-single-platform-lib.sh</code>. Pass it as a global property so restore and every referenced project see it even when the SDK drops RuntimeIdentifier. Keep the existing host test jobs runnable by default.</p>
+<pre>-p:DenicePackage=true</pre>
+<p>Protect direct Runtime publishes too. In <code>src/Denice.Runtime/Denice.Runtime.csproj</code>, add this check before files are published. This changes the direct publish command even on the host. Keep the existing self-contained settings, apphost deletion and final layout checks. The cross-publish script checks library selection only. A foreign host still cannot build the target’s Rust helper.</p>
+<pre>&lt;Target Name="DeniceRequirePackage" BeforeTargets="PrepareForPublish"&gt;
+  &lt;Error Condition="'$(DenicePackage)' != 'true'"
+         Text="Publish Denice.Runtime with -p:DenicePackage=true." /&gt;
+&lt;/Target&gt;</pre>
+<p>Keep the existing analyzer inputs and warning policy. In <code>eng/release-probe/Directory.Build.props</code>, import only the existing path settings inside Project. The probe bypasses the root props. Its three concurrent loads otherwise share one intermediate folder. This isolates those loads within a scan. Separate builds can still contend for the same RID.</p>
+<pre>&lt;Import Project="../source-only-load.props" /&gt;</pre>
+<h2 id="options">Where the rules can run</h2>
+<p><code>LocatedRegistrations.In</code> binds Shared, Each and Add in Registration.cs and PlatformServices.cs. It records the type argument, including an inferred one, and the implementation when it recognizes a factory result or Add item created with <code>new</code>. An existing item or an opaque factory can yield just the type and an explanation. Keep Proof projects, all applicable OS variants, binding failures and the existing handling of unresolved names.</p>
+<p><code>BinaryCategories.Read</code> unions both lists. <code>ServiceType.Of</code> resolves each metadata name in the compilation being checked. It matches original definitions, including external types such as TimeProvider, and excludes types owned by Denice.Composition. Implementing an interface alone proves nothing.</p>
+<h3>What happens if only the registrar runs the checks</h3>
+<table><thead><tr><th>Rule</th><th>What still works in that project</th><th>What disappears elsewhere</th></tr></thead><tbody>
+<tr><td data-label="Rule">DN0024<br>Static state</td><td data-label="What still works in that project">For known services, check static field and property type trees. Fields and auto-properties also follow nested Denice instance fields through cycles. Computed properties get only the type-tree check.</td><td data-label="What disappears elsewhere">Misses a readonly wrapper or computed property in an earlier or sibling assembly. Mutable fields, settable auto-properties and mutable collections need no registrations. Moving the whole rule would lose those checks elsewhere too.</td></tr>
+<tr><td data-label="Rule">DN0044<br>Stored services</td><td data-label="What still works in that project">Checks class and struct instance fields, including auto-property backing fields and primary constructor captures. It follows generic arguments, arrays and pointers. It does not recursively inspect wrapper fields like DN0024.</td><td data-label="What disappears elsewhere">Misses private storage in the contract project and unrelated consumers, even if the registrar can reference the public contract. A computed getter alone stores nothing.</td></tr>
+<tr><td data-label="Rule">DN0045<br>Construction</td><td data-label="What still works in that project">Checks class and struct creation, including target-typed new. Only the defining assembly’s static Register(Registrar) qualifies, including nested lambdas and local functions. A different assembly’s Register still fails.</td><td data-label="What disappears elsewhere">Misses creation in other consumers and public, protected or protected internal constructors declared elsewhere, including implicit public constructors. Constructor visibility applies to concrete classes only.</td></tr></tbody></table>
+<p>Every row also loses services known only to another registrar. Keep DN0024 in tests and skip Denice.Composition. Its private callback field exemption requires a read in its own type’s unmanaged callback and no outside reads. Writes alone do not qualify. DN0044 skips the lookup and the test system. DN0045 skips the test system. That system includes <code>*.Tests</code> and <code>Denice.TestHelpers</code>. All three skip generated code.</p>
+<h3>One compilation, with and without later facts</h3>
+<p>I ran the existing analyzer DLL in memory against one synthetic Roslyn compilation named Denice.Early. I reused the compilation with a synthetic binary-categories.yaml entry for Denice.Later listing A.IFoo and its implementation A.Foo. No reference to Later was added.</p>
+<pre>namespace A {
+    public interface IFoo {}
+    public class Foo : IFoo {}
+    class Holder {
+        public static IFoo Computed =&gt; null;
+        public IFoo Stored { get; }
+        public Foo Make() =&gt; new();
+        public static int Count;
+    }
+}</pre>
+<table><thead><tr><th>Analyzer input</th><th>DN0024</th><th>DN0044</th><th>DN0045</th></tr></thead><tbody>
+<tr><td data-label="Analyzer input">No file</td><td data-label="DN0024">Count</td><td data-label="DN0044">None</td><td data-label="DN0045">None</td></tr>
+<tr><td data-label="Analyzer input">Later’s entry</td><td data-label="DN0024">Count and Computed</td><td data-label="DN0044">Stored</td><td data-label="DN0045">Foo’s implicit constructor and new()</td></tr></tbody></table>
+<p>The probe collected diagnostics directly. The repository promotes warnings to errors in <code>Directory.Build.props</code>. This tests the effect of supplying facts after binding. It does not test build scheduling.</p>
+<details><summary>Source and test cases behind the comparison</summary>
+<p>Under <code>analyzers/Denice.Analyzers</code>, see <code>NoStaticServiceHolderAnalyzer.cs</code>, <code>CallbackSlot.cs</code>, <code>NoStoredServiceAnalyzer.cs</code>, <code>ConstructionOnlyInRegisterAnalyzer.cs</code>, <code>ServiceType.cs</code> and <code>LocatedRegistrations.cs</code>.</p>
+<p>In the matching files under <code>analyzers/Denice.Analyzers.Tests</code>, see <code>AStaticHoldingAServiceInsideAFieldOfWhatItHolds_IsReported_AllTheWayDown</code>, <code>ACallbackSlot_ReadAnywhereElse_IsReported</code>, <code>ACapturedPrimaryConstructorParameter_IsReported_ByItsName</code>, <code>ATypeLocatedByABinaryThisAssemblyDoesNotReference_IsAService</code>, <code>ATypeLocatedInAReferencedAssembly_IsMadeOnlyInThatAssemblysRegister</code> and <code>AnAddCallWithAnExistingItem_LocatesTheTypeOnly_AndSaysWhy</code>.</p></details>
+<h3>Can one check after compilation replace discovery?</h3>
+<p><b>Only check the registrar.</b> This deletes the scanner, its restores and the registration merge. It requires local registration collection and loses the cases above. Walking references cannot recover sibling projects or the bodies of callers. Marking service declarations by hand also misses external types and can disagree with registrations.</p>
+<p><b>Read implementation DLLs once.</b> This removes the source scan only if every relevant assembly already exists. Metadata can show static and instance field signatures for DN0024 and DN0044, and constructor access for DN0045. Reference DLLs can omit private state and bodies. Even implementation DLLs lose computed property syntax, source associations for captures and the original nesting of lambdas. Optimized code can erase an unreachable callback read or a forbidden creation. Reconstructing calls, factory results, callback writes and Register ownership from IL adds a reader and new rule implementations. It cannot preserve all three rules.</p>
+<p><b>Run Roslyn once across the solution.</b> This can preserve all three rules. Keep each project’s own compilation, references, generated inputs, options and suppressions. Flattening them into one assembly breaks DN0045 ownership, DN0024’s lookup exemption and DN0044’s test exclusions. Collect the same union first, then run the existing analyzers with that union on every applicable compilation. Fail the invoking build on diagnostics, missing inputs or an incomplete load.</p>
+<p>That moves the scan off the path to the first DLL. It still requires projects outside a single-project build and OS variants outside a host build. Reopening them after Build repeats binding. Capturing live compilations instead requires a compiler host or durable records of every potential violation, including unchanged projects. A solution-only hook misses direct project builds. A project hook must coordinate references, incremental skips, Compile and Publish and finish before success or packaging. The SDK supplies no shared live compilation to the current targets. This costs a second analysis driver and later feedback. A clean Abstractions build still needs Linux source.</p>
+<p><b>Generate metadata during the ordinary build.</b> This removes the discovery builds only for a complete graph. It still needs a merge and the same deferred checks for all three rules. A stale DLL after a deleted registration can also introduce false errors. A checked-in list has the same problem unless the build checks it against every current registration.</p>
+<h2 id="counts">What the build would contain</h2>
+<p>Counts cover the category and desktop targets discussed here. They exclude SDK targets, versioning, signing and unrelated tools. The generator column counts the earlier design’s named targets. Its graph orchestration was unspecified.</p>
+<table><thead><tr><th>Work</th><th>Today</th><th>Earlier generator proposal</th><th>Recommendation</th></tr></thead><tbody>
+<tr><td data-label="Work">MSBuild targets</td><td data-label="Today">9 in binary-categories.targets plus 2 entry hooks and 2 desktop targets. Total 13.</td><td data-label="Earlier generator proposal">At least 15. Keep 11 category targets, replace the scan body, add a payload check and a publish guard.</td><td data-label="Recommendation">14. Keep 13 and add one Runtime publish guard. The two desktop targets do no payload work for a foreign compile.</td></tr>
+<tr><td data-label="Work">Registration tools</td><td data-label="Today">1 LocatedTypes executable using Roslyn workspaces.</td><td data-label="Earlier generator proposal">2. A generator and a repurposed LocatedTypes metadata reader.</td><td data-label="Recommendation">1 unchanged. All columns retain the regular analyzer, category writer and Cargo query.</td></tr>
+<tr><td data-label="Work">Cold work before 1 ordinary build</td><td data-label="Today">1 tool build, 3 restores, 3 workspace loads, 1 union.</td><td data-label="Earlier generator proposal">Up to 3 graph restores and builds running the generator, then 1 metadata merge. Both tools also need building.</td><td data-label="Recommendation">Same as today. No extra compile. The existing stamp can skip the scan on a warm build.</td></tr>
+<tr><td data-label="Work">Extra output locations</td><td data-label="Today">3 obj/located RID folders per participating project using root props. 1 shared eng/obj/located-types tree with tool, project list, solution, TSV and stamp.</td><td data-label="Earlier generator proposal">Remove those 3 RID folders. Add up to 3 obj/managed and 3 bin/managed discovery paths per project, plus managed output pairs for ordinary managed configurations. Keep merger output.</td><td data-label="Recommendation">Keep the 3 and the shared tree. The probe also uses the 3 isolated paths instead of 1 shared location. Add 0 managed output trees.</td></tr>
+<tr><td data-label="Work">Shell scripts</td><td data-label="Today">0 for discovery. 1 browser helper script, 2 publish callers in scope.</td><td data-label="Earlier generator proposal">0 new scripts specified. Orchestration still needs an owner.</td><td data-label="Recommendation">0 new scripts. Edit both publish callers. Keep the host helper.</td></tr></tbody></table>
+<p>Removing registration discovery alone could retire <code>DeniceWriteLocatedTypes</code>, the tool, source-only props, generated solution and registration intermediates. The other ten category targets still supply production, test and analyzer classification, references, shipped roots and friend grants. Native rules, DN0106 and DN0107 still need the category file. Deleting AdditionalFiles would silently drop checks.</p>
+<h2 id="cost">Costs and checks before implementation</h2>
+<p><strong>The recommendation removes work from foreign compilation and adds one publish guard.</strong> It leaves the analyzer machinery in place. The measured library builds reused an existing stamp. They say nothing about cold scan time. Both used a warm cache containing all six CEF packages. Transitive Skia native downloads remain possible.</p>
+<p>Before adopting the edits, compare clean and incremental single-project and solution builds. Change a factory’s inferred type in a dependency, then delete a registration file. The stamp watches selected files by timestamp and can miss both changes. Compare the resulting TSV, YAML and diagnostic locations against a clean scan. Require the same build failures for downstream-only registrations, Proof, Add, callback exceptions and broken bindings. Extend <code>eng/test-located-types.sh</code> and the matching analyzer tests for these cases.</p>
+<p>Exercise simultaneous builds and Windows locking separately. Test an empty cache, switching from foreign compile to host run, direct publish without the switch, missing CEF and incomplete media. Check the published contents for all six RIDs. Reusing the same output paths can leave stale files. A compile directory is unsuitable as an installation.</p>
+<p>Keep the runnable jobs in <code>.github/workflows/ci.yml</code>. The Linux job still waits for media because it also packages. This change alone saves no scheduling step. Keep <code>eng/check-desktop-native.sh</code> and the layout verification scripts on the release path. The proposed XML, startup and release layouts remain untested.</p>
+
 <h2 id="evidence">What compiled on the Mac</h2>
 <p>Both foreign libraries compiled with their Native projects, Denice.Desktop and the repository analyzers. No CEF runtime package appeared in either library’s restore graph. The Rust helper is already host-gated. No tests or applications ran. Timings are individual MSBuild results with a warm package cache.</p>
 <table><thead><tr><th>Experiment</th><th>Linux x64</th><th>Windows x64</th></tr></thead><tbody>
-<tr><td>SDK RID and Compile</td><td>6.00 s. Reused the DLL from the failed copy.</td><td>39.51 s including restore.</td></tr>
-<tr><td>DenicePlatformRid alone and Build</td><td>46.68 s. Produced the library and Posix.Native.</td><td>54.10 s. Produced the library with the Vortice bindings.</td></tr></tbody></table>
+<tr><td data-label="Experiment">SDK RID and Compile</td><td data-label="Linux x64">6.00 s. Reused the DLL from the failed copy.</td><td data-label="Windows x64">39.51 s including restore.</td></tr>
+<tr><td data-label="Experiment">DenicePlatformRid alone and Build</td><td data-label="Linux x64">46.68 s. Produced the library and Posix.Native.</td><td data-label="Windows x64">54.10 s. Produced the library with the Vortice bindings.</td></tr></tbody></table>
 <h3>Where the Linux build stopped</h3>
 <p>These are command and output excerpts in run order. Paths in diagnostics are shortened. The two missing roots kept the cached CEF files out of the experiment. <code>DeniceSourceOnlyLoad</code> was a way to exercise the existing conditions. It shares the scanner’s restore directory, which makes it unsuitable for a permanent compile mode.</p>
 <pre>dotnet build src/Denice.CrossPlatform.Linux -r linux-x64 -m:1 -p:DenicePlatformRid=linux-x64 -p:DeniceSourceOnlyLoad=true -p:_DeniceCefPackageRoot=missing/ -p:_DeniceCefContentRoot=missing/ -v:q
@@ -87,11 +178,11 @@ done
 <h2 id="map">Where the build takes on runtime work</h2>
 <p><code>Denice.slnx</code> includes all three platform libraries, their Native and Proof projects. An unqualified solution build can therefore request foreign CEF packages. Each implementation defaults to its own OS plus the process architecture. Forcing one RID across the solution gives the other implementations an incompatible RID.</p>
 <table><thead><tr><th>Owner</th><th>What it does today</th></tr></thead><tbody>
-<tr><td>Platform selection</td><td><code>src/Denice.CrossPlatform/PlatformImplementation.targets</code> selects a single implementation for <code>Denice.Engine.csproj</code> and <code>Denice.CrossPlatform.Tests.csproj</code>. <code>Directory.Build.targets</code> and <code>Denice.Runtime.csproj</code> pass DenicePlatformRid through references where the SDK can drop RuntimeIdentifier. Keep this for publish. The <a href="https://learn.microsoft.com/en-us/dotnet/core/rid-catalog">NuGet RID graph</a> selects compatible package assets. Denice chooses project references separately.</td></tr>
-<tr><td>Managed inputs</td><td><code>Directory.Packages.props</code> pins six CEF runtimes and the bindings. <code>nuget.config</code> maps CefGlue.Next.Core to the local feed. <code>eng/cefglue/cefglue.targets</code> invokes <code>eng/cefglue/build.sh --ensure</code> before restore through both directory targets. Keep the patched assembly, SkiaSharp and Vortice. <code>Denice.Desktop.csproj</code>, <code>Denice.Desktop.Native.csproj</code> and the OS Native projects compile managed interop code.</td></tr>
-<tr><td>Native payloads</td><td><code>Denice.CrossPlatform.Linux.csproj</code>, <code>Denice.CrossPlatform.MacOS.csproj</code> and <code>Denice.CrossPlatform.Windows.csproj</code> import <code>eng/desktop-native.targets</code>. Lines 30–85 add packages, CEF resources, notices and optional media. Line 88 runs <code>eng/build-browser-helper.sh</code> before AssignTargetPaths on the matching host. Lines 106–111 check platform, CEF and a supplied Linux media root. An empty media root skips that check. Linux separately copies Browser/Speech/Extension.</td></tr>
-<tr><td>Executable and tests</td><td><code>Denice.Runtime.csproj</code> requests self-contained output for any explicit RuntimeIdentifier. Publish deletes the apphost and checks it stayed deleted. <code>Denice.CrossPlatform.Tests.csproj</code> selects OS fixtures and Proof references, stages speech files and writes a Mac bundle after Build. <code>Directory.Build.targets</code> stages Coverlet. <code>Denice.Tests.csproj</code> and <code>Denice.Analyzers.Tests.csproj</code> copy fixtures or analyzer binaries. These copies serve test execution.</td></tr>
-<tr><td>Layout and release</td><td><code>eng/build-install-layout.sh</code> reads <code>eng/shipped-roots.conf</code>, verifies or builds media through <code>eng/build-linux-media.sh</code>, publishes self-contained with <code>-m:1</code> to avoid concurrent deps.json writes, calls <code>eng/check-desktop-native.sh</code> and builds the Rust entry and loader. <code>eng/ci-stage-layout.sh</code> and <code>eng/ci-verify-layout.sh</code> handle the release layout. <code>eng/loader-e2e-test.sh</code> consumes installations. <code>eng/check-release-runtime.sh</code> compiles ReleaseProbe against shipped DLLs.</td></tr></tbody></table>
+<tr><td data-label="Owner">Platform selection</td><td data-label="What it does today"><code>src/Denice.CrossPlatform/PlatformImplementation.targets</code> selects a single implementation for <code>Denice.Engine.csproj</code> and <code>Denice.CrossPlatform.Tests.csproj</code>. <code>Directory.Build.targets</code> and <code>Denice.Runtime.csproj</code> pass DenicePlatformRid through references where the SDK can drop RuntimeIdentifier. Keep this for publish. The <a href="https://learn.microsoft.com/en-us/dotnet/core/rid-catalog">NuGet RID graph</a> selects compatible package assets. Denice chooses project references separately.</td></tr>
+<tr><td data-label="Owner">Managed inputs</td><td data-label="What it does today"><code>Directory.Packages.props</code> pins six CEF runtimes and the bindings. <code>nuget.config</code> maps CefGlue.Next.Core to the local feed. <code>eng/cefglue/cefglue.targets</code> invokes <code>eng/cefglue/build.sh --ensure</code> before restore through both directory targets. Keep the patched assembly, SkiaSharp and Vortice. <code>Denice.Desktop.csproj</code>, <code>Denice.Desktop.Native.csproj</code> and the OS Native projects compile managed interop code.</td></tr>
+<tr><td data-label="Owner">Native payloads</td><td data-label="What it does today"><code>Denice.CrossPlatform.Linux.csproj</code>, <code>Denice.CrossPlatform.MacOS.csproj</code> and <code>Denice.CrossPlatform.Windows.csproj</code> import <code>eng/desktop-native.targets</code>. Lines 30–85 add packages, CEF resources, notices and optional media. Line 88 runs <code>eng/build-browser-helper.sh</code> before AssignTargetPaths on the matching host. Lines 106–111 check platform, CEF and a supplied Linux media root. An empty media root skips that check. Linux separately copies Browser/Speech/Extension.</td></tr>
+<tr><td data-label="Owner">Executable and tests</td><td data-label="What it does today"><code>Denice.Runtime.csproj</code> requests self-contained output for any explicit RuntimeIdentifier. Publish deletes the apphost and checks it stayed deleted. <code>Denice.CrossPlatform.Tests.csproj</code> selects OS fixtures and Proof references, stages speech files and writes a Mac bundle after Build. <code>Directory.Build.targets</code> stages Coverlet. <code>Denice.Tests.csproj</code> and <code>Denice.Analyzers.Tests.csproj</code> copy fixtures or analyzer binaries. These copies serve test execution.</td></tr>
+<tr><td data-label="Owner">Layout and release</td><td data-label="What it does today"><code>eng/build-install-layout.sh</code> reads <code>eng/shipped-roots.conf</code>, verifies or builds media through <code>eng/build-linux-media.sh</code>, publishes self-contained with <code>-m:1</code> to avoid concurrent deps.json writes, calls <code>eng/check-desktop-native.sh</code> and builds the Rust entry and loader. <code>eng/ci-stage-layout.sh</code> and <code>eng/ci-verify-layout.sh</code> handle the release layout. <code>eng/loader-e2e-test.sh</code> consumes installations. <code>eng/check-release-runtime.sh</code> compiles ReleaseProbe against shipped DLLs.</td></tr></tbody></table>
 <h3>How the race reaches the compiler</h3>
 <p><code>Directory.Solution.targets</code> requests categories before Build. <code>Directory.Build.targets</code> also requests them before CoreCompile and supplies AdditionalFiles. The analyzer and LocatedTypes bootstrap projects opt out. <code>eng/binary-categories.proj</code> shares a request within one MSBuild invocation. Independent invocations can still share output paths.</p>
 <p><code>eng/binary-categories.targets</code> inventories projects, unions references and friend grants across OS choices, follows the shipped roots and reads Cargo metadata offline. <code>eng/located-types/ProjectScan.cs</code> restores the generated solution per OS. <code>eng/located-types/Program.cs</code> starts the workspace loads with <code>Task.WhenAll</code>. The scan covered 31 projects for osx-arm64, win-x64 and linux-x64. <code>Directory.Build.props</code> imports <code>eng/source-only-load.props</code>. The separate <code>eng/release-probe/Directory.Build.props</code> leaves the probe at <code>obj/DeniceLocated/</code>, which appeared on this Mac. Its <code>Directory.Build.targets</code> imports the category queries and build slots. The Windows lock failure was reported separately.</p>
@@ -99,105 +190,4 @@ done
 <pre>shasum -a 256 eng/obj/{binary-categories.yaml,located-types/located.tsv}
 db1e93296a76186dece96ad2312547c5832c056c25c8f076dfacc648f8ea2298  eng/obj/binary-categories.yaml
 77a886d15ade0f65ba51dbffe08507fdcf2bb79aa118ccb26e97359e46435512  eng/obj/located-types/located.tsv</pre>
-<h2 id="options">Ways to collect registrations</h2>
-<table><thead><tr><th>Approach</th><th>What it buys</th><th>What remains</th></tr></thead><tbody>
-<tr><td>Isolate the existing loads</td><td>Import the existing path props into the probe, or serialize loads to contain the race.</td><td>Still opens every project three times. Another project with local props can repeat the defect.</td></tr>
-<tr><td>Generator in the ordinary build</td><td>Roslyn can bind each registration and emit assembly metadata. An analyzer writing loose files risks partial or stale results.</td><td>The last project finishes after the first analyzer needs the union. Yesterday’s manifest also misses deletions.</td></tr>
-<tr><td>Read existing DLLs</td><td>Implementation IL contains calls and lambdas.</td><td><a href="https://learn.microsoft.com/en-us/dotnet/standard/assembly/reference-assemblies">Reference assemblies</a> omit executable bodies. Recovering factories from IL would duplicate Roslyn’s rules and lose source locations.</td></tr>
-<tr><td>Static graph and separate restores</td><td>MSBuild can schedule project instances with distinct global properties. SetPlatform maps solution platforms. DenicePlatformRid selects the implementation.</td><td>Scheduling supplies no registration facts. Restore and build must agree during evaluation. Properties added late to reference targets alone cannot guarantee that.</td></tr>
-<tr><td>Reference-only discovery</td><td>A generator could put explicit attributes in reference outputs to reduce output size.</td><td>Still binds source. Check attribute retention, friend access and project-reference paths before using ProduceOnlyReferenceAssembly. A generator itself needs an executable DLL.</td></tr>
-<tr><td>Local rules or explicit service markers</td><td>Removes global discovery if declarations alone determine service status.</td><td>Changes which types the rules cover. A separate marker duplicates registration knowledge and can disagree with it.</td></tr>
-<tr><td>Managed discovery build with a generator</td><td>Reuses the bound registration logic, includes Proof registrations and finishes before ordinary analysis.</td><td>Adds a managed compilation stage and a merge. Its output must be complete on a clean single-project build.</td></tr></tbody></table>
-<h2 id="design">Recommendation</h2>
-<aside>Give the build an explicit managed-only mode. Use it to collect registration metadata in an isolated first pass. Keep ordinary builds runnable on the host and keep all analyzer checks in the final compile. This gives the first analyzer the complete list on a clean checkout.</aside>
-<p>The following XML shows proposed edits. The library experiment above tested the separation of assets. The generator and orchestration below are design work.</p>
-<h3>Separate managed builds from runnable output</h3>
-<p>In <code>Directory.Build.props</code>, choose paths before NuGet reads them. Require an explicit DenicePlatformRid for managed entry points. Pass Configuration explicitly so path evaluation is identical in both phases. Give discovery its own configuration and pass the same properties at restore and build. Keep existing version, signing and build-slot targets.</p>
-<pre>&lt;PropertyGroup Condition="'$(DeniceManagedOnly)' == 'true'"&gt;
-  &lt;BaseIntermediateOutputPath&gt;obj/managed/$(Configuration)/$(DenicePlatformRid)/&lt;/BaseIntermediateOutputPath&gt;
-  &lt;BaseOutputPath&gt;bin/managed/$(Configuration)/$(DenicePlatformRid)/&lt;/BaseOutputPath&gt;
-  &lt;DefaultItemExcludes&gt;$(DefaultItemExcludes);obj/**;bin/**&lt;/DefaultItemExcludes&gt;
-  &lt;UseAppHost&gt;false&lt;/UseAppHost&gt;
-  &lt;CopyLocalLockFileAssemblies&gt;false&lt;/CopyLocalLockFileAssemblies&gt;
-&lt;/PropertyGroup&gt;</pre>
-<p>In <code>eng/desktop-native.targets</code>, keep the platform mismatch error active. Derive one property after the host check. A normal solution build prepares its host payload. An explicit RID publish or the cross-publish regression check still requests the selected target’s assets. Preserve the existing host condition on the helper.</p>
-<pre>&lt;PropertyGroup&gt;
-  &lt;DeniceIncludePayload Condition="'$(DeniceManagedOnly)' != 'true' and
-    ('$(_DeniceBrowserHelperBuildable)' == 'true' or
-     '$(DenicePlatformRid)' != '' or '$(RuntimeIdentifier)' != '')"&gt;true&lt;/DeniceIncludePayload&gt;
-&lt;/PropertyGroup&gt;
-&lt;ItemGroup&gt;
-  &lt;PackageReference Include="CefGlue.Next.Core" /&gt;
-  &lt;PackageReference Include="SkiaSharp" /&gt;
-&lt;/ItemGroup&gt;
-&lt;ItemGroup Condition="'$(DeniceIncludePayload)' == 'true'"&gt;
-  &lt;PackageReference Include="cef.runtime.$(DeniceDesktopRid)"
-                    ExcludeAssets="build;buildTransitive" /&gt;
-  &lt;PackageReference Include="SkiaSharp.NativeAssets.Linux"
-                    Condition="'$(DeniceDesktopPlatform)' == 'linux'" /&gt;
-  &lt;PackageReference Include="Avalonia.Angle.Windows.Natives"
-                    GeneratePathProperty="true"
-                    Condition="'$(DeniceDesktopPlatform)' == 'win'" /&gt;
-  &lt;!-- Move the existing payload Content items here with their metadata. --&gt;
-&lt;/ItemGroup&gt;
-&lt;Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths"
-        Condition="'$(DeniceIncludePayload)' == 'true' and
-                   '$(_DeniceBrowserHelperBuildable)' == 'true'"&gt;
-  &lt;!-- Retain the existing Exec and Content items. --&gt;
-&lt;/Target&gt;
-&lt;Target Name="DeniceCheckPayload" BeforeTargets="PrepareForBuild"
-        Condition="'$(DeniceIncludePayload)' == 'true'"&gt;
-  &lt;Error Condition="!Exists('$(_DeniceCefContentRoot)')"
-         Text="Missing CEF for $(DeniceDesktopRid) at $(_DeniceCefContentRoot)." /&gt;
-  &lt;Error Condition="'$(DeniceDesktopPlatform)' == 'linux' and
-                    '$(DeniceLinuxMediaRoot)' != '' and
-                    !Exists('$(DeniceLinuxMediaRoot)/build-manifest.json')"
-         Text="Incomplete Linux media at $(DeniceLinuxMediaRoot)." /&gt;
-&lt;/Target&gt;</pre>
-<p>Move the speech Content group in <code>Denice.CrossPlatform.Linux.csproj</code> after the import and apply the same condition. Guard test staging and the Mac bundle with the managed flag. In <code>Denice.Runtime.csproj</code> add the managed exclusion to the self-contained property group. Reject managed Publish in <code>Directory.Build.targets</code> so an incomplete layout cannot ship. Keep the release script’s explicit RID, media verification and apphost removal.</p>
-<pre>&lt;PropertyGroup Condition="'$(RuntimeIdentifier)' != '' and '$(DeniceManagedOnly)' != 'true'"&gt;
-  &lt;SelfContained&gt;true&lt;/SelfContained&gt;
-  &lt;PublishSingleFile&gt;false&lt;/PublishSingleFile&gt;
-&lt;/PropertyGroup&gt;
-
-&lt;Target Name="DeniceRejectManagedPublish" BeforeTargets="PrepareForPublish;Publish"
-        Condition="'$(DeniceManagedOnly)' == 'true'"&gt;
-  &lt;Error Text="Publish requires a runnable build." /&gt;
-&lt;/Target&gt;
-
-&lt;!-- Proposed command for a managed application graph --&gt;
-&lt;!-- dotnet build src/Denice.Runtime -p:DeniceManagedOnly=true -p:DenicePlatformRid=win-x64 --&gt;</pre>
-<h3>Collect before the first ordinary CoreCompile</h3>
-<ol>
-<li><p>Keep the existing project inventory in <code>eng/binary-categories.targets</code>. Query evaluated Compile items for Registration.cs and PlatformServices.cs, including linked files. Group owners by applicable OS using the existing reference queries and platform metadata. Follow their project references. Include Proof roots. Keep <code>eng/release-probe/ReleaseProbe.csproj</code> in the inventory. It has no registration source, so it needs no discovery build. Fail with the project name if an owner has no valid graph.</p></li>
-<li><p>Build each applicable graph serially with <code>Configuration=DeniceDiscovery</code>, <code>DeniceManagedOnly=true</code>, <code>DeniceDiscover=true</code> and a single DenicePlatformRid. Use separate restore and build evaluations, for example <code>dotnet build -m:1</code> on a generated filtered solution per OS. Avoid passing <code>-r</code>. The SDK can otherwise select runtime packs, and the app requests self-contained output. Keep the OS union until identical inputs and references justify sharing a compilation.</p></li>
-<li><p>Add <code>analyzers/Denice.RegistrationGenerator/Denice.RegistrationGenerator.csproj</code> targeting netstandard2.0 and <code>RegistrationGenerator.cs</code>. Use a Roslyn incremental generator to call <code>LocatedRegistrations.In</code> and <code>NameOf</code>. Share <code>LocatedRegistration.cs</code>, <code>LocatedRegistrations.cs</code> and the required logic from <code>WellKnownType.cs</code>, <code>KnownNamespaces.cs</code> and <code>RegisterMethod.cs</code> through linked sources or extracted shared source. Keep one implementation. Emit assembly attributes with <a href="https://learn.microsoft.com/en-us/dotnet/api/microsoft.codeanalysis.sourceproductioncontext.addsource">AddSource</a>. Encode each fact with its assembly, site, kind, result and resolution state. Emit a completion marker even for zero registrations.</p></li>
-<li><p>Use the existing bootstrap exception only for the tool pass. In <code>Directory.Build.props</code> select the generator for discovery instead of wiring the category-dependent analyzer into its own input production. Build the generator as a tool with its own analyzer-project settings. Keep SDK generators and third-party checks. Every ordinary compile still runs the complete analyzer set with the final YAML. No diagnostic severity changes, proxy types, new runtime settings or environment files.</p></li>
-</ol>
-<pre>&lt;!-- Directory.Build.props, replacing the custom analyzer reference group --&gt;
-&lt;PropertyGroup Condition="'$(DeniceDiscover)' == 'true'"&gt;
-  &lt;DeniceBuildsBeforeBinaryCategories&gt;true&lt;/DeniceBuildsBeforeBinaryCategories&gt;
-&lt;/PropertyGroup&gt;
-&lt;ItemGroup Condition="'$(DeniceIsAnalyzerProject)' != 'true'"&gt;
-  &lt;ProjectReference Include="$(MSBuildThisFileDirectory)analyzers/Denice.Analyzers/Denice.Analyzers.csproj"
-      Condition="'$(DeniceDiscover)' != 'true'"
-      OutputItemType="Analyzer" ReferenceOutputAssembly="false" /&gt;
-  &lt;ProjectReference Include="$(MSBuildThisFileDirectory)analyzers/Denice.RegistrationGenerator/Denice.RegistrationGenerator.csproj"
-      Condition="'$(DeniceDiscover)' == 'true'"
-      OutputItemType="Analyzer" ReferenceOutputAssembly="false" /&gt;
-&lt;/ItemGroup&gt;
-
-&lt;!-- Directory.Solution.targets, replacing the current solution hook --&gt;
-&lt;Target Name="DeniceSolutionBinaryCategories"
-        BeforeTargets="Build;Rebuild;Publish;Pack"
-        Condition="'$(DeniceDiscover)' != 'true'"
-        DependsOnTargets="DeniceWriteBinaryCategoriesOnce" /&gt;</pre>
-<p>Set tool flags early in a generator-local <code>Directory.Build.props</code> that imports the root props after setting them. Prevent a self-reference. Add a discovery guard to the project hook and AdditionalFiles through the existing bootstrap flag. Normalize the new properties in <code>DeniceWriteBinaryCategoriesOnce</code> so normal graph queries still classify Denice.Analyzers and the generator correctly. Include the generator explicitly in the analyzer query since only discovery references it.</p>
-<p>Replace workspace loading in <code>eng/located-types/ProjectScan.cs</code> with a metadata reader using <code>System.Reflection.Metadata</code> on the implementation DLLs returned by that run. Drop workspace dependencies from <code>LocatedTypes.csproj</code>. Reuse <code>Fact.cs</code> and the merge logic in <code>Program.cs</code>. Require each expected completion marker, preserve unresolved-site reporting and replace the TSV only after success. Keep the sorted YAML writer, Cargo metadata, shipped closure, references and friend grants. Remove <code>eng/source-only-load.props</code> and its import after migration.</p>
-<p>Serialize discovery and publication across processes per checkout. Use unique temporary files and atomic replacement. Snapshot the completed YAML per build for AdditionalFiles if concurrent builds can see different inputs. Include deleted files, imported props, generator sources, compiler options and referenced source changes in invalidation. A newer registration-file timestamp alone misses changes to inferred types. Keep ordinary analyzer outputs separate from discovery outputs.</p>
-<h2 id="cost">Cost and release checks</h2>
-<p><strong>Budget for up to three managed graph builds before analysis on a cold checkout.</strong> The two measured full library builds took 100.78 seconds combined with an existing registration stamp. The initial 102.90 seconds included setup and a failed Cargo invocation. These measurements cannot predict the difference between the collector and the scanner. Measure clean, unchanged, registration edit, dependency edit and deletion builds before replacing the scanner. Compare elapsed time, compiler invocations, package downloads and peak memory on each host.</p>
-<p>In <code>.github/workflows/ci.yml</code>, macos, windows, linux and target-tests build Release and subsequently run tests. Keep those runnable, including test commands that rebuild and those using <code>--no-build</code>. Start with discovery inside the existing category hook. This requires no new CI job or shared artifact. Keep the Mac job’s <code>eng/check-single-platform-lib.sh linux-x64</code> cross-publish check. It inspects one implementation and cannot certify a runnable Linux layout on a Mac.</p>
-<p>The linux job currently waits for linux-media and obtains both architectures via artifacts. <code>eng/linux-media-store.sh</code> and <code>eng/build-linux-media.sh</code> supply those artifacts. Removing a compile dependency alone saves no scheduling time while that job still packages. To overlap work later, split managed verification from layout creation and adjust plan, restore, gate and proof reuse together. Keep gpu-linux and gpu-windows consuming validated layouts.</p>
-<p>Extend <code>eng/test-located-types.sh</code> to compare old and new rows, including Add, factories, Proof services, broken bindings and removed registrations. Compare YAML after accounting for the new generator binary and changed tool references. Require matching DN0024, DN0044 and DN0045 diagnostics on a lower-level library with a service registered only downstream. Test simultaneous single-project and solution builds, separate managed and runnable restores, host startup, missing payload errors and six layout checks. Until those comparisons pass, the generator remains a proposal.</p>
 <footer>Scope &nbsp; · &nbsp; Local compilation and evaluation only. No CrossPlatform or GPU tests, CI runs, release builds or packaging changes.</footer></body></html>
