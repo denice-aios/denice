@@ -12,28 +12,11 @@ using static Denice.CrossPlatform.Tests.MixerHarness;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// Validation cases 1 to 7 of the approved per-stream conversion amendment, against the real AudioConverter. The class runs
-/// alone, after the parallel tests (<see cref="AllocationMeasurements"/>).
+/// Validation cases 1 to 6 of the approved per-stream conversion amendment, against the real AudioConverter.
 /// </summary>
-[Collection(AllocationMeasurements.Name)]
 public sealed class StreamRateConverterTests(ITestOutputHelper output)
 {
     private const double SourceRate = 44100;
-    private const int WarmUpWindows = 10;
-    private const int MeasuredWindows = 2;
-
-    // The types every pull runs through: a compilation of one of their methods during a window means the path has not
-    // settled.
-    private static readonly string[] PullPath =
-    [
-        typeof(StreamRateConverter).FullName!,
-        typeof(RedirectedStream).FullName!,
-        typeof(AudioToolbox).FullName!,
-        typeof(RenderBufferList).FullName!,
-        typeof(MixerHarness).FullName + "+FakeChromiumStreams",
-        typeof(MixerHarness).FullName + "+StreamToolbox",
-        typeof(FakeSource).FullName!,
-    ];
 
     [Fact]
     public void Converts44100To48000AtTheSamePitchAndLevel()
@@ -190,71 +173,6 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         float worst = converter.Left[..512].ToArray().Max(Math.Abs);
 
         Assert.True(worst < 1e-6, $"Sound from before the reset came out after it: {worst}.");
-    }
-
-    [Fact]
-    public void TenThousandPullsAllocateNoManagedMemory()
-    {
-        var source = new FakeSource();
-        using TestLayer layer = source.Begin();
-
-        // Case 7 (managed half): the render-thread path must not allocate. Native allocation is measured separately.
-        using RedirectedStream stream = source.Stream(SourceRate, 2, []);
-        using StreamRateConverter converter = StreamRateConverter.Create(stream);
-        source.Select(source.Sine);
-        source.Recording = false;
-        using var evidence = AllocationEvidence.Start("pull", 10000, PullPath);
-        for (int cycle = 0; cycle < 100; cycle++)
-        {
-            _ = converter.Pull(FakeSource.MixerHostTime, 512);
-        }
-
-        // One-time runtime work (tiered recompilation, stub creation) can land in a window and allocate once (CI run
-        // 46100513422 saw 2624 bytes; the Intel Mac in run 47467361927 saw 32664, then 0). So the path warms up until one
-        // 10000-pull window allocates exactly zero, and every window measured after it must allocate exactly zero too: an
-        // allocation per pull, or any allocation once warm, fails.
-        // A window that allocated nothing can still be followed by one that allocates once: in run 47626081283 the pull
-        // path's methods were still being promoted to their final tier (their last promotion, FakeSource.Fill, landed at
-        // the start of measured window 2, where pull 97 allocated 7392 bytes), because the background compiler's queue
-        // was full of the parallel tests' methods. So the warm-up also waits for a zero window in which none of the pull
-        // path's methods was compiled again.
-        var warmUp = new List<long>();
-        while (warmUp.Count < WarmUpWindows && (warmUp.Count == 0 || warmUp[^1] != 0 || !evidence.Settled))
-        {
-            warmUp.Add(AllocatedOverPulls(converter, evidence));
-        }
-
-        long[] measured = [.. Enumerable.Range(0, MeasuredWindows).Select(_ => AllocatedOverPulls(converter, evidence))];
-        source.Recording = true;
-        output.WriteLine($"managed bytes allocated per 10000-pull window: warm-up {string.Join(", ", warmUp)}; measured {string.Join(", ", measured)}");
-        if (warmUp[^1] != 0 || measured.Any(allocated => allocated != 0))
-        {
-            // Evidence for the cause, before any change to the warm-up (run 47570994146: warm-up 0, then 7952 once).
-            output.WriteLine(evidence.Describe());
-        }
-
-        Assert.True(warmUp[^1] == 0 && evidence.Settled, $"No 10000-pull window allocated zero with the pull path's compilation settled within {WarmUpWindows} warm-up windows: {string.Join(", ", warmUp)}.");
-        Assert.All(measured, allocated => Assert.True(allocated == 0, $"A 10000-pull window allocated {allocated} bytes after the warm-up."));
-    }
-
-    // Each pull's own allocation goes into the evidence's preallocated array, so measuring it allocates nothing; the
-    // window's marks and its record are written outside the measured span.
-    private static long AllocatedOverPulls(StreamRateConverter converter, AllocationEvidence evidence)
-    {
-        long[] pulls = evidence.BeginWindow();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        long last = before;
-        for (int cycle = 0; cycle < pulls.Length; cycle++)
-        {
-            _ = converter.Pull(FakeSource.MixerHostTime, 512);
-            long now = GC.GetAllocatedBytesForCurrentThread();
-            pulls[cycle] = now - last;
-            last = now;
-        }
-
-        long allocated = last - before;
-        evidence.EndWindow(allocated);
-        return allocated;
     }
 
     private static float[] Convert(FakeSource source, RenderFunction signal, int channels, uint[] labels, int cycle, int total) => Convert(source, signal, channels, labels, cycle, total, out _);

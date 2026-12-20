@@ -17,18 +17,14 @@ namespace Denice.Tests.Composition;
 /// "use-wrap"), and the fast Get: what a test fakes is answered first; what it does not fake falls through to the layer
 /// below or fails by name, as the test chose; a layer flows with the test's work and nowhere else; ending it disposes what
 /// it built, newest first, while it is still current (so a Dispose gets the layer's own services), then puts the layer
-/// below back; and a shared service already answered comes back with nothing allocated, yet a new registration is seen on
-/// the next Get. As Landorphan's locator tests do with child containers, every test works on
+/// below back; and a shared service already answered comes back from the thread's remembered answer, yet a new registration is
+/// seen on the next Get. As Landorphan's locator tests do with child containers, every test works on
 /// <see cref="ServiceLookup.Process"/> and gets through <see cref="ServiceLookup.Get{T}"/>: a test layer that registers the
 /// small parts stands in for production, and every layer a test begins is ended.
 /// </summary>
 public sealed class TestLayerTests
 {
     private readonly ITestLayers lookup = Locator();
-
-    private interface IMeasured
-    {
-    }
 
     private interface IAnsweredElsewhere
     {
@@ -197,35 +193,15 @@ public sealed class TestLayerTests
     }
 
     [Fact]
-    public void FastGet_OfASharedService_IsTheSameObject_AndAllocatesNothing()
-    {
-        Layer test = lookup.Begin(fallsThrough: true);
-        test.Shared<IMeasured>(_ => new Measured());
-        IMeasured first = ServiceLookup.Get<IMeasured>();
-        int different = 0;
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int index = 0; index < 1000; index++)
-        {
-            different += ReferenceEquals(first, ServiceLookup.Get<IMeasured>()) ? 0 : 1;
-        }
-
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.Equal(0, different);
-        Assert.Equal(0L, allocated);
-        lookup.End(test);
-    }
-
-    [Fact]
-    public void FastGet_StaysAllocationFree_WhileAnotherTestOnItsOwnLayerAnswersTheSameTypeAndRegisters()
+    public void FastGet_KeepsThisThreadsAnswer_WhileAnotherTestOnItsOwnLayerAnswersTheSameTypeAndRegisters()
     {
         // Another test, on another thread with its own layer, asks for the same type and registers between this test's
         // Gets: neither its answer nor its registration may drop the answer this thread keeps for its own layer.
         using TestLayer production = StandInProduction();
         Layer mine = lookup.Begin(fallsThrough: true);
         IDep first = ServiceLookup.Get<IDep>();
-        int different = 0;
+        Answered<IDep>? kept = Answered<IDep>.Mine;
         int answeredElsewhere = 0;
-        long allocated = 0;
         for (int index = 0; index < 100; index++)
         {
             // A thread of its own that carries none of this test's work, joined, so this test's Gets all stay here.
@@ -239,39 +215,35 @@ public sealed class TestLayerTests
             other.UnsafeStart();
             other.Join();
 
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            different += ReferenceEquals(first, ServiceLookup.Get<IDep>()) ? 0 : 1;
-            allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Same(first, ServiceLookup.Get<IDep>());
+            Assert.Same(kept, Answered<IDep>.Mine);
         }
 
+        Assert.NotNull(kept);
         Assert.Equal(100, answeredElsewhere);
-        Assert.Equal(0, different);
-        Assert.Equal(0L, allocated);
         lookup.End(mine);
     }
 
     [Fact]
-    public void FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded_WithNothingAllocated()
+    public void FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded()
     {
-        // Core Audio's real-time thread first asks for what the starting thread already answered: it must not take the
-        // full path (and the lookup's lock) for it. A type no other test asks for, so nothing in parallel replaces it.
+        // Core Audio's real-time thread first asks for what the starting thread already answered: it must take that answer
+        // and not the full path (and the lookup's lock), which would remember a new answer of its own. A type no other test
+        // asks for, so nothing in parallel replaces it.
         Layer test = lookup.Begin(fallsThrough: true);
         test.Shared<IAnsweredElsewhere>(_ => new AnsweredElsewhere());
-
-        // This thread has no answer of its own. Reading its slot also sets up the runtime's per-thread storage for it, a
-        // one-time cost of the thread, not of the Get measured below.
         Assert.Null(Answered<IAnsweredElsewhere>.Mine);
         IAnsweredElsewhere? answered = null;
         var starter = new Thread(() => answered = ServiceLookup.Get<IAnsweredElsewhere>());
         starter.Start();
         starter.Join();
+        Answered<IAnsweredElsewhere>? handed = Answered<IAnsweredElsewhere>.Last;
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
         IAnsweredElsewhere here = ServiceLookup.Get<IAnsweredElsewhere>();
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
+        Assert.NotNull(handed);
         Assert.Same(answered, here);
-        Assert.Equal(0L, allocated);
+        Assert.Same(handed, Answered<IAnsweredElsewhere>.Mine);
         lookup.End(test);
     }
 
@@ -414,10 +386,6 @@ public sealed class TestLayerTests
         string seen = Task.Run(() => ServiceLookup.Get<IDep>().Name).GetAwaiter().GetResult();
         lookup.End(layer);
         return seen;
-    }
-
-    private sealed class Measured : IMeasured
-    {
     }
 
     private sealed class AnsweredElsewhere : IAnsweredElsewhere

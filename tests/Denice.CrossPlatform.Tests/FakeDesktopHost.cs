@@ -89,6 +89,9 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <summary>Gets the desktop run under test as the browser's audio sink.</summary>
     internal IPlatformBrowserAudioSink AudioSink { get; }
 
+    /// <summary>Gets the frame runner the run uses: frames rendered on the main thread's ticks.</summary>
+    internal InlineFrameRunner FrameRunner => _frames;
+
     internal List<string> Events { get; } = [];
 
     /// <summary>Gets the reports the status door took: no part is Down unless a test reports one.</summary>

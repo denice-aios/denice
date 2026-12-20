@@ -75,6 +75,7 @@ internal sealed class MacRedirectionProof : ICoreAudioProbe
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     public void OnPull(RedirectedStream stream, long cycle, ReadOnlySpan<float> first, ReadOnlySpan<float> second)
     {
         int index = Slot(stream, claim: true);
