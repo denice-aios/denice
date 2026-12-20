@@ -40,7 +40,7 @@ name: CI
 #
 # Build proof reuse (Tim, 2026-11-30: "WE need to capture the passing build and have the build step CHECK and rerun if
 # needed"; "have that applied for EVERY stage/job"). Every job unit (a job, or one matrix leg) has a proof key: the source
-# without .github/, docs/ and *.md, the unit's own job definition with the local actions and workflows it uses, its matrix
+# without .github/, docs/, design/ and *.md, the unit's own job definition with the local actions and workflows it uses, its matrix
 # values and the keys of the units whose outputs it consumes (.github/actions/ci-proof-plan). The plan job looks up a
 # passing proof for each; a unit with one does not start, a restore leg republishes its artifacts for the jobs that read
 # them, and the gate takes its recorded result. A unit without one runs and its last step saves proof-<key> if it passed
@@ -206,7 +206,7 @@ jobs:
           if [ "${{ github.ref }}" = refs/heads/working ]; then ship=false; fi
           if [ "$ship" = true ] && [ "${{ github.event_name }}" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
-            if [ -n "$changed" ] && ! grep -vE '(^docs/|\.md$)' <<< "$changed" > /dev/null; then ship=false; fi
+            if [ -n "$changed" ] && ! grep -vE '(^docs/|^design/|\.md$)' <<< "$changed" > /dev/null; then ship=false; fi
           fi
           echo "ship=$ship" >> "$GITHUB_OUTPUT"
           echo "ships a release: $ship"

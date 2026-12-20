@@ -167,7 +167,7 @@
        alone (eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad), never needing an OS's native payload, so every
        project loads for its own OS on every machine. The pass first restores every project it loads, for each target OS,
        with the same properties (eng/located-types/ProjectScan.cs, RestoreAsync, into each project's obj/located/<rid>/,
-       Directory.Build.props), so a build that restored only some projects (a build of one project) still loads them all.
+       set as a global property, so it reaches every project), so a build that restored only some projects (a build of one project) still loads them all.
        Its result depends only on those files, so every machine, local or CI, writes the same list; the build log gives
        its SHA-256 hash, to compare machines. A project that does not load for a target OS it is for fails the build (the
        pass exits 3 and names each one on its error output); the stamp of the last run is deleted before the pass runs, so

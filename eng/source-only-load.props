@@ -1,13 +1,11 @@
 <Project>
 
   <!-- A source-only load (the located-types pass, eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad) restores and
-       loads in intermediate folders of its own, one per target RID: its restore output (no native payload packages,
-       eng/desktop-native.targets) never replaces the build's, and the pass's loads for the target OSes, which run at once,
-       never write the same intermediate file. Its intermediates are under obj/located/<rid>/, which the SDK leaves out of
-       the compile items; the build's own under obj/ (generated sources included) are left out too. Imported by
-       Directory.Build.props, before the SDK reads BaseIntermediateOutputPath, and by eng/test-located-types.sh's fixtures. -->
+       loads in intermediate folders of its own, one per target RID, which the pass sets as a global property
+       (ProjectScan.SourceOnlyProperties) so it reaches every project. The SDK leaves that folder out of the compile items;
+       the build's own under obj/ (generated sources included) are left out here too. Imported by Directory.Build.props
+       and by eng/test-located-types.sh's fixtures. -->
   <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
-    <BaseIntermediateOutputPath>obj/located/$(DenicePlatformRid)/</BaseIntermediateOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
   </PropertyGroup>
 

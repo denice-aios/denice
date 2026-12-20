@@ -128,7 +128,12 @@ internal static partial class ProjectScan
 
     /// <summary>
     /// Gets the global properties of a source-only load for <paramref name="rid"/>, which the pass's restore
-    /// (<see cref="RestoreAsync"/>) and its load share, so the load reads the restore output the restore wrote.
+    /// (<see cref="RestoreAsync"/>) and its load share, so the load reads the restore output the restore wrote. The
+    /// intermediate folder is one of the load's own per target RID (<c>obj/located/&lt;rid&gt;/</c>, relative to each
+    /// project): its restore output (no native payload packages, eng/desktop-native.targets) never replaces the build's, and
+    /// the loads for the target OSes, which run at once, never write the same intermediate file. It is a global property, so
+    /// it applies to every project whatever Directory.Build.props it has (eng/release-probe has its own, which imports none
+    /// of the repository's).
     /// </summary>
     /// <param name="rid">The target runtime identifier.</param>
     /// <returns>The properties.</returns>
@@ -136,13 +141,14 @@ internal static partial class ProjectScan
     {
         ["DenicePlatformRid"] = rid,
         [SourceOnlyLoad] = "true",
+        ["BaseIntermediateOutputPath"] = $"obj/located/{rid}/",
     };
 
     /// <summary>
     /// Restores every project the pass loads, once per target OS, with the same global properties as the load
     /// (<see cref="SourceOnlyProperties"/>), so a build that restored only some projects (a build of one project) still has
     /// every project restored for the pass, and the source-only restore and intermediate output (each project's
-    /// <c>obj/located/&lt;rid&gt;/</c>, Directory.Build.props) never replaces the build's own. It writes a solution of exactly <paramref name="projects"/> to
+    /// <c>obj/located/&lt;rid&gt;/</c>, <see cref="SourceOnlyProperties"/>) never replaces the build's own. It writes a solution of exactly <paramref name="projects"/> to
     /// <paramref name="solution"/> and restores it for every one of <paramref name="rids"/> with the <c>dotnet</c> host the
     /// pass runs under.
     /// </summary>

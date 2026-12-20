@@ -2,7 +2,7 @@ name: Plan which CI jobs run (per-job proof keys and lookup)
 description: >
   Computes a proof key for every job unit (a job, or one matrix leg of it) and looks up an unexpired passing proof
   (proof-<key>, saved by .github/actions/ci-proof-save) for each. A key changes only when something that should rerun
-  the unit changed: the source (the repository tree without .github/, docs/ and *.md: the ship step's docs rule), the
+  the unit changed: the source (the repository tree without .github/, docs/, design/ and *.md: the ship step's no-code rule), the
   unit's own job definition (its YAML block, the workflow's env/permissions/defaults, and every local action or called
   workflow it uses), its matrix values, extra paths it reads, or the key of a unit whose outputs it consumes. A unit
   with `source: <dir>` is keyed on that subtree instead of the whole source, and its proof is reused only while the

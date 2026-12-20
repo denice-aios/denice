@@ -13,6 +13,9 @@ from proofs import Definitions, Lookup, load_yaml, obj, run, sha, tree_hash  # n
 
 env = os.environ
 
+# The folders that hold no code: a change only there (or only to *.md files) builds nothing again.
+NO_CODE = ("docs/", "design/")
+
 
 def edit_keeps_ci_line(names):
     """True for a pull request edit that changed neither its base nor its CI line (its title or other text): that run
@@ -56,10 +59,11 @@ def run_plan(probe=None):
     units = probe["units"] if probe else load_yaml(CATALOG)
     by_id = {u["id"]: u for u in units}
     assert len(by_id) == len(units), "duplicate unit ids"
-    # Source excludes .github/ (each job hashes the definitions it uses) and docs (the ship step's rule).
-    source = tree_hash(lambda path: path.startswith((".github/", "docs/")) or path.endswith(".md"))
+    # Source excludes .github/ (each job hashes the definitions it uses) and what is no code (the ship step's rule): the
+    # docs, the design pages and every *.md, so a commit that changes only those reuses every unit's proof.
+    source = tree_hash(lambda path: path.startswith((".github/",) + NO_CODE) or path.endswith(".md"))
     test_support = tree_hash(lambda path: path.startswith(
-        (".github/", "docs/", "src/", "tests/", "analyzers/", "rust/")) or path.endswith(".md"))
+        (".github/", "src/", "tests/", "analyzers/", "rust/") + NO_CODE) or path.endswith(".md"))
     definitions = Definitions(env["WORKFLOW"])
 
     def is_ref(name):
