@@ -488,7 +488,10 @@ jobs:
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
-        run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e"
+        # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
+        # record its processes into the evidence (evidence/loader-e2e); this limit is the backstop.
+        timeout-minutes: 15
+        run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e" evidence/loader-e2e
       - name: Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)
         if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
         run: |
@@ -528,6 +531,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
+            evidence/loader-e2e/**
             evidence/*.binlog
             evidence/*.lcov
             evidence/graphics-*.txt
@@ -930,7 +935,10 @@ jobs:
       - name: End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
         shell: bash
-        run: eng/loader-e2e-test.sh win-x64 "$RUNNER_TEMP/e2e"
+        # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
+        # record its processes into the evidence (evidence/loader-e2e); this limit is the backstop.
+        timeout-minutes: 15
+        run: eng/loader-e2e-test.sh win-x64 "$RUNNER_TEMP/e2e" evidence/loader-e2e
       # Windows signing is one bounded hand-off (.github/actions/windows-sign), run twice: unsigned files go out as an
       # artifact, come back signed, and are checked and copied into place. Only the signer inside it changes with
       # DENICE_WINDOWS_SIGNING: `test` (unset) signs with the self-signed DENICE_WINDOWS_PFX and signtool, `signpath`
@@ -1142,6 +1150,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
+            evidence/loader-e2e/**
             evidence/*.binlog
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
@@ -1477,7 +1487,10 @@ jobs:
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on linux-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
-        run: eng/loader-e2e-test.sh linux-arm64 "$RUNNER_TEMP/e2e"
+        # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
+        # record its processes into the evidence (evidence/loader-e2e); this limit is the backstop.
+        timeout-minutes: 15
+        run: eng/loader-e2e-test.sh linux-arm64 "$RUNNER_TEMP/e2e" evidence/loader-e2e
       - name: Install script tests on Linux (temporary HOME, no network; rust/REQUIREMENTS.md I4 I6)
         if: env.TESTS_PROVEN != 'true'
         run: eng/install/test-install.sh
@@ -1517,6 +1530,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
+            evidence/loader-e2e/**
             evidence/*.binlog
             evidence/*.lcov
             evidence/*.txt
