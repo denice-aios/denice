@@ -29,6 +29,9 @@ internal static class LocatorSurface
     /// <summary>The lookup interface's get, named as Landorphan's <c>IIocServiceLocator.Resolve&lt;T&gt;()</c>.</summary>
     internal const string ResolveMethodName = "Resolve";
 
+    /// <summary>The lookup interface's get of every item added for a type, named as <see cref="ResolveMethodName"/> is.</summary>
+    internal const string ResolveAllMethodName = "ResolveAll";
+
     /// <summary>The static property that hands out the process's locator, as the lookup interface.</summary>
     internal const string InstancePropertyName = "Instance";
 
@@ -111,7 +114,7 @@ internal static class LocatorSurface
         StringComparer.Ordinal,
         [
             new KeyValuePair<string, string>("Get", ResolveMethodName),
-            new KeyValuePair<string, string>("All", "ResolveAll"),
+            new KeyValuePair<string, string>("All", ResolveAllMethodName),
             new KeyValuePair<string, string>("Start", "Start"),
             new KeyValuePair<string, string>("Run", "Run"),
         ]);

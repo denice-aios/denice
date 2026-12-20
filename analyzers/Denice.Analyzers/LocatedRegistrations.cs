@@ -103,12 +103,11 @@ internal static class LocatedRegistrations
 
         ExpressionSyntax factory = invocation.ArgumentList.Arguments[0].Expression;
         bool isItem = string.Equals(method.Name, AddMethodName, StringComparison.Ordinal);
-        bool isShared = string.Equals(method.Name, SharedMethodName, StringComparison.Ordinal);
         ExpressionSyntax? result = isItem ? Unparenthesized(factory) : Result(factory);
         return result is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
             && model.GetTypeInfo(result, cancellationToken).Type is { } made
-            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation(), isShared)
-            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation(), isShared);
+            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation(), method.Name, result)
+            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation(), method.Name, result);
     }
 
     /// <summary>

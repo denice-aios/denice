@@ -9,6 +9,8 @@
   <Import Project="$(MSBuildThisFileDirectory)eng/cefglue/cefglue.targets" />
   <!-- The binary categories file, written once before any project of the solution compiles. -->
   <Import Project="$(MSBuildThisFileDirectory)eng/binary-categories.targets" />
+  <!-- The types file, joined from every project's facts after the build (eng/types.targets). -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/types.targets" />
 
   <!-- Reports the version a solution build with no version supplied stamps (eng/version.compute.targets); every project
        computes the same one. -->
@@ -24,5 +26,8 @@
   <Target Name="DeniceSolutionBinaryCategories"
           BeforeTargets="Build;Rebuild;Publish;Pack"
           DependsOnTargets="DeniceWriteBinaryCategoriesOnce" />
+
+  <!-- The types join (eng/types.targets), once every project of the solution has compiled and scanned itself. -->
+  <Target Name="DeniceSolutionTypes" AfterTargets="Build" DependsOnTargets="DeniceWriteTypes" />
 
 </Project>

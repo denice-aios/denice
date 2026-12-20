@@ -249,10 +249,10 @@ internal static partial class ProjectScan
                 .Select(diagnostic => diagnostic.ToString()));
             unbound.AddRange((await tree.GetRootAsync(cancellationToken).ConfigureAwait(false)).DescendantNodes()
                 .Where(node => LocatedRegistrations.IsCandidate(node) && model.GetSymbolInfo(node, cancellationToken).Symbol is null)
-                .Select(node => $"{Site(node.GetLocation())}: the call {node} binds to nothing"));
+                .Select(node => $"{ServiceScan.SiteOf(node.GetLocation())}: the call {node} binds to nothing"));
             foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
             {
-                string site = Site(registration.Site);
+                string site = ServiceScan.SiteOf(registration.Site);
                 Fact located = Named(assembly, site, "located", registration.Located);
                 facts.Add(located);
                 if (registration.Implementation is { } made)
@@ -270,12 +270,6 @@ internal static partial class ProjectScan
     }
 
     // A source location as the file, relative to the repository root, and line.
-    private static string Site(Location location)
-    {
-        FileLinePositionSpan span = location.GetLineSpan();
-        return $"{Path.GetRelativePath(Environment.CurrentDirectory, span.Path)}:{span.StartLinePosition.Line + 1}";
-    }
-
     // The fact naming the type, or the unresolved fact saying why it has no name.
     private static Fact Named(string assembly, string site, string kind, ITypeSymbol type)
     {

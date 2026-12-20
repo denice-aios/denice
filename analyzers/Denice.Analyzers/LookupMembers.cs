@@ -35,6 +35,8 @@ internal static class LookupMembers
 
     private const string GetMethodName = "Get";
 
+    private const string AllMethodName = "All";
+
     /// <summary>
     /// Gets a value indicating whether <paramref name="member"/> starts production: <c>ServiceLookup.Start</c> or
     /// <c>ServiceLookup.Run</c>, called or captured.
@@ -62,6 +64,28 @@ internal static class LookupMembers
             && (IsGet(method, ServiceLookupTypeName, GetMethodName)
                 || IsGet(method, LocatorSurface.LookupInterfaceName, LocatorSurface.ResolveMethodName)
                 || IsGet(method, ResolverTypeName, GetMethodName))
+                ? method.TypeArguments[0]
+                : null;
+    }
+
+    /// <summary>
+    /// The service type <paramref name="member"/> asks the process-wide lookup for when it is
+    /// <c>ServiceLookup.Get&lt;T&gt;()</c> or <c>ServiceLookup.All&lt;T&gt;()</c>, or the locator's
+    /// <c>IServiceLookup.Resolve&lt;T&gt;()</c> or <c>IServiceLookup.ResolveAll&lt;T&gt;()</c> they forward to, called or
+    /// captured: the <c>T</c> it was given. Otherwise <see langword="null"/>; a factory's <c>Resolver</c> is not the
+    /// process-wide lookup.
+    /// </summary>
+    /// <param name="member">The referenced member.</param>
+    /// <param name="isAll">Whether the member is <c>All</c> (or <c>ResolveAll</c>) rather than <c>Get</c> (or <c>Resolve</c>).</param>
+    /// <returns>The requested service type, or <see langword="null"/>.</returns>
+    internal static ITypeSymbol? ServiceLookupRequest(ISymbol member, out bool isAll)
+    {
+        isAll = member is IMethodSymbol { Name: AllMethodName or LocatorSurface.ResolveAllMethodName };
+        return member is IMethodSymbol { MethodKind: MethodKind.Ordinary, TypeArguments.Length: 1 } method
+            && (IsGet(method, ServiceLookupTypeName, GetMethodName)
+                || IsGet(method, ServiceLookupTypeName, AllMethodName)
+                || IsGet(method, LocatorSurface.LookupInterfaceName, LocatorSurface.ResolveMethodName)
+                || IsGet(method, LocatorSurface.LookupInterfaceName, LocatorSurface.ResolveAllMethodName))
                 ? method.TypeArguments[0]
                 : null;
     }
