@@ -111,9 +111,6 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <summary>Gets the wait of a frames thread a test makes: on the test's clock.</summary>
     internal ClockThreadWait ThreadWait { get; }
 
-    /// <summary>Gets the inline frame runner the run renders through.</summary>
-    internal InlineFrameRunner FrameRunner => _frames;
-
     /// <summary>Gets the OS's display priority a frames thread raises itself to: recorded, never changed.</summary>
     internal RecordedThreadPriority Priority { get; } = new();
 
