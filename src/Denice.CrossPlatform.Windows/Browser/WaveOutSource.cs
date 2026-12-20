@@ -7,11 +7,11 @@ using Denice.Desktop.Audio;
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// One redirected wave-out handle as the mixer holds it: plain state whose queue the registered
-/// <see cref="WindowsRedirectedMixing"/> mixes; made by the registered <see cref="WaveOutSourceMaker"/>. The native owner
-/// signals the handle's completion event after each write.
+/// One redirected wave-out handle as the mixer holds it: the <see cref="IMixerSource"/> whose queue the registered mixer
+/// mixes while the handle is not paused; made by the registered <see cref="WaveOutSourceMaker"/>. The native owner signals
+/// the handle's completion event after each write. It joins and leaves the mixer itself (<see cref="MixerSource"/>).
 /// </summary>
-internal sealed class WaveOutSource
+internal sealed class WaveOutSource : MixerSource
 {
     private readonly int _channels;
     private readonly int _bits;
@@ -23,17 +23,22 @@ internal sealed class WaveOutSource
     {
         _channels = channels;
         _bits = bits;
-        MixerHandle = new WaveOutMixerStream(this);
     }
-
-    /// <summary>Gets the wave-out state's one handle in the mixer, which joins and leaves it.</summary>
-    internal WaveOutMixerStream MixerHandle { get; }
 
     /// <summary>Gets the handle's queue.</summary>
     internal RedirectedRing Ring { get; } = new(IMixer.SampleRate * 2) { PrebufferFrames = 960 };
 
     /// <summary>Gets or sets a value indicating whether Chromium paused the handle.</summary>
     internal bool Paused { get; set; }
+
+    /// <inheritdoc />
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    {
+        if (!Paused)
+        {
+            _ = Ring.MixInto(left, right);
+        }
+    }
 
     /// <summary>Queues one written buffer and waits, on the lookup's clock, until the queue has room for about two more.</summary>
     /// <param name="data">The buffer's PCM bytes.</param>

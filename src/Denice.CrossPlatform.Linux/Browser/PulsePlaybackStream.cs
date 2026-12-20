@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// so Chromium's write callback runs under its mainloop lock, as with the real library; this stream decides each one
 /// (<see cref="NextRequestBytes"/>).
 /// </summary>
-internal sealed class PulsePlaybackStream : RedirectedStream
+internal sealed class PulsePlaybackStream : MixerSource
 {
     /// <summary>PA_SAMPLE_FLOAT32LE.</summary>
     internal const int Float32 = 5;
@@ -100,7 +100,7 @@ internal sealed class PulsePlaybackStream : RedirectedStream
     internal ulong LatencyMicroseconds => (ulong)((_ring.Pending + 240) * 1_000_000 / IMixer.SampleRate);
 
     /// <inheritdoc />
-    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!_corked)
         {

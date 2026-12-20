@@ -12,7 +12,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// that never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
 /// and the handle reports free space and delay from that queue, as a device of the requested buffer size would.
 /// </summary>
-internal sealed class AlsaPlaybackStream : RedirectedStream
+internal sealed class AlsaPlaybackStream : MixerSource
 {
     /// <summary>SND_PCM_STATE_SETUP.</summary>
     internal const int Setup = 1;
@@ -87,7 +87,7 @@ internal sealed class AlsaPlaybackStream : RedirectedStream
     internal long Delay => PcmMath.Delay(_ring.Pending, PeriodFrames);
 
     /// <inheritdoc />
-    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (_state == Running)
         {

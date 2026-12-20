@@ -60,7 +60,6 @@ public static class PlatformServices
         r.Shared<SpeechRedirection>(_ => new SpeechRedirection());
         r.Shared<IBrowserAudioRedirection>(_ => new MacAudioRedirection());
         r.Shared<IMixerOutput>(_ => new MacMixerOutput());
-        r.Shared<IRedirectedSource>(_ => new RedirectedStreamSource());
         r.Shared<ConverterInputMaker>(_ => converter => new ConverterInput(converter));
     }
 }

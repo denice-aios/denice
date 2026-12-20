@@ -205,7 +205,6 @@ internal sealed class ShapePainter : IDisposable
 
     private void DrawFaces(SKCanvas canvas, ShapeObject shape, Matrix4x4 world, in ShapeView view, double light, double amber, int index, bool toward)
     {
-        SKPath curves = shape.Base.Curves!;
         foreach (int face in shape.Faces)
         {
             Matrix4x4 place = shape.Placements[face] * world;
@@ -225,9 +224,9 @@ internal sealed class ShapePainter : IDisposable
             SKMatrix plane = view.Plane(place);
             canvas.Save();
             canvas.Concat(in plane);
-            canvas.DrawPath(curves, _paint);
+            shape.Base.DrawCurves(canvas, _paint);
             canvas.Restore();
-            Handed += curves.PointCount;
+            Handed += shape.Base.CurvePoints;
         }
     }
 
