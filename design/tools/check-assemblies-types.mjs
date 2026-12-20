@@ -44,8 +44,11 @@ const HOMES = {
   "Denice.Desktop.Recording.EncoderSize": "Static helper", "Denice.Desktop.Frames.OrbJerk": "Data",
   "Denice.Desktop.Frames.OrbScene+Frame": "Data", "Denice.Desktop.Frames.OrbMark": "Helper class",
   "Denice.Desktop.Frames.OrbStripBuilder": "Helper class", "Denice.Desktop.Frames.FrameStatistics": "Helper class",
-  "Denice.Desktop.Frames.OrbWorkers": "Helper class", "Denice.CrossPlatform.Linux.Native.AlsaEngineRedirection": "Interop",
-  "Denice.CrossPlatform.Windows.Native.WaveOutStreams": "Interop",
+  "Denice.Desktop.Frames.OrbWorkers": "Helper class",
+  // A native value in any collection is native (the owner's answer to case 5 on native-definition-differences.html), so
+  // the built Resource rule takes these two: each keeps nint handles in a dictionary.
+  "Denice.CrossPlatform.Linux.Native.AlsaEngineRedirection": "Resource",
+  "Denice.CrossPlatform.Windows.Native.WaveOutStreams": "Resource",
   "Denice.CrossPlatform.Windows.Native.Hardware.Recording.SampleRelease": "Callback",
   "Denice.CrossPlatform.Linux.Native.Hardware.Recording.Mp4AudioPriming": "Service",
   // Asked for as Interop; no fact tells their native calls apart from OrbAmber's, so the facts make them Static helper.
