@@ -52,12 +52,12 @@ on:
   # fast, dev and main release (Tim, 2026-11-29: "All above fast does a release"): fast internal builds, dev
   # pre-releases, main releases; working pushes run CI but never release. A pull request adds systems to its own run
   # with a `CI: +name ...` line in its description (Tim, 2026-12-09: "I want the PRs to specify this without A physical
-  # cange to the CI.yaml script becuase that needs to be conssitent all the time."). `edited` reruns the plan when the
-  # description's CI line (or the base) changed, and only what is not proven runs; any other edit runs only a gate that
-  # mirrors the real gate of the same commit (see the gate job).
+  # cange to the CI.yaml script becuase that needs to be conssitent all the time."). The line is read when the run
+  # starts. Editing a pull request (its description, title or base) starts no run, so a changed CI line takes effect
+  # with the next push.
   pull_request:
     branches: [working, fast, dev, main]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
   # dev publishes pre-releases and main public releases.
   push:
@@ -84,11 +84,10 @@ permissions:
   contents: read
 
 # One run at a time per branch for pushes, queued (never cancelled), so releases publish in order; a newer push to a
-# PR cancels that PR's older run. A description edit never cancels or queues behind a PR's run: it has a group of its
-# own (whether its CI line changed is known only to its plan), and its plan runs nothing unless the line or base changed.
+# PR cancels that PR's older run.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'ci-probe' || 'ci' }}-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, github.event.action == 'edited' && format('-edit-{0}', github.run_id) || '') || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && 'ci-probe' || 'ci' }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Which keys sign each OS (docs/signing-switchover.md). Each is a repository variable (Settings > Secrets and variables >
 # Actions > Variables); unset means `test`, the self-signed CI certificates. Moving to the real keys is a change of
@@ -172,9 +171,8 @@ jobs:
   version:
     needs: plan
     # Every run (not only one that builds), so each run's commit has its version file and a later run of the commit, or
-    # the merge that carries it, finds it (.github/actions/ci-version-file). A no-op description edit's commit already had
-    # its run.
-    if: needs.plan.outputs.mode != 'legacy' && needs.plan.outputs.mode != 'noop'
+    # the merge that carries it, finds it (.github/actions/ci-version-file).
+    if: needs.plan.outputs.mode != 'legacy'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1907,34 +1905,9 @@ jobs:
   gate:
     needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
     if: always() && github.event_name != 'workflow_dispatch'
-    # A description edit that left the CI line as it was runs nothing, but its run is the newest check suite on the head
-    # commit, and branch protection and the merge queue read the required `gate` from that suite (#241). So its gate
-    # mirrors the real `gate` of the same commit: it waits while that gate has not finished (up to WAIT_MINUTES, longer
-    # than the longest CI run so far, 3 hours), passes only when it passed, and fails with its result otherwise or when
-    # no real gate exists (.github/actions/ci-proof-plan/edit_gate.py). Every other run's gate asserts its own jobs.
     name: gate
     runs-on: ubuntu-latest
-    timeout-minutes: 250
-    permissions:
-      contents: read
-      checks: read               # the real gate's check run on the head commit
-      actions: read              # each gate check run's job, to tell the real gate from another edit's mirror
-    env:
-      # edit_gate.py tells a mirror from a real gate by this step name, so it is named once here.
-      MIRROR_STEP: Mirror the real gate of this commit (a description edit that left the CI line as it was)
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.plan.outputs.mode == 'noop'
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/actions/ci-proof-plan
-      - name: ${{ env.MIRROR_STEP }}
-        if: needs.plan.outputs.mode == 'noop'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          WAIT_MINUTES: 240
-        run: python3 -IB .github/actions/ci-proof-plan/edit_gate.py
       - name: Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks
         # The staged GPU policy (Tim, 2026-12-09: "move Widnows up with linux for fast and maybe even swap mac and Linux for
         # working" / "It means I don't get Mac vides unless I do a specail run but I suppose that is okay."): working runs
@@ -1945,7 +1918,6 @@ jobs:
         # target without it is reported as NOT RUN: never a pass, and not blocking. win-x64 (Tim, 2026-11-30: the Azure T4
         # VM, proven by dispatch runs on PR #50): the gpu-windows job must succeed and report more than 0 GpuHardware
         # tests passed. win-arm64 has no GPU hardware.
-        if: needs.plan.outputs.mode != 'noop'
         env:
           STAGE: ${{ needs.plan.outputs.stage }}
           PLAN: ${{ needs.plan.result }}

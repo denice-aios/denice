@@ -14,23 +14,6 @@ from proofs import Definitions, Lookup, load_yaml, obj, run, sha, tree_hash  # n
 env = os.environ
 
 
-def edit_keeps_ci_line(names):
-    """True for a pull request edit that changed neither its base nor its CI line (its title or other text): that run
-    runs nothing but a gate that mirrors the real gate of the same commit (edit_gate.py), so it never replaces or repeats
-    the run already going."""
-    if env["EVENT"] != "pull_request" or env.get("PR_ACTION") != "edited":
-        return False
-    changes = json.loads(env.get("PR_CHANGES") or "null") or {}
-    if "base" in changes:
-        return False
-    if "body" not in changes:
-        return True
-    try:
-        return set(read_ci_line((changes["body"] or {}).get("from"))) == set(names)
-    except RequestError:
-        return False
-
-
 def outputs(values):
     with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         for name, value in values.items():
@@ -72,9 +55,8 @@ def run_plan(probe=None):
     # A pull request's CI line adds units to its own run only: they keep their ordinary proof keys, so a later stage
     # reuses what they proved. Other events have no description (PR_BODY is empty) and take the stage's defaults.
     names = [] if probe or legacy else read_ci_line(env.get("PR_BODY"))
-    noop = not (probe or legacy) and edit_keeps_ci_line(names)
     added = system_units(names, units)
-    relevant = [] if noop else [uid for uid, unit in by_id.items() if in_stage(unit, stage) or uid in added]
+    relevant = [uid for uid, unit in by_id.items() if in_stage(unit, stage) or uid in added]
     if legacy:
         relevant = ["gpu-windows"]
 
@@ -166,7 +148,7 @@ def run_plan(probe=None):
         "proven": sorted(hits), "restore": restore, "units": unit_results, "keys": keys,
         "test_inputs": test_inputs, "tasks": tasks,
         "need_version": str(not legacy and any(by_id[uid].get("version") for uid in scheduled)).lower(),
-        "mode": "probe" if probe else "legacy" if legacy else "noop" if noop else "normal",
+        "mode": "probe" if probe else "legacy" if legacy else "normal",
         "gpu_proof_save": probe["gpu_proof_save"] if probe else "",
 
     }
@@ -182,9 +164,7 @@ def run_plan(probe=None):
         if probe:
             f.write(f"### Probe source and workflow\n\n`{probe['commit']}` · {probe['run_type']} · {env['PROBE_VERSION']}\n\n")
             f.write("Systems: " + ", ".join(probe["systems"]) + "\n\n")
-        if noop:
-            f.write("A description edit that left the CI line as it was: this run runs nothing; its gate mirrors the real gate of this commit.\n\n")
-        elif names:
+        if names:
             f.write("CI line adds: " + " ".join("+" + name for name in names) + "\n\n")
         f.write(f"### Run plan ({stage} stage, source {source[:12]})\n\n| unit | key | proof | this run |\n|---|---|---|---|\n")
         for uid in relevant:
