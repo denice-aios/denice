@@ -155,7 +155,7 @@ internal static class DiagnosticsSlice
         stage(statistics());
         stop.Cancel();
         Assert.Equal(0, exit);
-        RunSnapshot end = script.Passed(clock);
+        RunSnapshot end = script.Passed();
         Assert.Equal(Commands, end.Steps.Select(step => step.Command));
         AssertSeen(observer.Seen);
         return ScreenSlice.BootSeenIn(observer.Seen.Ready!, timeline);

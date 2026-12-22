@@ -27,7 +27,8 @@ namespace Denice.Runtime;
 /// for the application's shutdown (<c>application.stop</c>) or fails: then its run asks for the normal shutdown, recorded
 /// or not, and so does the launch when the run fails before it is a script run at all. Once the desktop has returned, the
 /// run's result is written to the run output, one line for the run and one per step, and a run that did not pass makes the
-/// exit code nonzero.
+/// exit code nonzero. A native test fixture runs its own built script through this same launch
+/// (<see cref="Show"/>, through Denice.TestHelpers), so the fixtures exercise this run, not a copy of it.
 /// </summary>
 internal sealed class DiagnosticsLaunch : IDisposable
 {
@@ -38,13 +39,16 @@ internal sealed class DiagnosticsLaunch : IDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _desktopEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _gate = new();
-    private ScriptProgram? _program;
+    private Func<Action<RunSnapshot>, CancellationToken, RunSnapshot>? _program;
     private Task<RunOutcome>? _run;
     private bool _ended;
 
-    /// <summary>Initializes a new instance of the <see cref="DiagnosticsLaunch"/> class.</summary>
-    /// <param name="screen">The core's side of the Diagnostics display.</param>
-    internal DiagnosticsLaunch(DiagnosticsScreen screen) => _screen = screen;
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DiagnosticsLaunch"/> class, with the core's side of the Diagnostics
+    /// display made on the run's screen channel.
+    /// </summary>
+    /// <param name="channel">The run's screen channel (<see cref="Program.NewScreenChannel"/>).</param>
+    internal DiagnosticsLaunch(ScreenChannel channel) => _screen = DiagnosticsScreen.Create(channel);
 
     /// <inheritdoc />
     public void Dispose() => _stopping.Dispose();
@@ -63,8 +67,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
         try
         {
             string text = ServiceLookup.Get<IFileReader>().ReadAllText(full);
-            _screen.AttachDisplay();
-            _program = ScriptEngine.Create().Load(text);
+            Show(ScriptEngine.Create().Load(text).Run);
             return true;
         }
         catch (Exception error) when (error is ScriptException or IOException or UnauthorizedAccessException)
@@ -74,11 +77,23 @@ internal sealed class DiagnosticsLaunch : IDisposable
         }
     }
 
+    /// <summary>
+    /// Opens Diagnostics' display on the run's screen, which draws each step before it runs, and keeps the built script the
+    /// thump starts: <see cref="Load"/>'s, or a native test fixture's, built with its own action list.
+    /// </summary>
+    /// <param name="program">Runs the built script on the calling thread, each snapshot to the first argument.</param>
+    internal void Show(Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program)
+    {
+        ArgumentNullException.ThrowIfNull(program);
+        _screen.AttachDisplay();
+        _program = program;
+    }
+
     /// <summary>Starts the run on its own thread, once; called at the boot show's thump. Nothing starts after the desktop has returned.</summary>
     /// <exception cref="InvalidOperationException">No script is loaded.</exception>
     internal void Start()
     {
-        ScriptProgram program = _program ?? throw new InvalidOperationException("Diagnostics starts only a loaded script.");
+        Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program = _program ?? throw new InvalidOperationException("Diagnostics starts only a loaded script.");
         lock (_gate)
         {
             if (_run is not null || _ended)
@@ -170,7 +185,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
     // the run ends (passed, failed, stopped, or something thrown) the recording stops, in the finally around the whole run (Tim: "A
     // failed or stopped run: does the recording still stop?: Always (a finally around the run)"). The recording stops
     // once: when the script's own finish has stopped it, the finally's stop does nothing.
-    private RunOutcome Run(ScriptProgram program)
+    private RunOutcome Run(Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program)
     {
         ServiceLookup.Get<RunRecording>().Open(ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not null, _desktopEnded.Task);
         try
@@ -180,7 +195,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
             {
                 IMachineFacts machine = ServiceLookup.Get<IMachineFacts>();
                 _screen.ShowFacts(MachineCardFacts.Read(machine.OperatingSystem, machine.Processor));
-                outcome = RunOutcome.Ended(program.Run(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
+                outcome = RunOutcome.Ended(program(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {

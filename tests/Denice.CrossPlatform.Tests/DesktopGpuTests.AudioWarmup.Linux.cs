@@ -201,7 +201,7 @@ public sealed partial class DesktopGpuTests
             _ = layer.Settings(s => s.Run(recording));
             int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
             Assert.Equal(0, exit);
-            _ = script.Passed(clock);
+            _ = script.Passed();
         }
         finally
         {

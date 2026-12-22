@@ -185,7 +185,7 @@ internal static class ScreenSlice
         }
 
         Assert.Equal(0, exit);
-        _ = script.Passed(clock);
+        _ = script.Passed();
         AssertSlice(states, jumps);
         Assert.True(flashEvidence is not null, "The run ended before the page flashed with the tone for the sync check.");
         return BootSeenIn(states[0], timeline) with { FlashEvidence = flashEvidence };

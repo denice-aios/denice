@@ -12,7 +12,6 @@ using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Engine;
-using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Settings;
 using Denice.Updates;
@@ -63,6 +62,15 @@ internal sealed class Program
         _longRunningCommands = longRunningCommands;
         _host = host;
     }
+
+    /// <summary>
+    /// Makes a run's core-screen channel under a fresh token: the one a <c>gui</c> run attaches to its application server,
+    /// and the one a native test fixture's Diagnostics run is shown on (through Denice.TestHelpers).
+    /// </summary>
+    /// <param name="write">Writes the channel's lines.</param>
+    /// <returns>The channel.</returns>
+    internal static ScreenChannel NewScreenChannel(Action<string> write) =>
+        ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), write);
 
     /// <summary>
     /// Parses the arguments and invokes the matched command; every handler gets its services from the lookup where it uses
@@ -237,8 +245,8 @@ internal sealed class Program
     /// </summary>
     private static int RunGui(long started)
     {
-        ScreenChannel channel = ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), ServiceLookup.Get<IConsole>().ErrorWriteLine);
-        using DiagnosticsLaunch? diagnostics = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(DiagnosticsScreen.Create(channel));
+        ScreenChannel channel = NewScreenChannel(ServiceLookup.Get<IConsole>().ErrorWriteLine);
+        using DiagnosticsLaunch? diagnostics = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(channel);
         if (diagnostics?.Load() == false)
         {
             return 1;

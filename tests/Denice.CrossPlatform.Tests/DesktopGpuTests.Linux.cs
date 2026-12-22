@@ -579,7 +579,7 @@ public sealed partial class DesktopGpuTests
 
         // The ramps were played during the recording in a running audio context: the module refuses a context that stays
         // suspended, so the script's sequence passed only on one that ran.
-        _ = script.Passed(clock);
+        _ = script.Passed();
 
         IReadOnlyList<Mp4Track> tracks = Mp4Track.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording));
         ServiceLookup.Get<IConsole>().WriteLine("MP4 tracks: " + string.Join("; ", tracks));
