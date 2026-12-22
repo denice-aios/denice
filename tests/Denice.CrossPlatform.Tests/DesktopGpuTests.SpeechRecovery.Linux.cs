@@ -33,9 +33,9 @@ namespace Denice.CrossPlatform.Tests;
 /// first attempt (<see cref="SpeechRecoveryRun.ObserversAttached"/>), so the follower's first navigation is always among its
 /// Page.frameNavigated events. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
 /// journal to speech-recovery.json in the fixture's output directory after a normal run, after a failure, and by the
-/// watchdog before it ends a run that has not finished. Once its steps have finished, the fixture asks for the desktop's
-/// normal shutdown (<see cref="IRunControl.RequestEnd"/>), the shutdown <c>application.stop</c> asks for; a run whose steps
-/// do not finish is ended by the watchdog.
+/// watchdog before it ends a run that has not finished. When its steps end, whether they finished or a step failed, the
+/// fixture asks for the desktop's normal shutdown (<see cref="IRunControl.RequestEnd"/>), the shutdown <c>application.stop</c>
+/// asks for; a run whose steps never end is ended by the watchdog.
 /// </summary>
 public sealed partial class DesktopGpuTests
 {
@@ -164,10 +164,6 @@ public sealed partial class DesktopGpuTests
                     }
 
                     run.Stage("steps finished");
-
-                    // The steps end the run as application.stop does: the desktop's normal shutdown (Tim, Dec 21: no speech
-                    // actions in this delivery, so this test keeps its own steps and ends itself).
-                    ServiceLookup.Get<IRunControl>().RequestEnd();
                 }
                 finally
                 {
@@ -185,6 +181,13 @@ public sealed partial class DesktopGpuTests
         catch (Exception error) when (error is TimeoutException or OperationCanceledException or InvalidOperationException or IOException or System.Net.WebSockets.WebSocketException or HttpRequestException or JsonException)
         {
             run.Fail(error.ToString());
+        }
+        finally
+        {
+            // The steps end the run as application.stop does, after a success, a recorded failure or a fixture bug alike: the
+            // desktop's normal shutdown, so a failed step closes Denice normally and its own error is what the evidence
+            // reports (Tim, Dec 21: no speech actions in this delivery, so this test keeps its own steps and ends itself).
+            ServiceLookup.Get<IRunControl>().RequestEnd();
         }
     }
 
