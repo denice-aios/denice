@@ -248,14 +248,24 @@ internal sealed class DesktopFrames
     /// <summary>
     /// Begins drawing on the calling thread, starts the run's frame clock, with the recording's encoder when one is given,
     /// and renders the first frame. The calling thread becomes the frames thread and the recording's thread, and renders
-    /// every frame after.
+    /// every frame after. A recording writes its movie's origin on the lookup's clock as it starts,
+    /// <c>recording origin timestamp=&lt;origin&gt; frequency=&lt;ticks per second&gt; ms=...</c>: an event's movie seconds are
+    /// (its timestamp − origin) / frequency.
     /// </summary>
     /// <param name="encoders">Creates the recording's encoder, or <see langword="null"/> for no recording.</param>
     /// <exception cref="RecordingException">The encoder could not start or failed before its first frame.</exception>
     internal void Start(Func<IVideoEncoder>? encoders)
     {
         BeginDrawing();
-        _frames = _recording.Start(encoders, KeepStatus);
+        FrameClock frames = _recording.Start(encoders, KeepStatus);
+        _frames = frames;
+        if (_recording.IsRecording)
+        {
+            ServiceLookup.Get<IConsole>().WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"recording origin timestamp={frames.OriginTimestamp} frequency={ServiceLookup.Get<TimeProvider>().TimestampFrequency} ms={ServiceLookup.Get<IRunClock>().MillisecondsAt(frames.OriginTimestamp)}"));
+        }
+
         Render();
     }
 
