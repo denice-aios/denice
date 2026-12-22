@@ -120,7 +120,7 @@ public sealed class ScriptArgumentTests : IDisposable
     [InlineData("- call: { action: diagnostics.wait, with: { since: start, seconds: 2, until: 4 } }", "Line 3: diagnostics.wait takes parameters since: and seconds:, not until:.")]
     [InlineData("- call: { action: diagnostics.mark, with: { name: \"\" } }", "Line 3: parameter name: is empty.")]
     [InlineData("- call: { action: diagnostics.mark, with: { name: 4 } }", "Line 3: parameter name: must be a plain name of letters, digits, - and .; 4 is a number.")]
-    [InlineData("- call: { action: diagnostics.mark, with: { name: true } }", "Line 3: parameter name: must be a plain name of letters, digits, - and .; true is true or false.")]
+    [InlineData("- call: { action: diagnostics.mark, with: { name: true } }", "Line 3: parameter name: must be a plain name of letters, digits, - and .; true is a true/false value.")]
     [InlineData("- call: { action: diagnostics.mark, with: { name: [ a ] } }", "Line 3: parameter name: must be a plain name of letters, digits, - and .; it is a list.")]
     [InlineData("- call: { action: diagnostics.mark }", "Line 3: diagnostics.mark needs parameter name:.")]
     [InlineData("- call: { action: application.stop, with: { now: true } }", "Line 3: application.stop takes no parameters, not now:.")]

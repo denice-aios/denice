@@ -218,7 +218,7 @@ internal sealed class ActionParameter
         ScriptValueKind.Text when value.ToString().Length == 0 => "is empty",
         ScriptValueKind.Text => Refused("a name of letters, digits, - and .")(value),
         ScriptValueKind.Number => $"must be a plain name of letters, digits, - and .; {value.Describe()} is a number",
-        ScriptValueKind.Truth => $"must be a plain name of letters, digits, - and .; {value.Describe()} is true or false",
+        ScriptValueKind.Truth => $"must be a plain name of letters, digits, - and .; {value.Describe()} is a true/false value",
         _ => $"must be a plain name of letters, digits, - and .; it is {value.Describe()}",
     };
 
