@@ -17,7 +17,9 @@ namespace Denice.Runtime.Tests;
 /// The <c>run.diagnosticsScript</c> setting (<c>gui --run.diagnosticsScript &lt;path&gt;</c>), given here by the test's
 /// settings as a test gives every setting: the script is read once and passes the four gates before any
 /// window, a failure names the file and the line and ends the launch with exit code 1 without opening the desktop, a
-/// relative path is read from the current directory, and the run starts only at the boot show's thump.
+/// relative path is read from the current directory, and the run starts only at the boot show's thump. A script that asks
+/// Denice to close (<c>application.stop</c>), or fails, asks for the normal shutdown whether or not it is recorded, and a
+/// run that failed makes the exit nonzero.
 /// </summary>
 public sealed class DiagnosticsCliTests
 {
@@ -109,6 +111,26 @@ public sealed class DiagnosticsCliTests
     }
 
     [Fact]
+    public async Task ARunWhoseFactsCannotBeRead_AsksForTheShutdown_AlsoWhenNotRecorded()
+    {
+        bool endRequested = false;
+        using Launch launch = Prepare(
+            (startup, control) =>
+            {
+                startup.Thump();
+                endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
+            },
+            unreadableFacts: true);
+        string path = launch.Write("show.yaml", YourScript);
+
+        int exit = await launch.RunAsync(script: path);
+
+        exit.Should().Be(1, "the run failed");
+        endRequested.Should().BeTrue("a run that fails before its script runs still asks Denice to close, recorded or not");
+        launch.Console.Error.Should().Contain($"DENICE diagnostics run failed: {UnreadableFacts}");
+    }
+
+    [Fact]
     public async Task TheRunsResult_IsWrittenBeforeTheDesktopShutsDown()
     {
         string? errorAtShutdown = null;
@@ -143,6 +165,7 @@ public sealed class DiagnosticsCliTests
             currentDirectory: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
+        t.Use<IRunControl>(new LaunchRunControl());
         t.Use(FakeDesktop.Create(0, null, during: during, atShutdown: () => atShutdown?.Invoke(console)));
         if (unreadableFacts)
         {
@@ -150,6 +173,16 @@ public sealed class DiagnosticsCliTests
         }
 
         return new Launch(t, console, home);
+    }
+
+    /// <summary>One launch's own run control, not yet asked to end, so what one launch asks never shows in another.</summary>
+    private sealed class LaunchRunControl : IRunControl
+    {
+        private volatile bool _endRequested;
+
+        public bool EndRequested => _endRequested;
+
+        public void RequestEnd() => _endRequested = true;
     }
 
     /// <summary>One launch's test layer, console and home folder (also its current directory); disposing it ends the layer.</summary>

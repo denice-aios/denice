@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Denice.Scripting.Values;
@@ -88,7 +89,9 @@ internal static class ScriptShape
         return new CallStep(command.Line, name.Text, action.Line, Arguments(fields.Optional("with")));
     }
 
-    // with: name: literal pairs, such as { card: os }.
+    // with: name: literal pairs, such as { card: os }. A literal is a scalar, or a list or mapping of literals, read as
+    // data (a list, a record), never as a value to work out; each part's line is kept by its YAML path for the action's
+    // reader.
     private static IReadOnlyList<CallArgument> Arguments(YamlEntry? with)
     {
         if (with is null)
@@ -101,9 +104,24 @@ internal static class ScriptShape
             throw ScriptFields.Shape(with.Line, "with holds name: value pairs, like with: { card: os }.");
         }
 
-        return [.. arguments.Entries.Select(argument => argument.Value is YamlScalar literal
-            ? new CallArgument(argument.Line, argument.Key, ValueShape.Literal(literal).Value)
-            : throw ScriptFields.Shape(argument.Line, $"{argument.Key} is a literal, like {argument.Key}: os."))];
+        return [.. arguments.Entries.Select(argument =>
+        {
+            var lines = new Dictionary<string, int>(StringComparer.Ordinal);
+            return new CallArgument(argument.Line, argument.Key, Literal(argument.Value, argument.Key, argument.Line, lines), lines);
+        })];
+    }
+
+    // A literal of an argument at its YAML path: a scalar, or a list or mapping of literals, each part's line kept.
+    private static ScriptValue Literal(YamlNode node, string path, int line, Dictionary<string, int> lines)
+    {
+        lines[path] = line;
+        return node switch
+        {
+            YamlScalar scalar => ValueShape.Literal(scalar).Value,
+            YamlSequence list => ScriptValue.List(list.Items.Select((item, index) => Literal(item, $"{path}[{index}]", item.Line, lines))),
+            YamlMapping record => ScriptValue.Record(record.Entries.Select(entry => KeyValuePair.Create(entry.Key, Literal(entry.Value, $"{path}.{entry.Key}", entry.Line, lines)))),
+            _ => throw ScriptFields.Shape(line, $"{path} needs a value."),
+        };
     }
 
     private static IfStep If(YamlEntry command)

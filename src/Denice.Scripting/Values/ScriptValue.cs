@@ -20,6 +20,9 @@ public sealed class ScriptValue
     /// <summary>Gets what the value is.</summary>
     public ScriptValueKind Kind { get; }
 
+    /// <summary>Gets a record's members by name, for an action's reader of a structured argument; none for any other value.</summary>
+    internal IEnumerable<KeyValuePair<string, ScriptValue>> Members => MemberParts;
+
     private string TextPart { get; init; } = string.Empty;
 
     private decimal NumberPart { get; init; }

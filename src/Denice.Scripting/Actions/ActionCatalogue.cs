@@ -23,7 +23,19 @@ internal sealed class ActionCatalogue
     /// <summary>Makes the list: every action Denice offers a script.</summary>
     /// <returns>The list.</returns>
     internal static ActionCatalogue Create() =>
-        new(DiagnosticsActions.Actions().Concat(PauseActions.Actions()).Concat(WebEngineGraphicsActions.Actions()));
+        new(DiagnosticsActions.Actions()
+            .Concat(TimingActions.Actions())
+            .Concat(PauseActions.Actions())
+            .Concat(WebEngineGraphicsActions.Actions())
+            .Concat(ApplicationActions.Actions()));
+
+    /// <summary>
+    /// Gets this list with more actions: a native test fixture's own (<see cref="FixtureActions"/>), which the production
+    /// list never has.
+    /// </summary>
+    /// <param name="actions">The actions to add, none named as one already listed.</param>
+    /// <returns>The longer list.</returns>
+    internal ActionCatalogue With(params IEnumerable<ScriptAction> actions) => new(_actions.Values.Concat(actions));
 
     /// <summary>Finds an action by name.</summary>
     /// <param name="name">The name, such as <c>diagnostics.show</c>.</param>

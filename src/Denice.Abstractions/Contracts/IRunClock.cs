@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Text.Json;
+
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
@@ -16,4 +18,9 @@ public interface IRunClock
     /// <param name="timestamp">The clock's timestamp for the moment.</param>
     /// <returns>The milliseconds.</returns>
     long MillisecondsAt(long timestamp);
+
+    /// <summary>Quotes a text for a run-output line this clock counts, such as <c>reason="the GPU process ended"</c>.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The text in double quotes, escaped as JSON.</returns>
+    static string Quoted(string text) => "\"" + JsonEncodedText.Encode(text).ToString() + "\"";
 }

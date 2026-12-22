@@ -13,20 +13,23 @@ namespace Denice.Scripting.Actions;
 /// <summary>
 /// One action a script may <c>call</c>: its name, its parameters, the C# method the call becomes
 /// (<c>Expression.Call</c> to its <see cref="MethodInfo"/> with constant arguments), and its stage lines. The method's
-/// last parameter is the run's stop token; it returns when the action is done. A parameter that goes only with one word of
-/// another (<see cref="ActionParameter.Condition"/>) is <see langword="null"/> when the call is without that word.
+/// last parameter is the run's stop token; it returns when the action is done. An action that uses its execution's own
+/// data (<see cref="TakesRun"/>) takes the run first, supplied by the executor, never by the script. A parameter that goes
+/// only with one word of another (<see cref="ActionParameter.Condition"/>) is <see langword="null"/> when the call is
+/// without that word.
 /// </summary>
 internal sealed class ScriptAction
 {
     private readonly Delegate _method;
     private readonly Func<IReadOnlyList<object?>, StepWords> _words;
 
-    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Delegate method, Func<IReadOnlyList<object?>, StepWords> words)
+    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Delegate method, Func<IReadOnlyList<object?>, StepWords> words, bool takesRun = false)
     {
         Name = name;
         Parameters = parameters;
         _method = method;
         _words = words;
+        TakesRun = takesRun;
     }
 
     /// <summary>Gets the action's name, such as <c>diagnostics.show</c>.</summary>
@@ -34,6 +37,12 @@ internal sealed class ScriptAction
 
     /// <summary>Gets the action's parameters, in the order the method takes them.</summary>
     internal IReadOnlyList<ActionParameter> Parameters { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the method takes the run first (<see cref="ScriptRun"/>): its execution's identifier,
+    /// marks, component watches and shutdown request, fresh for every run of the same built script.
+    /// </summary>
+    internal bool TakesRun { get; }
 
     /// <summary>Gets the object the method is called on, or <see langword="null"/> for a static method.</summary>
     internal object? Target => _method.Target;
@@ -69,6 +78,50 @@ internal sealed class ScriptAction
     /// <returns>The action.</returns>
     internal static ScriptAction Of<T>(string name, ActionParameter first, ActionParameter second, Action<T, string?, CancellationToken> method, Func<T, string?, StepWords> words)
         where T : notnull => new(name, [first, second], method, arguments => words((T)arguments[0]!, (string?)arguments[1]));
+
+    /// <summary>Makes an action that takes no parameter and uses its run.</summary>
+    /// <param name="name">The action's name.</param>
+    /// <param name="method">The method: the run, then its stop token.</param>
+    /// <param name="words">The stage lines.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of(string name, Action<ScriptRun, CancellationToken> method, StepWords words) =>
+        new(name, [], method, _ => words, takesRun: true);
+
+    /// <summary>Makes an action that takes one parameter and uses its run.</summary>
+    /// <typeparam name="T">The parameter's C# type.</typeparam>
+    /// <param name="name">The action's name.</param>
+    /// <param name="parameter">The parameter.</param>
+    /// <param name="method">The method: the run, the parameter's value, then the run's stop token.</param>
+    /// <param name="words">The stage lines for a value.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of<T>(string name, ActionParameter parameter, Action<ScriptRun, T, CancellationToken> method, Func<T, StepWords> words)
+        where T : notnull => new(name, [parameter], method, arguments => words((T)arguments[0]!), takesRun: true);
+
+    /// <summary>Makes an action that takes two parameters.</summary>
+    /// <typeparam name="T1">The first parameter's C# type.</typeparam>
+    /// <typeparam name="T2">The second parameter's C# type.</typeparam>
+    /// <param name="name">The action's name.</param>
+    /// <param name="first">The first parameter.</param>
+    /// <param name="second">The second parameter.</param>
+    /// <param name="method">The method: the two values, then the run's stop token.</param>
+    /// <param name="words">The stage lines for the two values.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of<T1, T2>(string name, ActionParameter first, ActionParameter second, Action<T1, T2, CancellationToken> method, Func<T1, T2, StepWords> words)
+        where T1 : notnull
+        where T2 : notnull => new(name, [first, second], method, arguments => words((T1)arguments[0]!, (T2)arguments[1]!));
+
+    /// <summary>Makes an action that takes two parameters and uses its run.</summary>
+    /// <typeparam name="T1">The first parameter's C# type.</typeparam>
+    /// <typeparam name="T2">The second parameter's C# type.</typeparam>
+    /// <param name="name">The action's name.</param>
+    /// <param name="first">The first parameter.</param>
+    /// <param name="second">The second parameter.</param>
+    /// <param name="method">The method: the run, the two values, then the run's stop token.</param>
+    /// <param name="words">The stage lines for the two values.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of<T1, T2>(string name, ActionParameter first, ActionParameter second, Action<ScriptRun, T1, T2, CancellationToken> method, Func<T1, T2, StepWords> words)
+        where T1 : notnull
+        where T2 : notnull => new(name, [first, second], method, arguments => words((T1)arguments[0]!, (T2)arguments[1]!), takesRun: true);
 
     /// <summary>Checks a call's arguments against the parameters (gate 3) and turns them into the method's values.</summary>
     /// <param name="call">The call.</param>
@@ -113,7 +166,7 @@ internal sealed class ScriptAction
 
         return argument is null
             ? throw new ScriptException(ScriptGate.Meaning, call.Line, $"{needing} needs {parameter.Called}.")
-            : parameter.Convert(argument.Value, argument.Line);
+            : parameter.Convert(argument);
     }
 
     // The parameters the action takes, as a refusal of a stranger names them: "parameters card: and message:".

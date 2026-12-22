@@ -51,7 +51,8 @@ public sealed class ScriptValidatorTests
         { TestScripts.Script("- call: { action: diagnostics.show, using: x }"), "Line 3: call takes action and with, not using." },
         { TestScripts.Script("- call: { action: 'diagnostics.show' }"), "Line 3: action names an action, like action: diagnostics.show." },
         { TestScripts.Script("- call: { action: diagnostics.show, with: os }"), "Line 3: with holds name: value pairs, like with: { card: os }." },
-        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: [ os ] } }"), "Line 3: card is a literal, like card: os." },
+        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: } }"), "Line 3: card needs a value." },
+        { TestScripts.Script("- call:", "    action: diagnostics.wait", "    with:", "      since: start", "      seconds:"), "Line 7: seconds needs a value." },
         { TestScripts.Script("- if: 5"), "Line 3: if takes test, then and else." },
         { TestScripts.Script("- if: { test: true, then: [] }"), "Line 3: then is a list of steps, each on its own '- ' line." },
         { TestScripts.Script("- if:", "    test:", "    then:", "      - end:"), "Line 4: test needs a value." },
@@ -81,6 +82,7 @@ public sealed class ScriptValidatorTests
         { TestScripts.Script("- call: { action: diagnostics.show, with: { card: os, size: big } }", "- end:"), "Line 3: diagnostics.show takes parameters card: and message:, not size:." },
         { TestScripts.Script("- call: { action: diagnostics.show }", "- end:"), "Line 3: diagnostics.show needs parameter card:." },
         { TestScripts.Script("- call: { action: diagnostics.show, with: { card: 4 } }", "- end:"), "Line 3: parameter card: is os, cpu or message, not 4." },
+        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: [ os ] } }", "- end:"), "Line 3: parameter card: is os, cpu or message, not a list." },
         { TestScripts.Script("- if: { test: { fact: os.typo }, then: [ { end: } ] }", "- end:"), "Line 3: os.typo is not a fact." },
         { TestScripts.Script("- if: { test: { var: gpu }, then: [ { end: } ] }", "- end:"), "Line 3: gpu is not a variable here; only for-each makes one." },
         { TestScripts.Script("- if: { test: yes, then: [ { end: } ] }", "- end:"), "Line 3: test must be true or false, not yes." },
@@ -119,6 +121,22 @@ public sealed class ScriptValidatorTests
             "Line 7: Nothing can follow end in its list; this step would never run."
         },
         { TestScripts.Script("- if: { test: true, then: [ { end: } ] }"), "Line 3: run must end with end." },
+        {
+            TestScripts.Script("- call: { action: application.stop }", "- call: { action: pause, with: { seconds: 1 } }", "- end:"),
+            "Line 3: application.stop comes right before run's end, with nothing between them."
+        },
+        {
+            TestScripts.Script("- call: { action: application.stop }", "- call: { action: application.stop }", "- end:"),
+            "Line 3: application.stop comes right before run's end, with nothing between them."
+        },
+        {
+            TestScripts.Script("- if: { test: true, then: [ { call: { action: application.stop } }, { end: } ] }", "- end:"),
+            "Line 3: application.stop is a step of run itself, right before its end, not inside another step."
+        },
+        {
+            TestScripts.Script("- while:", "    test: false", "    do:", "      - call: { action: application.stop }", "- call: { action: application.stop }", "- end:"),
+            "Line 6: application.stop is a step of run itself, right before its end, not inside another step."
+        },
     };
 
     [Theory]

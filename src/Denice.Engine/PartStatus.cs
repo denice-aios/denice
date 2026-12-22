@@ -48,7 +48,7 @@ internal sealed class PartStatus : IStatus
             string word = IStatus.Word(state);
             ServiceLookup.Get<IConsole>().WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"status part={part} state={word} reason={RunOutputText.Quoted(reason)} ms={milliseconds}"));
+                $"status part={part} state={word} reason={IRunClock.Quoted(reason)} ms={milliseconds}"));
         }
     }
 

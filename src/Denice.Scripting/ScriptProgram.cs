@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Scripting.Run;
 
 namespace Denice.Scripting;
@@ -31,7 +32,8 @@ public sealed class ScriptProgram
 
     /// <summary>
     /// Runs the script on the calling thread, which is the run's own thread: each action call waits until it is done.
-    /// However it ends (passed, failed or stopped) the recording is told to stop, in the run's finally.
+    /// However it ends (passed, failed or stopped) the recording is told to stop, in the run's finally. Each run is a new
+    /// execution, with its own identifier, marks, watches and shutdown request, so the same built script runs again fresh.
     /// </summary>
     /// <param name="changed">Receives a new snapshot after every change, on the run's thread.</param>
     /// <param name="stopping">Stops the run: the running step is Stopped and the steps after it are Skipped.</param>
@@ -39,7 +41,7 @@ public sealed class ScriptProgram
     public RunSnapshot Run(Action<RunSnapshot> changed, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(changed);
-        var run = new ScriptRun(_plans, changed, stopping);
+        var run = new ScriptRun(_plans, changed, ServiceLookup.Get<IRandomGenerator>().NewGuid(), stopping);
         run.Start();
         _body(run);
         return run.Snapshot();

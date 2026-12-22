@@ -23,9 +23,11 @@ namespace Denice.Runtime;
 /// prints the line-numbered error and the launch ends with exit code 1. The run starts at the boot show's thump, on
 /// its own thread: the cards' facts are sent and the script runs, each snapshot drawn by the runner. Diagnostics starts
 /// closed: the script opens it (<c>diagnostics.open</c>, or a card shown), so a run that never opens it never shows it.
-/// Recorded, its <c>end</c> stops the recording and closes Denice; not recorded, Denice stays open. Once the desktop has
-/// returned, the run's result is written to the run output, one line for the run and one per step, and a run that did
-/// not pass makes the exit code nonzero.
+/// Recorded, its <c>end</c> stops the recording and closes Denice; not recorded, Denice stays open, unless the script asks
+/// for the application's shutdown (<c>application.stop</c>) or fails: then its run asks for the normal shutdown, recorded
+/// or not, and so does the launch when the run fails before it is a script run at all. Once the desktop has returned, the
+/// run's result is written to the run output, one line for the run and one per step, and a run that did not pass makes the
+/// exit code nonzero.
 /// </summary>
 internal sealed class DiagnosticsLaunch : IDisposable
 {
@@ -144,10 +146,10 @@ internal sealed class DiagnosticsLaunch : IDisposable
         RunSnapshot snapshot = outcome.Snapshot!;
         foreach (StepSnapshot step in snapshot.Steps)
         {
-            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State}{TimeText("start-ms", step.Started)}{TimeText("end-ms", step.Ended)} command={RunOutputText.Quoted(step.Command)}{ReasonText(step.Reason)}");
+            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State}{TimeText("start-ms", step.Started)}{TimeText("end-ms", step.Ended)} command={IRunClock.Quoted(step.Command)}{ReasonText(step.Reason)}");
         }
 
-        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={RunOutputText.Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
+        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={IRunClock.Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
     }
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
@@ -157,7 +159,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
         ? string.Create(CultureInfo.InvariantCulture, $" {name}={ServiceLookup.Get<IRunClock>().MillisecondsAt(at)}")
         : string.Empty;
 
-    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + RunOutputText.Quoted(reason);
+    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + IRunClock.Quoted(reason);
 
     // The run's snapshot as the runner panel draws it.
     private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(
@@ -188,6 +190,14 @@ internal sealed class DiagnosticsLaunch : IDisposable
             // Written as soon as the run has ended, before its stop closes a recorded run's desktop: should the browser's
             // shutdown end the process, why the run ended is already in the run output.
             Write(outcome);
+
+            // Failed before or outside the script's own run (the cards' facts, or what its finish threw): the launch asks for
+            // the normal shutdown all the same, recorded or not, once why is written.
+            if (outcome.Problem is not null)
+            {
+                ServiceLookup.Get<IRunControl>().RequestEnd();
+            }
+
             return outcome;
         }
         finally
