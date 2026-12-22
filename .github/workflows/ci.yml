@@ -1046,8 +1046,8 @@ jobs:
           $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7CE66CF4-3F91-454E-8A78-85E7192786D9}_is1'
           if (-not (Test-Path "HKCU:\$key")) { throw "no per-user Installed apps entry at HKCU:\$key" }
           if (Test-Path "HKLM:\$key") { throw "the Installed apps entry is machine-wide" }
-          & $exe settings set updates.enabled false
-          $out = & $exe version
+          # The background update check is off for each run by the Setting updates.enabled on its command line.
+          $out = & $exe version --updates.enabled false
           if ($LASTEXITCODE -ne 0 -or -not ($out -match [regex]::Escape("SemVer: $env:DENICE_VERSION"))) { throw "denice version failed: $out" }
           # pkg-d4e90c3ce176 install-path: the install folder is on the user's PATH (HKCU, REG_EXPAND_SZ), once.
           $entries = @((Get-UserPath) -split ';' | Where-Object { $_ -eq $app })
@@ -1055,7 +1055,7 @@ jobs:
           $kind = (Get-Item 'HKCU:\Environment').GetValueKind('Path')
           if ($kind -ne 'ExpandString') { throw "HKCU\Environment Path is $kind, not REG_EXPAND_SZ" }
           # A new process with the PATH a new terminal gets (machine + user, from the registry) finds and runs denice.
-          $psi = [Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /c where denice && denice version')
+          $psi = [Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /c where denice && denice version --updates.enabled false')
           $psi.UseShellExecute = $false
           $psi.RedirectStandardOutput = $true
           $psi.Environment['Path'] = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -1102,8 +1102,7 @@ jobs:
           $script = Join-Path $env:PUBLIC 'denice-std.cmd'
           Set-Content -Path $script -Encoding ascii -Value @(
             "`"$copy`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=`"$log`"",
-            "`"$exe`" settings set updates.enabled false",
-            "`"$exe`" version > `"$out`" 2>&1")
+            "`"$exe`" version --updates.enabled false > `"$out`" 2>&1")
           # Windows Server grants "log on as a batch job" to no new standard user; give exactly that right, nothing else.
           $sid = (Get-LocalUser -Name 'denicestd').SID.Value
           $cfg = Join-Path $env:RUNNER_TEMP 'secpol.inf'

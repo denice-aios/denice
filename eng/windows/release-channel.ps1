@@ -20,3 +20,30 @@ function Test-DeniceCanUpdateFrom([string]$B, [string]$A) {
     if ($B -like '*-*') { return $false }
     return $A -notlike '*-*'
 }
+
+# Runs the installed Denice with its background update check off and on the release's own channel ($Channel, when set),
+# through the route the running version supports: a version with the update controls on its command line gets them
+# there; an older published version refuses those options before it starts any check, and then gets them the way it
+# reads them, saved through `denice settings set`, before the command runs again. Returns the command's output; the
+# exit code is in $LASTEXITCODE. The twin of without_background_updates in eng/install/release-channel.sh.
+function Invoke-DeniceWithoutBackgroundUpdates([string]$Exe, [string[]]$Arguments, [string]$Channel) {
+    $controls = @('--updates.enabled', 'false')
+    if ($Channel) { $controls += @('--updates.channel', $Channel) }
+    $errors = [IO.Path]::GetTempFileName()
+    try {
+        $out = & $Exe @Arguments @controls 2> $errors
+        if ($LASTEXITCODE -eq 0 -or -not ((Get-Content -Raw $errors) -like '*--updates.enabled*')) {
+            Get-Content $errors | ForEach-Object { [Console]::Error.WriteLine($_) }
+            return $out
+        }
+    } finally {
+        Remove-Item -Force $errors -ErrorAction SilentlyContinue
+    }
+    & $Exe settings set updates.enabled false | Out-Null   # only `denice update` reaches the network
+    if ($LASTEXITCODE -ne 0) { throw 'denice settings set updates.enabled false failed' }
+    if ($Channel) {
+        & $Exe settings set updates.channel $Channel | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "denice settings set updates.channel $Channel failed" }
+    }
+    return & $Exe @Arguments
+}

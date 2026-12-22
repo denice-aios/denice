@@ -129,13 +129,13 @@ $entry = $entries[0]
 if (-not (Test-Path (Join-Path $entry.DirectoryName 'Denice.Runtime.dll'))) { throw 'The packaged Runtime is missing beside the Rust entry.' }
 $started = Join-Path $entry.DirectoryName '.started'
 if (Test-Path -LiteralPath $started) { throw 'The install layout must be fresh: its version already records a start.' }
-# Denice runs with temporary per-user data folders, with its background update check switched off through its own
-# Settings, so the run never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
+# Denice runs with temporary per-user data folders, with its background update check switched off by its Setting
+# updates.enabled on the command line, so the run never reaches the network or the runner's own settings (as
+# eng/loader-e2e-test.sh does).
 $userData = Join-Path ([IO.Path]::GetTempPath()) ('denice-smoke-' + [Guid]::NewGuid().ToString('N'))
 $localAppData = Join-Path $userData 'LocalAppData'
 $appData = Join-Path $userData 'AppData'
 New-Item -ItemType Directory -Force -Path (Join-Path $localAppData 'Denice'), $appData | Out-Null
-[IO.File]::WriteAllText((Join-Path $localAppData 'Denice\settings.yaml'), "updates.enabled: false`n")
 # The run's Diagnostics script, eng/desktop-smoke.yaml (the one the Linux smoke and the Rosetta probe run) with its pause
 # set to the selected interval: from the boot thump it pauses, then asks for Denice's normal shutdown, which finishes the
 # recording. The external timeout stays: a script cannot stop a Denice that hangs.
@@ -150,7 +150,7 @@ $env:LOCALAPPDATA = $localAppData
 $env:APPDATA = $appData
 try {
     $process = Start-Process -FilePath $loader -WorkingDirectory $payload `
-        -ArgumentList @('gui', '--run.diagnosticsScript', ('"' + $script + '"'), '--run.record', ('"' + $video + '"')) `
+        -ArgumentList @('gui', '--run.diagnosticsScript', ('"' + $script + '"'), '--recording.outputPath', ('"' + $video + '"'), '--updates.enabled', 'false') `
         -RedirectStandardOutput (Join-Path $output 'application.stdout.txt') `
         -RedirectStandardError (Join-Path $output 'application.stderr.txt') -PassThru
 } finally {

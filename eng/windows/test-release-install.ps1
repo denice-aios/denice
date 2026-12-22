@@ -49,12 +49,11 @@ function Install-Setup([string]$setup) {
     $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "$setup exited with $($p.ExitCode)" }
     if (-not (Test-Path $exe)) { throw "$setup did not install $exe" }
-    & $exe settings set updates.enabled false | Out-Null   # only `denice update` reaches the network
-    if ($channel) {
-        & $exe settings set updates.channel $channel | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "denice settings set updates.channel $channel failed" }
-    }
 }
+
+# Runs the installed Denice with its background update check off, so only `denice update` reaches the network, on the
+# release's own channel (release-channel.ps1).
+function Invoke-Denice([string[]]$Arguments) { Invoke-DeniceWithoutBackgroundUpdates $exe $Arguments $channel }
 
 function Uninstall-Denice {
     $uninstaller = Get-ChildItem $app -Filter 'unins*.exe' | Select-Object -First 1 -ExpandProperty FullName
@@ -65,7 +64,7 @@ function Uninstall-Denice {
 }
 
 function Get-SemVer {
-    $out = & $exe version
+    $out = Invoke-Denice @('version')
     if ($LASTEXITCODE -ne 0) { throw "denice version failed: $out" }
     (($out | Where-Object { $_ -like 'SemVer: *' }) -replace '^SemVer: ', '').Trim()
 }
@@ -113,7 +112,7 @@ $setupB = Get-ChildItem $assets -Filter 'denice-setup-v*-win-x64.exe' | Select-O
 Install-Setup $setupB
 $semver = Get-SemVer
 if (-not $semver.StartsWith($Tag)) { throw "expected $Tag, got $semver" }
-$out = & $exe update
+$out = Invoke-Denice @('update')
 if ($LASTEXITCODE -ne 0) { throw "denice update failed: $out" }
 Write-Host "release-install: ok: installed $semver with the release's setup program; denice update: $out"
 Uninstall-Denice
@@ -136,7 +135,7 @@ Save-Release $a.tag_name $assetsA @('denice-setup-v*-win-x64.exe')
 Install-Setup (Get-ChildItem $assetsA -Filter 'denice-setup-v*-win-x64.exe' | Select-Object -First 1 -ExpandProperty FullName)
 $versionA = Get-SemVer
 Write-Host "release-update: ok: 1: installed A ($versionA) with its setup program"
-$out = & $exe update
+$out = Invoke-Denice @('update')
 if ($LASTEXITCODE -ne 0) { throw "denice update failed: $out" }
 $versionB = ([regex]::Match(($out -join "`n"), 'Denice (\S+) is installed\.')).Groups[1].Value
 if (-not $versionB.StartsWith($Tag)) { throw "denice update did not install B ($Tag): $out" }

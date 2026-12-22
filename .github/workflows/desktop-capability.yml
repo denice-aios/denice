@@ -779,7 +779,7 @@ jobs:
           set -euo pipefail
           mkdir -p diagnostics-layout
           tar -xf diagnostics-download/diagnostics-layout-linux-x64.tar -C diagnostics-layout
-      # The test tools (PulseAudio null sink, gdb for native crash backtraces, ffmpeg to decode the --run.record case's AAC)
+      # The test tools (PulseAudio null sink, gdb for native crash backtraces, ffmpeg to decode the --recording.outputPath case's AAC)
       # are on the VM's disk, put there once by eng/setup-linux-gpu-vm.sh, which also turned off automatic updates: a job
       # installs none of them (PR #246 run 49857624999: unattended-upgrades held the apt lock right after boot).
       - name: Require the test tools eng/setup-linux-gpu-vm.sh puts on the VM

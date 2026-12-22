@@ -11,7 +11,7 @@
 #
 # This build's script: diagnostics/this-build names ONE script in diagnostics/ (Tim: "only one can run with a build
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
-# get's a different istruciton."). Run as `denice gui --run.record <mp4> --run.diagnosticsScript <script>`, so the script's
+# get's a different istruciton."). Run as `denice gui --recording.outputPath <mp4> --recording.size <size> --run.diagnosticsScript <script>`, so the script's
 # application.stop and end close Denice, which finishes the recording. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
 # Passed, and Denice ended its services at
@@ -20,9 +20,9 @@
 # after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt is written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
-# merge the together and make a composit showing denice on every OS."): before the run, the throwaway user's Setting
-# recording.size is set to RECORDING_SIZE through the loader, so Denice draws and records the run at that size off-screen
-# whatever the runner's screen, and its window shows the recording fitted.
+# merge the together and make a composit showing denice on every OS."): the run's command line gives the Setting
+# recording.size as RECORDING_SIZE (it is kept for one run only, never saved), so Denice draws and records the run at that
+# size off-screen whatever the runner's screen, and its window shows the recording fitted.
 # A run that does not end in time is stopped with everything it started: the loader runs the version (the host and .NET)
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
@@ -246,24 +246,14 @@ sample_teardown() {
   take_stacks teardown "$mark"
 }
 
-# The recording's size is a Setting of the throwaway user, set through the loader like any user would.
-HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" settings set recording.size "$RECORDING_SIZE" < /dev/null > "$LOG" 2>&1 \
-  || { cat "$LOG" >&2; echo "run-diagnostics: could not set recording.size $RECORDING_SIZE" >&2; exit 1; }
-
-# This build's script forces a crash of the web engine's graphics, which needs those graphics in their own process: the
-# Setting webengine.gpuProcess is own-process for this run, set through the loader like recording.size. It goes with
-# diagnostics/this-build: when this build's script changes, this line changes with it.
-HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" settings set webengine.gpuProcess own-process < /dev/null >> "$LOG" 2>&1 \
-  || { cat "$LOG" >&2; echo "run-diagnostics: could not set webengine.gpuProcess own-process" >&2; exit 1; }
-
+: > "$LOG"
 # Job control: the background job below is its own process group, whose id is the loader's pid.
 set -m
 started="$(date +%s)"
 killed=""
 HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" gui --run.record "$(native "$VIDEO")" --run.diagnosticsScript "$(native "$SCRIPT")" < /dev/null >> "$LOG" 2>&1 &
+  "$LOADER" gui --recording.outputPath "$(native "$VIDEO")" --recording.size "$RECORDING_SIZE" \
+    --run.diagnosticsScript "$(native "$SCRIPT")" < /dev/null >> "$LOG" 2>&1 &
 pid=$!
 [ -z "$stall_note" ] || echo "$stall_note" >> "$LOG"
 while kill -0 "$pid" 2> /dev/null; do
