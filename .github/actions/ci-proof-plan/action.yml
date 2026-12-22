@@ -32,7 +32,7 @@ inputs:
     required: true
 outputs:
   mode:
-    description: normal, probe, legacy or noop (a pull request edit that left its CI line as it was).
+    description: normal, probe or legacy.
     value: ${{ steps.plan.outputs.mode }}
   tasks:
     description: Selected probe tasks keyed by the job's ordinary unit id.
@@ -113,11 +113,9 @@ runs:
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
-        # A pull request's `CI: +name ...` line (probe.py read_ci_line) and, on an edit, what the edit changed. Passed as
-        # environment values only, never written into a script.
+        # A pull request's `CI: +name ...` line (probe.py read_ci_line). Passed as an environment value only, never
+        # written into a script.
         PR_BODY: ${{ github.event.pull_request.body }}
-        PR_ACTION: ${{ github.event.action }}
-        PR_CHANGES: ${{ toJSON(github.event.changes) }}
       run: |
         set -euo pipefail
         command -v yq > /dev/null || { echo "::error::yq is not on this runner"; exit 1; }
