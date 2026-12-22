@@ -27,7 +27,8 @@ internal sealed class ActionCatalogue
             .Concat(TimingActions.Actions())
             .Concat(PauseActions.Actions())
             .Concat(WebEngineGraphicsActions.Actions())
-            .Concat(ApplicationActions.Actions()));
+            .Concat(ApplicationActions.Actions())
+            .Concat(AudioActions.Actions()));
 
     /// <summary>
     /// Gets this list with more actions: a native test fixture's own (<see cref="FixtureActions"/>), which the production

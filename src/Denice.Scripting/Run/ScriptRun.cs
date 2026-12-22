@@ -63,6 +63,9 @@ internal sealed class ScriptRun
     /// <summary>Gets the execution's identifier, which its browser operations carry.</summary>
     internal Guid Execution { get; }
 
+    /// <summary>Gets a value indicating whether the execution already owns its browser operations (<see cref="OwnBrowser"/>).</summary>
+    internal bool OwnsBrowser => _browser is not null;
+
     /// <summary>Gets a value indicating whether the script asked for the application's normal shutdown.</summary>
     internal bool StopRequested => _stopRequested;
 

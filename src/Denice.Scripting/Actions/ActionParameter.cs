@@ -19,6 +19,9 @@ namespace Denice.Scripting.Actions;
 /// </summary>
 internal sealed class ActionParameter
 {
+    // The highest frequency a 48 kHz audio context can play is below half its rate.
+    private const int Nyquist = 24000;
+
     // The longest duration a number of seconds may give: a TimeSpan's whole range, in seconds.
     private static readonly decimal MostSeconds = (decimal)TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond;
 
@@ -93,6 +96,56 @@ internal sealed class ActionParameter
             : Refused("a number greater than 0")(value),
         condition: null);
 
+    /// <summary>
+    /// Makes a parameter that accepts a number of seconds of zero or more, such as an offset <c>0</c> or <c>2.5</c>, that is
+    /// a duration no longer than a duration can be.
+    /// </summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as a <see cref="TimeSpan"/>.</returns>
+    internal static ActionParameter Offset(string name) => new(
+        name,
+        typeof(TimeSpan),
+        value => Number(value) is { } seconds && seconds >= 0 && seconds <= MostSeconds
+            ? TimeSpan.FromTicks((long)(seconds * TimeSpan.TicksPerSecond))
+            : null,
+        value => Number(value) > MostSeconds
+            ? string.Create(CultureInfo.InvariantCulture, $"is at most {MostSeconds:0} seconds, not {value.Describe()}")
+            : Refused("a number of 0 or more")(value),
+        condition: null);
+
+    /// <summary>Makes a parameter that accepts an amplitude: a number greater than 0 and at most 1.</summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as a <see cref="double"/>.</returns>
+    internal static ActionParameter Level(string name) => new(
+        name,
+        typeof(double),
+        value => Number(value) is { } level && level > 0 && level <= 1 ? (double)level : null,
+        Refused("a number greater than 0 and at most 1"),
+        condition: null);
+
+    /// <summary>
+    /// Makes a parameter that accepts a frequency in hertz a 48 kHz audio context can play: greater than 0 and below its
+    /// Nyquist limit, 24000.
+    /// </summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as a <see cref="double"/>.</returns>
+    internal static ActionParameter Hertz(string name) => new(
+        name,
+        typeof(double),
+        value => Number(value) is { } hertz && hertz > 0 && hertz < Nyquist ? (double)hertz : null,
+        Refused(string.Create(CultureInfo.InvariantCulture, $"a number greater than 0 and below {Nyquist}")),
+        condition: null);
+
+    /// <summary>Makes a parameter that accepts <c>true</c> or <c>false</c>.</summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as a <see cref="bool"/>.</returns>
+    internal static ActionParameter Truth(string name) => new(
+        name,
+        typeof(bool),
+        value => value.Kind == ScriptValueKind.Truth ? ScriptValue.IsTrue(value, name) : null,
+        Refused("true or false"),
+        condition: null);
+
     /// <summary>Makes a parameter that accepts a text that is not empty.</summary>
     /// <param name="name">The parameter's name.</param>
     /// <returns>The parameter, taken as a <see cref="string"/>.</returns>
@@ -123,7 +176,20 @@ internal sealed class ActionParameter
     /// <param name="argument">The argument.</param>
     /// <returns>The value.</returns>
     /// <exception cref="ScriptException">The argument, or a part of it, is not a value the parameter accepts (gate 3).</exception>
-    internal object Convert(CallArgument argument) => _read(ArgumentLiteral.Of(argument));
+    internal object Convert(CallArgument argument) => ValueOf(ArgumentLiteral.Of(argument));
+
+    /// <summary>
+    /// Reads a literal, or a part of one, as this parameter reads its argument: the same values accepted and the same
+    /// refusals, named by the literal's own path (a field of a record in a list reads as its top-level kin does).
+    /// </summary>
+    /// <param name="literal">The literal.</param>
+    /// <returns>The value.</returns>
+    /// <exception cref="ScriptException">The literal is not a value the parameter accepts (gate 3).</exception>
+    internal object ValueOf(ArgumentLiteral literal) => _read(literal);
+
+    // A number value as a decimal, or null for any other value.
+    private static decimal? Number(ScriptValue value) =>
+        value.Kind == ScriptValueKind.Number ? decimal.Parse(value.ToString(), CultureInfo.InvariantCulture) : null;
 
     // A text that is not empty, as it was written.
     private static string? NotEmpty(ScriptValue value) => value.Kind == ScriptValueKind.Text && value.ToString().Length > 0 ? value.ToString() : null;

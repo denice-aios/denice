@@ -23,6 +23,8 @@ internal sealed class ScriptAction
     private readonly Delegate _method;
     private readonly Func<IReadOnlyList<object?>, StepWords> _words;
 
+    private readonly Func<IReadOnlyList<object?>, object>? _record;
+
     private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Delegate method, Func<IReadOnlyList<object?>, StepWords> words, bool takesRun = false)
     {
         Name = name;
@@ -30,6 +32,15 @@ internal sealed class ScriptAction
         _method = method;
         _words = words;
         TakesRun = takesRun;
+        ArgumentTypes = [.. parameters.Select(parameter => parameter.Type)];
+    }
+
+    // An action whose parameters make one request record the method takes.
+    private ScriptAction(string name, IReadOnlyList<ActionParameter> parameters, Type record, Func<IReadOnlyList<object?>, object> make, Delegate method, Func<IReadOnlyList<object?>, StepWords> words)
+        : this(name, parameters, method, words, takesRun: true)
+    {
+        _record = make;
+        ArgumentTypes = [record];
     }
 
     /// <summary>Gets the action's name, such as <c>diagnostics.show</c>.</summary>
@@ -43,6 +54,12 @@ internal sealed class ScriptAction
     /// marks, component watches and shutdown request, fresh for every run of the same built script.
     /// </summary>
     internal bool TakesRun { get; }
+
+    /// <summary>
+    /// Gets the C# types of the values a bound call gives the method, in order (<see cref="BoundCall.Arguments"/>): one per
+    /// parameter, or the one request record an action whose parameters make one takes.
+    /// </summary>
+    internal IReadOnlyList<Type> ArgumentTypes { get; }
 
     /// <summary>Gets the object the method is called on, or <see langword="null"/> for a static method.</summary>
     internal object? Target => _method.Target;
@@ -123,6 +140,25 @@ internal sealed class ScriptAction
         where T1 : notnull
         where T2 : notnull => new(name, [first, second], method, arguments => words((T1)arguments[0]!, (T2)arguments[1]!), takesRun: true);
 
+    /// <summary>
+    /// Makes an action whose parameters, all needed, make one request record (such as a tone's name, frequency, length,
+    /// level, channel and timeout), and that uses its run. Each parameter is read and refused as any action's; the record
+    /// is made from their values, in the parameters' order.
+    /// </summary>
+    /// <typeparam name="T">The request record.</typeparam>
+    /// <param name="name">The action's name.</param>
+    /// <param name="parameters">The parameters, in the order <paramref name="make"/> takes their values.</param>
+    /// <param name="make">Makes the record from the parameters' values.</param>
+    /// <param name="method">The method: the run, the record, then the run's stop token.</param>
+    /// <param name="words">The stage lines for a record.</param>
+    /// <returns>The action.</returns>
+    internal static ScriptAction Of<T>(string name, IReadOnlyList<ActionParameter> parameters, Func<IReadOnlyList<object?>, T> make, Action<ScriptRun, T, CancellationToken> method, Func<T, StepWords> words)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(make);
+        return new(name, parameters, typeof(T), values => make(values), method, arguments => words((T)arguments[0]!));
+    }
+
     /// <summary>Checks a call's arguments against the parameters (gate 3) and turns them into the method's values.</summary>
     /// <param name="call">The call.</param>
     /// <returns>The bound call.</returns>
@@ -143,7 +179,8 @@ internal sealed class ScriptAction
             values.Add(Value(call, parameter, values));
         }
 
-        return new BoundCall(this, values, _words(values));
+        IReadOnlyList<object?> arguments = _record is null ? values : [_record(values)];
+        return new BoundCall(this, arguments, _words(arguments));
     }
 
     // The parameter's value; one that goes only with another's word is needed with it, refused without it, and null then.

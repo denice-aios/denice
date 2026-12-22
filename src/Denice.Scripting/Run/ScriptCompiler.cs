@@ -112,7 +112,7 @@ internal sealed class ScriptCompiler
         BoundCall bound = _calls[call];
         ScriptAction action = bound.Action;
         IEnumerable<Expression> arguments = bound.Arguments
-            .Select((value, index) => (Expression)Expression.Constant(value, action.Parameters[index].Type))
+            .Select((value, index) => (Expression)Expression.Constant(value, action.ArgumentTypes[index]))
             .Append(Expression.Property(_run, StoppingProperty));
         if (action.TakesRun)
         {
