@@ -134,14 +134,18 @@ $localAppData = Join-Path $userData 'LocalAppData'
 $appData = Join-Path $userData 'AppData'
 New-Item -ItemType Directory -Force -Path (Join-Path $localAppData 'Denice'), $appData | Out-Null
 [IO.File]::WriteAllText((Join-Path $localAppData 'Denice\settings.yaml'), "updates.enabled: false`n")
-$duration = $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+# The run's Diagnostics script: from the boot thump it pauses for the selected interval, then asks for Denice's normal
+# shutdown, which finishes the recording. The external timeout stays: a script cannot stop a Denice that hangs.
+$pause = $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+$script = Join-Path $userData 'smoke.yaml'
+[IO.File]::WriteAllText($script, "language: denice-script/1`nrun:`n- call:`n    action: pause`n    with:`n      seconds: $pause`n- call:`n    action: application.stop`n- end:`n")
 # Windows PowerShell 5.1's Start-Process has no -Environment: the child inherits this process's values, restored after.
 $previous = @{ LOCALAPPDATA = $env:LOCALAPPDATA; APPDATA = $env:APPDATA }
 $env:LOCALAPPDATA = $localAppData
 $env:APPDATA = $appData
 try {
     $process = Start-Process -FilePath $loader -WorkingDirectory $payload `
-        -ArgumentList @('gui', '--run.duration', $duration, '--run.record', ('"' + $video + '"')) `
+        -ArgumentList @('gui', '--run.diagnosticsScript', ('"' + $script + '"'), '--run.record', ('"' + $video + '"')) `
         -RedirectStandardOutput (Join-Path $output 'application.stdout.txt') `
         -RedirectStandardError (Join-Path $output 'application.stderr.txt') -PassThru
 } finally {
