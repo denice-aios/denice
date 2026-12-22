@@ -158,6 +158,23 @@ public sealed class ScriptExecutionTests : IDisposable
     }
 
     [Fact]
+    public void TheInternalRun_IsTheExecutionItsCallerMade_AndThePublicRunMakesAFreshOne()
+    {
+        var executions = new List<Guid>();
+        ScriptAction peek = ScriptAction.Of("test.peek", (run, _) => executions.Add(run.Execution), new StepWords("Peeking", "Peeked"));
+        using TestLayer t = Layer();
+        ScriptProgram program = ScriptEngine.Create(ActionCatalogue.Create().With(peek)).Load(TestScripts.Script("- call: { action: test.peek }", "- end:"));
+        var prepared = new Guid("6f1c2a5e-8d3b-4c7a-9e21-0b5d4f3a2c19");
+
+        program.Run(_log.Changed, prepared, CancellationToken.None).State.Should().Be(StepState.Passed);
+        program.Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
+
+        executions.Should().HaveCount(2);
+        executions[0].Should().Be(prepared, "a fixture's preparation and its script are one execution");
+        executions[1].Should().NotBe(prepared, "the public entry always makes a fresh execution");
+    }
+
+    [Fact]
     public async Task AFinishedRun_DisposesTheBrowserOperationsItOwns_WhenItFails()
     {
         var owned = new List<TestWatch>();

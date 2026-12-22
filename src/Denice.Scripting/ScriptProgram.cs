@@ -38,10 +38,23 @@ public sealed class ScriptProgram
     /// <param name="changed">Receives a new snapshot after every change, on the run's thread.</param>
     /// <param name="stopping">Stops the run: the running step is Stopped and the steps after it are Skipped.</param>
     /// <returns>The run as it ended.</returns>
-    public RunSnapshot Run(Action<RunSnapshot> changed, CancellationToken stopping)
+    public RunSnapshot Run(Action<RunSnapshot> changed, CancellationToken stopping) =>
+        Run(changed, ServiceLookup.Get<IRandomGenerator>().NewGuid(), stopping);
+
+    /// <summary>
+    /// Runs the script as an execution whose identifier its caller made earlier: a native test fixture that prepared browser
+    /// audio for that execution during boot, before the script started, connects its preparation to the script this way.
+    /// It registers no execution state and changes nothing about production startup; the public <see cref="Run(Action{RunSnapshot}, CancellationToken)"/>
+    /// always makes a fresh identifier.
+    /// </summary>
+    /// <param name="changed">Receives a new snapshot after every change, on the run's thread.</param>
+    /// <param name="execution">The execution's identifier.</param>
+    /// <param name="stopping">Stops the run: the running step is Stopped and the steps after it are Skipped.</param>
+    /// <returns>The run as it ended.</returns>
+    internal RunSnapshot Run(Action<RunSnapshot> changed, Guid execution, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(changed);
-        var run = new ScriptRun(_plans, changed, ServiceLookup.Get<IRandomGenerator>().NewGuid(), stopping);
+        var run = new ScriptRun(_plans, changed, execution, stopping);
         run.Start();
         _body(run);
         return run.Snapshot();
