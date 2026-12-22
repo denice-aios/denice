@@ -14,7 +14,8 @@ namespace Denice.Tests;
 
 /// <summary>
 /// The supervisor driving real loopback <see cref="ApplicationServer"/> attempts: a real server stopped underneath it is
-/// replaced at a new revision that serves the session's attached endpoints again, and a stop during start, service or
+/// replaced at a new revision that serves the session's attached endpoints again, a Diagnostics crash of the real host returns
+/// once accepted and its wait completes only once the replacement's page is ready, and a stop during start, service or
 /// retry leaves no server listening. Time advances
 /// only by the delays the supervisor itself requests (<see cref="ObservedClock"/>).
 /// </summary>
@@ -201,6 +202,43 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
         Lines("status part=webserver.application").Should().HaveCount(3, "Up, Down at the stop, Up after the replacement; DENICE closing is no failure");
     }
 
+    [Fact]
+    public async Task ACrashOfTheRealHost_ReturnsOnceAccepted_AndItsWait_CompletesOnlyOnceTheReplacementsPageIsReady()
+    {
+        IApplicationSession session = StartSession();
+        _ = await NextReadyAsync();
+        long firstRevision = session.State.Revision;
+        _pages.Ready(firstRevision, _clock.GetTimestamp());
+        SpinWait.SpinUntil(() => WebServer() == PartState.Up, TimeSpan.FromSeconds(10)).Should().BeTrue();
+        await NextTimerAsync(ProbeInterval);
+        long failedAt = _clock.GetTimestamp();
+        IApplicationDiagnostics diagnostics = ServiceLookup.Get<IApplicationDiagnostics>();
+
+        RecoveryWatch watch = diagnostics.Crash(CancellationToken.None);
+        WebServer().Should().Be(PartState.Down, "the host's stop is observed at the request");
+        _host.Servers[0].DisposedBySupervisor.Should().BeFalse("the crash queues the stop; the supervisor tears the host down");
+        Task<RecoveryEvidence> wait = diagnostics.WaitAsync(watch, TimeSpan.FromSeconds(30), CancellationToken.None);
+        _clock.Advance(ProbeInterval);
+        await NextTimersAsync(TimeSpan.FromSeconds(30), FirstRetry);
+        _host.Servers[0].DisposedBySupervisor.Should().BeTrue();
+        _clock.Advance(FirstRetry);
+        Uri second = await NextReadyAsync();
+        long secondRevision = session.State.Revision;
+        (await AnswersHealthAsync(second)).Should().BeTrue();
+        SpinWait.SpinUntil(() => _pages.Asked.Contains(secondRevision), TimeSpan.FromSeconds(10)).Should().BeTrue();
+        SpinWait.SpinUntil(() => wait.IsCompleted, TimeSpan.FromMilliseconds(100)).Should().BeFalse("the replacement's health alone is not its recovery");
+
+        long readyAt = _clock.GetTimestamp();
+        _pages.Ready(secondRevision, readyAt);
+        SpinWait.SpinUntil(() => wait.IsCompleted, TimeSpan.FromSeconds(10)).Should().BeTrue();
+
+        (await wait).Should().Be(new RecoveryEvidence(IStatus.WebServerApplication, failedAt, readyAt, secondRevision));
+        watch.Dispose();
+        _host.Started.Should().Be(2, "the ordinary supervisor made the replacement; the crash started nothing");
+        session.RequestStop();
+        SpinWait.SpinUntil(() => session.Stopped.IsCompleted, TimeSpan.FromSeconds(10)).Should().BeTrue();
+    }
+
     private static async Task<bool> AnswersHealthAsync(Uri address)
     {
         try
@@ -259,6 +297,23 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
         (await AnswersHealthAsync(first).ConfigureAwait(false)).Should().BeFalse();
         _clock.Advance(ProbeInterval);
         await NextTimerAsync(FirstRetry).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads timer requests until each expected one has come, in any order (the supervisor's and a wait's deadline run on
+    /// their own threads); only the ten-second start and teardown limits may come besides.
+    /// </summary>
+    private async Task NextTimersAsync(params TimeSpan[] expected)
+    {
+        var left = expected.ToList();
+        while (left.Count > 0)
+        {
+            TimeSpan due = await WhileSupervisingAsync(_timers.Reader.ReadAsync().AsTask()).ConfigureAwait(false);
+            if (!left.Remove(due))
+            {
+                due.Should().Be(TenSecondLimit, "only the start and teardown limits may come besides {0}", string.Join(", ", left));
+            }
+        }
     }
 
     /// <summary>Reads the supervisor's timer requests up to the expected one; only the ten-second start and teardown limits may come first.</summary>

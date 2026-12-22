@@ -15,7 +15,12 @@ namespace Denice.Tests;
 /// it: <c>webserver.application</c> Down at the exact moment the observed host stops, never for a host stopped after its
 /// attempt was detached (DENICE's own teardown); Up only once the host is live and its page is ready, never on health
 /// alone, never for a host that already failed; both moments logged with the attempt, the page revision and the
-/// timestamp. The status door is a fresh real one; the page's readiness is the test's.
+/// timestamp. Its public side (<see cref="IApplicationDiagnostics"/>), the same object: a crash asks only the live host to
+/// fail and is refused by name without one; its wait completes only on the watched host's loss and a replacement whose page
+/// is ready, never on an Up from before the crash, recognizes a recovery finished before it began, follows a replacement
+/// that failed again, needs no failure without a crash, names the condition still missing at its timeout, and is cancelled
+/// when stopped; a repeated crash targets the host actually live; a watch's disposal releases only the observation. The
+/// status door is a fresh real one; the page's readiness is the test's.
 /// </summary>
 public sealed class ApplicationDiagnosticsTests : IDisposable
 {
@@ -131,6 +136,235 @@ public sealed class ApplicationDiagnosticsTests : IDisposable
         await first.DisposeAsync();
         await second.DisposeAsync();
     }
+
+    [Fact]
+    public void TheWebServersDiagnostics_IsOneObject_UnderItsPublicAndItsEngineOnlyInterface()
+    {
+        using TestLayer t = Layer();
+
+        ServiceLookup.Get<IApplicationDiagnostics>().Should().BeSameAs(Owner());
+    }
+
+    [Fact]
+    public async Task ACrash_AsksTheLiveHostToFail_AndItsWait_IsNotCompletedByThePreCrashUp_ButByTheReplacementsReadyPage()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication first = FakeRunningApplication.Create(5201, teardownHangs: false);
+        IDisposable firstObserved = Owner().Observe(first, 2);
+        _browser.Ready(2, _clock.GetTimestamp());
+        Until(() => WebServer() == PartState.Up);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        long failedAt = _clock.GetTimestamp();
+
+        using RecoveryWatch watch = Diagnostics().Crash(CancellationToken.None);
+        first.FailuresRequested.Should().Be(1, "the crash returns once the live host's failure is requested");
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(watch, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Never(() => wait.IsCompleted, "the Up from before the crash is not its recovery");
+
+        // The supervisor tears the failed attempt down and starts its replacement: the watch outlives the attempt.
+        firstObserved.Dispose();
+        FakeRunningApplication second = FakeRunningApplication.Create(5202, teardownHangs: false);
+        using IDisposable secondObserved = Owner().Observe(second, 4);
+        Never(() => wait.IsCompleted, "the replacement's health alone is not its recovery");
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        long readyAt = _clock.GetTimestamp();
+        _browser.Ready(4, readyAt);
+        Until(() => wait.IsCompleted);
+
+        (await wait).Should().Be(new RecoveryEvidence(IStatus.WebServerApplication, failedAt, readyAt, 4));
+        first.Disposed.Should().BeFalse("neither the crash nor its watch disposes the host");
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ARecoveryFinishedBeforeTheWait_IsRecognized()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication first = FakeRunningApplication.Create(5203, teardownHangs: false);
+        IDisposable firstObserved = Owner().Observe(first, 2);
+        long failedAt = _clock.GetTimestamp();
+        using RecoveryWatch watch = Diagnostics().Crash(CancellationToken.None);
+        firstObserved.Dispose();
+        FakeRunningApplication second = FakeRunningApplication.Create(5204, teardownHangs: false);
+        using IDisposable secondObserved = Owner().Observe(second, 4);
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        long readyAt = _clock.GetTimestamp();
+        _browser.Ready(4, readyAt);
+        Until(() => WebServer() == PartState.Up);
+
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(watch, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Until(() => wait.IsCompleted);
+
+        (await wait).Should().Be(new RecoveryEvidence(IStatus.WebServerApplication, failedAt, readyAt, 4));
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task AReplacementThatFailedAgainBeforeTheWait_IsNotTheRecovery_TheWaitFollowsTheCurrentOne()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication first = FakeRunningApplication.Create(5205, teardownHangs: false);
+        IDisposable firstObserved = Owner().Observe(first, 2);
+        long failedAt = _clock.GetTimestamp();
+        using RecoveryWatch watch = Diagnostics().Crash(CancellationToken.None);
+        firstObserved.Dispose();
+        FakeRunningApplication second = FakeRunningApplication.Create(5206, teardownHangs: false);
+        IDisposable secondObserved = Owner().Observe(second, 4);
+        _browser.Ready(4, _clock.GetTimestamp());
+        Until(() => WebServer() == PartState.Up);
+        second.Stop();
+
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(watch, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Never(() => wait.IsCompleted, "the replacement failed again");
+        secondObserved.Dispose();
+        FakeRunningApplication third = FakeRunningApplication.Create(5207, teardownHangs: false);
+        using IDisposable thirdObserved = Owner().Observe(third, 6);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        long readyAt = _clock.GetTimestamp();
+        _browser.Ready(6, readyAt);
+        Until(() => wait.IsCompleted);
+
+        (await wait).Should().Be(new RecoveryEvidence(IStatus.WebServerApplication, failedAt, readyAt, 6));
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+        await third.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task AWaitWithoutACrash_CompletesOnceTheCurrentHostsPageIsReady_WithNoFailure()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication host = FakeRunningApplication.Create(5208, teardownHangs: false);
+        using IDisposable observed = Owner().Observe(host, 3);
+
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(null, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Never(() => wait.IsCompleted, "the page is not ready yet");
+        long readyAt = _clock.GetTimestamp();
+        _browser.Ready(3, readyAt);
+        Until(() => wait.IsCompleted);
+
+        (await wait).Should().Be(new RecoveryEvidence(IStatus.WebServerApplication, null, readyAt, 3));
+        host.FailuresRequested.Should().Be(0);
+        await host.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ARepeatedCrash_ArmsItsOwnWatchOnTheHostActuallyLive_AndItsWaitNeedsThatHostsReplacement()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication first = FakeRunningApplication.Create(5209, teardownHangs: false);
+        IDisposable firstObserved = Owner().Observe(first, 2);
+        using RecoveryWatch earlier = Diagnostics().Crash(CancellationToken.None);
+        firstObserved.Dispose();
+        FakeRunningApplication second = FakeRunningApplication.Create(5210, teardownHangs: false);
+        IDisposable secondObserved = Owner().Observe(second, 4);
+        _browser.Ready(4, _clock.GetTimestamp());
+        Until(() => WebServer() == PartState.Up);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        long failedAt = _clock.GetTimestamp();
+
+        using RecoveryWatch later = Diagnostics().Crash(CancellationToken.None);
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(later, TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        first.FailuresRequested.Should().Be(1);
+        second.FailuresRequested.Should().Be(1);
+        Never(() => wait.IsCompleted, "the page of the host it failed is no recovery");
+        secondObserved.Dispose();
+        FakeRunningApplication third = FakeRunningApplication.Create(5211, teardownHangs: false);
+        using IDisposable thirdObserved = Owner().Observe(third, 6);
+        long readyAt = _clock.GetTimestamp();
+        _browser.Ready(6, readyAt);
+        Until(() => wait.IsCompleted);
+
+        (await wait).Should().Be(new RecoveryEvidence(IStatus.WebServerApplication, failedAt, readyAt, 6));
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+        await third.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ACrashWithNoLiveHost_IsRefusedByName_AndAsksNothingToFail()
+    {
+        using TestLayer t = Layer();
+        const string Refusal = "There is no active Denice web-server host to fail.";
+        Action crash = () => Diagnostics().Crash(CancellationToken.None).Dispose();
+
+        crash.Should().Throw<InvalidOperationException>().WithMessage(Refusal, "no attempt is observed");
+        FakeRunningApplication host = FakeRunningApplication.Create(5212, teardownHangs: false);
+        IDisposable observed = Owner().Observe(host, 2);
+        host.Stop();
+        crash.Should().Throw<InvalidOperationException>().WithMessage(Refusal, "its host already stopped");
+        observed.Dispose();
+        crash.Should().Throw<InvalidOperationException>().WithMessage(Refusal, "the supervisor detached its attempt");
+
+        host.FailuresRequested.Should().Be(0);
+        await host.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(true, false, "a replacement web-server host")]
+    [InlineData(true, true, "the input-check reply of page revision 4")]
+    [InlineData(false, false, "an active web-server host")]
+    public async Task AWaitThatReachesItsTimeout_NamesTheConditionStillMissing(bool crash, bool replaced, string missing)
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication first = FakeRunningApplication.Create(5213, teardownHangs: false);
+        IDisposable firstObserved = Owner().Observe(first, 2);
+        using RecoveryWatch? watch = crash ? Diagnostics().Crash(CancellationToken.None) : null;
+        firstObserved.Dispose();
+        FakeRunningApplication second = FakeRunningApplication.Create(5214, teardownHangs: false);
+        using IDisposable? secondObserved = replaced ? Owner().Observe(second, 4) : null;
+
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(watch, TimeSpan.FromSeconds(5), CancellationToken.None);
+        _clock.Advance(TimeSpan.FromSeconds(4.9));
+        Never(() => wait.IsCompleted, "its timeout has not passed");
+        _clock.Advance(TimeSpan.FromSeconds(0.1));
+
+        (await FluentActions.Awaiting(() => wait).Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Be(missing);
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task AStoppedWait_IsCancelled_NotTimedOut()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication host = FakeRunningApplication.Create(5215, teardownHangs: false);
+        using IDisposable observed = Owner().Observe(host, 2);
+        RecoveryWatch watch = Diagnostics().Crash(CancellationToken.None);
+        using var stopping = new CancellationTokenSource();
+
+        Task<RecoveryEvidence> wait = Diagnostics().WaitAsync(watch, TimeSpan.FromSeconds(30), stopping.Token);
+        await stopping.CancelAsync();
+
+        await FluentActions.Awaiting(() => wait).Should().ThrowAsync<OperationCanceledException>();
+        watch.Dispose();
+        await host.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DisposingAWatch_ReleasesOnlyTheObservation_TheHostAndItsRecoveryGoOn()
+    {
+        using TestLayer t = Layer();
+        FakeRunningApplication first = FakeRunningApplication.Create(5216, teardownHangs: false);
+        IDisposable firstObserved = Owner().Observe(first, 2);
+        RecoveryWatch watch = Diagnostics().Crash(CancellationToken.None);
+
+        watch.Dispose();
+        firstObserved.Dispose();
+        FakeRunningApplication second = FakeRunningApplication.Create(5217, teardownHangs: false);
+        using IDisposable secondObserved = Owner().Observe(second, 4);
+        _browser.Ready(4, _clock.GetTimestamp());
+
+        Until(() => WebServer() == PartState.Up);
+        first.Disposed.Should().BeFalse("the supervisor owns and disposes the host");
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+    }
+
+    private static IApplicationDiagnostics Diagnostics() => ServiceLookup.Get<IApplicationDiagnostics>();
 
     private static IApplicationDiagnosticsOwner Owner() => ServiceLookup.Get<IApplicationDiagnosticsOwner>();
 
