@@ -80,7 +80,10 @@
     display.addEventListener('transitioncancel', end);
   });
 
-  const channel = window.DeniceChannel.connect({ endpoint: 'screen', onNote: (line) => console.warn(line) });
+  // The application-page revision this page's address carries; the host's page checks belong to its connection.
+  const revision = new URLSearchParams(location.search).get('revision');
+  const reportScreen = (connected) => { if (revision) window.DeniceHost.screen(revision, connected); };
+  const channel = window.DeniceChannel.connect({ endpoint: 'screen', onNote: (line) => console.warn(line), onState: reportScreen });
   channel.on('diagnostics.facts', (body) => { facts = body; draw(false); });
   channel.on('diagnostics.run', (body) => { run = body; draw(false); });
   // What the display holds, drawn at once with no entrance: a page that loads mid-run shows the same.

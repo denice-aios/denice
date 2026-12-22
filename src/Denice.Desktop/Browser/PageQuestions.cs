@@ -17,17 +17,25 @@ internal static class PageQuestions
     /// <summary>The answer to <see cref="Frame"/>, before its number.</summary>
     internal const string FrameAnswered = "frame ";
 
-    /// <summary>The answer the page gives once it listens for the pointer (<see cref="Pointer"/>).</summary>
-    internal const string Listening = "listening";
+    /// <summary>The answer the page gives once it listens for the pointer (<see cref="Pointer"/>), before its check and revision.</summary>
+    internal const string Listening = "listening ";
 
-    /// <summary>The answer to the pointer's move, before the page's x and y.</summary>
+    /// <summary>The answer to the pointer's move, before its check, its revision and the page's x and y.</summary>
     internal const string PointerAnswered = "pointer ";
 
     /// <summary>
     /// Asks the page to listen for the pointer's next move, and to say once it listens; it then answers the move with
-    /// where the page saw it.
+    /// where the page saw it. Both answers repeat the check's number and the page revision it was asked of:
+    /// <c>listening 3 7</c>, <c>pointer 3 7 960 540</c>.
     /// </summary>
-    internal const string Pointer = "addEventListener('mousemove', e => console.debug('" + Answer + PointerAnswered + "' + e.clientX + ' ' + e.clientY), { once: true }); console.debug('" + Answer + Listening + "');";
+    /// <param name="check">The check's number.</param>
+    /// <param name="revision">The application-page revision the check is asked of; 0 for a page that is not one.</param>
+    /// <returns>The script.</returns>
+    internal static string Pointer(int check, long revision)
+    {
+        string tag = string.Create(CultureInfo.InvariantCulture, $"{check} {revision}");
+        return "addEventListener('mousemove', e => console.debug('" + Answer + PointerAnswered + tag + " ' + e.clientX + ' ' + e.clientY), { once: true }); console.debug('" + Answer + Listening + tag + "');";
+    }
 
     /// <summary>
     /// Asks the page to answer in its next animation frame. The page runs a frame only when Denice asks for one and its

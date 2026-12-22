@@ -17,6 +17,7 @@ namespace Denice.Desktop.Browser;
 internal sealed class BrowserState
 {
     private const string OrbReport = "denice:orb ";
+    private const string ScreenReport = "denice:screen ";
     private readonly Queue<string> _answers = new();
     private int _popupX;
     private int _popupY;
@@ -60,6 +61,17 @@ internal sealed class BrowserState
     /// <summary>Gets or sets a value indicating whether the requested navigation has not started loading yet.</summary>
     internal bool Pending { get; set; }
 
+    /// <summary>
+    /// Gets the application-page revision whose screen connection the page reported established and not yet closed, or 0.
+    /// </summary>
+    internal long ScreenRevision { get; private set; }
+
+    /// <summary>Gets how many screen connections the pages reported established: each one a new connection.</summary>
+    internal int ScreenConnections { get; private set; }
+
+    /// <summary>Gets the application-page revision whose screen connection closed after it was established, or 0.</summary>
+    internal long ScreenLost { get; private set; }
+
     /// <summary>Gets or sets the clock timestamp probe lines count from (probe).</summary>
     internal long ProbeZero { get; set; }
 
@@ -86,6 +98,7 @@ internal sealed class BrowserState
         Pending = true;
         Ready = false;
         LoadError = null;
+        LeftScreen();
     }
 
     /// <summary>A load started; every main-document load that starts is the current navigation, whether DENICE or the page started it.</summary>
@@ -148,16 +161,19 @@ internal sealed class BrowserState
     {
         Pending = false;
         Ready = false;
+        LeftScreen();
         LoadError = string.Create(CultureInfo.InvariantCulture, $"The page's process ended: {status}, exit code {exitCode} ({errorText}).");
     }
 
     /// <summary>
     /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
-    /// points; a page answers a question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until
-    /// taken. A report the host acts on is consumed; any other message is left to Chromium's log.
+    /// points, and its screen connection as "denice:screen revision connected" once the core has welcomed it and
+    /// "denice:screen revision closed" when it closes, with the application-page revision its address carries; a page
+    /// answers a question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until taken. A report
+    /// the host acts on is consumed; any other message is left to Chromium's log.
     /// </summary>
     /// <param name="message">The console message.</param>
-    /// <returns><see langword="true"/> when the message was a valid orb report, or an answer.</returns>
+    /// <returns><see langword="true"/> when the message was a valid orb or screen report, or an answer.</returns>
     internal bool OnConsoleMessage(string message)
     {
         if (message is null)
@@ -169,6 +185,11 @@ internal sealed class BrowserState
         {
             _answers.Enqueue(message[PageQuestions.Answer.Length..]);
             return true;
+        }
+
+        if (message.StartsWith(ScreenReport, StringComparison.Ordinal))
+        {
+            return OnScreenReport(message[ScreenReport.Length..]);
         }
 
         if (!message.StartsWith(OrbReport, StringComparison.Ordinal))
@@ -199,7 +220,7 @@ internal sealed class BrowserState
     /// <param name="browser">The created browser.</param>
     internal void OnAfterCreated(BrowserHandle browser) => Browser = browser;
 
-    /// <summary>CEF is about to close the browser: it is released and the browser is closed.</summary>
+    /// <summary>CEF is about to close the browser: it is released and the browser is closed, its page's screen connection with it.</summary>
     internal void OnBeforeClose()
     {
         if (Browser is { } closed)
@@ -208,6 +229,7 @@ internal sealed class BrowserState
         }
 
         Browser = null;
+        LeftScreen();
     }
 
     /// <summary>CEF delivered a paint, CPU or GPU: one readback Chromium had in flight has finished.</summary>
@@ -304,4 +326,42 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
+
+    // The page's screen connection report: "<revision> connected" or "<revision> closed", the revision greater than zero.
+    private bool OnScreenReport(string report)
+    {
+        string[] parts = report.Split(' ');
+        if (parts.Length != 2
+            || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out long revision)
+            || revision <= 0)
+        {
+            return false;
+        }
+
+        switch (parts[1])
+        {
+            case "connected":
+                ScreenRevision = revision;
+                ScreenConnections++;
+                ScreenLost = 0;
+                return true;
+            case "closed":
+                if (ScreenRevision == revision)
+                {
+                    ScreenRevision = 0;
+                    ScreenLost = revision;
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // The page left: its screen connection goes with it, and is not a connection lost after it was made.
+    private void LeftScreen()
+    {
+        ScreenRevision = 0;
+        ScreenLost = 0;
+    }
 }

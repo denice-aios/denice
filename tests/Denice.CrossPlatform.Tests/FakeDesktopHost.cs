@@ -64,6 +64,7 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use<IThreadWait>(ThreadWait)
             .Use<IDisplayThreadPriority>(Priority)
             .Use(Script.Browser())
+            .Shared(_ => new ApplicationPageWatch())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
             .Use<IReduceMotionSetting>(Motion)
