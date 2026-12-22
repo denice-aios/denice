@@ -152,7 +152,7 @@ public sealed class ScriptArgumentTests : IDisposable
     [InlineData("- call: { action: diagnostics.wait, with: { since: start } }", "Line 3: diagnostics.wait needs parameter seconds:.")]
     [InlineData("- call: { action: diagnostics.wait, with: { since: start, seconds: 2, until: 4 } }", "Line 3: diagnostics.wait takes parameters since: and seconds:, not until:.")]
     [InlineData("- call: { action: diagnostics.mark, with: { name: \"\" } }", "Line 3: parameter name: is empty.")]
-    [InlineData("- call: { action: diagnostics.mark, with: { name: 4 } }", "Line 3: parameter name: is a text, not 4.")]
+    [InlineData("- call: { action: diagnostics.mark, with: { name: 4 } }", "Line 3: parameter name: is a name of letters, digits, - and ., not 4.")]
     [InlineData("- call: { action: diagnostics.mark }", "Line 3: diagnostics.mark needs parameter name:.")]
     [InlineData("- call: { action: application.stop, with: { now: true } }", "Line 3: application.stop takes no parameters, not now:.")]
     public void TheRunControlActions_RefuseArgumentsTheyDoNotTake(string call, string message)
