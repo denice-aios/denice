@@ -177,12 +177,12 @@ public sealed class ScriptExecutionTests : IDisposable
     [Fact]
     public async Task AFinishedRun_DisposesTheBrowserOperationsItOwns_WhenItFails()
     {
-        var owned = new List<TestWatch>();
+        var owned = new List<TestRelease>();
         ScriptAction own = ScriptAction.Of(
             "test.own",
             (run, _) =>
             {
-                var release = new TestWatch();
+                var release = new TestRelease();
                 owned.Add(release);
                 run.OwnBrowser(release);
             },
@@ -327,7 +327,15 @@ public sealed class ScriptExecutionTests : IDisposable
     }
 
     /// <summary>A recovery watch that counts its disposals.</summary>
-    private sealed class TestWatch : IDisposable
+    private sealed class TestWatch : RecoveryWatch
+    {
+        internal int Disposals { get; private set; }
+
+        protected override void Dispose(bool disposing) => Disposals++;
+    }
+
+    /// <summary>What releases an execution's browser operations, counting its disposals.</summary>
+    private sealed class TestRelease : IDisposable
     {
         internal int Disposals { get; private set; }
 

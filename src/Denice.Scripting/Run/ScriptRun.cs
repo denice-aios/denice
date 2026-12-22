@@ -35,7 +35,7 @@ internal sealed class ScriptRun
     private readonly Dictionary<StepPlan, StepRecord> _current;
     private readonly Action<RunSnapshot> _changed;
     private readonly Dictionary<string, long> _marks = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, IDisposable> _watches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RecoveryWatch> _watches = new(StringComparer.Ordinal);
     private IDisposable? _browser;
     private StepState _state = StepState.Waiting;
     private string _stage = NotStarted;
@@ -247,10 +247,10 @@ internal sealed class ScriptRun
     /// </summary>
     /// <param name="component">The component's part name.</param>
     /// <param name="watch">The watch.</param>
-    internal void Watch(string component, [Owned] IDisposable watch)
+    internal void Watch(string component, [Owned] RecoveryWatch watch)
     {
         ArgumentNullException.ThrowIfNull(watch);
-        IDisposable? earlier = _watches.GetValueOrDefault(component);
+        RecoveryWatch? earlier = _watches.GetValueOrDefault(component);
         _watches[component] = watch;
         earlier?.Dispose();
     }
@@ -258,7 +258,7 @@ internal sealed class ScriptRun
     /// <summary>Gets the recovery watch kept for a component.</summary>
     /// <param name="component">The component's part name.</param>
     /// <returns>The watch, or <see langword="null"/> when no crash of it was requested in this run.</returns>
-    internal IDisposable? Watched(string component) => _watches.GetValueOrDefault(component);
+    internal RecoveryWatch? Watched(string component) => _watches.GetValueOrDefault(component);
 
     /// <summary>
     /// Takes ownership of the execution's browser operations: what releases them (its audio contexts and observers) is
@@ -325,7 +325,7 @@ internal sealed class ScriptRun
     // Lets go of what the execution holds: every component's watch, and its browser operations.
     private void Release()
     {
-        foreach (IDisposable watch in _watches.Values)
+        foreach (RecoveryWatch watch in _watches.Values)
         {
             watch.Dispose();
         }
