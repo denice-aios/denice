@@ -26,7 +26,7 @@ internal sealed class ActionCatalogue
         new(DiagnosticsActions.Actions()
             .Concat(TimingActions.Actions())
             .Concat(PauseActions.Actions())
-            .Concat(WebEngineGraphicsActions.Actions())
+            .Concat(ComponentActions.Actions())
             .Concat(ApplicationActions.Actions())
             .Concat(AudioActions.Actions()));
 

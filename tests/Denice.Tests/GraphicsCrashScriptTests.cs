@@ -139,14 +139,15 @@ public sealed class GraphicsCrashScriptTests : IDisposable
     private static void Report(PartState state, string reason) => ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, state, reason);
 
     // The layer a run's services come from: the real status door and the script's facts read from it (each assembly's own
-    // registrations, in a layer of their own, beneath), then the display, the crash, the observed clock, the recording
-    // and the console the status lines go to; nothing else.
+    // registrations, in a layer of their own, beneath), then the display, the crash and the graphics' Diagnostics that asks
+    // for it as the desktop's does, the observed clock, the recording and the console the status lines go to; nothing else.
     private TestLayer Layer(IGraphicsCrashTrigger trigger)
     {
         _registered = TestLookup.Begin(Unfaked.Fail).Register(Engine.Registration.Register).Register(Scripting.Registration.Register);
         return TestLookup.Begin(Unfaked.Production)
             .Use(TestDiagnosticsDisplay.Showing(_log))
             .Use(trigger)
+            .Use(TestComponentDiagnostics.Graphics(new ComponentCalls(_time), () => ServiceLookup.Get<IGraphicsCrashTrigger>().Request()))
             .Use<TimeProvider>(ObservedClock.Create(_time, _timers.Writer))
             .Use(TestRunRecorder.Create(_log))
             .Use(_console.Console);
