@@ -11,8 +11,10 @@ namespace Denice.CrossPlatform.Tests;
 /// Sound and picture in sync, measured in a recording: the page flashes white and starts a <see cref="ToneHz"/> tone in
 /// the same event handler, and the recording must carry the tone's start within ITU-R BT.1359's detectability limits of
 /// the flash's first frame: the sound no more than <see cref="AudioLeadLimitMs"/> before the picture and no more than
-/// <see cref="AudioLagLimitMs"/> after it. The page's sound is started by a first click, so the second one, the flash,
-/// plays on an audio stream that is already running rather than timing the stream's opening.
+/// <see cref="AudioLagLimitMs"/> after it. The flash is the script's synchronization marker
+/// (<c>diagnostics.sync-marker</c>), which the Diagnostics browser module performs: the page's sound is started by a first
+/// press, so the second one, the flash, plays on an audio stream that is already running rather than timing the stream's
+/// opening. The fixture keeps the trace of the flash and every verdict here.
 /// </summary>
 internal static class AvSync
 {
@@ -47,54 +49,45 @@ internal static class AvSync
     /// <summary>A frame's mean brightness at or above which it is the white flash.</summary>
     private const double WhiteLuma = 230;
 
-    /// <summary>
-    /// Covers the page with a transparent layer whose first press starts the page's audio (a silent oscillator keeps the
-    /// stream running) and whose second press turns it white and starts the tone for <see cref="ToneLengthSeconds"/>, then
-    /// removes it.
-    /// </summary>
-    private static readonly string ArmScript = "(() => { const o = document.createElement('div'); let c = null;"
-        + " o.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647;background:transparent';"
-        + " o.addEventListener('pointerdown', () => { if (!c) { c = new AudioContext(); const k = c.createGain(); k.gain.value = 0;"
-        + " const q = c.createOscillator(); q.connect(k).connect(c.destination); q.start(); return; }"
-        + " const g = c.createGain(); g.gain.value = 0.5; const s = c.createOscillator(); s.frequency.value = " + ToneHz.ToString(CultureInfo.InvariantCulture) + "; s.connect(g).connect(c.destination);"
-        + " o.style.background = '#fff'; s.start(); s.stop(c.currentTime + " + ToneLengthSeconds.ToString(CultureInfo.InvariantCulture) + ");"
-        + " setTimeout(() => o.remove(), " + (ToneLengthSeconds * 1000).ToString(CultureInfo.InvariantCulture) + "); });"
-        + " document.body.appendChild(o); return { x: innerWidth / 2, y: innerHeight / 2 }; })()";
-
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan Pause = TimeSpan.FromSeconds(1);
-
-    /// <summary>Gets the time the flash and tone take in the run, the pauses after each press included.</summary>
-    internal static TimeSpan Duration => Pause + Pause;
 
     /// <summary>
-    /// Flashes the page white and starts the tone in one event handler, after a first press that starts its audio. Chromium
-    /// is traced through the flash, so the run's log carries the flash's frames and the flash's path through Chromium's
-    /// frame pipeline (<see cref="TraceSummary.PressPath"/>).
+    /// How long after the flash's press Chromium is traced: the flash's first frames, with room for a stall that starts in
+    /// them, shorter than the second the marker waits after its press, so the trace arrives before the script's stop closes
+    /// the browser.
+    /// </summary>
+    private static readonly TimeSpan FlashTrace = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>
+    /// Traces Chromium through the script's synchronization marker: once the marker's first press, which starts the page's
+    /// audio, has been sent (its <c>sync-marker name=... state=activation-pressed</c> line), Chromium is traced through the
+    /// second, which flashes the page white with the tone (its <c>state=flash-pressed</c> line), so the run's log carries the
+    /// flash's frames and the flash's path through Chromium's frame pipeline (<see cref="TraceSummary.PressPath"/>).
     /// </summary>
     /// <param name="session">The page's debugging session.</param>
-    /// <param name="press">Presses the left button at a page point.</param>
+    /// <param name="lines">The run's lines, which carry the marker's presses.</param>
+    /// <param name="name">The marker's name in the script.</param>
     /// <param name="stage">Logs a fixture stage.</param>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stop">Stops the waits when the run ends.</param>
-    /// <returns>The flash's path through Chromium, once a pause after the flash has passed, and when its press was sent.</returns>
-    internal static async Task<Flash> FlashWithToneAsync(DevToolsSession session, Func<JsonNode, string, Task> press, Action<string> stage, TimeProvider clock, CancellationToken stop)
+    /// <returns>The flash's path through Chromium, and when its press was sent.</returns>
+    internal static async Task<Flash> TraceMarkerAsync(DevToolsSession session, RunLines lines, string name, Action<string> stage, TimeProvider clock, CancellationToken stop)
     {
         ArgumentNullException.ThrowIfNull(session);
-        ArgumentNullException.ThrowIfNull(press);
+        ArgumentNullException.ThrowIfNull(lines);
         ArgumentNullException.ThrowIfNull(stage);
-        JsonNode point = JsonNode.Parse(await session.EvaluateAsync(ArmScript, Step).ConfigureAwait(false))
-            ?? throw new InvalidOperationException("The sync layer could not be added.");
-        await press(point, "the sync layer, starting the page's audio").ConfigureAwait(false);
-        await Task.Delay(Pause, clock, stop).ConfigureAwait(false);
-        long pressed = clock.GetTimestamp();
+        string marker = "sync-marker name=" + name + " state=";
+        _ = await lines.FirstAsync(marker + "activation-pressed").WaitAsync(Timeout.InfiniteTimeSpan, clock, stop).ConfigureAwait(false);
+        Task<string> flashed = lines.FirstAsync(marker + "flash-pressed");
+        long pressed = 0;
         IReadOnlyList<JsonNode>? trace = await TraceSummary.RecordAsync(
             session,
             TraceSummary.PressCategories,
             async () =>
             {
-                await press(point, "the sync layer: flash and tone").ConfigureAwait(false);
-                await Task.Delay(Pause, clock, stop).ConfigureAwait(false);
+                _ = await flashed.WaitAsync(Timeout.InfiniteTimeSpan, clock, stop).ConfigureAwait(false);
+                pressed = clock.GetTimestamp();
+                await Task.Delay(FlashTrace, clock, stop).ConfigureAwait(false);
             },
             stage,
             clock,
@@ -124,7 +117,7 @@ internal static class AvSync
     /// </summary>
     /// <param name="decoder">The OS's recording decoder.</param>
     /// <param name="recording">The recorded MP4.</param>
-    /// <param name="flashEvidence">The flash's path through Chromium (<see cref="FlashWithToneAsync"/>) and the host's frame loop after its press.</param>
+    /// <param name="flashEvidence">The flash's path through Chromium (<see cref="TraceMarkerAsync"/>) and the host's frame loop after its press.</param>
     /// <param name="log">Writes the measurement.</param>
     internal static void AssertInSync(IRecordingDecoder decoder, string recording, string flashEvidence, Action<string> log)
     {
@@ -375,7 +368,7 @@ internal static class AvSync
         return sum / (16 * 9) >= WhiteLuma;
     }
 
-    /// <summary>The flash a run showed (<see cref="FlashWithToneAsync"/>).</summary>
+    /// <summary>The flash a run showed (<see cref="TraceMarkerAsync"/>).</summary>
     /// <param name="Path">The flash's path through Chromium, or why it was not traced.</param>
     /// <param name="PressedAt">When the flash's press was sent, a timestamp of the run's clock.</param>
     [StructLayout(LayoutKind.Auto)]

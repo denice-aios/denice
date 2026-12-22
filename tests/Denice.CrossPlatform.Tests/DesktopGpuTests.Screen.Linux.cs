@@ -39,18 +39,18 @@ public sealed partial class DesktopGpuTests
         await FixtureChildProcess.RunToSuccessAsync(_output, DiagnosticsSlice.Scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
     }
 
-    private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+    private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.Run);
 
-    private static void AssertDiagnostics(TestLayer t, string output) => RecordScreen(t, output, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), stage, run, statistics));
+    private static void AssertDiagnostics(TestLayer t, string output) => RecordScreen(t, output, "diagnostics", DiagnosticsSlice.Run);
 
     /// <summary>Records a screen slice to hardware-fixture-output/{name}-linux.mp4.</summary>
-    private static void RecordScreen(TestLayer t, string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
+    private static void RecordScreen(TestLayer t, string output, string name, Func<TestLayer, TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string recording = Path.Combine(output, name + "-linux.mp4");
         using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
-        t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
+        t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(t, ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), ServiceLookup.Get<TimeProvider>()));
     }
 }

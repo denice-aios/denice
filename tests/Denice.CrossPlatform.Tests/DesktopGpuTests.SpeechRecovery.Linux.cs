@@ -33,7 +33,9 @@ namespace Denice.CrossPlatform.Tests;
 /// first attempt (<see cref="SpeechRecoveryRun.ObserversAttached"/>), so the follower's first navigation is always among its
 /// Page.frameNavigated events. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
 /// journal to speech-recovery.json in the fixture's output directory after a normal run, after a failure, and by the
-/// watchdog before it ends a run that has not finished.
+/// watchdog before it ends a run that has not finished. Once its steps have finished, the fixture asks for the desktop's
+/// normal shutdown (<see cref="IRunControl.RequestEnd"/>), the shutdown <c>application.stop</c> asks for; a run whose steps
+/// do not finish is ended by the watchdog.
 /// </summary>
 public sealed partial class DesktopGpuTests
 {
@@ -41,9 +43,6 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>The recovery scenario's local debugging port, through which the fixture observes the page.</summary>
     private const int SpeechRecoveryDebugPort = 9226;
-
-    /// <summary>The recovery scenario's duration from the first application page; a normal run's steps take about 10 s.</summary>
-    private const double SpeechRecoverySeconds = 30;
 
     /// <summary>The evidence file's name.</summary>
     private const string SpeechRecoveryEvidence = "speech-recovery.json";
@@ -92,7 +91,7 @@ public sealed partial class DesktopGpuTests
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
-            _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, SpeechRecoveryDebugPort).Run(null, SpeechRecoverySeconds));
+            _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, SpeechRecoveryDebugPort).Run(null));
             int exit = desktop.RunAndShutDown(run => run.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>(), recovery.ShowFinished)));
             recovery.DesktopStatistics = desktop.LastFrameStatistics;
             ServiceLookup.Get<IConsole>().WriteLine(recovery.DesktopStatistics);
@@ -165,6 +164,10 @@ public sealed partial class DesktopGpuTests
                     }
 
                     run.Stage("steps finished");
+
+                    // The steps end the run as application.stop does: the desktop's normal shutdown (Tim, Dec 21: no speech
+                    // actions in this delivery, so this test keeps its own steps and ends itself).
+                    ServiceLookup.Get<IRunControl>().RequestEnd();
                 }
                 finally
                 {
@@ -243,7 +246,7 @@ public sealed partial class DesktopGpuTests
     private static async Task SpeakUntilSoundingAsync(TimeProvider clock, RecoverySteps recovery, DevToolsSession page, Uri first)
     {
         // The speech starts once the boot show is over, so the show's sound is not in the mix the speech is measured in.
-        await WaitForBootShowAsync(recovery.IsBootShowOver).ConfigureAwait(false);
+        await BootAudio.WhenOverAsync(recovery.IsBootShowOver, clock).ConfigureAwait(false);
         recovery.Observed.BootShowOverMs = HostMilliseconds(clock);
         recovery.Observed.Stage("boot show over");
         await DefineOnAttemptPageAsync(clock, recovery, page, first, "the first attempt").ConfigureAwait(false);
@@ -442,7 +445,7 @@ public sealed partial class DesktopGpuTests
         internal string DesktopStatistics { get; set; } = string.Empty;
 
         /// <summary>Gets the parts the steps beside the desktop run use.</summary>
-        internal RecoverySteps Steps => new(Observed, Ready, Observer, Host, ObserversAttached, () => BootShowOver(ShowFinished.Task));
+        internal RecoverySteps Steps => new(Observed, Ready, Observer, Host, ObserversAttached, () => BootAudio.Over(ShowFinished.Task));
 
         public void Dispose()
         {

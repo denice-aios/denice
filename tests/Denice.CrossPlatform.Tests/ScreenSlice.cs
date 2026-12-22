@@ -19,12 +19,14 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The screen's first slice, recorded on an OS's GPU fixture: the real desktop run over the real application supervisor and
-/// server, showing the real screen page. It starts in None, the orb alone; the Diagnostics button is pressed, and the
-/// empty Diagnostics display enters from the right in Golden Right; it is pressed again, and the display leaves to the
-/// right, back to None. Then the page flashes white with a tone, for the recording's sound-and-picture sync check
-/// (<see cref="AvSync"/>). The presses are mouse events sent into Chromium through the browser's debugging port
-/// (Input.dispatchMouseEvent at the button's centre), not through the OS window. The recording is the run's own MP4, drawn
-/// and recorded at <see cref="RecordingSize"/> off-screen whatever the OS's window, so every OS's video is the same size.
+/// server, showing the real screen page, with its run controlled by the slice's Diagnostics script (<see cref="Script"/>).
+/// It starts in None, the orb alone; the Diagnostics button is pressed, and the Diagnostics display enters from the right
+/// in Golden Right; it is pressed again, and the display leaves to the right, back to None. The script then waits for
+/// those observations (<c>screen-observations</c>) and performs the synchronization marker: the page flashes white with a
+/// tone, for the recording's sound-and-picture sync check (<see cref="AvSync"/>), and the script stops Denice. The presses
+/// are mouse events sent into Chromium through the browser's debugging port (Input.dispatchMouseEvent at the button's
+/// centre), not through the OS window. The recording is the run's own MP4, drawn and recorded at
+/// <see cref="RecordingSize"/> off-screen whatever the OS's window, so every OS's video is the same size.
 /// </summary>
 internal static class ScreenSlice
 {
@@ -34,8 +36,34 @@ internal static class ScreenSlice
     /// <summary>The local debugging port the fixture presses the button through.</summary>
     internal const int DebugPort = 9227;
 
-    /// <summary>The run's length from the first application page: None, Golden Right, None again, then the flash and tone.</summary>
-    internal const double RunSeconds = 17;
+    /// <summary>The synchronization marker's name in the slice's script.</summary>
+    internal const string SyncMarker = "screen-sync";
+
+    /// <summary>
+    /// The slice's Diagnostics script (the specification's ScreenSlice document): 17 s from the thump for None, Golden Right
+    /// and None again, the driver's observations, the synchronization marker's flash and tone, then the application's stop.
+    /// </summary>
+    internal const string Script = """
+        language: denice-script/1
+        run:
+        - call:
+            action: pause
+            with:
+              seconds: 17
+        - call:
+            action: fixture.wait
+            with:
+              name: screen-observations
+              timeout: 30
+        - call:
+            action: diagnostics.sync-marker
+            with:
+              name: screen-sync
+              timeout: 10
+        - call:
+            action: application.stop
+        - end:
+        """;
 
     /// <summary>Finds the Diagnostics button in the page, as script.</summary>
     internal const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
@@ -94,31 +122,39 @@ internal static class ScreenSlice
     }
 
     /// <summary>
-    /// Runs the slice: the real application supervisor serves the screen while the fixture's desktop run records it, and
-    /// the Diagnostics button is pressed twice through the debugging port. Checks the run ended cleanly and each state the
-    /// screen reached. The fixture, which owns its desktop and services, checks the recording and prints its statistics.
+    /// Runs the slice: the real application supervisor serves the screen while the fixture's desktop run records it and the
+    /// slice's script runs from the thump; the Diagnostics button is pressed twice through the debugging port, which
+    /// completes the script's <c>screen-observations</c>, and Chromium is traced through the script's synchronization
+    /// marker. Checks the run ended cleanly through the script, and each state the screen reached. The fixture, which owns
+    /// its desktop and services, checks the recording and prints its statistics.
     /// </summary>
+    /// <param name="layer">The fixture's layer, whose run lines the slice taps.</param>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stage">Logs a fixture stage; it also carries the start's timeline lines, counted from here as main.</param>
-    /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, for <see cref="RunSeconds"/> with the browser's
+    /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, with the browser's
     /// debugging port at <see cref="DebugPort"/>, returning its exit code.</param>
     /// <param name="statistics">Reads the run's frame statistics, logged before anything is checked.</param>
     /// <returns>What the run showed of its start, for the recording's boot-show checks.</returns>
-    internal static BootSeen Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
+    internal static BootSeen Run(TestLayer layer, TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
     {
+        ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
+        RunLines lines = RunLines.Tap(layer);
         var timeline = new ConcurrentQueue<string>();
-        IStartupTimeline startup = WatchStartup(clock, stage, timeline);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["screen-observations"] = observed.Task });
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
+        script.Show(application, stage);
+        IStartupTimeline startup = WatchStartup(clock, stage, timeline, script);
         using var stop = new CancellationTokenSource();
         var flash = new StrongBox<AvSync.Flash?>();
 
         var slideTrace = new StrongBox<IReadOnlyList<JsonNode>?>();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, slideTrace, stop.Token));
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, lines, observed, flash, slideTrace, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
@@ -130,19 +166,7 @@ internal static class ScreenSlice
             stage(state["press"] + " press: " + state["host"]);
         }
 
-        // Chromium's trace of the two slides is summarized only now, once the run is over: summarizing it takes seconds on
-        // a busy runner (4 s for 140,000-180,000 trace events on the macOS runner), which inside the run held back the
-        // flash until the run's end had nearly come.
-        if (slideTrace.Value is { } trace)
-        {
-            long summarizing = clock.GetTimestamp();
-            foreach (string line in TraceSummary.Lines(trace, 25))
-            {
-                stage(line);
-            }
-
-            stage(string.Create(CultureInfo.InvariantCulture, $"trace summarized in {clock.GetElapsedTime(summarizing).TotalMilliseconds:F0} ms, after the run"));
-        }
+        SummarizeSlides(slideTrace.Value, clock, stage);
 
         // Each move's jumps and their causes, explained from the trace after the run like its summary, and held beside the
         // states, never in them: the states are printed by other checks' failures, which must not carry a jump's cause.
@@ -161,21 +185,54 @@ internal static class ScreenSlice
         }
 
         Assert.Equal(0, exit);
+        _ = script.Passed(clock);
         AssertSlice(states, jumps);
         Assert.True(flashEvidence is not null, "The run ended before the page flashed with the tone for the sync check.");
         return BootSeenIn(states[0], timeline) with { FlashEvidence = flashEvidence };
     }
 
-    /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
+    /// <summary>
+    /// Summarizes Chromium's trace of the two slides into the log, only once the run is over: summarizing it takes seconds
+    /// on a busy runner (4 s for 140,000-180,000 trace events on the macOS runner), which inside the run held back the flash
+    /// until the run's end had nearly come.
+    /// </summary>
+    /// <param name="trace">The slides' trace, or null when it did not arrive.</param>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <param name="stage">Logs a fixture stage.</param>
+    internal static void SummarizeSlides(IReadOnlyList<JsonNode>? trace, TimeProvider clock, Action<string> stage)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(stage);
+        if (trace is null)
+        {
+            return;
+        }
+
+        long summarizing = clock.GetTimestamp();
+        foreach (string line in TraceSummary.Lines(trace, 25))
+        {
+            stage(line);
+        }
+
+        stage(string.Create(CultureInfo.InvariantCulture, $"trace summarized in {clock.GetElapsedTime(summarizing).TotalMilliseconds:F0} ms, after the run"));
+    }
+
+    /// <summary>
+    /// Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them; its thump starts the
+    /// slice's script.
+    /// </summary>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stage">Logs a fixture stage; it also carries the timeline's lines, counted from here as main.</param>
     /// <param name="timeline">Receives the timeline's lines.</param>
+    /// <param name="script">The slice's script, started at the thump.</param>
     /// <returns>The run's start timeline.</returns>
-    internal static IStartupTimeline WatchStartup(TimeProvider clock, Action<string> stage, ConcurrentQueue<string> timeline)
+    internal static IStartupTimeline WatchStartup(TimeProvider clock, Action<string> stage, ConcurrentQueue<string> timeline, FixtureScript script)
     {
+        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(timeline);
-        return new StartupTimeline(
+        ArgumentNullException.ThrowIfNull(script);
+        return script.Timeline(
             clock.GetTimestamp(),
             line =>
             {
@@ -424,11 +481,13 @@ internal static class ScreenSlice
 
     /// <summary>
     /// Attaches to the application page, then records None, presses Diagnostics, records Golden Right, presses it again and
-    /// records None, then flashes the page with a tone. A session the browser closes, as a navigation may, is attached again;
-    /// the run's end stops it.
+    /// records None, which completes the script's <c>screen-observations</c>; then traces Chromium through the script's
+    /// synchronization marker. A session the browser closes, as a navigation may, is attached again; the run's end stops it.
+    /// Observations that end short of the three states fail <c>screen-observations</c>, so the script fails rather than
+    /// waiting out its timeout.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, StrongBox<IReadOnlyList<JsonNode>?> slideTrace, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, RunLines lines, TaskCompletionSource observed, StrongBox<AvSync.Flash?> flash, StrongBox<IReadOnlyList<JsonNode>?> slideTrace, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -446,7 +505,8 @@ internal static class ScreenSlice
                     try
                     {
                         slideTrace.Value = await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
-                        flash.Value = await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), stage, clock, stop).ConfigureAwait(false);
+                        _ = observed.TrySetResult();
+                        flash.Value = await AvSync.TraceMarkerAsync(session, lines, SyncMarker, stage, clock, stop).ConfigureAwait(false);
                     }
                     catch (WebSocketException) when (states.Count < SlideStates)
                     {
@@ -456,7 +516,7 @@ internal static class ScreenSlice
                     catch (WebSocketException)
                     {
                         // The run's end closed the session after every state was read: the states are kept, and a flash
-                        // that did not happen is reported as such.
+                        // that was not traced is reported as such.
                         return states;
                     }
                 }
@@ -465,6 +525,10 @@ internal static class ScreenSlice
         catch (OperationCanceledException)
         {
             // The run ended first; the states seen so far are checked.
+        }
+        finally
+        {
+            _ = observed.TrySetException(new InvalidOperationException("The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString()))));
         }
 
         return states;

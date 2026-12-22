@@ -2,9 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Net.WebSockets;
 using System.Text;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -19,12 +17,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using Denice.Desktop.Settings;
 using Denice.Engine;
-using Denice.Engine.Diagnostics;
-using Denice.Engine.Messages;
-using Denice.Scripting;
-using Denice.Scripting.Run;
 using Denice.TestHelpers;
 using Denice.Updates;
 using SkiaSharp;
@@ -40,16 +33,6 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 {
     private const string SamplerPath = "/usr/bin/sample";
     private const int SampleSeconds = 5;
-
-    /// <summary>
-    /// The recovery page for the audio check. Chromium's autoplay policy keeps an AudioContext suspended until a user
-    /// gesture, so the page waits for play(), which the fixture's driver calls with a gesture through the debug port on each
-    /// load; play() starts a one-second 440 Hz tone 0.5 s later.
-    /// </summary>
-    private const string RecoveryTonePage = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recovery fixture</button>"
-        + "<script>window.play=()=>{if(window.played)return 'already';window.played=true;const c=new AudioContext({sampleRate:48000});"
-        + "return c.resume().then(()=>{const o=c.createOscillator(),g=c.createGain();g.gain.value=0.25;o.frequency.value=440;"
-        + "o.connect(g).connect(c.destination);o.start(c.currentTime+0.5);o.stop(c.currentTime+1.5);return c.state;});};</script></body></html>";
 
     /// <summary>
     /// Why the audio fixtures are unstable: on the hosted macOS runner the device stand-in's cycles come late (up to 50 ms),
@@ -75,13 +58,90 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         - end:
         """;
 
-    /// <summary>The local debugging port the recovery-audio driver uses to call play() with a user gesture.</summary>
-    private const int RecoveryAudioDebugPort = 9224;
+    /// <summary>
+    /// The recovery recording's Diagnostics script with two tones (the specification's Mac recovery recording): once the
+    /// boot show and its sound are over, the measurement mark, a one-second 440 Hz tone, the web server's crash, the wait for
+    /// its observed recovery within 30 s, the tone again, then at least six seconds from the mark, then the application's stop.
+    /// </summary>
+    private const string RecoveryToneScript = """
+        language: denice-script/1
+        run:
+        - call:
+            action: fixture.wait
+            with:
+              name: boot-audio-ended
+              timeout: 45
+        - call:
+            action: diagnostics.mark
+            with:
+              name: recovery-measurement
+        - call:
+            action: diagnostics.audio.tone
+            with:
+              name: before
+              frequencyHz: 440
+              seconds: 1
+              level: 0.25
+              channel: both
+              timeout: 5
+        - call:
+            action: webserver.application.crash
+        - call:
+            action: webserver.application.wait
+            with:
+              timeout: 30
+        - call:
+            action: diagnostics.audio.tone
+            with:
+              name: after
+              frequencyHz: 440
+              seconds: 1
+              level: 0.25
+              channel: both
+              timeout: 5
+        - call:
+            action: diagnostics.wait
+            with:
+              since: recovery-measurement
+              seconds: 6
+        - call:
+            action: application.stop
+        - end:
+        """;
 
-    /// <summary>The recovery page's tone.</summary>
+    /// <summary>The recovery recording's Diagnostics script without tones (the specification's video-only variant).</summary>
+    private const string RecoveryScript = """
+        language: denice-script/1
+        run:
+        - call:
+            action: fixture.wait
+            with:
+              name: boot-audio-ended
+              timeout: 45
+        - call:
+            action: diagnostics.mark
+            with:
+              name: recovery-measurement
+        - call:
+            action: webserver.application.crash
+        - call:
+            action: webserver.application.wait
+            with:
+              timeout: 30
+        - call:
+            action: diagnostics.wait
+            with:
+              since: recovery-measurement
+              seconds: 6
+        - call:
+            action: application.stop
+        - end:
+        """;
+
+    /// <summary>The recovery script's tone.</summary>
     private const double ToneHertz = 440;
 
-    /// <summary>The length of the recovery page's tone.</summary>
+    /// <summary>The length of the recovery script's tone.</summary>
     private const double ToneSeconds = 1;
 
     /// <summary>Selects the software-graphics browser host (<see cref="SoftwareGraphicsChromiumHost"/>) for the scenario it prefixes.</summary>
@@ -97,10 +157,6 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// </summary>
     private const string InsertLibrariesVariable = "DYLD_INSERT_LIBRARIES";
 
-    /// <summary>When, after the session starts, the scripted outage begins and the restarted server is ready again.</summary>
-    private static readonly TimeSpan OutageAt = TimeSpan.FromSeconds(2.5);
-
-    private static readonly TimeSpan RestartAt = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan SamplerTimeout = TimeSpan.FromSeconds(30);
 
     // The fixture child starts without the inherited DYLD_LIBRARY_PATH.
@@ -249,12 +305,12 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
         {
             // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
-            RecordScreen(layer, directory, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+            RecordScreen(layer, directory, "screen", ScreenSlice.Run);
         }
         else if (string.Equals(scenario, DiagnosticsSlice.Scenario, StringComparison.Ordinal))
         {
             // The Diagnostics display driven by the core, recorded on the Mac GPU (TestArtifacts/desktop-diagnostics/diagnostics-macos-*.mp4).
-            RecordScreen(layer, directory, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
+            RecordScreen(layer, directory, "diagnostics", DiagnosticsSlice.Run);
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
@@ -274,9 +330,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// <summary>
     /// The basic recording: Denice's normal UI, served by the real application supervisor with the screen channel attached,
     /// recorded, while a Diagnostics script run from the boot show's thump, as a launch with <c>--run.diagnosticsScript</c>
-    /// runs it, pauses two seconds and asks for the application's normal shutdown, which finishes the recording. The
-    /// script's steps are drawn by the runner as the launch draws them; Diagnostics stays closed, since the script never
-    /// opens it. Checks the script passed, then the desktop's exit, the recorder's error and the MP4's size.
+    /// runs it (<see cref="FixtureScript"/>), pauses two seconds and asks for the application's normal shutdown, which
+    /// finishes the recording. Diagnostics stays closed, since the script never opens it. Checks the script passed, then the
+    /// desktop's exit, the recorder's error and the MP4's size.
     /// </summary>
     private static void AssertDesktop(TestLayer layer, string directory)
     {
@@ -285,26 +341,12 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
         _ = layer.Settings(s => s.Run(recording));
+        using FixtureScript script = FixtureScript.Load(BasicRecordingScript);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
         using var release = application as IDisposable;
-        ScreenChannel channel = ScreenChannel.Create(NewId(), line => FixtureChildProcess.Stage("screen channel: " + line));
-        using IDisposable attached = application.Attach(channel.Endpoint());
-        var screen = DiagnosticsScreen.Create(channel);
-        screen.AttachDisplay();
-        ScriptProgram program = ScriptEngine.Create().Load(BasicRecordingScript);
-        using var stop = new CancellationTokenSource();
-        var thumped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        IStartupTimeline startup = new StartupTimeline(clock.GetTimestamp(), _ => { }, () => { }, () => thumped.TrySetResult());
-        Task<RunSnapshot> script = thumped.Task.ContinueWith(
-            _ => program.Run(snapshot => screen.ShowRun(Drawn(snapshot)), stop.Token),
-            stop.Token,
-            TaskContinuationOptions.LongRunning | TaskContinuationOptions.OnlyOnRanToCompletion,
-            TaskScheduler.Default);
-        int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
-        stop.Cancel();
-        Assert.True(thumped.Task.IsCompleted, "The boot show never reached its thump, so the script never started.");
-        RunSnapshot end = script.WaitAsync(TimeSpan.FromSeconds(10), clock).GetAwaiter().GetResult();
-        Assert.True(end.State == StepState.Passed, $"The script did not pass: {end.State} {end.Stage} {end.Reason}");
+        script.Show(application, FixtureChildProcess.Stage);
+        int exit = desktop.RunAndShutDown(run => run.Run(application, script.Timeline(clock.GetTimestamp(), _ => { }, () => { })));
+        _ = script.Passed(clock);
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -312,56 +354,57 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
     }
 
-    /// <summary>A script run's snapshot as the runner draws it.</summary>
-    private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(
-        new RunStatus(snapshot.State, snapshot.Stage),
-        [.. snapshot.Steps.Select(step => new RunStep(step.Line, step.Command, step.State, step.Stage, step.Reason))]);
-
     /// <summary>
     /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
     /// TestArtifacts/desktop-{name}/{name}-macos-*.mp4.
     /// </summary>
-    private static void RecordScreen(TestLayer layer, string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
+    private static void RecordScreen(TestLayer layer, string directory, string name, Func<TestLayer, TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string id = NewId();
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        _ = layer.Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
+        _ = layer.Settings(ScreenSlice.Settings).Settings(s => s.Run(recording));
+        BootSeen seen = slice(layer, clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
 
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 
     /// <summary>
-    /// Records through a scripted server outage and restart: the window, browser and recording must stay alive, the
-    /// recording must keep one continuous 60 FPS timeline, and the run must end normally after its duration.
+    /// Records Denice's normal UI through a real failure of its web server and the recovery the supervisor makes, driven by
+    /// the recovery script (<see cref="RecoveryToneScript"/>, or <see cref="RecoveryScript"/> without tones): the window,
+    /// browser and recording must stay alive, the recording must keep one continuous 60 FPS timeline of at least the
+    /// script's six measured seconds, and the run must end normally through the script's stop. The outage is the one the run
+    /// observed: from the failed host's stop to the replacement's readiness, input check included, as the run's lines give
+    /// them on the clock.
     /// </summary>
     private static void AssertRecoveryContinuity(TestLayer layer, string directory, bool tone)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        RunLines lines = RunLines.Tap(layer);
         IConsole console = ServiceLookup.Get<IConsole>();
         string recording = Path.Combine(directory, "recovery-" + NewId() + ".mp4");
-        string html = tone ? RecoveryTonePage : "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recovery fixture</button></body></html>";
-        IApplicationSession session = ScriptedOutageSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html)), clock, OutageAt, RestartAt);
 
         // The tone run plays its page audio through an output that pulls the mixer like a device and reaches none.
         using FakeMixerOutput? silent = tone ? MixerHarness.SilentCoreAudioOutput() : null;
         if (silent is not null)
         {
-            _ = layer.Use<IMixerOutput>(silent).Settings(s => s.Override(BrowserSettings.DebugPort, RecoveryAudioDebugPort));
+            _ = layer.Use<IMixerOutput>(silent);
         }
 
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        using var stopPlaying = new CancellationTokenSource();
-        Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(clock, stopPlaying.Token)) : Task.FromResult(0);
+        var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<long> bootAudioEnded = BootAudio.EndedAsync(showFinished.Task, clock);
+        using FixtureScript script = FixtureScript.Load(tone ? RecoveryToneScript : RecoveryScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded });
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
+        using var release = application as IDisposable;
+        script.Show(application, FixtureChildProcess.Stage);
+        IStartupTimeline startup = script.Timeline(clock.GetTimestamp(), _ => { }, () => showFinished.TrySetResult());
         FixtureChildProcess.Stage("recovery run");
         long started = clock.GetTimestamp();
-        _ = layer.Settings(s => s.Run(recording, 6));
-        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock)));
+        _ = layer.Settings(s => s.Run(recording));
+        int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
         double seconds = clock.GetElapsedTime(started).TotalSeconds;
-        stopPlaying.Cancel();
-        int played = plays.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         console.WriteLine(desktop.LastFrameStatistics);
         console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Recovery run lasted {seconds:F2} s. Recording artifact: {recording}"));
         if (silent is { } output)
@@ -372,28 +415,33 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
-        Assert.True(session.Stopped.IsCompleted, "The desktop must stop the session before it closes.");
+        Assert.True(application.Stopped.IsCompleted, "The desktop must stop the session before it closes.");
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
 
-        // The duration counts from the first application page, so the recording runs past the 2.5–4 s outage. Each frame
-        // stays on screen until the next one through every missed slot, so the video is one continuous timeline of at least
-        // those six seconds; window setup and browser shutdown lie outside the recording.
-        Assert.True(seconds >= 6, "The duration must count from the first application page, through the outage.");
+        // The script passed: the crash failed the live host, the wait observed its loss and the replacement's recovery, and
+        // with tones each tone played in a running audio context (the module refuses one that stays suspended).
+        _ = script.Passed(clock);
+        ObservedOutage outage = ObservedOutage.Read(lines);
+        console.WriteLine(outage.ToString());
+
+        // The script's measured interval lasts at least six seconds from its mark, through the outage. Each frame stays on
+        // screen until the next one through every missed slot, so the video is one continuous timeline of at least those six
+        // seconds; window setup and browser shutdown lie outside the recording.
+        Assert.True(seconds >= 6, "The run must last through the script's six measured seconds, through the outage.");
         double timeline = Mp4VideoTiming.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording)).DurationSeconds.Sum();
         Assert.True(timeline >= 6, string.Create(CultureInfo.InvariantCulture, $"Expected one continuous video timeline of at least six seconds through the outage; it is {timeline:F3} s."));
         if (tone)
         {
-            Assert.True(played >= 2, string.Create(CultureInfo.InvariantCulture, $"The page's play() must start the tone on its first load and again after the restart; it started {played} times."));
-            AssertToneSilenceTone(recording);
+            AssertToneSilenceTone(recording, outage, outage.MovieSeconds(bootAudioEnded.GetAwaiter().GetResult()));
         }
     }
 
     /// <summary>
     /// Decodes the recording offline and checks its audio: one audio track beside the video, presenting from movie time zero
-    /// for the video's whole length, that carries exactly two 440 Hz tones of one second with silence between them for at
-    /// least the outage's length.
+    /// for the video's whole length; after the boot show and its sound, exactly two 440 Hz tones of one second, with silence
+    /// between them for at least the observed outage.
     /// </summary>
-    private static void AssertToneSilenceTone(string recording)
+    private static void AssertToneSilenceTone(string recording, ObservedOutage outage, double measuredFrom)
     {
         IConsole console = ServiceLookup.Get<IConsole>();
         IReadOnlyList<Mp4Track> tracks = Mp4Track.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording));
@@ -404,16 +452,21 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
         float[] left = MacRecordingDecoder.DecodeLeftChannel(recording, out int sampleRate);
-        IReadOnlyList<ToneSegment> tones = ToneSegment.Find(left, sampleRate);
-        console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Decoded {left.Length / (double)sampleRate:F2} s at {sampleRate} Hz; tones: {string.Join(", ", tones)}"));
+        Assert.True(left.Length >= video.DurationSeconds * sampleRate * 0.98, "The decoded audio is shorter than the video.");
+
+        // The diagnostic tones are looked for after the boot show and its sound, in the script's measured interval.
+        int from = (int)Math.Round(measuredFrom * sampleRate);
+        Assert.InRange(from, 0, left.Length);
+        float[] measured = left[from..];
+        IReadOnlyList<ToneSegment> tones = ToneSegment.Find(measured, sampleRate);
+        console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Decoded {left.Length / (double)sampleRate:F2} s at {sampleRate} Hz; measured from {measuredFrom:F3} s, after the boot show and its sound; tones from there: {string.Join(", ", tones)}"));
         foreach (ToneSegment segment in tones)
         {
-            IReadOnlyList<double> jumps = segment.Discontinuities(left, sampleRate, ToneHertz);
+            IReadOnlyList<double> jumps = segment.Discontinuities(measured, sampleRate, ToneHertz);
             console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Tone at {segment.StartSeconds:F3} s: {jumps.Count} discontinuities at {string.Join(", ", jumps.Take(40).Select(at => (at * 1000).ToString("F1", CultureInfo.InvariantCulture)))} ms from its start."));
         }
 
-        Assert.True(left.Length >= video.DurationSeconds * sampleRate * 0.98, "The decoded audio is shorter than the video.");
-        Assert.True(tones.Count == 2, "Expected the tone before the outage and the tone after the restart: " + string.Join(", ", tones));
+        Assert.True(tones.Count == 2, "Expected the tone before the outage and the tone after the recovery: " + string.Join(", ", tones));
         foreach (ToneSegment segment in tones)
         {
             Assert.InRange(segment.Hertz, ToneHertz - 20, ToneHertz + 20);
@@ -421,72 +474,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
 
         double silence = tones[1].StartSeconds - tones[0].EndSeconds;
-        Assert.True(silence >= (RestartAt - OutageAt).TotalSeconds, string.Create(CultureInfo.InvariantCulture, $"The silence between the tones must span the outage ({(RestartAt - OutageAt).TotalSeconds:F1} s); it lasted {silence:F2} s."));
+        Assert.True(silence >= outage.Seconds, string.Create(CultureInfo.InvariantCulture, $"The silence between the tones must span the observed outage ({outage.Seconds:F3} s); it lasted {silence:F3} s."));
     }
-
-    /// <summary>
-    /// Calls the page's play() with a user gesture on each load, through the debug port, until the run ends; a session the
-    /// browser closes, as a navigation or the shutdown may, is attached again.
-    /// </summary>
-    /// <returns>The number of loads on which play() started the tone.</returns>
-    private static async Task<int> PlayOnEachLoadAsync(TimeProvider clock, CancellationToken stop)
-    {
-        int plays = 0;
-        while (!stop.IsCancellationRequested)
-        {
-            DevToolsSession? session = await TryAttachAsync(clock).ConfigureAwait(false);
-            if (session is null)
-            {
-                continue;
-            }
-
-            using (session)
-            {
-                try
-                {
-                    while (!stop.IsCancellationRequested)
-                    {
-                        string state = await session.EvaluateAsync("typeof window.play === 'function' ? window.play() : 'loading'", TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                        if (string.Equals(state, "\"running\"", StringComparison.Ordinal))
-                        {
-                            plays++;
-                        }
-
-                        await Task.Delay(TimeSpan.FromMilliseconds(50), clock, stop).ConfigureAwait(false);
-                    }
-                }
-                catch (WebSocketException)
-                {
-                    // The browser closed the session; attach again while the run lasts.
-                }
-                catch (OperationCanceledException)
-                {
-                    // The run ended, or one evaluation outlasted its bound; the loop decides.
-                }
-            }
-        }
-
-        return plays;
-    }
-
-    /// <summary>Attaches to the page while the browser is up; null when it is not listening or lists no page within two seconds.</summary>
-    private static async Task<DevToolsSession?> TryAttachAsync(TimeProvider clock)
-    {
-        try
-        {
-            return await DevToolsSession.AttachAsync(RecoveryAudioDebugPort, clock, IsPage, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        }
-        catch (HttpRequestException)
-        {
-            return null;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
-    private static bool IsPage(JsonNode target) => string.Equals((string?)target["type"], "page", StringComparison.Ordinal);
 
     private static void AssertCompositor(TestLayer layer)
     {
