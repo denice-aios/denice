@@ -72,6 +72,12 @@ internal sealed class BrowserState
     /// <summary>Gets the application-page revision whose screen connection closed after it was established, or 0.</summary>
     internal long ScreenLost { get; private set; }
 
+    /// <summary>
+    /// Gets how many main documents the browser has begun or lost: each main-frame load start and each end of the page's
+    /// process is a new count, so a page's objects belong to the count they were made under.
+    /// </summary>
+    internal int Documents { get; private set; }
+
     /// <summary>Gets or sets the clock timestamp probe lines count from (probe).</summary>
     internal long ProbeZero { get; set; }
 
@@ -109,6 +115,7 @@ internal sealed class BrowserState
         {
             Pending = false;
             Ready = false;
+            Documents++;
         }
     }
 
@@ -161,6 +168,7 @@ internal sealed class BrowserState
     {
         Pending = false;
         Ready = false;
+        Documents++;
         LeftScreen();
         LoadError = string.Create(CultureInfo.InvariantCulture, $"The page's process ended: {status}, exit code {exitCode} ({errorText}).");
     }

@@ -35,8 +35,26 @@ internal sealed class TestBrowserDiagnostics : IBrowserDiagnostics
         }
     }
 
+    /// <inheritdoc />
+    public Task ToneAsync(Guid execution, ToneSpec tone, CancellationToken stopping) => throw Unused();
+
+    /// <inheritdoc />
+    public Task SequenceAsync(Guid execution, AudioSequence sequence, CancellationToken stopping) => throw Unused();
+
+    /// <inheritdoc />
+    public Task CloseAudioAsync(Guid execution, string context, TimeSpan timeout, CancellationToken stopping) => throw Unused();
+
+    /// <inheritdoc />
+    public Task SyncMarkerAsync(Guid execution, string name, TimeSpan timeout, CancellationToken stopping) => throw Unused();
+
+    /// <inheritdoc />
+    public Task ReleaseAsync(Guid execution) => throw Unused();
+
     /// <summary>Creates the browser over the test's pages.</summary>
     /// <param name="pages">The pages the test makes ready.</param>
     /// <returns>The browser.</returns>
     internal static IBrowserDiagnostics Create(TestPages pages) => new TestBrowserDiagnostics(pages);
+
+    // These tests observe only the page's readiness; a sound or marker asked of this browser is a test's mistake.
+    private static NotSupportedException Unused() => new("This test browser answers only page readiness.");
 }

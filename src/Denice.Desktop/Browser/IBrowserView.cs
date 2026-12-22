@@ -57,6 +57,24 @@ internal interface IBrowserView
     /// <param name="script">The script.</param>
     void RunScript(BrowserHandle browser, string script);
 
+    /// <summary>
+    /// Evaluates an expression in the page's main frame through the DevTools protocol, in process, with no remote-debugging
+    /// session: <c>Runtime.evaluate</c> as a user gesture, awaiting a promise it returns and answering by value. Its result
+    /// arrives at the browser's DevTools observer (<see cref="ObserveDevTools"/>) under the returned identifier. On the
+    /// browser's thread.
+    /// </summary>
+    /// <param name="browser">The live browser.</param>
+    /// <param name="expression">The expression.</param>
+    /// <returns>The call's identifier, or 0 when DevTools did not accept it.</returns>
+    int Evaluate(BrowserHandle browser, string expression);
+
+    /// <summary>Observes the results of the browser's DevTools method calls until the returned registration is disposed.</summary>
+    /// <param name="browser">The live browser.</param>
+    /// <param name="answered">Receives each result on the browser's thread: the call's identifier, whether it succeeded,
+    /// and its JSON result (or its JSON error).</param>
+    /// <returns>The registration; disposing it ends the observation.</returns>
+    IDisposable ObserveDevTools(BrowserHandle browser, Action<int, bool, string> answered);
+
     /// <summary>Releases the browser wrapper once CEF has closed the browser.</summary>
     /// <param name="browser">The closed browser.</param>
     void Release(BrowserHandle browser);

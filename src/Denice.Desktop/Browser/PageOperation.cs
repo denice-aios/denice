@@ -1,0 +1,25 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+namespace Denice.Desktop.Browser;
+
+/// <summary>The Diagnostics browser module's named operations (<see cref="PageModule"/>), the only ones Denice calls.</summary>
+internal enum PageOperation
+{
+    /// <summary>Plays one tone on a fresh 48 kHz context and closes it once the tone's source ended.</summary>
+    Tone,
+
+    /// <summary>Schedules a sequence's segments on one context and answers at once: the scheduling acknowledgement.</summary>
+    Schedule,
+
+    /// <summary>Waits for a scheduled sequence's sources to end, closing its context unless it is kept open.</summary>
+    Finish,
+
+    /// <summary>Closes one of the execution's named contexts.</summary>
+    Close,
+
+    /// <summary>Lays AvSync's transparent layer over the page and answers the point to press.</summary>
+    Arm,
+
+    /// <summary>Stops the execution's sources and closes its contexts.</summary>
+    Release,
+}

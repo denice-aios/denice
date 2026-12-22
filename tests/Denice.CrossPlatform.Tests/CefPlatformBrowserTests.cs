@@ -445,6 +445,7 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
         .Shared(_ => new GraphicsAnnouncements())
         .Shared(_ => new GraphicsProcessReporter())
         .Shared(_ => new ApplicationPageWatch())
+        .Shared(_ => new PageModuleCalls())
         .Shared<IBrowserDiagnostics>(_ => new BrowserDiagnostics())
         .Use<TimeProvider>(_clock)
         .Use<IChromiumRuntime>(_runtime)
