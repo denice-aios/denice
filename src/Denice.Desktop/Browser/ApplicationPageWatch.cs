@@ -14,13 +14,15 @@ namespace Denice.Desktop.Browser;
 /// lasts until the page, its connection or the graphics drawing it are lost. Every wait for a revision shares the one
 /// readiness the watch pursues. <c>webengine.page</c> is Up when a revision is ready, and Down when its renderer ends or its
 /// requested load fails (the page follower reports it as it falls back) or its screen connection closes after it was made;
-/// nothing is reported before then. Thread-safe.
+/// nothing is reported before then. A wait may also ask for the page shown now to be ready from a check that answered after
+/// a moment (<see cref="WhenReadyAfterAsync"/>), as the graphics wait does after a graphics loss. Thread-safe.
 /// One per process, as the browser is, made only in the assembly's Register method.
 /// </summary>
 internal sealed class ApplicationPageWatch
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<long, TaskCompletionSource<PageReadiness>> _waits = [];
+    private readonly List<(long After, TaskCompletionSource<PageReadiness> Wait)> _later = [];
     private PageReadiness? _ready;
     private long _revision;
     private string _missing = "an application page shown";
@@ -79,6 +81,44 @@ internal sealed class ApplicationPageWatch
         }
     }
 
+    /// <summary>
+    /// Waits until the page shown now, whatever its revision, is ready from a check that answered after a moment: at once
+    /// when it is ready now from such a check. A readiness from before the moment (the page's state before a loss the browser
+    /// has not yet taken in) never answers it.
+    /// </summary>
+    /// <param name="after">The moment, the clock's timestamp.</param>
+    /// <param name="stopping">Ends the wait, with the condition the page shown still needs as its message.</param>
+    /// <returns>The readiness.</returns>
+    internal async Task<PageReadiness> WhenReadyAfterAsync(long after, CancellationToken stopping)
+    {
+        var wait = new TaskCompletionSource<PageReadiness>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_ready is { } now && now.ReadyAt > after)
+            {
+                return now;
+            }
+
+            _later.Add((after, wait));
+        }
+
+        try
+        {
+            return await wait.Task.WaitAsync(Timeout.InfiniteTimeSpan, ServiceLookup.Get<TimeProvider>(), stopping).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            long revision;
+            lock (_gate)
+            {
+                _ = _later.RemoveAll(later => ReferenceEquals(later.Wait, wait));
+                revision = _revision;
+            }
+
+            throw new OperationCanceledException(Missing(revision), stopping);
+        }
+    }
+
     /// <summary>The page the watch pursues changed (another revision, browser or connection): its readiness ends.</summary>
     /// <param name="pageRevision">The application-page revision now requested; 0 for none.</param>
     internal void Changed(long pageRevision)
@@ -122,14 +162,21 @@ internal sealed class ApplicationPageWatch
     {
         var ready = new PageReadiness(pageRevision, at);
         TaskCompletionSource<PageReadiness>? wait;
+        List<TaskCompletionSource<PageReadiness>> later;
         lock (_gate)
         {
             _ready = ready;
             _ = _waits.Remove(pageRevision, out wait);
+            later = [.. _later.Where(item => item.After < at).Select(item => item.Wait)];
+            _ = _later.RemoveAll(item => item.After < at);
         }
 
         Report(PartState.Up, string.Create(CultureInfo.InvariantCulture, $"page revision {pageRevision} loaded, connected, drawing and answering"));
         _ = wait?.TrySetResult(ready);
+        foreach (TaskCompletionSource<PageReadiness> each in later)
+        {
+            _ = each.TrySetResult(ready);
+        }
     }
 
     /// <summary>The current application page failed: Down, with why.</summary>

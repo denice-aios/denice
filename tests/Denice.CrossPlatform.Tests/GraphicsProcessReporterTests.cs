@@ -125,10 +125,16 @@ public sealed class GraphicsProcessReporterTests
         Assert.Contains("kevent failed with errno 1.", _console.Error, StringComparison.Ordinal);
     }
 
-    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
-        .Use(RecordingStatus.Create(_status))
-        .Use<IProcessExits>(_exits)
-        .Use(_console.Console)
-        .Use(TestRunClock.Create(new FakeTimeProvider()))
-        .Shared(_ => new GraphicsLosses());
+    // The clock notes when each end was observed, for the graphics wait (GraphicsDiagnosticsTests).
+    private TestLayer Begin()
+    {
+        var clock = new FakeTimeProvider();
+        return TestLookup.Begin(Unfaked.Fail)
+            .Use(RecordingStatus.Create(_status))
+            .Use<IProcessExits>(_exits)
+            .Use(_console.Console)
+            .Use<TimeProvider>(clock)
+            .Use(TestRunClock.Create(clock))
+            .Shared(_ => new GraphicsLosses());
+    }
 }

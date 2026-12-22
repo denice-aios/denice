@@ -12,7 +12,7 @@ namespace Denice.Desktop;
 /// <summary>
 /// Registers the shared desktop core's services: the one desktop run, which is also the browser's frame and audio sink,
 /// its frames thread and that thread's wait, the browser mixer and its core, the one CEF browser with its runtime, view and contained audio sink, its application page's readiness, the Diagnostics module's calls into its page and the browser's Diagnostics over both,
-/// the crash of Chromium's graphics a diagnostics script asks of it, and the announcements and reporter of Chromium's
+/// the crash of Chromium's graphics a diagnostics script asks of it and its matching wait (the graphics' Diagnostics), and the announcements and reporter of Chromium's
 /// graphics process (the OS's exit signal, IProcessExits, is the OS's own), the one reader of the OS's Reduce Motion
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
 /// the CEF library loader, the hold that keeps what a run whose browser did not close still retains undisposed at
@@ -51,6 +51,7 @@ public static class Registration
         r.Shared<GraphicsCrashRequests>(_ => new GraphicsCrashRequests());
         r.Shared<GraphicsLosses>(_ => new GraphicsLosses());
         r.Shared<IGraphicsCrashTrigger>(_ => new GraphicsCrashTrigger());
+        r.Shared<IGraphicsDiagnostics>(_ => new GraphicsDiagnostics());
         r.Shared<GraphicsAnnouncements>(_ => new GraphicsAnnouncements());
         r.Shared<GraphicsProcessReporter>(_ => new GraphicsProcessReporter());
         r.Shared<ContainedAudioSinkMaker>(_ => state => new ContainedAudioSink(state));
