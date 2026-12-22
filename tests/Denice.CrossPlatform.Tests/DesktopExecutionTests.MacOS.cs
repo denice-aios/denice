@@ -201,10 +201,12 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     public Task BrowserAudioReachesTheMixer() => NativeDesktopCompletesWithRenderedContent("browser-audio");
 
     /// <summary>
-    /// Records a tone, the scripted outage's silence, and a tone again after the restart reloads the page, silently: the
-    /// desktop's browser mixer is pulled by an output that reaches no device. The fixture calls the page's play() with a user
-    /// gesture on each load through the debug port, then decodes the MP4 offline: one continuous audio track as long as the
-    /// video, carrying a 440 Hz tone, silence through the outage, and the tone again.
+    /// Records a tone, the silence of a real web-server outage, and a tone again on the recovered page, silently: the
+    /// desktop's browser mixer is pulled by an output that reaches no device. Denice's normal UI runs the two-tone recovery
+    /// script (<see cref="RecoveryToneScript"/>): after the boot show and its sound, Diagnostics plays a 440 Hz tone in the
+    /// page, crashes the web server's host, waits for its observed recovery and plays the tone again. The fixture then decodes
+    /// the MP4 offline: one continuous audio track as long as the video, carrying the tone, silence at least as long as the
+    /// observed outage, and the tone again.
     /// </summary>
     /// <returns>The fixture run.</returns>
     [Fact(Skip = NeedsRealMacHardware)]
@@ -346,7 +348,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);
         int exit = desktop.RunAndShutDown(run => run.Run(application, script.Timeline(clock.GetTimestamp(), _ => { }, () => { })));
-        _ = script.Passed(clock);
+        _ = script.Passed();
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -420,7 +422,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
         // The script passed: the crash failed the live host, the wait observed its loss and the replacement's recovery, and
         // with tones each tone played in a running audio context (the module refuses one that stays suspended).
-        _ = script.Passed(clock);
+        _ = script.Passed();
         ObservedOutage outage = ObservedOutage.Read(lines);
         console.WriteLine(outage.ToString());
 

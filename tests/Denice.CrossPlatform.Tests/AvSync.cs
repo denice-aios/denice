@@ -70,7 +70,7 @@ internal static class AvSync
     /// <param name="stage">Logs a fixture stage.</param>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stop">Stops the waits when the run ends.</param>
-    /// <returns>The flash's path through Chromium, and when its press was sent.</returns>
+    /// <returns>The flash's path through Chromium, and when the fixture read the marker's <c>flash-pressed</c> line.</returns>
     internal static async Task<Flash> TraceMarkerAsync(DevToolsSession session, RunLines lines, string name, Action<string> stage, TimeProvider clock, CancellationToken stop)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -370,7 +370,10 @@ internal static class AvSync
 
     /// <summary>The flash a run showed (<see cref="TraceMarkerAsync"/>).</summary>
     /// <param name="Path">The flash's path through Chromium, or why it was not traced.</param>
-    /// <param name="PressedAt">When the flash's press was sent, a timestamp of the run's clock.</param>
+    /// <param name="PressedAt">
+    /// When the fixture read the marker's <c>flash-pressed</c> line, which the marker writes once the flash's press was sent:
+    /// a timestamp of the run's clock, at or just after the press.
+    /// </param>
     [StructLayout(LayoutKind.Auto)]
     internal readonly record struct Flash(string Path, long PressedAt);
 
