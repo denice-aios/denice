@@ -27,6 +27,8 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     private readonly FakeTimeProvider _clock = new();
     private readonly FakeApplicationHost _host = FakeApplicationHost.Create();
     private readonly List<TestLayer> _layers = [];
+    private readonly TestApplicationObserver _observer = TestApplicationObserver.Create();
+    private readonly RecordingConsole _console = new();
 
     /// <inheritdoc />
     public Task InitializeAsync() => Task.CompletedTask;
@@ -252,15 +254,87 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
         watched.Session.RequestStop();
     }
 
+    [Fact]
+    public void EachReadyAttemptIsObservedWithItsPublishedRevision_AndDetachedBeforeItsTeardown()
+    {
+        FakeRunningApplication first = _host.Serves(5020);
+        _ = _host.Serves(5021);
+        IApplicationSession session = Supervise(_clock, null);
+        session.Start();
+        Until(() => session.State.Address is not null);
+        long firstRevision = session.State.Revision;
+        first.RequestFailure();
+        Until(() => session.State.Address?.Port == 5021);
+        long secondRevision = session.State.Revision;
+        session.RequestStop();
+        Until(() => session.Stopped.IsCompleted);
+
+        _observer.Events.Should().Equal(
+            string.Create(CultureInfo.InvariantCulture, $"observe 5020 revision {firstRevision}"),
+            "detach 5020 torn-down=False",
+            string.Create(CultureInfo.InvariantCulture, $"observe 5021 revision {secondRevision}"),
+            "detach 5021 torn-down=False");
+        first.FailuresRequested.Should().Be(1);
+        first.Disposed.Should().BeTrue("the supervisor tears down the failed host and replaces it");
+    }
+
+    [Fact]
+    public void AFailedStartIsTheWebServerDown()
+    {
+        _host.Fails("busy");
+        IApplicationSession session = Supervise(_clock, null);
+        session.Start();
+        Until(() => _host.Started == 1 && session.State.Error is not null);
+
+        ServiceLookup.Get<IStatus>().Read(IStatus.WebServerApplication).Value.Should().Be(PartState.Down);
+        StatusLines().Should().Equal("status part=webserver.application state=down reason=\"The DENICE server could not start: busy\"");
+        session.RequestStop();
+    }
+
+    [Fact]
+    public async Task MissedProbesUpToTheLimitAreTheWebServerDown()
+    {
+        Watched watched = await WatchAsync(5022, Enumerable.Repeat(Missed, ApplicationSupervisor.MissedProbeLimit).ToArray());
+        _ = _host.Serves(5023);
+
+        (await watched.NextTimerAsync()).Should().Be(FirstRetry);
+        StatusLines().Should().Equal($"status part=webserver.application state=down reason=\"{StoppedAnswering}\"");
+        watched.Session.RequestStop();
+    }
+
+    [Fact]
+    public void DeniceClosing_IsNotTheWebServerDown()
+    {
+        _ = _host.Serves(5024);
+        IApplicationSession session = Supervise(_clock, null);
+        session.Start();
+        Until(() => session.State.Address is not null);
+
+        session.RequestStop();
+        Until(() => session.Stopped.IsCompleted);
+
+        StatusLines().Should().BeEmpty();
+        ServiceLookup.Get<IStatus>().Read(IStatus.WebServerApplication).State.Should().Be(MachineFactState.Unknown);
+    }
+
     private static string MissedNote(int port, int count) => string.Create(
         CultureInfo.InvariantCulture,
         $"The DENICE server at http://127.0.0.1:{port}/ missed a health check ({count} of {ApplicationSupervisor.MissedProbeLimit} in a row before it is restarted).");
+
+    // The status lines, without their times.
+    private string[] StatusLines() =>
+        [.. _console.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => line.StartsWith("status part=", StringComparison.Ordinal))
+            .Select(line => line[..line.LastIndexOf(" ms=", StringComparison.Ordinal)])];
 
     // Begins the test's layer, which ends once the servers are released (see DisposeAsync): the real services, with the
     // given clock and the fake host, and starts a supervisor on it.
     private IApplicationSession Supervise(TimeProvider clock, Action<Uri>? ready, Action<string>? note = null)
     {
-        _layers.Add(TestLookup.Begin(Unfaked.Production).Use(clock).Use<IApplicationHost>(_host));
+        // The status door and the web server's Diagnostics are this test's own, so its reports reach no other test.
+        TestLayer layer = TestLookup.Begin(Unfaked.Production).Use(clock).Use<IApplicationHost>(_host)
+            .Use<IApplicationDiagnosticsOwner>(_observer).Use(_console.Console);
+        _layers.Add(layer.Use<IStatus>(new PartStatus()));
         return ServiceLookup.Get<ApplicationSessionMaker>()(ready, note);
     }
 

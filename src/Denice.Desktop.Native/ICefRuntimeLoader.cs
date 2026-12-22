@@ -28,4 +28,13 @@ public interface ICefRuntimeLoader
     /// <param name="target">What receives the browser's audio.</param>
     /// <returns>The handler to give CEF.</returns>
     CefAudioHandler CreateAudioHandler(ICefAudioTarget target);
+
+    /// <summary>
+    /// Makes the DevTools message observer of one browser, which copies each method result CEF lends (UTF-8 JSON, valid only
+    /// during the call) into a string for <paramref name="answered"/>: its message identifier, whether it succeeded, and its
+    /// JSON result or error.
+    /// </summary>
+    /// <param name="answered">What receives the browser's DevTools method results.</param>
+    /// <returns>The observer to register with the browser's host.</returns>
+    CefDevToolsMessageObserver CreateDevToolsObserver(Action<int, bool, string> answered);
 }

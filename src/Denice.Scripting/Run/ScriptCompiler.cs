@@ -105,14 +105,20 @@ internal sealed class ScriptCompiler
         return new CompiledStep(body, plan);
     }
 
-    // call: the action's method on its object, with constant arguments and the run's stop token.
+    // call: the action's method on its object, with constant arguments and the run's stop token; an action that uses its
+    // run gets this run first, so the same built script runs again with fresh execution data.
     private StepParts Call(CallStep call)
     {
         BoundCall bound = _calls[call];
         ScriptAction action = bound.Action;
         IEnumerable<Expression> arguments = bound.Arguments
-            .Select((value, index) => (Expression)Expression.Constant(value, action.Parameters[index].Type))
+            .Select((value, index) => (Expression)Expression.Constant(value, action.ArgumentTypes[index]))
             .Append(Expression.Property(_run, StoppingProperty));
+        if (action.TakesRun)
+        {
+            arguments = arguments.Prepend(_run);
+        }
+
         Expression? target = action.Target is null ? null : Expression.Constant(action.Target);
         string with = string.Concat(call.With.Select(argument => $" {argument.Name}: {argument.Value}"));
         return new StepParts(Expression.Call(target, action.Method, arguments), $"{call.Action}{with}", bound.Words, []);

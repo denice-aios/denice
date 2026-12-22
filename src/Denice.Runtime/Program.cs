@@ -12,7 +12,6 @@ using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Engine;
-using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Settings;
 using Denice.Updates;
@@ -21,7 +20,7 @@ namespace Denice.Runtime;
 
 /// <summary>
 /// Hosts the entry point for the Denice command-line interface. It is the single composition point: it starts the
-/// service lookup with <see cref="Registration.Register"/>, and every handler gets the services it uses from the lookup
+/// service lookup with <see cref="Registration.Register"/> and ends it when the command ends, and every handler gets the services it uses from the lookup
 /// where it uses them, so console, environment, version, and clock access all run through the owned services. Its commands,
 /// <c>version</c> and <c>settings</c> (with <c>set</c>, <c>reset</c>, <c>history</c>, and <c>restore</c>), are exposed
 /// through System.CommandLine. A long-running command runs through <see cref="LongRunningHost"/> (D6), which checks for a
@@ -63,6 +62,15 @@ internal sealed class Program
         _longRunningCommands = longRunningCommands;
         _host = host;
     }
+
+    /// <summary>
+    /// Makes a run's core-screen channel under a fresh token: the one a <c>gui</c> run attaches to its application server,
+    /// and the one a native test fixture's Diagnostics run is shown on (through Denice.TestHelpers).
+    /// </summary>
+    /// <param name="write">Writes the channel's lines.</param>
+    /// <returns>The channel.</returns>
+    internal static ScreenChannel NewScreenChannel(Action<string> write) =>
+        ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), write);
 
     /// <summary>
     /// Parses the arguments and invokes the matched command; every handler gets its services from the lookup where it uses
@@ -119,17 +127,20 @@ internal sealed class Program
     }
 
     /// <summary>
-    /// The entry point: it starts the service lookup once with every production registration and delegates every bit of
-    /// real work to <see cref="Run"/>, which a test drives inside its own test layer, so <see cref="Main"/> itself is
-    /// never under test.
+    /// The entry point: it runs the app through the service lookup (<see cref="ServiceLookup.Run"/>), which starts it once
+    /// with every production registration, delegates every bit of real work to <see cref="Run"/>, which a test drives
+    /// inside its own test layer, and however the work ends, returning or throwing, disposes every service production built
+    /// (the lookup's own tests prove that), reported by <see cref="ShutdownReport"/>. <see cref="Main"/> is synchronous and
+    /// waits for <see cref="Run"/> here, so that disposal runs on the main thread, the one AppKit and the desktop's window
+    /// belong to, after the desktop has shut its browser engine down and before .NET hands the exit code back to the host.
+    /// <see cref="Main"/> itself is never under test.
     /// </summary>
     /// <param name="args">The command-line arguments.</param>
     /// <returns>The process exit code.</returns>
-    private static Task<int> Main(string[] args)
+    private static int Main(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
-        _ = ServiceLookup.Start(Registration.Register);
-        return new Program(args).Run();
+        return ServiceLookup.Run(Registration.Register, () => new Program(args).Run().GetAwaiter().GetResult(), new ShutdownReport());
     }
 
     private static RootCommand BuildRootCommand(long started)
@@ -234,15 +245,15 @@ internal sealed class Program
     /// </summary>
     private static int RunGui(long started)
     {
-        ScreenChannel channel = ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), ServiceLookup.Get<IConsole>().ErrorWriteLine);
-        using DiagnosticsLaunch? diagnostics = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(DiagnosticsScreen.Create(channel));
+        ScreenChannel channel = NewScreenChannel(ServiceLookup.Get<IConsole>().ErrorWriteLine);
+        using DiagnosticsLaunch? diagnostics = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(channel);
         if (diagnostics?.Load() == false)
         {
             return 1;
         }
 
         // The start's timeline writes its lines to the run output, from main (zero) to the screen's ready; the boot show's
-        // end starts the diagnostics run.
+        // thump starts the diagnostics run.
         IStartupTimeline startup = ServiceLookup.Get<StartupTimelineMaker>()(started, ServiceLookup.Get<IConsole>().WriteLine, () => diagnostics?.Start());
         try
         {

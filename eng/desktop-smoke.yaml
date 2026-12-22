@@ -1,0 +1,9 @@
+language: denice-script/1
+run:
+- call:
+    action: pause
+    with:
+      seconds: 2.5
+- call:
+    action: application.stop
+- end:

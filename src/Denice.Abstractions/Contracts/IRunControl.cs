@@ -3,8 +3,8 @@
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// Ends a desktop run from code, besides the window closing, the browser closing or <c>--run.duration</c>. A diagnostics
-/// script's <c>end</c> uses it (Tim: "THEn at the end of the language will be an end comand that ends the execution and
+/// Ends a desktop run from code, besides the window closing or the browser closing. A diagnostics script's
+/// <c>application.stop</c> and <c>end</c> use it (Tim: "THEn at the end of the language will be an end comand that ends the execution and
 /// the recording will be instructed to stop."): the run's frame loop sees the request on its next tick and leaves
 /// through its normal stop, which stops the recording's intake and finishes the recording. Thread-safe.
 /// </summary>

@@ -23,19 +23,28 @@ internal sealed class ContainedAudioSink : IPlatformBrowserAudioSink
     public void OnAudioStarted(int channels, int sampleRate) => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStarted(channels, sampleRate));
 
     /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
-    {
-        // The samples are borrowed for this call only, so they are copied before the contained call.
-        float[] samples = planarSamples.ToArray();
-        _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioPacket(samples, frames, pts));
-    }
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _state.Contain(new PacketCall(planarSamples, frames, pts));
 
     /// <inheritdoc />
-    public void OnAudioSilentThrough(long pts) => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioSilentThrough(pts));
+    public void OnAudioSilentThrough(long pts) => _state.Contain(new SilenceCall(pts));
 
     /// <inheritdoc />
     public void OnAudioStopped() => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStopped());
 
     /// <inheritdoc />
     public void OnAudioError(string message) => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioError(message));
+
+    // One packet: its samples are the callback's own, borrowed for this call, and are passed on within it, so they need no copy.
+    private readonly ref struct PacketCall(ReadOnlySpan<float> samples, int frames, long pts) : IContainedCall
+    {
+        private readonly ReadOnlySpan<float> _samples = samples;
+
+        public void Run() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioPacket(_samples, frames, pts);
+    }
+
+    // The end of the mixer's silence.
+    private readonly struct SilenceCall(long pts) : IContainedCall
+    {
+        public void Run() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioSilentThrough(pts);
+    }
 }

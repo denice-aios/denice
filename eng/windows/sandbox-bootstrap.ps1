@@ -20,7 +20,7 @@ try {
     }
     & (Join-Path $inputDirectory 'inspect-gpu-host.ps1') -OutputDirectory $output
     Copy-Item -LiteralPath (Join-Path $inputDirectory 'payload') -Destination 'C:\DenicePayload' -Recurse
-    & (Join-Path $inputDirectory 'run-desktop-smoke.ps1') -PayloadDirectory 'C:\DenicePayload' -OutputDirectory $output -HardwareFixtures:$HardwareFixtures
+    & (Join-Path $inputDirectory 'run-desktop-smoke.ps1') -PayloadDirectory 'C:\DenicePayload' -OutputDirectory $output -SmokeScript (Join-Path $inputDirectory 'desktop-smoke.yaml') -HardwareFixtures:$HardwareFixtures
     $exitCode = 0
     $message = if ($HardwareFixtures) { 'Isolated win-x64 hardware fixtures and decoded-output checks passed. Product CEF/audio readiness remains gated.' } else { 'Application execution completed. Hardware graphics and encoding remain subject to evidence review.' }
 } catch {

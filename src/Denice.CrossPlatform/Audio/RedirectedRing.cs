@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.CrossPlatform.Audio;
 
 /// <summary>
@@ -36,6 +38,7 @@ public sealed class RedirectedRing
     public long Pending => Volatile.Read(ref _written) - Math.Max(Volatile.Read(ref _read), Volatile.Read(ref _flushTo));
 
     /// <summary>Gets every frame mixed.</summary>
+    [AllocationFree]
     public long Mixed => Interlocked.Read(ref _mixed);
 
     /// <summary>Gets the cycles in which a playing stream ran out of frames.</summary>
@@ -92,6 +95,7 @@ public sealed class RedirectedRing
     /// <param name="left">The left channel to add into.</param>
     /// <param name="right">The right channel to add into.</param>
     /// <returns>The frames mixed.</returns>
+    [AllocationFree]
     public int MixInto(Span<float> left, Span<float> right)
     {
         long read = Math.Max(Volatile.Read(ref _read), Volatile.Read(ref _flushTo));

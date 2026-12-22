@@ -1,0 +1,1673 @@
+# Temporary type-category decisions: a type's category where no built rule (eng/located-types/CategoryRules.cs) decides
+# it yet, keyed by the type's metadata name, with the commit each decision was made at. This file is scaffolding, not a
+# place to park work: every entry is to become a built rule, after which the entry goes. The types join
+# (eng/types.targets) counts the entries as outstanding work and reports entries whose type no longer exists and entries a
+# built rule disagrees with. Seeded on 2026-12-17 from the hand categories in the design site's type-categories.json
+# (made at commit 1b577196). An entry moved to the type that replaced its own records the old name (movedFrom) and the
+# commit the move was made at (movedAt).
+decisions:
+  - type: Denice.Abstractions.Contracts.ApplicationEndpointRun
+    category: Callback
+    commit: 1b577196
+    reason: "A callback: What an endpoint runs for each connection."
+  - type: Denice.Abstractions.Contracts.CodeSignatureFormat
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Abstractions.Contracts.CodeSignatureStatus
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Abstractions.Contracts.DiagnosticsCard
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Abstractions.Contracts.DirectoryInfoMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Abstractions.Contracts.FileInfoMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Abstractions.Contracts.IApplicationConnection
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by WebSocketApplicationConnection."
+  - type: Denice.Abstractions.Contracts.IBuildInfo
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by BuildInfoReader."
+  - type: Denice.Abstractions.Contracts.IConsole
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by ConsoleAdapter."
+  - type: Denice.Abstractions.Contracts.IDirectoryEnumerator
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by DirectoryEnumeratorAdapter."
+  - type: Denice.Abstractions.Contracts.IDirectoryInfo
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AbstractedDirectoryInfo."
+  - type: Denice.Abstractions.Contracts.IDirectoryWriter
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by DirectoryWriterAdapter."
+  - type: Denice.Abstractions.Contracts.IEnvironment
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by EnvironmentAdapter."
+  - type: Denice.Abstractions.Contracts.IFileInfo
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AbstractedFileInfo."
+  - type: Denice.Abstractions.Contracts.IFileReader
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by FileReaderAdapter."
+  - type: Denice.Abstractions.Contracts.IFileSystemInfo
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AbstractedDirectoryInfo, AbstractedFileInfo, AbstractedFileSystemInfo."
+  - type: Denice.Abstractions.Contracts.IFileWriter
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by FileWriterAdapter."
+  - type: Denice.Abstractions.Contracts.IHelperProcess
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxHelperProcess."
+  - type: Denice.Abstractions.Contracts.IPlatformFileSystem
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by PosixFileSystem, WindowsFileSystem."
+  - type: Denice.Abstractions.Contracts.IPlatformSystem
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxSystem, PosixSystem, WindowsSystem."
+  - type: Denice.Abstractions.Contracts.IRandomGenerator
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by RandomGeneratorAdapter."
+  - type: Denice.Abstractions.Contracts.MachineFactState
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Abstractions.Contracts.OperatingSystemType
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Abstractions.Contracts.PartState
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Abstractions.Contracts.StepState
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Boundaries.BuildInfoReader
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.Boundaries.ConsoleAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.Boundaries.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.Composition.Answered`1
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Built
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Layer
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Lookup
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Problem
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Registrar
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Resolution
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Resolver
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.Scope
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.ServiceLookup
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.Composition.ServiceRegistrationException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from Exception."
+  - type: Denice.Composition.TypeName
+    category: Locator
+    commit: 1b577196
+    reason: "Part of the lookup itself, in Denice.Composition."
+  - type: Denice.CrossPlatform.AbstractedDirectoryInfo
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.AbstractedFileInfo
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.AbstractedFileSystemInfo
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.Browser.StreamState
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.CrossPlatform.DirectoryEnumeratorAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.DirectoryWriterAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.EnvironmentAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.Failures.CallbackFailedException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from Exception."
+  - type: Denice.CrossPlatform.FileReaderAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.FileSystemInfoMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.FileWriterAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.Linux.Browser.AlsaPlaybackStream
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds the handle Chromium holds for its ALSA stream, borrowed, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Linux.Browser.LinuxAlsaOutput
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds the ALSA playback device (_pcm), owned, as a bare nint until it is wrapped."
+    debt: "Holds the ALSA device as a bare nint and is not IDisposable; the device and its writer thread are released only by Stop()."
+  - type: Denice.CrossPlatform.Linux.Browser.LinuxMixerOutput+PulseRenderObserver
+    category: Callback
+    commit: 1b577196
+    reason: "A callback: Called with each block of audio PulseAudio renders."
+  - type: Denice.CrossPlatform.Linux.Browser.LinuxSharedFrame
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource EglImportState in _import."
+  - type: Denice.CrossPlatform.Linux.Browser.PulsePlaybackStream
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds Chromium's PulseAudio stream, mainloop API and time event, borrowed, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Linux.Browser.PulseRedirection+PendingStream
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a PulseAudio context, borrowed, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Linux.Desktop.LinuxDesktopWindow+FrameFence
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a GL sync object (Fence), owned. Not IDisposable yet, as a bare nint until it is wrapped."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+  - type: Denice.CrossPlatform.Linux.Desktop.LinuxGpuContext
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds an xcb connection (_connection), owned, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Linux.Desktop.LinuxOwnedTexture
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource GpuTexture in _texture."
+  - type: Denice.CrossPlatform.Linux.Desktop.LinuxWindow
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds an X11 window and colormap created in the X server, owned; the display connection, borrowed, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Linux.Helpers.HelperProcessMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.Linux.Helpers.LinuxHelperProcess
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.Linux.Native.AlsaPcm
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Native.ElfImage+ImageMemory
+    category: Callback
+    commit: 1b577196
+    reason: "A callback: Reads native memory at an address."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.ElfImage.ImageMemory
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics
+    category: Interop
+    commit: 1b577196
+    reason: "Interop class."
+    debt: "Owns the EGL display, context and surface as raw nint, with no SafeHandle and no IDisposable; released only if the caller calls DestroySurface, DestroyContext and Terminate."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.EglGraphics
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics+CreateImageFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.EglGraphics.CreateImageFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics+DestroyImageFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.EglGraphics.DestroyImageFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglGraphics+ImageTargetFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.EglGraphics.ImageTargetFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.EglImportState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SkiaSharp in Gl. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.EglImportState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlSyncWait
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlSyncWait
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+BindFramebufferFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.BindFramebufferFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+BindTextureFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.BindTextureFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+CheckFramebufferStatusFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.CheckFramebufferStatusFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+ClearColorFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.ClearColorFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+ClearFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.ClearFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+ClientWaitSyncFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.ClientWaitSyncFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+DeleteFramebuffersFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.DeleteFramebuffersFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+DeleteSyncFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.DeleteSyncFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+DeleteTexturesFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.DeleteTexturesFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+FenceSyncFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.FenceSyncFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+FinishFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.FinishFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+FlushFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.FlushFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+FramebufferTextureFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.FramebufferTextureFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+GenFramebuffersFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.GenFramebuffersFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+GenTexturesFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.GenTexturesFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+GetErrorFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.GetErrorFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+GetIntegerFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.GetIntegerFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+GetStringAtFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.GetStringAtFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+GetStringFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.GetStringFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+TexParameterFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.TexParameterFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GlesFunctions+TextureStorageFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GlesFunctions.TextureStorageFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.GpuTexture
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SkiaSharp in Backend. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.GpuTexture
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.IEglGraphics
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by EglGraphics."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.IEglGraphics
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Desktop.SkiaCreation
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Desktop.SkiaCreation
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.CudaDriver
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.CudaDriver
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.CudaDriver+CudaCopy2D
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.CudaDriver.CudaCopy2D
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.CudaDriver+DestroyNotify
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.CudaDriver.DestroyNotify
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstHardwareEncoder
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a GStreamer element (_element), owned, as a bare nint until it is wrapped."
+    movedFrom: Denice.CrossPlatform.Linux.Recording.GstHardwareEncoder
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstMedia
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.GstMedia
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstMedia+GObjectParamSpecHeader
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.GstMedia.GObjectParamSpecHeader
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstMedia+GObjectValue
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.GstMedia.GObjectValue
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstMedia+IsInitializedFunction
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native function signature (a GL function pointer type), so C# can call the native function."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.GstMedia.IsInitializedFunction
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstMedia+ValueSetter`1
+    category: Callback
+    commit: 1b577196
+    reason: "A callback: A private helper signature inside one class."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.GstMedia.ValueSetter`1
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.GstRecordingGraph
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds SafeHandle in _file."
+    movedFrom: Denice.CrossPlatform.Linux.Recording.GstRecordingGraph
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.ICudaDriver
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by CudaDriver."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.ICudaDriver
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.IGstMedia
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by GstMedia."
+    movedFrom: Denice.CrossPlatform.Linux.Hardware.Recording.IGstMedia
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.LinuxCudaContext
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a CUDA context, graphics resource and stream, owned, as a bare nint until it is wrapped."
+    movedFrom: Denice.CrossPlatform.Linux.Recording.LinuxCudaContext
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.Hardware.Recording.LinuxCudaContext+DeviceFrame
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a CUDA event (CopyEvent), owned, as a bare nint until it is wrapped."
+    movedFrom: Denice.CrossPlatform.Linux.Recording.LinuxCudaContext.DeviceFrame
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.IAlsaPcm
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AlsaPcm."
+  - type: Denice.CrossPlatform.Linux.Native.IAlsaRedirectionHost
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AlsaPcm."
+  - type: Denice.CrossPlatform.Linux.Native.IAlsaRedirectionTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class AlsaPcm calls back into it."
+  - type: Denice.CrossPlatform.Linux.Native.IImagePatcher
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxImagePatcher, MacImagePatcher, WindowsImagePatcher."
+  - type: Denice.CrossPlatform.Linux.Native.IPulseAudio
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by PulseAudio."
+  - type: Denice.CrossPlatform.Linux.Native.IPulseRedirectionHost
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by PulseAudio."
+  - type: Denice.CrossPlatform.Linux.Native.IPulseRedirectionTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class PulseAudio calls back into it."
+  - type: Denice.CrossPlatform.Linux.Native.IPulseStreamReader
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class PulseAudio calls back into it."
+  - type: Denice.CrossPlatform.Linux.Native.IPulseStreamWriter
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class PulseAudio calls back into it."
+  - type: Denice.CrossPlatform.Linux.Native.ISymbolLookupTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class LinuxImagePatcher calls back into it."
+  - type: Denice.CrossPlatform.Linux.Native.IX11Display
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by X11Display."
+  - type: Denice.CrossPlatform.Linux.Native.IX11ErrorTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class X11Display calls back into it."
+  - type: Denice.CrossPlatform.Linux.Native.LinuxImagePatcher
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Native.LinuxProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits
+    movedAt: 604cd8ac
+  - type: Denice.CrossPlatform.Linux.Native.LinuxProcessExits+ChildInfo
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits+ChildInfo
+    movedAt: 604cd8ac
+  - type: Denice.CrossPlatform.Linux.Native.LinuxProcessExits+PollEntry
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.LinuxProcessExits+PollEntry
+    movedAt: 604cd8ac
+  - type: Denice.CrossPlatform.Linux.Native.PulseAudio
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Native.PulseAudio+ModuleCallback`1
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a PulseAudio mainloop, borrowed, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Linux.Native.PulseBufferAttributes
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Linux.Native.PulseCallback
+    category: Callback
+    commit: 1b577196
+    reason: "A function pointer type: a libpulse callback and its userdata."
+  - type: Denice.CrossPlatform.Linux.Native.PulseConnection
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a PulseAudio mainloop and context, owned, as a bare nint until it is wrapped."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.PulseConnection
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.PulseSampleSpec
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Linux.Native.PulseTimeValue
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Linux.Native.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.Linux.Native.ServerAnswer
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+    movedFrom: Denice.CrossPlatform.Linux.Browser.ServerAnswer
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Linux.Native.X11Display
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Native.X11Event
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Linux.Native.X11VisualInfo
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Linux.Native.X11WindowAttributes
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Linux.Posix.LinuxPosixVariant
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Posix.LinuxSystem
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Linux.Recording.AudioInputMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.Linux.Recording.RecordingFileMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.Linux.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.MacOS.Browser.ConverterInput
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds RedirectedStream's StreamRateConverter. Borrowed: another type releases it."
+  - type: Denice.CrossPlatform.MacOS.Browser.ConverterInputMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.MacOS.Browser.RedirectedStream
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource StreamRateConverter in Converter."
+  - type: Denice.CrossPlatform.MacOS.Browser.StreamRateConverter
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds SafeHandle in _converter."
+  - type: Denice.CrossPlatform.MacOS.Desktop.MacGpuWindow+Pool
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds an autorelease pool (_pool), owned, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.MacOS.Native.AccessibilityDisplay
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.AppKitApplication
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.AppKitApplication+Activity
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds an NSProcessInfo activity (_activity), owned, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioConverterHandle
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 1: derives from SafeHandle."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioOutputUnit
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 1: derives from SafeHandle."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioRenderCallback
+    category: Callback
+    commit: 1b577196
+    reason: "A function pointer type: an AURenderCallback and its context."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioSampleTiming
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioStreamFormat
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioToolbox
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.AudioToolbox+ComponentDescription
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.CocoaPoint
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.CocoaRange
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.CocoaRect
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.CocoaSize
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.CoreFoundation
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.CoreMedia
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Desktop.IMetalWindow
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by MetalWindow."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Desktop.IMetalWindow
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Desktop.MetalImportState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SkiaSharp in Context. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Desktop.MetalImportState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Desktop.MetalPicture
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SafeHandle in Texture. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Desktop.MetalPicture
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Desktop.MetalSignalState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SafeHandle in Event. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Desktop.MetalSignalState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Desktop.MetalWindow
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Desktop.MetalWindow
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Desktop.MetalWindowState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SkiaSharp in Context. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Desktop.MetalWindowState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.AudioInputState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SafeHandle in Input."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.AudioInputState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.IPixelBuffer
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by PixelBuffer."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.IPixelBuffer
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.IVideoWriter
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by VideoWriter."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.IVideoWriter
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.PixelBuffer
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.PixelBuffer
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.PixelBufferState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SafeHandle in Handle."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.PixelBufferState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.VideoWriter
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.VideoWriter
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.Hardware.Recording.VideoWriterState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SafeHandle in Adaptor."
+    movedFrom: Denice.CrossPlatform.MacOS.Hardware.Recording.VideoWriterState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.MacOS.Native.IAccessibilityDisplay
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AccessibilityDisplay."
+  - type: Denice.CrossPlatform.MacOS.Native.IAccessibilityDisplayTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class AccessibilityDisplay calls back into it."
+  - type: Denice.CrossPlatform.MacOS.Native.IAppKitApplication
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AppKitApplication."
+  - type: Denice.CrossPlatform.MacOS.Native.IAudioConverterSource
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class AudioToolbox calls back into it."
+  - type: Denice.CrossPlatform.MacOS.Native.IAudioRenderTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class AudioToolbox calls back into it."
+  - type: Denice.CrossPlatform.MacOS.Native.IAudioToolbox
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by AudioToolbox."
+  - type: Denice.CrossPlatform.MacOS.Native.IAudioUnitHookTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class AudioToolbox calls back into it."
+  - type: Denice.CrossPlatform.MacOS.Native.ICoreFoundation
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by CoreFoundation."
+  - type: Denice.CrossPlatform.MacOS.Native.ICoreMedia
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by CoreMedia."
+  - type: Denice.CrossPlatform.MacOS.Native.IImagePatcher
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxImagePatcher, MacImagePatcher, WindowsImagePatcher."
+  - type: Denice.CrossPlatform.MacOS.Native.INativeMemory
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by NativeMemoryCopier."
+  - type: Denice.CrossPlatform.MacOS.Native.IObjectiveCRuntime
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by ObjectiveCRuntime."
+  - type: Denice.CrossPlatform.MacOS.Native.ISpeechSynthesizerHook
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by SpeechSynthesizerHook."
+  - type: Denice.CrossPlatform.MacOS.Native.ISpeechSynthesizerTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class SpeechSynthesizerHook calls back into it."
+  - type: Denice.CrossPlatform.MacOS.Native.MacImagePatcher
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.MacProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.MacOS.Browser.MacProcessExits
+    movedAt: 6983657d
+  - type: Denice.CrossPlatform.MacOS.Native.MacProcessExits+KernelEvent
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.MacOS.Browser.MacProcessExits+KernelEvent
+    movedAt: 6983657d
+  - type: Denice.CrossPlatform.MacOS.Native.NativeMemoryCopier
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.ObjectiveCRuntime
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Native.ObjectiveCRuntime+SuperTarget
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.PresentationTime
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.MacOS.Native.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.MacOS.Native.RetainedObject
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 1: derives from SafeHandle."
+  - type: Denice.CrossPlatform.MacOS.Native.RetainedObject+Release
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.CrossPlatform.MacOS.Native.SpeechSynthesizerHook
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Posix.MacPosixVariant
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Posix.PosixSystem
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.MacOS.Recording.RecordedAudio
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a RecordedAudioState, released by MacVideoEncoder. Borrowed: another type releases it."
+  - type: Denice.CrossPlatform.MacOS.Recording.RecordedAudioMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.MacOS.Recording.RecordedAudioState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource AudioInputState in Input."
+  - type: Denice.CrossPlatform.PlatformServices
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.Posix.IPosixVariant
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxPosixVariant, MacPosixVariant."
+  - type: Denice.CrossPlatform.Posix.PosixFileSystem
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Posix.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.RandomGeneratorAdapter
+    category: Interop
+    commit: 1b577196
+    reason: "Primitive owner: the owned primitive table (DN0011) names it as the one class allowed to use its raw .NET primitive."
+  - type: Denice.CrossPlatform.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.Windows.Browser.RedirectedClientMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.Windows.Browser.WaveOutSourceMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.Windows.Desktop.GlPicture
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds an EGL image (Image), owned. Not IDisposable yet, as a bare nint until it is wrapped."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+  - type: Denice.CrossPlatform.Windows.Desktop.WindowsGpuContext
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource GpuDeviceState in _device."
+  - type: Denice.CrossPlatform.Windows.Desktop.WindowsPicture
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds two GpuTextureState textures, released by WindowsSharedFrame. Borrowed: another type releases it."
+  - type: Denice.CrossPlatform.Windows.Desktop.WindowsSharedFrame
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource GpuFenceState in _completion."
+  - type: Denice.CrossPlatform.Windows.Desktop.WindowsSharedFrame+CompletionStep
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.CrossPlatform.Windows.Desktop.WindowsWindow
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a Win32 window (_handle), owned, as a bare nint until it is wrapped."
+  - type: Denice.CrossPlatform.Windows.Native.ComActivationHooks
+    category: Callback
+    commit: 1b577196
+    reason: "A function pointer type: the replacement CoCreateInstance and CoGetClassObject functions."
+  - type: Denice.CrossPlatform.Windows.Native.ComRuntime
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Windows.Native.DeviceEnumeratorMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.DeviceEnumeratorMaker
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.Angle
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.Angle
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuDevice
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuDevice
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuDeviceState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Commands. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuDeviceState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuFence
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuFence
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuFenceState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Commands. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuFenceState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuFormat
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuFormat
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuSharedFence
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuSharedFence
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuSharedFenceState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Commands. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuSharedFenceState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuTexture
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuTexture
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuTextureState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Texture. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuTextureState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GpuTextureUse
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GpuTextureUse
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GraphicsAdapters
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GraphicsAdapters
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.GraphicsAdaptersState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Factory. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.GraphicsAdaptersState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.IAngle
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by Angle."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.IAngle
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.IGpuDevice
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by GpuDevice."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.IGpuDevice
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.IGpuFence
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by GpuFence."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.IGpuFence
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.IGpuSharedFence
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by GpuSharedFence."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.IGpuSharedFence
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.IGpuTexture
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by GpuTexture."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.IGpuTexture
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.IGraphicsAdapters
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by GraphicsAdapters."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.IGraphicsAdapters
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Desktop.SkiaGpuState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds SkiaSharp in Context. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Desktop.SkiaGpuState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.IMediaReader
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by MediaReader."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.IMediaReader
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.ISinkWriter
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by SinkWriter."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.ISinkWriter
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.IVideoProcessor
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by VideoProcessor."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.IVideoProcessor
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.MediaReader
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.MediaReader
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.MediaReaderState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Reader. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.MediaReaderState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.SinkWriter
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.SinkWriter
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.SinkWriterState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Manager. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.SinkWriterState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.VideoProcessor
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.VideoProcessor
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Hardware.Recording.VideoProcessorState
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 3: handed out by an interface; holds Vortice in Enumerator. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+    movedFrom: Denice.CrossPlatform.Windows.Hardware.Recording.VideoProcessorState
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IAudioClient
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IAudioClient
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IAudioClock
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IAudioClock
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IAudioRenderClient
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IAudioRenderClient
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IComActivationProbe
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class ComRuntime calls back into it."
+    debt: "Unclear category: it is a callback interface that ComRuntime calls into, but it is registered in the lookup (Denice.CrossPlatform.Windows.Proof/Registration.cs), and Callback's definition says not registered."
+  - type: Denice.CrossPlatform.Windows.Native.IComActivationTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class ComRuntime calls back into it."
+    debt: "Unclear category: it is a callback interface that ComRuntime calls into, but it is registered in the lookup (Denice.CrossPlatform.Windows/Windows/PlatformServices.cs), and Callback's definition says not registered."
+  - type: Denice.CrossPlatform.Windows.Native.IComRuntime
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by ComRuntime."
+  - type: Denice.CrossPlatform.Windows.Native.IImagePatcher
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxImagePatcher, MacImagePatcher, WindowsImagePatcher."
+  - type: Denice.CrossPlatform.Windows.Native.IMMDevice
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IMMDevice
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IMMDeviceEnumerator
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IMMDeviceEnumerator
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IMMEndpoint
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IMMEndpoint
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IMMNotificationClient
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IMMNotificationClient
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.ISequentialStream
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.ISequentialStream
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.ISpStreamFormat
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.ISpStreamFormat
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IStream
+    category: External
+    commit: 1b577196
+    reason: "A copy of a Windows COM interface, with the method order and GUID Windows defines."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.IStream
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.IWaveOutHooks
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by WaveOutHooks."
+  - type: Denice.CrossPlatform.Windows.Native.IWaveOutTarget
+    category: Callback
+    commit: 1b577196
+    reason: "A callback interface: Denice implements it and the Interop class WaveOutHooks calls back into it."
+    debt: "Unclear category: it is a callback interface that WaveOutHooks calls into, but it is registered in the lookup (Denice.CrossPlatform.Windows/Windows/PlatformServices.cs), and Callback's definition says not registered."
+  - type: Denice.CrossPlatform.Windows.Native.IWin32Window
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by Win32Window."
+  - type: Denice.CrossPlatform.Windows.Native.Overlapped
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.Overlapped
+    movedAt: ecb1ec40
+  - type: Denice.CrossPlatform.Windows.Native.RedirectingDevice
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a COM device. The COM wrapper releases the object itself; no Denice code releases it."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.RedirectingDevice
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.RedirectingEnumerator
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a COM device enumerator. The COM wrapper releases the object itself; no Denice code releases it."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.RedirectingEnumerator
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.CrossPlatform.Windows.Native.WaveOutHooks
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Windows.Native.Win32Window
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Windows.Native.Win32Window+MouseTracking
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Windows.Native.Win32Window+WindowClass
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+  - type: Denice.CrossPlatform.Windows.Native.Win32Window+WindowMessage
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.Native.WindowMessage
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Win32Window+WindowPoint
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.Native.WindowPoint
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.Win32Window+WindowRectangle
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.Native.WindowRectangle
+    movedAt: 41bdd8e1
+  - type: Denice.CrossPlatform.Windows.Native.WinRtActivationHooks
+    category: Callback
+    commit: 1b577196
+    reason: "A function pointer type: the replacement RoActivateInstance, RoGetActivationFactory and ActivateAudioInterfaceAsync functions."
+  - type: Denice.CrossPlatform.Windows.Native.WindowsImagePatcher
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Windows.Native.WindowsProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.CrossPlatform.Windows.Browser.WindowsProcessExits
+    movedAt: ecb1ec40
+  - type: Denice.CrossPlatform.Windows.Native.WintrustData
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.WintrustData
+    movedAt: ecb1ec40
+  - type: Denice.CrossPlatform.Windows.Native.WintrustFileInfo
+    category: External
+    commit: 1b577196
+    reason: "A copy of a native struct, laid out byte for byte the way the OS or native library defines it."
+    movedFrom: Denice.CrossPlatform.Windows.WintrustFileInfo
+    movedAt: ecb1ec40
+  - type: Denice.CrossPlatform.Windows.Recording.MediaSessionMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.CrossPlatform.Windows.Recording.Nv12Pool
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource GpuDeviceState in _device."
+  - type: Denice.CrossPlatform.Windows.Recording.WindowsVideoConverter
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds Resource VideoProcessorState in _processor."
+  - type: Denice.CrossPlatform.Windows.WindowsFileSystem
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.CrossPlatform.Windows.WindowsSystem
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+  - type: Denice.Desktop.Audio.AudioDeviceException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from InvalidOperationException."
+  - type: Denice.Desktop.Audio.RedirectionException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from InvalidOperationException."
+  - type: Denice.Desktop.Browser.BrowserFrameException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from InvalidOperationException."
+  - type: Denice.Desktop.Browser.BrowserHandle
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds a CEF browser, released by CEF. Borrowed: another type releases it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Application
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Client
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Display
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Lifetime
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Loading
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Pumping
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.CefChromiumRuntime+Requests
+    category: Interop
+    commit: 1b577196
+    reason: "CEF handler: derives from a CEF handler type, and CEF calls into it."
+  - type: Denice.Desktop.Browser.ContainedAudioSinkMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Desktop.Browser.IProcessExits
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by LinuxProcessExits, MacProcessExits, WindowsProcessExits."
+  - type: Denice.Desktop.Browser.PageCheck+Stage
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.BrowserLayer
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.DesktopFrames
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: creates the OrbScene (Skia) and disposes it in EndDrawing. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+  - type: Denice.Desktop.Frames.LayerPictures+Owner
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.OrbClip
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.OrbFrameStage
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.OrbMotion+ValueReader`1
+    category: Callback
+    commit: 1b577196
+    reason: "A callback: A private helper signature inside one class."
+  - type: Denice.Desktop.Frames.OrbScene
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds SkiaSharp in _sprite."
+  - type: Denice.Desktop.Frames.SceneLayout
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: holds DesktopFrames' OrbScene. Borrowed: another type releases it."
+  - type: Denice.Desktop.Frames.ShapeBase
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: creates an SKPath (Curves) and is responsible for it, but never disposes it. Not IDisposable yet."
+    debt: "Holds an owned native thing but is not IDisposable, so nothing makes its holder release it."
+  - type: Denice.Desktop.Frames.ShapeDepthKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.ShapeFacing
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.ShapeKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.ShapeMaterialKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.ShapeMoves
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Frames.ShapePainter
+    category: Resource
+    commit: 1b577196
+    reason: "Rule 2: IDisposable; holds SkiaSharp in _paint."
+  - type: Denice.Desktop.Frames.ShapeSurface
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Native.CefRuntimeLoader
+    category: Interop
+    commit: 1b577196
+    reason: "Native owner: the native owner table names it as the one class allowed to call its native library."
+    movedFrom: Denice.Desktop.Browser.CefRuntimeLoader
+    movedAt: 29987f20
+  - type: Denice.Desktop.Native.ICefRuntimeLoader
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by CefRuntimeLoader."
+    movedFrom: Denice.Desktop.Browser.ICefRuntimeLoader
+    movedAt: 29987f20
+  - type: Denice.Desktop.Recording.AudioWriteKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Desktop.Recording.RecordingException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from IOException."
+  - type: Denice.Desktop.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.Engine.ApplicationConnectionMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Engine.ApplicationServer
+    category: Interop
+    commit: 1b577196
+    reason: "Network: runs the local ASP.NET Core web server that serves Denice's page and its WebSocket endpoints."
+  - type: Denice.Engine.ApplicationSessionMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Engine.Diagnostics.LogoBrand
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Engine.IRunningApplication
+    category: Interop
+    commit: 1b577196
+    reason: "The interface of an Interop class: implemented by ApplicationServer."
+  - type: Denice.Engine.Messages.MessageException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from Exception."
+  - type: Denice.Engine.Messages.MessageKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Engine.Messages.MessageSide
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Engine.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.Engine.RunningApplicationMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Engine.StartupTimelineMaker
+    category: Factory
+    commit: 1b577196
+    reason: "A maker: registered in the lookup and called to create a new object each time."
+  - type: Denice.Engine.WebSocketApplicationConnection
+    category: Interop
+    commit: 1b577196
+    reason: "Interop class."
+    debt: "ServeAsync carries [SuppressMessage] for CA1031 (do not catch general exception types)."
+  - type: Denice.Runtime.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.Scripting.Registration
+    category: Locator
+    commit: 1b577196
+    reason: "Its Register method fills the lookup with this assembly's registrations."
+  - type: Denice.Scripting.Script.CompareKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Scripting.Script.LogicKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Scripting.ScriptException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from Exception."
+  - type: Denice.Scripting.ScriptGate
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Scripting.Values.ScriptStepException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from Exception."
+  - type: Denice.Scripting.Values.ScriptValueKind
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Updates.InstallResult
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Updates.UpdateChannel
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Updates.UpdateRequest
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Updates.UpdateResult
+    category: Enum
+    commit: 1b577196
+    reason: "A C# enum."
+  - type: Denice.Yaml.YamlException
+    category: Exception
+    commit: 1b577196
+    reason: "Derived from FormatException."

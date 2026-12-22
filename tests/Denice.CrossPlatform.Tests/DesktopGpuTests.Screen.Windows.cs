@@ -58,21 +58,21 @@ public sealed partial class DesktopGpuTests
             Path.Combine(directory, name + "-status.txt"));
     }
 
-    private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+    private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.Run);
 
-    private static void AssertDiagnostics(TestLayer t, string output) => RecordScreen(t, output, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), stage, run, statistics));
+    private static void AssertDiagnostics(TestLayer t, string output) => RecordScreen(t, output, "diagnostics", DiagnosticsSlice.Run);
 
     /// <summary>Records a screen slice to hardware-fixture-output/{name}-windows.mp4.</summary>
-    private static void RecordScreen(TestLayer t, string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
+    private static void RecordScreen(TestLayer t, string output, string name, Func<TestLayer, TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string recording = Path.Combine(output, name + "-windows.mp4");
 
         // The fixture child measures real time on the real clock; the browser's audio goes to the fixture's mixer output.
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using var speakers = new FakeMixerOutput();
-        _ = t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
+        _ = t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(t, clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
         FixtureChildProcess.Stage("checking the recording");
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new WindowsRecordingDecoder());
         FixtureChildProcess.Stage("recording checked");

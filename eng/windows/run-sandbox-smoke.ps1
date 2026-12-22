@@ -44,6 +44,8 @@ try {
     foreach ($script in @('sandbox-bootstrap.ps1', 'inspect-gpu-host.ps1', 'run-desktop-smoke.ps1', 'read-sandbox-result.ps1')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination $inputDirectory
     }
+    # The desktop smoke's Diagnostics script, which run-desktop-smoke.ps1 runs.
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../desktop-smoke.yaml') -Destination $inputDirectory
     $jobId = [Guid]::NewGuid()
     $configPath = Join-Path $work 'denice.wsb'
     $settings = New-Object Xml.XmlWriterSettings

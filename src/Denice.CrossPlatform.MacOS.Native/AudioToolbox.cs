@@ -114,6 +114,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     public int Render(Handle callback, AudioCycleTime time, RenderBufferList buffers, int channels, int frames) =>
         Pull(OwnHandles.Value<ClientRenderCallback, AudioRenderCallback>(callback), time, buffers, channels, frames);
 
@@ -153,6 +154,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     public int Convert(Handle converter, RenderBufferList output, int frames, out int produced)
     {
         AudioConverterHandle owned = Converter(converter);

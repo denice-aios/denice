@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
@@ -10,7 +11,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <param name="ChannelsPerFrame">The channel count.</param>
 /// <param name="BitsPerChannel">The bits per sample.</param>
 [StructLayout(LayoutKind.Auto)]
-public readonly record struct OutputUnitFormat(double SampleRate, uint Flags, uint ChannelsPerFrame, uint BitsPerChannel)
+public readonly record struct OutputUnitFormat([property: AllocationFree] double SampleRate, [property: AllocationFree] uint Flags, [property: AllocationFree] uint ChannelsPerFrame, [property: AllocationFree] uint BitsPerChannel)
 {
     /// <summary>Gets a value indicating whether the samples are packed native floats, one channel per buffer: the layout the
     /// mixer pulls.</summary>

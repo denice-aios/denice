@@ -36,6 +36,8 @@
     new, is a located implementation; any other shape locates only T), read by the located-types pass (eng/located-types),
     which loads every project with resolved symbols once per OS and takes the union over every OS; empty for a Rust package.
     A registration the pass cannot resolve on any OS is named in the build log, never guessed.
+    Beside it, the pass writes the packaged project's closure for each OS (eng/obj/types/expected.txt, one
+    rid<tab>assembly per line), the list the types join checks for completeness (eng/types.targets).
 
     DeniceWriteBinaryCategories runs after restore and before compile, in the one shared project eng/binary-categories.proj
     (DeniceWriteBinaryCategoriesOnce): once before the projects of a solution build (Directory.Solution.targets), and
@@ -69,9 +71,15 @@
     <_DeniceLocatedTypesProjects>$(MSBuildThisFileDirectory)obj/located-types/projects.txt</_DeniceLocatedTypesProjects>
     <_DeniceLocatedTypesFile>$(MSBuildThisFileDirectory)obj/located-types/located.tsv</_DeniceLocatedTypesFile>
     <_DeniceLocatedTypesStamp>$(MSBuildThisFileDirectory)obj/located-types/located.stamp</_DeniceLocatedTypesStamp>
+    <!-- The packaged project's closure per OS, which the types join (eng/types.targets) checks against. -->
+    <_DeniceTypesExpected>$(MSBuildThisFileDirectory)obj/types/expected.txt</_DeniceTypesExpected>
     <_DeniceDotnet>$(DOTNET_HOST_PATH)</_DeniceDotnet>
     <_DeniceDotnet Condition="'$(_DeniceDotnet)' == ''">dotnet</_DeniceDotnet>
   </PropertyGroup>
+
+  <ItemGroup>
+    <_DeniceShippedOsRid Include="$(_DeniceShippedOsRids)" />
+  </ItemGroup>
 
   <!-- The pass runs in one shared project, eng/binary-categories.proj, asked the same way from every place that needs the
        file (Directory.Solution.targets before a solution build, Directory.Build.targets before each project's compile).
@@ -159,7 +167,7 @@
        alone (eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad), never needing an OS's native payload, so every
        project loads for its own OS on every machine. The pass first restores every project it loads, for each target OS,
        with the same properties (eng/located-types/ProjectScan.cs, RestoreAsync, into each project's obj/located/<rid>/,
-       Directory.Build.props), so a build that restored only some projects (a build of one project) still loads them all.
+       set as a global property, so it reaches every project), so a build that restored only some projects (a build of one project) still loads them all.
        Its result depends only on those files, so every machine, local or CI, writes the same list; the build log gives
        its SHA-256 hash, to compare machines. A project that does not load for a target OS it is for fails the build (the
        pass exits 3 and names each one on its error output); the stamp of the last run is deleted before the pass runs, so
@@ -199,10 +207,22 @@
            Text="Binary categories: $(_DeniceShippedRootsFile) must name one SHIPPED_DOTNET_PROJECT and at least one *_CRATE." />
   </Target>
 
+  <!-- The packaged .NET project's closure, once per OS: each name carries the RID as Rid. -->
+  <Target Name="_DeniceShippedPerOs" DependsOnTargets="_DeniceReadShippedRoots" Outputs="%(_DeniceShippedOsRid.Identity)" Returns="@(_DeniceShippedPerOsResult)">
+    <MSBuild Projects="@(_DeniceShippedProject)" Targets="DeniceShippedBinaryNames"
+             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceShippedThisOs" />
+    </MSBuild>
+    <ItemGroup>
+      <_DeniceShippedPerOsResult Include="@(_DeniceShippedThisOs)" Rid="%(_DeniceShippedOsRid.Identity)" />
+      <_DeniceShippedThisOs Remove="@(_DeniceShippedThisOs)" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="DeniceWriteBinaryCategories"
           DependsOnTargets="_DeniceFindBinaryCategoryInputs;_DeniceReadShippedRoots;DeniceWriteLocatedTypes"
           Inputs="@(_DeniceDotnetProject);@(_DeniceBuildFile);@(_DeniceCargoManifest);$(_DeniceShippedRootsFile);$(_DeniceLocatedTypesFile)"
-          Outputs="$(DeniceBinaryCategoriesFile)">
+          Outputs="$(DeniceBinaryCategoriesFile);$(_DeniceTypesExpected)">
     <!-- .NET: every project's assembly name, the analyzers they reference, and the packaged project's closure per OS. -->
     <MSBuild Projects="@(_DeniceDotnetProject)" Targets="GetTargetPath" Properties="$(_DeniceBinaryQuery)" BuildInParallel="true">
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceDotnetTargetPath" />
@@ -212,13 +232,15 @@
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryAnalyzer" />
     </MSBuild>
     <ItemGroup>
-      <_DeniceShippedOsRid Include="$(_DeniceShippedOsRids)" />
       <_DeniceBinary Include="@(_DeniceDotnetTargetPath->'%(Filename)')" />
     </ItemGroup>
-    <MSBuild Projects="@(_DeniceShippedProject)" Targets="DeniceShippedBinaryNames"
-             Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
-      <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryShipped" />
-    </MSBuild>
+    <CallTarget Targets="_DeniceShippedPerOs">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeniceShippedPerOsName" />
+    </CallTarget>
+    <ItemGroup>
+      <_DeniceBinaryShipped Include="@(_DeniceShippedPerOsName)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_DeniceTypesExpected)" Lines="@(_DeniceShippedPerOsName->'%(Rid)%09%(Identity)')" Overwrite="true" />
     <MSBuild Projects="@(_DeniceDotnetProject)" Targets="DeniceBinaryReferences"
              Properties="$(_DeniceBinaryQuery);DenicePlatformRid=%(_DeniceShippedOsRid.Identity)" BuildInParallel="true">
       <Output TaskParameter="TargetOutputs" ItemName="_DeniceBinaryReference" />

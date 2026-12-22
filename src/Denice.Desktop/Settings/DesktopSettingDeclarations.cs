@@ -25,7 +25,6 @@ internal sealed class DesktopSettingDeclarations : ISettingDeclarations
         WebEngineSettings.GpuProcess,
         RecordingSettings.Size,
         RunSettings.Record,
-        RunSettings.Duration,
         RunSettings.DiagnosticsScript,
     ];
 }

@@ -26,6 +26,16 @@
   <ItemGroup>
     <Compile Include="../Shared/LongRunningTestCommand.cs" Link="Shared/LongRunningTestCommand.cs" />
     <Compile Include="../Shared/UnstableTestsProgram.cs" Link="Shared/UnstableTestsProgram.cs" />
+    <Compile Include="../Shared/FixtureActions.cs" Link="Shared/FixtureActions.cs" />
+    <Compile Include="../Shared/TestActions.cs" Link="Shared/TestActions.cs" />
+    <Compile Include="../Shared/ExampleScripts.cs" Link="Shared/ExampleScripts.cs" />
+  </ItemGroup>
+
+  <!-- The specification's example scripts the native fixtures run, one file each, embedded once per project and loaded by
+       the fixtures and the unit tests alike (ExampleScripts), never copied into test source. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../Shared/Scripts/*.yaml" LinkBase="Shared/Scripts" LogicalName="Denice.Scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../eng/desktop-smoke.yaml" Link="Shared/Scripts/desktop-smoke.yaml" LogicalName="Denice.Scripts.desktop-smoke.yaml" />
   </ItemGroup>
 
   <!-- The entry point is the shared UnstableTestsProgram, which writes this project's unstable-test listing. -->
@@ -43,10 +53,15 @@
   </ItemGroup>
 
   <!-- Tim's approved graphics-crash diagnostics script itself, not a copy: GraphicsCrashScriptTests runs it, so a change
-       to the script's shape fails those tests. -->
+       to the script's shape fails those tests. The other shipped scripts, the OS-and-chip recording and the CI probe's
+       OS recording, are loaded through the engine by ScriptArgumentTests. -->
   <ItemGroup>
     <EmbeddedResource Include="../../diagnostics/graphics-crash.yaml" Link="Diagnostics/graphics-crash.yaml"
                       LogicalName="Denice.Tests.Diagnostics.graphics-crash.yaml" />
+    <EmbeddedResource Include="../../diagnostics/show-os-and-chip.yaml" Link="Diagnostics/show-os-and-chip.yaml"
+                      LogicalName="Denice.Tests.Diagnostics.show-os-and-chip.yaml" />
+    <EmbeddedResource Include="../../.github/ci-probe-fixtures/show-os.yaml" Link="Diagnostics/show-os.yaml"
+                      LogicalName="Denice.Tests.Diagnostics.show-os.yaml" />
   </ItemGroup>
 
   <ItemGroup>

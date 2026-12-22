@@ -23,7 +23,7 @@ namespace Denice.Desktop;
 /// <see cref="DesktopFrames"/> on their own thread (<see cref="FrameThread"/>) from the first frame, so the orb plays while
 /// the browser starts; the loop (iteration scope, OS events, browser pump, graphics and frame failures rethrown, the page and
 /// the frames following the window's size, the orb's slot and the motion preference, the recording's status shown, the page
-/// follower and the readiness it gives the boot show, the duration or an end asked from code, the browser asked for its
+/// follower and the readiness it gives the boot show, an end asked from code, the browser asked for its
 /// next frame after each rendered one, a 1 ms delay); the boot show's sound played through the browser mixer; stop order
 /// rendering stop, session stop, recording intake stop, browser close within ten seconds, recording finish, then, once the
 /// caller has written the run's results (<see cref="Shutdown"/>), CEF shutdown, page speech stop, and the frames thread,
@@ -31,10 +31,14 @@ namespace Denice.Desktop;
 /// paint and audio callbacks reach it as the browser's frame and audio sinks; the recording's share of them runs on the
 /// frames thread, the recording's one thread.
 /// </summary>
-internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink
+internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IRecordingAudioReceiver
 {
     private static readonly TimeSpan BrowserCloseTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
+
+    // The browser's audio handed to the recording's thread, in order, with no allocation per packet.
+    private readonly RecordingAudioHandOff _recordingAudio = RecordingAudioHandOff.Create();
+    private readonly Action _drainRecordingAudio;
     private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private readonly CallbackFailures _graphics = new();
@@ -48,9 +52,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// Initializes a new instance of the <see cref="DesktopRun"/> class: the process's one desktop, made only in the
     /// assembly's Register method.
     /// </summary>
-    internal DesktopRun()
-    {
-    }
+    internal DesktopRun() => _drainRecordingAudio = DrainRecordingAudio;
 
     /// <inheritdoc />
     public string? LastRecordingError => _recording.RecordingError;
@@ -142,6 +144,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <inheritdoc />
+    public string? Retains(object service) =>
+        _shutdownPending && service is IDesktopWindow or IFrameRunner or BrowserMixer or IMixerOutput
+            ? "Chromium did not close, so its callbacks may still reach it; the process's exit reclaims it"
+            : null;
+
+    /// <inheritdoc />
     public void OnAcceleratedFrame(Handle frame, CefColorType format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
         // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.
@@ -171,32 +179,61 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _frames?.Popup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => OnRecordingThread(() => _recording.AudioStarted(channels, sampleRate));
-
-    /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    public void OnAudioStarted(int channels, int sampleRate)
     {
-        // The packet is borrowed for this call: the recording's thread takes a copy.
-        float[] samples = planarSamples.ToArray();
-        OnRecordingThread(() =>
-        {
-            _frames?.AudioArrived(frames);
-            _recording.AudioPacket(samples, frames, pts);
-        });
+        // The format travels in the hand-off, ahead of the stream's packets.
+        _recordingAudio.Started(channels, sampleRate);
+        OnRecordingThread(_drainRecordingAudio);
     }
 
     /// <inheritdoc />
-    public void OnAudioSilentThrough(long pts) => OnRecordingThread(() =>
+    [AllocationFree]
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
     {
-        _frames?.SilenceMarked(pts);
-        _recording.AudioSilentThrough(pts);
+        // The packet is borrowed for this call: it is copied into the recording's hand-off, which its thread drains.
+        _recordingAudio.Packet(planarSamples, frames, pts);
+    }
+
+    /// <inheritdoc />
+    [AllocationFree]
+    public void OnAudioSilentThrough(long pts) => _recordingAudio.SilentThrough(pts);
+
+    /// <inheritdoc />
+    public void OnAudioStopped()
+    {
+        _recordingAudio.Stopped();
+        OnRecordingThread(_drainRecordingAudio);
+    }
+
+    /// <inheritdoc />
+    public void OnAudioError(string message) => OnRecordingThread(() =>
+    {
+        DrainRecordingAudio();
+        _recording.AudioFailed(message);
     });
 
     /// <inheritdoc />
-    public void OnAudioStopped() => OnRecordingThread(_recording.AudioStopped);
+    void IRecordingAudioReceiver.Started(int channels, int sampleRate) => _recording.AudioStarted(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioError(string message) => OnRecordingThread(() => _recording.AudioFailed(message));
+    void IRecordingAudioReceiver.Packet(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    {
+        _frames?.AudioArrived(frames);
+        _recording.AudioPacket(planarSamples, frames, pts);
+    }
+
+    /// <inheritdoc />
+    void IRecordingAudioReceiver.SilentThrough(long pts)
+    {
+        _frames?.SilenceMarked(pts);
+        _recording.AudioSilentThrough(pts);
+    }
+
+    /// <inheritdoc />
+    void IRecordingAudioReceiver.Stopped() => _recording.AudioStopped();
+
+    /// <inheritdoc />
+    void IRecordingAudioReceiver.Failed(string message) => _recording.AudioFailed(message);
 
     /// <summary>Reports the first presented frame to the start's timeline, once one has been presented.</summary>
     private static bool ReportFirstFrame(DesktopFrames frames, IStartupTimeline startup)
@@ -241,6 +278,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
     }
 
+    // The recording's thread: hands the browser's audio to the recording, in the order it came.
+    private void DrainRecordingAudio() => _recordingAudio.Drain(this);
+
     /// <summary>Opens the registered window at the scene's size; it stays retained until the browser has closed.</summary>
     private IDesktopWindow OpenWindow()
     {
@@ -262,6 +302,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         IFrameRunner frameThread = ServiceLookup.Get<IFrameRunner>();
         frameThread.Open(frames);
+        frameThread.Every(_drainRecordingAudio);
         if (ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not { } recordingPath)
         {
             frameThread.StartFrames(null);
@@ -295,6 +336,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         var follower = new ApplicationPageFollower();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
         bool showFinishedReported = false;
+        bool thumpReported = false;
         while (window.IsOpen && !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
         {
             using (window.BeginIteration())
@@ -311,6 +353,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 FollowWindow(window, frames);
                 frames.ShowPendingStatus();
                 firstFrameReported = firstFrameReported || ReportFirstFrame(frames, startup);
+                if (!thumpReported && frames.Thumped)
+                {
+                    thumpReported = true;
+                    startup.Thump();
+                }
+
                 if (!showFinishedReported && frames.ShowFinished)
                 {
                     showFinishedReported = true;
@@ -323,18 +371,20 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     frames.Ready();
                 }
 
-                // The run's normal break point: the duration has passed, or code asked the run to end.
-                if (ServiceLookup.Get<IRunControl>().EndRequested || (follower.FirstApplicationReady is { } ready && ServiceLookup.Get<ISettings>().Read(RunSettings.Duration) is { } duration && ServiceLookup.Get<TimeProvider>().GetElapsedTime(ready) >= duration))
+                // The run's normal break point: code asked the run to end (a diagnostics script's application.stop or end).
+                if (ServiceLookup.Get<IRunControl>().EndRequested)
                 {
                     break;
                 }
 
-                // One frame clock: each tick the frames thread rendered asks the browser for its next frame. The pump of a
-                // later iteration delivers that frame and the orb slot its page reported in it, both shown on a later tick.
-                if (frameThread.TakeRendered())
+                // One frame clock, two paces kept apart: the frame runner renders its slots, and this tick asks the browser
+                // for the frame of each new slot whether or not it has been drawn, so a slow present or recording never
+                // holds back the page's frames. The pump of a later iteration delivers that frame and the orb slot its page
+                // reported in it, both shown in a later slot.
+                frameThread.Tick();
+                if (frames.TakeBrowserFrameRequest())
                 {
                     ServiceLookup.Get<IPlatformBrowser>().BeginFrame();
-                    frames.BrowserFrameAsked();
                 }
             }
 

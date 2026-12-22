@@ -17,7 +17,9 @@ namespace Denice.Runtime.Tests;
 /// The <c>run.diagnosticsScript</c> setting (<c>gui --run.diagnosticsScript &lt;path&gt;</c>), given here by the test's
 /// settings as a test gives every setting: the script is read once and passes the four gates before any
 /// window, a failure names the file and the line and ends the launch with exit code 1 without opening the desktop, a
-/// relative path is read from the current directory, and the run starts only when the boot show finishes.
+/// relative path is read from the current directory, and the run starts only at the boot show's thump. A script that asks
+/// Denice to close (<c>application.stop</c>), or fails, asks for the normal shutdown whether or not it is recorded, and a
+/// run that failed makes the exit nonzero.
 /// </summary>
 public sealed class DiagnosticsCliTests
 {
@@ -25,6 +27,11 @@ public sealed class DiagnosticsCliTests
         + "  - call:\n      action: diagnostics.show\n      with: { card: cpu }\n  - end:\n";
 
     private const string UnreadableFacts = "the machine facts could not be read";
+
+    private const string StopScript = "language: denice-script/1\nrun:\n  - call:\n      action: application.stop\n  - end:\n";
+
+    private const string FailingScript = "language: denice-script/1\nrun:\n  - call:\n      action: diagnostics.wait\n      with: { since: never-marked, seconds: 1 }\n"
+        + "  - call:\n      action: application.stop\n  - end:\n";
 
     [Fact]
     public async Task AScriptThatFailsAGate_NamesTheFileAndLine_AndNeverOpensTheDesktop()
@@ -63,22 +70,22 @@ public sealed class DiagnosticsCliTests
 
         int exit = await launch.RunAsync(record: "out.mp4", script: "show.yaml");
 
-        exit.Should().Be(1, "the boot show never finished, so the run never started");
+        exit.Should().Be(1, "the boot show never reached its thump, so the run never started");
         launch.Console.Error.Should().NotContain("DENICE diagnostics script", "the relative path was read and loaded");
-        launch.Console.Error.Should().Contain("DENICE diagnostics run did not start: the boot show did not finish.");
+        launch.Console.Error.Should().Contain("DENICE diagnostics run did not start: the boot show did not reach its thump.");
     }
 
     [Fact]
     public async Task ARunStartedByTheBootShow_IsStoppedWhenTheDesktopCloses_AndTheExitIsNonzero()
     {
-        using Launch launch = Prepare((startup, _) => startup.ShowFinished());
+        using Launch launch = Prepare((startup, _) => startup.Thump());
         string path = launch.Write("show.yaml", YourScript);
 
         int exit = await launch.RunAsync(script: path);
 
-        exit.Should().Be(1, "no screen opened Diagnostics before the desktop closed");
-        launch.Console.Output.Should().Contain("startup event=show-finished ms=");
-        launch.Console.Error.Should().Contain("DENICE diagnostics could not open: ");
+        exit.Should().Be(1, "no screen showed the first card, which opens Diagnostics, before the desktop closed");
+        launch.Console.Output.Should().Contain("startup event=thump ms=");
+        launch.Console.Output.Should().Contain("diagnostics run state=Stopped");
     }
 
     [Fact]
@@ -90,7 +97,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare(
             (startup, control) =>
             {
-                startup.ShowFinished();
+                startup.Thump();
                 endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
                 errorWhenEndRequested = running!.Console.Error;
             },
@@ -109,6 +116,49 @@ public sealed class DiagnosticsCliTests
     }
 
     [Fact]
+    public async Task ARunWhoseFactsCannotBeRead_AsksForTheShutdown_AlsoWhenNotRecorded()
+    {
+        bool endRequested = false;
+        using Launch launch = Prepare(
+            (startup, control) =>
+            {
+                startup.Thump();
+                endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
+            },
+            unreadableFacts: true);
+        string path = launch.Write("show.yaml", YourScript);
+
+        int exit = await launch.RunAsync(script: path);
+
+        exit.Should().Be(1, "the run failed");
+        endRequested.Should().BeTrue("a run that fails before its script runs still asks Denice to close, recorded or not");
+        launch.Console.Error.Should().Contain($"DENICE diagnostics run failed: {UnreadableFacts}");
+    }
+
+    // With a part Down the steps run without waiting for a screen to draw them (Denice is Degraded), so these scripts run
+    // to their end on the fake desktop, which has no screen.
+    [Theory]
+    [InlineData(StopScript, 0, "diagnostics run state=Passed")]
+    [InlineData(FailingScript, 1, "diagnostics run state=Failed")]
+    public async Task AScriptThatStopsOrFails_AsksForTheShutdown_WithoutARecording_AndTheExitSaysHowItEnded(string script, int expected, string result)
+    {
+        bool endRequested = false;
+        using Launch launch = Prepare((startup, control) =>
+        {
+            ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "the test's graphics are down");
+            startup.Thump();
+            endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
+        });
+        string path = launch.Write("stop.yaml", script);
+
+        int exit = await launch.RunAsync(script: path);
+
+        endRequested.Should().BeTrue("application.stop, or a failure before it, asks Denice to close though nothing is recorded");
+        exit.Should().Be(expected, launch.Console.Error);
+        launch.Console.Output.Should().Contain(result);
+    }
+
+    [Fact]
     public async Task TheRunsResult_IsWrittenBeforeTheDesktopShutsDown()
     {
         string? errorAtShutdown = null;
@@ -117,16 +167,51 @@ public sealed class DiagnosticsCliTests
 
         int exit = await launch.RunAsync(record: "out.mp4", script: path);
 
-        exit.Should().Be(1, "the boot show never finished, so the run never started");
-        errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not finish.", "the browser engine's shutdown can end the process, so the run's result is out before it");
+        exit.Should().Be(1, "the boot show never reached its thump, so the run never started");
+        errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not reach its thump.", "the browser engine's shutdown can end the process, so the run's result is out before it");
+    }
+
+    // The desktop never returns to Finish (it threw, or a native fixture failed before its end): disposing the launch, as
+    // the gui command's using does, stops the running script and releases the recording's wait for the desktop's end.
+    [Fact]
+    public async Task DisposingTheLaunch_StopsItsRunningScript_AndReleasesTheRecordingItOpened()
+    {
+        using Launch launch = Prepare(null);
+        launch.Layer.Settings(s => s.Override(RunSettings.Record, "out.mp4"));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var diagnostics = new DiagnosticsLaunch(Program.NewScreenChannel(ServiceLookup.Get<IConsole>().ErrorWriteLine));
+        try
+        {
+            diagnostics.Show((_, stopping) =>
+            {
+                using CancellationTokenRegistration watch = stopping.Register(stopped.SetResult);
+                entered.SetResult();
+                released.Task.Wait(stopping);
+                throw new InvalidOperationException("the test released the script: disposing the launch never stopped it");
+            });
+            diagnostics.Start();
+            await entered.Task;
+
+            diagnostics.Dispose();
+
+            stopped.Task.IsCompleted.Should().BeTrue("disposing the launch stops the script it is running");
+            ServiceLookup.Get<IRunRecorder>().StopAsync().IsCompleted.Should().BeTrue("disposing the launch releases the recording's wait for the desktop's end, so the run's stop cannot wait forever");
+        }
+        finally
+        {
+            released.TrySetResult();
+            diagnostics.Dispose();
+        }
     }
 
     [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
-        using Launch launch = Prepare((startup, _) => startup.ShowFinished());
+        using Launch launch = Prepare((startup, _) => startup.Thump());
 
-        int exit = await launch.RunAsync(duration: TimeSpan.FromSeconds(1));
+        int exit = await launch.RunAsync();
 
         exit.Should().Be(0, launch.Console.Error);
         launch.Console.Output.Should().NotContain("diagnostics run");
@@ -143,6 +228,7 @@ public sealed class DiagnosticsCliTests
             currentDirectory: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
+        t.Use<IRunControl>(new LaunchRunControl());
         t.Use(FakeDesktop.Create(0, null, during: during, atShutdown: () => atShutdown?.Invoke(console)));
         if (unreadableFacts)
         {
@@ -150,6 +236,16 @@ public sealed class DiagnosticsCliTests
         }
 
         return new Launch(t, console, home);
+    }
+
+    /// <summary>One launch's own run control, not yet asked to end, so what one launch asks never shows in another.</summary>
+    private sealed class LaunchRunControl : IRunControl
+    {
+        private volatile bool _endRequested;
+
+        public bool EndRequested => _endRequested;
+
+        public void RequestEnd() => _endRequested = true;
     }
 
     /// <summary>One launch's test layer, console and home folder (also its current directory); disposing it ends the layer.</summary>
@@ -165,11 +261,10 @@ public sealed class DiagnosticsCliTests
         }
 
         // Opens the desktop with the run settings the test gives, as the command line would.
-        internal Task<int> RunAsync(string? record = null, string? script = null, TimeSpan? duration = null)
+        internal Task<int> RunAsync(string? record = null, string? script = null)
         {
             Layer.Settings(s => s.Override(RunSettings.Record, record)
-                .Override(RunSettings.DiagnosticsScript, script)
-                .Override(RunSettings.Duration, duration));
+                .Override(RunSettings.DiagnosticsScript, script));
             return new Program(["gui"]).Run();
         }
     }

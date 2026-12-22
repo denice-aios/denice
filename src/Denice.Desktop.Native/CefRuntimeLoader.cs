@@ -8,7 +8,7 @@ namespace Denice.Desktop.Native;
 /// <summary>
 /// The <see cref="ICefRuntimeLoader"/> owner: loads the deployed libcef by the path its caller finds, binds the CEF binding's
 /// <c>libcef</c> imports to it, makes the browser's render handler (<see cref="CefPaintHandler"/>), and reads the memory
-/// CEF lends its audio handler (<see cref="CefPlanarAudioHandler"/>). It is <c>internal</c>, made only in the assembly's Register method and handed out
+/// CEF lends its audio handler (<see cref="CefPlanarAudioHandler"/>) and its DevTools observer (<see cref="CefDevToolsResults"/>). It is <c>internal</c>, made only in the assembly's Register method and handed out
 /// only as its interface.
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
@@ -47,6 +47,20 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
         ArgumentNullException.ThrowIfNull(target);
         return new CefPlanarAudioHandler(target);
     }
+
+    /// <inheritdoc />
+    public CefDevToolsMessageObserver CreateDevToolsObserver(Action<int, bool, string> answered)
+    {
+        ArgumentNullException.ThrowIfNull(answered);
+        return new CefDevToolsResults(answered);
+    }
+
+    /// <summary>Copies one UTF-8 JSON message CEF lends for the call only into a string; an empty one is <c>{}</c>.</summary>
+    /// <param name="message">CEF's borrowed bytes.</param>
+    /// <param name="size">Their length.</param>
+    /// <returns>The message.</returns>
+    internal static string CopyUtf8(nint message, int size) =>
+        message == nint.Zero || size <= 0 ? "{}" : Marshal.PtrToStringUTF8(message, size);
 
     /// <summary>
     /// Copies one audio packet CEF lends, one borrowed float pointer per channel and valid only during the call, into planar

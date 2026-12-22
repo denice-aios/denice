@@ -88,9 +88,9 @@ public sealed class DesktopCliTests
     }
 
     [Theory]
+    [InlineData("2.5")]
     [InlineData("soon")]
-    [InlineData("0")]
-    public async Task ARefusedRunSettingOnTheCommandLine_StopsTheLaunch_NamingTheSettingAndWhy(string seconds)
+    public async Task TheRetiredRunDuration_IsRefusedOnTheCommandLine_AndStopsTheLaunch(string seconds)
     {
         var console = new RecordingConsole();
         bool opened = false;
@@ -101,9 +101,8 @@ public sealed class DesktopCliTests
 
         int exit = await new Program(["gui", "--run.duration", seconds]).Run();
 
-        exit.Should().Be(1);
-        console.Error.Should().Contain($"--run.duration: '{seconds}' is not a valid value for run.duration");
-        opened.Should().BeFalse("a refused setting stops the launch before the desktop opens");
+        exit.Should().Be(1, "run.duration is retired: the command line no longer has the option, so it does not parse");
+        opened.Should().BeFalse("a refused option stops the launch before the desktop opens");
         console.Output.Should().NotContain("startup event=");
     }
 
@@ -115,7 +114,7 @@ public sealed class DesktopCliTests
         IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) => read = ServiceLookup.Get<ISettings>().Read(RunSettings.Record));
         using TestLayer t = BeginWithOwnCommandLine(console, desktop);
 
-        int exit = await new Program(["gui", "--run.record", "capture.mp4", "--run.duration", "1"]).Run();
+        int exit = await new Program(["gui", "--run.record", "capture.mp4"]).Run();
 
         exit.Should().Be(0, console.Error);
         read.Should().Be("capture.mp4");
@@ -135,7 +134,7 @@ public sealed class DesktopCliTests
         });
         using TestLayer t = BeginWithOwnCommandLine(console, desktop);
 
-        int exit = await new Program(["gui", "--webengine.gpuProcess", "in-process", "--recording.size", "1280x720", "--run.duration", "1"]).Run();
+        int exit = await new Program(["gui", "--webengine.gpuProcess", "in-process", "--recording.size", "1280x720"]).Run();
 
         exit.Should().Be(0, console.Error);
         gpuProcess.Should().Be("in-process");
@@ -166,7 +165,7 @@ public sealed class DesktopCliTests
         var console = new RecordingConsole();
         using (TestLayer first = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null)))
         {
-            (await new Program(["gui", "--run.record", "capture.mp4", "--run.duration", "1"]).Run()).Should().Be(0, console.Error);
+            (await new Program(["gui", "--run.record", "capture.mp4"]).Run()).Should().Be(0, console.Error);
             ServiceLookup.Get<ISettings>().Read(RunSettings.Record).Should().Be("capture.mp4");
         }
 
@@ -203,7 +202,7 @@ public sealed class DesktopCliTests
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
         t.Use(desktop);
-        t.Settings(s => s.Override(RunSettings.Duration, TimeSpan.FromSeconds(1)).Override(RunSettings.Record, record ? "capture.mp4" : null));
+        t.Settings(s => s.Override(RunSettings.Record, record ? "capture.mp4" : null));
 
         return await new Program(["gui"]).Run().ConfigureAwait(false);
     }

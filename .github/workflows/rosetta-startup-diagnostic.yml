@@ -69,6 +69,10 @@ jobs:
           set -u +e
           loader="$RUNNER_TEMP/install/Denice.app/Contents/MacOS/denice"
           version_dir=$(echo "$RUNNER_TEMP/home/Library/Application Support/Denice/versions/"*)
+          # Each run's Diagnostics script, eng/desktop-smoke.yaml (the one the Linux and Windows smoke runs use): from the boot
+          # thump it pauses 2.5 s, then asks for Denice's normal shutdown. The run's bound below stays: a script cannot stop
+          # a Denice that hangs.
+          script="$PWD/eng/desktop-smoke.yaml"
           # bounded_sample <loader pid> <file>: /usr/bin/sample of the host (the loader's child, where .NET and CEF run) for
           # 5 s, stopped after 30 s, skipped once the host has exited.
           bounded_sample() {
@@ -84,7 +88,7 @@ jobs:
             local name=$1 bound=$2; shift 2
             local dir="$PWD/diagnostic/$name"; mkdir -p "$dir"
             local started; started=$(date +%s)
-            HOME="$RUNNER_TEMP/home" arch -x86_64 "$loader" gui --run.duration 2.5 > "$dir/stdout.txt" 2> "$dir/stderr.txt" & local pid=$!
+            HOME="$RUNNER_TEMP/home" arch -x86_64 "$loader" gui --run.diagnosticsScript "$script" > "$dir/stdout.txt" 2> "$dir/stderr.txt" & local pid=$!
             local marks=("$@") next=0
             while kill -0 "$pid" 2>/dev/null; do
               local elapsed=$(( $(date +%s) - started ))

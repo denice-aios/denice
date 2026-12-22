@@ -30,9 +30,8 @@ public interface IPlatformDesktop
     /// <summary>
     /// Runs the desktop on the calling application main thread until its window closes or code ends it, then closes the
     /// browser and finishes the recording. The browser engine is still up: call <see cref="Shutdown"/> once the run's results
-    /// are written, also when this throws. The run's inputs (run.record: the optional MP4 destination, which
-    /// must not already exist; run.duration: how long after the first application page the run closes and finalizes the
-    /// recording) and the desktop's settings (browser, web engine and recording) are read through
+    /// are written, also when this throws. The run's input (run.record: the optional MP4 destination, which
+    /// must not already exist) and the desktop's settings (browser, web engine and recording) are read through
     /// <see cref="ISettings"/>, and the run control (<see cref="IRunControl"/>) and clock (<see cref="TimeProvider"/>) got
     /// from the lookup, at each use.
     /// </summary>
@@ -48,4 +47,13 @@ public interface IPlatformDesktop
     /// </summary>
     /// <returns>1 when the window's native release reported an error, otherwise 0.</returns>
     int Shutdown();
+
+    /// <summary>
+    /// Gets why <paramref name="service"/> is still retained, or null when it is not: after a run whose browser did not close,
+    /// its shutdown released nothing, and Chromium's callbacks may still reach the window, the frames thread and the
+    /// browser mixer with its output, so none of them may be disposed while the process lives.
+    /// </summary>
+    /// <param name="service">A service production is about to dispose at shutdown.</param>
+    /// <returns>Why it is kept, or null.</returns>
+    string? Retains(object service);
 }

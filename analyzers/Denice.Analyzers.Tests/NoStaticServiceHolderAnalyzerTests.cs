@@ -169,6 +169,18 @@ public class NoStaticServiceHolderAnalyzerTests
         Assert.Single(await RunAsync(Holder("private static readonly IFoo Shared = new Foo();"), "Denice.CrossPlatform.Tests"));
     }
 
+    [Theory]
+    [InlineData("private static readonly IFoo Got = Denice.Composition.ServiceLookup.Get<IFoo>();")]
+    [InlineData("private static readonly IFoo Got = Denice.Composition.ServiceLookup.Instance.Resolve<IFoo>();")]
+    public async Task AStaticKeepingAServiceGotThroughTheLocator_IsReported(string member)
+    {
+        // Through the static forward or through IServiceLookup itself, a service kept in a static is still kept.
+        Diagnostic diagnostic = Assert.Single(await RunAsync(ServiceRuleSources.Lookup + Holder(member)));
+
+        diagnostic.AssertReported(NoStaticServiceHolderAnalyzer.DiagnosticId);
+        Assert.StartsWith("Static 'Got' holds a service;", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnInstanceField_IsNotThisRulesConcern()
     {

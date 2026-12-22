@@ -14,6 +14,10 @@ namespace Denice.Composition;
 /// </summary>
 internal sealed class Layer : Registrar
 {
+    private const int NotStarted = 0;
+    private const int StartedByTheApp = 1;
+    private const int StartedForTests = 2;
+
     private readonly Dictionary<Type, Registration> registrations = [];
     private readonly Dictionary<Type, List<object>> items = [];
     private readonly List<Registration> inOrder = [];
@@ -23,6 +27,8 @@ internal sealed class Layer : Registrar
     private long changes;
     private bool locked;
     private bool disposed;
+    private bool over;
+    private int started;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Layer"/> class: the bottom layer, production.
@@ -31,6 +37,7 @@ internal sealed class Layer : Registrar
     {
         Gate = new Lock();
         FallsThrough = true;
+        Bottom = this;
     }
 
     /// <summary>
@@ -40,8 +47,24 @@ internal sealed class Layer : Registrar
     /// <param name="fallsThrough">
     /// Whether a type this layer does not register is answered from <paramref name="below"/>; when false, it fails by name.
     /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// Production below was started by the app, which runs no tests; or the layer falls through and production below has
+    /// not started for tests.
+    /// </exception>
     internal Layer(Layer below, bool fallsThrough)
     {
+        Bottom = below.Bottom;
+        int production = Volatile.Read(ref Bottom.started);
+        if (production == StartedByTheApp)
+        {
+            throw new InvalidOperationException("A test layer cannot begin in a process the app started.");
+        }
+
+        if (fallsThrough && production == NotStarted)
+        {
+            throw new InvalidOperationException("Production has not started for tests, so there is nothing to fall through to.");
+        }
+
         Below = below;
         Depth = below.Depth + 1;
         Gate = below.Gate;
@@ -68,6 +91,12 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
+    /// Gets a value indicating whether the layer has ended: its services are disposed and forgotten, and it hands out and
+    /// builds nothing more.
+    /// </summary>
+    internal bool HasEnded => Volatile.Read(ref over);
+
+    /// <summary>
     /// Gets the layer this one sits on, or null for production.
     /// </summary>
     internal Layer? Below { get; }
@@ -90,14 +119,119 @@ internal sealed class Layer : Registrar
     internal Lock Gate { get; }
 
     /// <summary>
-    /// Gets this layer's registrations in the order they were made.
-    /// </summary>
-    internal IReadOnlyList<Registration> Registrations => inOrder;
-
-    /// <summary>
     /// Gets the problems found while registering (a type registered twice, or one of the lookup's own types).
     /// </summary>
     internal IReadOnlyList<string> Problems => problems;
+
+    /// <summary>
+    /// Gets the bottom layer of this one's chain: production.
+    /// </summary>
+    private Layer Bottom { get; }
+
+    /// <summary>
+    /// Makes an isolated layer for the locator's own tests, as Landorphan's
+    /// <c>IocContainer.TestHookCreateIsolatedContainer</c> makes an isolated container: the bottom layer, in no locator,
+    /// so a test drives the container behaviours (registration, starting once as the app or for tests, the startup check,
+    /// Shared and Each, locking) on it without a second locator. DN0120 lets only the locator's own test folder call it.
+    /// </summary>
+    /// <returns>A new bottom layer.</returns>
+    internal static Layer TestHookCreateIsolatedLayer() => new();
+
+    /// <summary>
+    /// Makes an isolated layer for the locator's own tests on top of another isolated layer, as Landorphan's tests make
+    /// a child container. DN0120 lets only the locator's own test folder call it.
+    /// </summary>
+    /// <param name="below">The layer the new one sits on.</param>
+    /// <param name="fallsThrough">Whether a type the new layer does not register is answered from below.</param>
+    /// <returns>The new layer.</returns>
+    internal static Layer TestHookCreateIsolatedLayer(Layer below, bool fallsThrough) => new(below, fallsThrough);
+
+    /// <summary>
+    /// Starts this bottom layer as the app's production, once (<c>ServiceLookup.Start</c> hands its registrations here):
+    /// see <see cref="Build"/>. Production answers nothing before it starts.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <exception cref="InvalidOperationException">Production was already started, as the app or for tests.</exception>
+    /// <exception cref="ServiceRegistrationException">Something could not be built; every problem is named.</exception>
+    internal void Start(Action<Registrar> register)
+    {
+        ArgumentNullException.ThrowIfNull(register);
+        if (Interlocked.CompareExchange(ref started, StartedByTheApp, NotStarted) != NotStarted)
+        {
+            throw new InvalidOperationException(
+                "ServiceLookup.Start was already called: production starts once, at the composition point.");
+        }
+
+        Build(register);
+    }
+
+    /// <summary>
+    /// Runs the app on this bottom layer as production (<c>ServiceLookup.Run</c> hands it here): starts it as
+    /// <see cref="Start"/> does, runs <paramref name="app"/>, and however it ends, returning or throwing, ends it on this
+    /// thread (the app's main thread) while it still answers: every service it built and kept is disposed, newest first,
+    /// each once, so a service's Dispose gets the same services it was built with. A Dispose that throws does not stop the
+    /// others. <paramref name="report"/> hears just before the disposal and, with what was disposed and each Dispose that
+    /// threw, once it is over; both while the layer still answers.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <param name="app">The app; returns the exit code.</param>
+    /// <param name="report">Hears production's end, before and after its services are disposed.</param>
+    /// <returns>The exit code <paramref name="report"/> gives once production has ended.</returns>
+    /// <exception cref="InvalidOperationException">Production was already started, as the app or for tests.</exception>
+    /// <exception cref="ServiceRegistrationException">Something could not be built; every problem is named.</exception>
+    internal int Run(Action<Registrar> register, Func<int> app, IShutdownReport report)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(report);
+        Start(register);
+
+        // An app that throws ends the process with its exception; its services are still disposed first.
+        int exitCode = 1;
+        try
+        {
+            exitCode = app();
+        }
+        finally
+        {
+            try
+            {
+                report.Disposing();
+            }
+            finally
+            {
+                _ = End(disposal => exitCode = report.Disposed(exitCode, disposal));
+            }
+        }
+
+        return exitCode;
+    }
+
+    /// <summary>
+    /// Starts this bottom layer as production for a test process, once: the same registrations and startup check the app
+    /// runs (<see cref="Build"/>), so a test that falls through gets exactly what the app would. Later calls do nothing.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <returns>Whether this call started it.</returns>
+    /// <exception cref="InvalidOperationException">The app already started production: a process that runs the app runs no tests.</exception>
+    /// <exception cref="ServiceRegistrationException">Something could not be built; every problem is named.</exception>
+    internal bool StartForTests(Action<Registrar> register)
+    {
+        ArgumentNullException.ThrowIfNull(register);
+        int was = Interlocked.CompareExchange(ref started, StartedForTests, NotStarted);
+        if (was == StartedByTheApp)
+        {
+            throw new InvalidOperationException(
+                "ServiceLookup.Start already started production as the app: a process that runs the app cannot run tests.");
+        }
+
+        if (was != NotStarted)
+        {
+            return false;
+        }
+
+        Build(register);
+        return true;
+    }
 
     /// <summary>
     /// Locks the layer: any later registration throws.
@@ -159,6 +293,7 @@ internal sealed class Layer : Registrar
         {
             for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
+                layer.ThrowIfProductionNotStarted();
                 if (layer.registrations.TryGetValue(type, out Registration? registration))
                 {
                     return registration;
@@ -175,13 +310,20 @@ internal sealed class Layer : Registrar
     /// </summary>
     /// <param name="type">The type the items were added as.</param>
     /// <returns>The items, lowest layer first.</returns>
+    /// <exception cref="InvalidOperationException">This layer has ended: an ended layer hands out nothing.</exception>
     internal IReadOnlyList<object> All(Type type)
     {
+        if (HasEnded)
+        {
+            throw Problem.Ended(type);
+        }
+
         lock (Gate)
         {
             var reached = new List<Layer>();
             for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
+                layer.ThrowIfProductionNotStarted();
                 reached.Add(layer);
             }
 
@@ -211,6 +353,7 @@ internal sealed class Layer : Registrar
         {
             for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
+                layer.ThrowIfProductionNotStarted();
                 if (layer.registrations.ContainsKey(type) || layer.items.ContainsKey(type))
                 {
                     return layer;
@@ -274,17 +417,22 @@ internal sealed class Layer : Registrar
     /// <summary>
     /// Ends the layer: it takes no more registrations and keeps no new service (<see cref="Keep"/>), and every disposable
     /// service it built and kept is disposed, newest first, while the layer still answers what it kept, so a service's
-    /// Dispose gets the same services it was built with. Only then does the layer forget what it kept. Ending it twice does
-    /// nothing.
+    /// Dispose gets the same services it was built with. A service kept under several registrations is disposed once. A
+    /// service a hold the layer reaches keeps (<see cref="IShutdownHold"/>) is not disposed, and is listed with why. A
+    /// Dispose that throws does not stop the others: it is listed in what this returns. Once every service is disposed,
+    /// <paramref name="ended"/> hears what was, while the layer still answers what it kept; only then does the layer forget
+    /// it and end, handing out and building nothing more (<see cref="HasEnded"/>). Ending it twice does nothing.
     /// </summary>
-    internal void End()
+    /// <param name="ended">Hears what was disposed, while the layer still answers what it kept; null for no one.</param>
+    /// <returns>What was disposed, and each Dispose that threw.</returns>
+    internal ServiceDisposal End(Action<ServiceDisposal>? ended = null)
     {
         IDisposable[] toDispose;
         lock (Gate)
         {
             if (disposed)
             {
-                return;
+                return new ServiceDisposal(0, [], []);
             }
 
             disposed = true;
@@ -293,15 +441,20 @@ internal sealed class Layer : Registrar
             owned.Clear();
         }
 
-        for (int index = toDispose.Length - 1; index >= 0; index--)
+        try
         {
-            toDispose[index].Dispose();
+            ServiceDisposal disposal = DisposeEach(toDispose, [.. All(typeof(IShutdownHold)).Cast<IShutdownHold>()]);
+            ended?.Invoke(disposal);
+            return disposal;
         }
-
-        lock (Gate)
+        finally
         {
-            kept.Clear();
-            _ = Interlocked.Increment(ref changes);
+            lock (Gate)
+            {
+                kept.Clear();
+                Volatile.Write(ref over, true);
+                _ = Interlocked.Increment(ref changes);
+            }
         }
     }
 
@@ -324,6 +477,44 @@ internal sealed class Layer : Registrar
             added.Add(item);
             _ = Interlocked.Increment(ref changes);
         }
+    }
+
+    /// <summary>
+    /// Disposes the services the layer built and kept, newest first, each once, but for those a hold keeps; a Dispose that
+    /// throws is listed, and the rest go on.
+    /// </summary>
+    private static ServiceDisposal DisposeEach(IDisposable[] toDispose, IShutdownHold[] holds)
+    {
+        var seen = new HashSet<IDisposable>(ReferenceEqualityComparer.Instance);
+        var keptUndisposed = new List<KeptService>();
+        var failures = new List<DisposeFailure>();
+        int disposedCount = 0;
+        for (int index = toDispose.Length - 1; index >= 0; index--)
+        {
+            IDisposable service = toDispose[index];
+            if (!seen.Add(service))
+            {
+                continue;
+            }
+
+            if (holds.Select(hold => hold.Keeps(service)).FirstOrDefault(reason => reason is not null) is { } reason)
+            {
+                keptUndisposed.Add(new KeptService(service.GetType(), reason));
+                continue;
+            }
+
+            disposedCount++;
+            try
+            {
+                service.Dispose();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                failures.Add(new DisposeFailure(service.GetType(), error));
+            }
+        }
+
+        return new ServiceDisposal(disposedCount, keptUndisposed, failures);
     }
 
     private void ThrowIfLocked(Type type)
@@ -358,6 +549,82 @@ internal sealed class Layer : Registrar
 
             inOrder.Add(registration);
             _ = Interlocked.Increment(ref changes);
+        }
+    }
+
+    /// <summary>
+    /// Builds production: runs <paramref name="register"/> on this layer, locks it, and runs the startup check (DI design
+    /// A.4 rule 8), which builds every registration once, in registration order. A <see cref="Registrar.Shared{T}"/> is
+    /// kept; an <see cref="Registrar.Each{T}"/> is disposed if it is disposable. Every problem is collected, not only the
+    /// first, and thrown together. Each problem's chain starts at the registration being checked, so no two registrations
+    /// report the same text.
+    /// </summary>
+    /// <remarks>
+    /// A check that fails ends the layer before it throws, exactly as production ends at shutdown (<see cref="End"/>): the
+    /// layer still answers during the cleanup, so a Dispose that asks for another service gets it, whatever the check had
+    /// built and kept is disposed newest first, and then the layer answers nothing. Each Dispose that throws is added to
+    /// the problems.
+    /// </remarks>
+    private void Build(Action<Registrar> register)
+    {
+        register(this);
+        Lock();
+        var found = new List<string>(problems);
+        var causes = new List<Exception>();
+        foreach (Registration registration in inOrder)
+        {
+            try
+            {
+                object built = new Resolution(this).Answer(registration.Type);
+                if (!registration.IsShared)
+                {
+                    (built as IDisposable)?.Dispose();
+                }
+            }
+            catch (ServiceRegistrationException failure)
+            {
+                found.AddRange(failure.Problems);
+                if (failure.InnerException is not null)
+                {
+                    causes.Add(failure.InnerException);
+                }
+            }
+        }
+
+        if (found.Count == 0)
+        {
+            return;
+        }
+
+        Exception? cause = causes.Count == 0 ? null : new AggregateException(causes);
+        ServiceDisposal disposal = End();
+        if (disposal.Failures.Count == 0)
+        {
+            throw new ServiceRegistrationException(found, cause);
+        }
+
+        List<Exception> errors = [.. disposal.Failures.Select(undisposed => undisposed.Error)];
+        if (cause is not null)
+        {
+            errors.Insert(0, cause);
+        }
+
+        throw new ServiceRegistrationException(
+            [.. found, .. disposal.Failures.Select(undisposed => Problem.About(undisposed.Service, $"could not be disposed after the failed start: {undisposed.Error.Message}"))],
+            new AggregateException(errors));
+    }
+
+    /// <summary>
+    /// Refuses to answer from production before it has started: a request that reaches this layer as the bottom of its
+    /// chain needs production's registrations, and production has none until <see cref="Start"/> or
+    /// <see cref="StartForTests"/>.
+    /// </summary>
+    private void ThrowIfProductionNotStarted()
+    {
+        if (Below is null && Volatile.Read(ref started) == NotStarted)
+        {
+            throw new InvalidOperationException(
+                "ServiceLookup.Start has not completed: call it once at the composition point before getting a service.");
         }
     }
 }

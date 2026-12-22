@@ -12,11 +12,25 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
 {
+    private readonly Queue<Action> _held = new();
     private DesktopFrames? _frames;
     private bool _rendering;
+    private Action? _every;
 
     /// <inheritdoc />
     public bool IsOpen => _frames is not null;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether posted work waits for the next pass, as on the frames thread, which runs the
+    /// work set for every pass first and posted work after; otherwise posted work runs at once.
+    /// </summary>
+    internal bool HoldsPostedWork { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the runner is held after the first frame, as a frames thread held in a slow
+    /// present or recording: its ticks render nothing.
+    /// </summary>
+    internal bool Held { get; set; }
 
     private DesktopFrames Frames => _frames ?? throw new InvalidOperationException("The inline frame runner is not open.");
 
@@ -37,6 +51,8 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
     /// <inheritdoc />
     public void Close()
     {
+        // As the frames thread, its last pass runs what is left before it ends.
+        Pass();
         _rendering = false;
         _frames?.EndDrawing();
         _frames = null;
@@ -53,13 +69,36 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
     public void StopRendering() => _rendering = false;
 
     /// <inheritdoc />
-    public void Invoke(Action work) => work();
+    public void Invoke(Action work)
+    {
+        Pass();
+        work();
+    }
 
     /// <inheritdoc />
-    public void Post(Action work) => work();
+    public void Post(Action work)
+    {
+        if (HoldsPostedWork && _frames is not null)
+        {
+            _held.Enqueue(work);
+            return;
+        }
+
+        Invoke(work);
+    }
 
     /// <inheritdoc />
-    public bool TakeRendered() => _rendering && Frames.Render();
+    public void Every(Action pass) => _every = pass;
+
+    /// <inheritdoc />
+    public void Tick()
+    {
+        Pass();
+        if (_rendering && !Held)
+        {
+            _ = Frames.Render();
+        }
+    }
 
     /// <inheritdoc />
     public void ThrowIfFailed()
@@ -69,4 +108,19 @@ internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
 
     /// <inheritdoc />
     public void Dispose() => Close();
+
+    // The frames thread's pass: the work set to run on every pass, then the posted work held for it, while open.
+    private void Pass()
+    {
+        if (_frames is null)
+        {
+            return;
+        }
+
+        _every?.Invoke();
+        while (_held.TryDequeue(out Action? work))
+        {
+            work();
+        }
+    }
 }

@@ -1,14 +1,36 @@
 language: denice-script/1
 run:
-  - call: { action: diagnostics.show, with: { card: message, message: "Display Graphics System Crash" } }
-  - call: { action: diagnostics.show, with: { card: os } }
-  - call: { action: pause, with: { seconds: 1 } }
-  - call: { action: webengine.graphics.crash }
-  - while:
-      test: { equal: [ { fact: webengine.graphics }, down ] }
-      do:
-        - call: { action: pause, with: { seconds: 0.1 } }
-  - call: { action: pause, with: { seconds: 1 } }
-  - call: { action: diagnostics.show, with: { card: cpu } }
-  - call: { action: pause, with: { seconds: 1 } }
-  - end:
+- call:
+    action: diagnostics.show
+    with:
+      card: message
+      message: Display Graphics System Crash
+- call:
+    action: diagnostics.show
+    with:
+      card: os
+- call:
+    action: pause
+    with:
+      seconds: 1
+- call:
+    action: webengine.graphics.crash
+- call:
+    action: webengine.graphics.wait
+    with:
+      timeout: 30
+- call:
+    action: pause
+    with:
+      seconds: 1
+- call:
+    action: diagnostics.show
+    with:
+      card: cpu
+- call:
+    action: pause
+    with:
+      seconds: 1
+- call:
+    action: application.stop
+- end:

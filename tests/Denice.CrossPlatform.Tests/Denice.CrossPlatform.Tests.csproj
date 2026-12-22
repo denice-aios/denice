@@ -30,6 +30,21 @@
     <Compile Include="../Denice.Tests/RealApplicationHost.cs" Link="Recovery/RealApplicationHost.cs" />
   </ItemGroup>
 
+  <!-- The native fixtures' own fixture.wait and the test-side action list it is added to (Scripting grants this project
+       its internals for it), shared with Denice.Tests rather than copied; never in the shipped Denice.Scripting. -->
+  <ItemGroup>
+    <Compile Include="../Shared/FixtureActions.cs" Link="Shared/FixtureActions.cs" />
+    <Compile Include="../Shared/TestActions.cs" Link="Shared/TestActions.cs" />
+    <Compile Include="../Shared/ExampleScripts.cs" Link="Shared/ExampleScripts.cs" />
+  </ItemGroup>
+
+  <!-- The specification's example scripts the native fixtures run, one file each, embedded once per project and loaded by
+       the fixtures and the unit tests alike (ExampleScripts), never copied into test source. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../Shared/Scripts/*.yaml" LinkBase="Shared/Scripts" LogicalName="Denice.Scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../eng/desktop-smoke.yaml" Link="Shared/Scripts/desktop-smoke.yaml" LogicalName="Denice.Scripts.desktop-smoke.yaml" />
+  </ItemGroup>
+
   <!-- The real code-signature fixtures (signed with throwaway self-signed certificates by Fixtures/CodeSignature/
        make-fixtures.sh), copied beside the test assembly so CodeSignatureSpecTests reads them from the base directory. -->
   <ItemGroup>
@@ -102,6 +117,7 @@
     <Compile Remove="MacReduceMotionTests.MacOS.cs" />
     <Compile Remove="RecordingObjectiveCRuntime.MacOS.cs" />
     <Compile Remove="SpeechSynthesizerHookTests.MacOS.cs" />
+    <Compile Remove="MacDisplayThreadPriorityTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -185,6 +201,7 @@
     <Compile Remove="SmbiosTableTests.Windows.cs" />
     <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
     <Compile Remove="WindowsReduceMotionTests.Windows.cs" />
+    <Compile Remove="WindowsDisplayThreadPriorityTests.Windows.cs" />
     <Compile Remove="NativeReleaseKeeperTests.Windows.cs" />
     <Compile Remove="KeptCallback.Windows.cs" />
     <Compile Remove="FakeReleaseFailures.Windows.cs" />
@@ -254,6 +271,7 @@
     <Compile Remove="ImagePatcherProbe.Linux.cs" />
     <Compile Remove="FakeXSettingsDisplay.Linux.cs" />
     <Compile Remove="LinuxReduceMotionTests.Linux.cs" />
+    <Compile Remove="LinuxDisplayThreadPriorityTests.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux libraries' pure pieces (the native library's ELF reader behind the browser-audio redirection, the ALSA output's pacing, the

@@ -36,9 +36,18 @@ internal interface IFrameRunner : IDisposable
     /// <param name="work">The work.</param>
     void Post(Action work);
 
-    /// <summary>Gets whether a frame was rendered since the last call, called on each tick of the main thread.</summary>
-    /// <returns><see langword="true"/> when at least one frame was rendered.</returns>
-    bool TakeRendered();
+    /// <summary>
+    /// Sets work to run where the recording runs on every pass, before its posted work: the recording's audio hand-off, made
+    /// once so a pass makes nothing for it. Its failure ends the run through <see cref="ThrowIfFailed"/>.
+    /// </summary>
+    /// <param name="pass">The work.</param>
+    void Every(Action pass);
+
+    /// <summary>
+    /// The main thread's tick, which asks the browser for its frames on the frame clock's own schedule: a runner with its own
+    /// thread renders there and does nothing here; one that renders on the main thread renders the current slot here.
+    /// </summary>
+    void Tick();
 
     /// <summary>Rethrows, on the calling thread, the first failure of rendering or posted work.</summary>
     void ThrowIfFailed();

@@ -29,6 +29,17 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 internal static class AnalyzerRunner
 {
+    // The global usings the SDK writes for a project with ImplicitUsings enabled, as every Denice project has.
+    private const string ImplicitUsings = """
+        global using System;
+        global using System.Collections.Generic;
+        global using System.IO;
+        global using System.Linq;
+        global using System.Net.Http;
+        global using System.Threading;
+        global using System.Threading.Tasks;
+        """;
+
     /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs
     /// <typeparamref name="TAnalyzer"/> over it, and returns exactly the diagnostics the analyzer produced. The
@@ -234,6 +245,37 @@ internal static class AnalyzerRunner
     }
 
     /// <summary>
+    /// Runs the analyzer over a project of several files, as the build compiles a real project: nullable on, and the
+    /// SDK's implicit usings, so a project's own source files compile here as they are. When
+    /// <paramref name="referenceSources"/> is given, it is compiled the same way into <paramref name="referenceAssemblyName"/>
+    /// and referenced, and only the project under analysis is analysed.
+    /// </summary>
+    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="sources">The project's source files, by path.</param>
+    /// <param name="assemblyName">The assembly the project compiles into.</param>
+    /// <param name="referenceSources">The referenced project's source files, by path; empty for none.</param>
+    /// <param name="referenceAssemblyName">The assembly the referenced project compiles into.</param>
+    /// <returns>The analyzer's diagnostics.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunOnProjectAsync<TAnalyzer>(
+        IReadOnlyDictionary<string, string> sources,
+        string assemblyName,
+        IReadOnlyDictionary<string, string> referenceSources,
+        string referenceAssemblyName)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
+        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
+        if (referenceSources.Count > 0)
+        {
+            CSharpCompilation referenceCompilation = CompileProject(referenceSources, referenceAssemblyName, references);
+            ThrowOnUnexpectedCompilerErrors(referenceCompilation, referenceAssemblyName, Array.Empty<string>());
+            references = references.Add(referenceCompilation.ToMetadataReference());
+        }
+
+        return await RunAnalyzerAsync(new TAnalyzer(), CompileProject(sources, assemblyName, references), Array.Empty<string>())
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies and returns the raw
     /// <see cref="Compilation"/>, so a test can drive an internal helper (for example
     /// <c>CompositionPoint.IsContainerFactoryMethod</c>) directly rather than only through an analyzer's diagnostics.
@@ -276,6 +318,19 @@ internal static class AnalyzerRunner
     /// Resolves the net9.0 reference assemblies every compilation in this runner is built against.
     /// </summary>
     /// <returns>The resolved metadata references.</returns>
+    // A project compiled as the SDK builds one: its files at their paths, the implicit usings, nullable on.
+    private static CSharpCompilation CompileProject(
+        IReadOnlyDictionary<string, string> sources, string assemblyName, ImmutableArray<MetadataReference> references)
+    {
+        return CSharpCompilation.Create(
+            assemblyName: assemblyName,
+            syntaxTrees: sources
+                .Select(file => CSharpSyntaxTree.ParseText(file.Value, path: file.Key))
+                .Prepend(CSharpSyntaxTree.ParseText(ImplicitUsings, path: "GlobalUsings.g.cs")),
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+    }
+
     private static async Task<ImmutableArray<MetadataReference>> ResolveReferencesAsync()
     {
         return await ReferenceAssemblies.Net.Net90.ResolveAsync(LanguageNames.CSharp, CancellationToken.None)

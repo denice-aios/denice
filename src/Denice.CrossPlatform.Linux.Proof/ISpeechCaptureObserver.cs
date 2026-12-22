@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.CrossPlatform.Linux.Proof;
 
 /// <summary>
@@ -20,5 +22,6 @@ internal interface ISpeechCaptureObserver
     /// <summary>The mixer took from the capture.</summary>
     /// <param name="mixedFrames">The frames mixed so far.</param>
     /// <param name="hostNanoseconds">The cycle's host time.</param>
+    [AllocationFree]
     void OnMixed(long mixedFrames, long hostNanoseconds);
 }

@@ -42,6 +42,6 @@ public sealed partial class DeniceSigningCertificatesTests
         }
     }
 
-    [GeneratedRegex("^[0-9A-F]{2}(:[0-9A-F]{2}){31}$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex("^[0-9A-F]{2}(:[0-9A-F]{2}){31}$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex Sha256Fingerprint();
 }

@@ -39,7 +39,7 @@ public sealed partial class CefPlatformBrowserTests
         Pump(browser, TimeSpan.FromSeconds(0.2), answer: true, paint: true);
 
         Assert.Equal(["webengine.graphics up gpu process 41 drawing the page for 1 s"], _status.Reports);
-        Assert.DoesNotContain(PageQuestions.Pointer, _runtime.View.Scripts);
+        Assert.DoesNotContain(_runtime.View.Scripts, script => script.Contains(PageQuestions.Listening, StringComparison.Ordinal));
         int asked = FrameQuestions;
         Pump(browser, TimeSpan.FromSeconds(1), answer: true, paint: true);
         Assert.Equal(asked, FrameQuestions);
@@ -103,15 +103,15 @@ public sealed partial class CefPlatformBrowserTests
         Load();
         Pump(browser, TimeSpan.FromSeconds(1.1), answer: true, paint: true);
         Assert.Equal("webengine.graphics up gpu process 42 drawing the page for 1 s", _status.Reports[^1]);
-        Assert.Equal(PageQuestions.Pointer, _runtime.View.Scripts[^1]);
+        Assert.Equal(PageQuestions.Pointer(1, 0), _runtime.View.Scripts[^1]);
         PageCheckLines().Should().Equal("page check state=asked");
 
         // Once the page listens, the pointer moves to where it is (the viewport's centre: no pointer yet); the page answers.
         int moves = _runtime.Events.Count(entry => string.Equals(entry, "move 5,5 False", StringComparison.Ordinal));
-        Answer(PageQuestions.Listening);
+        Answer(PageQuestions.Listening + "1 0");
         Pump(browser, OneFrame, answer: false, paint: false);
         Assert.Equal(moves + 1, _runtime.Events.Count(entry => string.Equals(entry, "move 5,5 False", StringComparison.Ordinal)));
-        Answer(PageQuestions.PointerAnswered + "5 5");
+        Answer(PageQuestions.PointerAnswered + "1 0 5 5");
         Pump(browser, OneFrame, answer: false, paint: false);
 
         PageCheckLines().Should().Equal("page check state=asked", "page check state=answered pointer=5,5");
