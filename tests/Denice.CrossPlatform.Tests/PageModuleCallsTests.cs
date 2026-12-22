@@ -29,7 +29,7 @@ public sealed class PageModuleCallsTests
     private static readonly Guid Other = new("0b4a2f7e-5c55-4b7a-8f0a-2a9e3b1d7c42");
     private readonly List<string> _events = [];
     private readonly FakeChromiumRuntime.FakeBrowserView _view;
-    private readonly FakeTimeProvider _clock = new();
+    private readonly WaitedClock _clock = new();
     private readonly RecordingConsole _console = new();
     private readonly BrowserState _state = new();
     private readonly BrowserHandle _browser = new(null);
@@ -311,9 +311,12 @@ public sealed class PageModuleCallsTests
         await WhenAsync(() => _events.Count < 3);
         _events.Should().Equal("move 320,180 False", "click 320,180 0 False 1", "click 320,180 0 True 1");
         DateTimeOffset activation = _clock.GetUtcNow();
-        await AdvanceWhileAsync(() => _events.Count < 6);
+
+        // The marker's timers: its 10-second bound, the second after the activation press, the second after the flash press.
+        PauseOnceWaiting(timers: 2);
+        await WhenAsync(() => _events.Count < 6);
         DateTimeOffset flash = _clock.GetUtcNow();
-        await AdvanceWhileAsync(() => !marked.IsCompleted);
+        PauseOnceWaiting(timers: 3);
         await marked;
 
         (flash - activation).Should().BeGreaterThanOrEqualTo(BrowserDiagnostics.SyncPause, "the flash comes a second after the activation press");
@@ -357,16 +360,13 @@ public sealed class PageModuleCallsTests
         return Task.CompletedTask;
     }
 
-    // Pumps the browser and moves the fake clock on a tenth of a second at a time while the condition holds.
-    private Task AdvanceWhileAsync(Func<bool> pending)
+    // Once the code under test waits on the fake clock with its given count of timers, moves the clock on one marker pause:
+    // the clock moves only when the code is waiting on it, never on how fast this machine reaches that wait.
+    private void PauseOnceWaiting(int timers)
     {
-        for (int turn = 0; turn < 100 && pending(); turn++)
-        {
-            _ = SpinWait.SpinUntil(() => PumpedPast(pending), TimeSpan.FromMilliseconds(20));
-            _clock.Advance(TimeSpan.FromMilliseconds(100));
-        }
-
-        return Task.CompletedTask;
+        SpinWait.SpinUntil(() => _clock.Timers >= timers, TimeSpan.FromSeconds(10)).Should().BeTrue("the marker waits on its clock with {0} timers", timers);
+        _clock.Timers.Should().Be(timers, "nothing else waits on the clock meanwhile");
+        _clock.Advance(BrowserDiagnostics.SyncPause);
     }
 
     // One browser turn, then whether the condition no longer holds.
@@ -384,4 +384,19 @@ public sealed class PageModuleCallsTests
         .Use<TimeProvider>(_clock)
         .Use(TestRunClock.Create(_clock))
         .Use(_console.Console);
+
+    // A fake clock that counts the timers made on it (bounds and delays), each counted once it is registered.
+    private sealed class WaitedClock : FakeTimeProvider
+    {
+        private int _timers;
+
+        internal int Timers => Volatile.Read(ref _timers);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            _ = Interlocked.Increment(ref _timers);
+            return timer;
+        }
+    }
 }
