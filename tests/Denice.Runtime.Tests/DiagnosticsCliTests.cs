@@ -28,6 +28,11 @@ public sealed class DiagnosticsCliTests
 
     private const string UnreadableFacts = "the machine facts could not be read";
 
+    private const string StopScript = "language: denice-script/1\nrun:\n  - call:\n      action: application.stop\n  - end:\n";
+
+    private const string FailingScript = "language: denice-script/1\nrun:\n  - call:\n      action: diagnostics.wait\n      with: { since: never-marked, seconds: 1 }\n"
+        + "  - call:\n      action: application.stop\n  - end:\n";
+
     [Fact]
     public async Task AScriptThatFailsAGate_NamesTheFileAndLine_AndNeverOpensTheDesktop()
     {
@@ -128,6 +133,29 @@ public sealed class DiagnosticsCliTests
         exit.Should().Be(1, "the run failed");
         endRequested.Should().BeTrue("a run that fails before its script runs still asks Denice to close, recorded or not");
         launch.Console.Error.Should().Contain($"DENICE diagnostics run failed: {UnreadableFacts}");
+    }
+
+    // With a part Down the steps run without waiting for a screen to draw them (Denice is Degraded), so these scripts run
+    // to their end on the fake desktop, which has no screen.
+    [Theory]
+    [InlineData(StopScript, 0, "diagnostics run state=Passed")]
+    [InlineData(FailingScript, 1, "diagnostics run state=Failed")]
+    public async Task AScriptThatStopsOrFails_AsksForTheShutdown_WithoutARecording_AndTheExitSaysHowItEnded(string script, int expected, string result)
+    {
+        bool endRequested = false;
+        using Launch launch = Prepare((startup, control) =>
+        {
+            ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "the test's graphics are down");
+            startup.Thump();
+            endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
+        });
+        string path = launch.Write("stop.yaml", script);
+
+        int exit = await launch.RunAsync(script: path);
+
+        endRequested.Should().BeTrue("application.stop, or a failure before it, asks Denice to close though nothing is recorded");
+        exit.Should().Be(expected, launch.Console.Error);
+        launch.Console.Output.Should().Contain(result);
     }
 
     [Fact]

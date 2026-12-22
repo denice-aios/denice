@@ -81,7 +81,7 @@ public sealed class PartStatusTests : IDisposable
         IStatus status = ServiceLookup.Get<IStatus>();
 
         status.Invoking(s => s.Report("webengine.renderer", PartState.Down, "ended")).Should().Throw<ArgumentException>()
-            .WithMessage("webengine.renderer is not a part; the parts are webengine.graphics.*");
+            .WithMessage("webengine.renderer is not a part; the parts are webengine.graphics, webserver.application, webengine.page.*");
         status.Invoking(s => s.Read("webengine")).Should().Throw<ArgumentException>();
         status.Invoking(s => s.Report(IStatus.WebEngineGraphics, PartState.Up, string.Empty)).Should().Throw<ArgumentException>();
         _console.Output.Should().BeEmpty();

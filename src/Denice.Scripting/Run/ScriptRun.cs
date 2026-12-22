@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Abstractions.Ownership;
 using Denice.Composition;
@@ -83,9 +84,11 @@ internal sealed class ScriptRun
     /// <summary>
     /// Starts a step: it is Running with its stage, and the step goes on only once the Diagnostics screen has drawn it
     /// Running, so whatever the step does to the page comes after the page shows it (Tim: "I DO NOT expect to see the
-    /// page become not responsibe until AFTER we have advanced to the crash."). A step that already ran (a loop's next
-    /// turn) starts as a new record, listed after every record that has started or been skipped, so the list reads in
-    /// the order things happened.
+    /// page become not responsibe until AFTER we have advanced to the crash."), unless Denice is Degraded: while any part
+    /// is Down (<see cref="IStatus.AnyDown"/>, what the orb reads) the step is recorded and published but goes on without
+    /// waiting, and a part going Down while the step waits releases that wait (<see cref="Drawn"/>). A step that already
+    /// ran (a loop's next turn) starts as a new record, listed after every record that has started or been skipped, so the
+    /// list reads in the order things happened.
     /// </summary>
     /// <param name="plan">The step.</param>
     /// <exception cref="OperationCanceledException">The run was stopped; before the step started, it stays Waiting.</exception>
@@ -96,7 +99,7 @@ internal sealed class ScriptRun
         record.Move(StepState.Running, plan.Words.Stage, reason: null);
         _stage = plan.Words.Stage;
         Publish();
-        ServiceLookup.Get<IDiagnosticsDisplay>().DrawnAsync(Stopping).GetAwaiter().GetResult();
+        Drawn();
     }
 
     /// <summary>
@@ -284,6 +287,36 @@ internal sealed class ScriptRun
         {
             return $"The recording did not stop: {error.Message}";
         }
+    }
+
+    // Waits until the screen has drawn the step, unless a part is Down: the waiter for Down is in place before the drawing
+    // wait starts, so a part already Down skips it and one going Down during it releases it. The unused wait is cancelled
+    // and let end on every way out, which removes the waiter; that cancellation is not the run being stopped. With no part
+    // Down, a drawing wait that fails fails the step.
+    private void Drawn() => DrawnOrDownAsync().GetAwaiter().GetResult();
+
+    private async Task DrawnOrDownAsync()
+    {
+        using var released = CancellationTokenSource.CreateLinkedTokenSource(Stopping);
+        Task down = ServiceLookup.Get<IStatus>().WhenAnyDownAsync(released.Token);
+        Task drawn = down.IsCompletedSuccessfully ? Task.CompletedTask : ServiceLookup.Get<IDiagnosticsDisplay>().DrawnAsync(released.Token);
+        try
+        {
+            _ = await Task.WhenAny(drawn, down).ConfigureAwait(false);
+        }
+        finally
+        {
+            await released.CancelAsync().ConfigureAwait(false);
+            await down.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        if (down.IsCompletedSuccessfully)
+        {
+            await drawn.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            return;
+        }
+
+        await drawn.ConfigureAwait(false);
     }
 
     // Lets go of what the execution holds: every component's watch, and its browser operations.

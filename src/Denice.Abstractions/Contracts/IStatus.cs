@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Denice.Abstractions.Contracts;
 
@@ -10,15 +12,22 @@ namespace Denice.Abstractions.Contracts;
 /// name not on it is refused. The door writes one run-output line for each change,
 /// <c>status part=&lt;name&gt; state=&lt;up|down&gt; reason="&lt;why&gt;" ms=&lt;elapsed&gt;</c>, and ignores a report of
 /// the state a part is already in. Reports arrive from the web engine's and the OS's threads; reads take a lock-free snapshot,
-/// so the render loop can read every frame. One owner, registered once.
+/// so the render loop can read every frame, and a wait for any part to be Down (<see cref="WhenAnyDownAsync"/>) misses no
+/// brief failure. One owner, registered once.
 /// </summary>
 public interface IStatus
 {
     /// <summary>The web engine's graphics (GPU) process, which runs as its own process when the Setting webengine.gpuProcess is own-process.</summary>
     const string WebEngineGraphics = "webengine.graphics";
 
+    /// <summary>The embedded Kestrel web server's current host and the application it serves.</summary>
+    const string WebServerApplication = "webserver.application";
+
+    /// <summary>The web engine's current application page: its renderer, its load and its screen connection.</summary>
+    const string WebEnginePage = "webengine.page";
+
     /// <summary>Gets the closed list of part names: only these may report or be read.</summary>
-    static IReadOnlyList<string> Parts { get; } = [WebEngineGraphics];
+    static IReadOnlyList<string> Parts { get; } = [WebEngineGraphics, WebServerApplication, WebEnginePage];
 
     /// <summary>Gets a value indicating whether any part is Down now.</summary>
     bool AnyDown { get; }
@@ -43,4 +52,12 @@ public interface IStatus
     /// <returns>The latest state, or Unknown with the reason before the part's first report.</returns>
     /// <exception cref="System.ArgumentException">The name is not one of <see cref="Parts"/>.</exception>
     MachineFact<PartState> Read(string part);
+
+    /// <summary>
+    /// Waits until any part is Down: at once when one already is, and otherwise at the next Down report, even when an Up
+    /// report follows before the wait's continuation runs. Cancelling the wait removes it.
+    /// </summary>
+    /// <param name="stopping">Ends and removes the wait.</param>
+    /// <returns>A task that completes when a part is Down, or is cancelled with <paramref name="stopping"/>.</returns>
+    Task WhenAnyDownAsync(CancellationToken stopping);
 }
