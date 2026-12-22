@@ -3,9 +3,9 @@
 using Denice.Abstractions.Contracts;
 using Denice.Engine;
 using Denice.Scripting;
-using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -48,22 +48,25 @@ internal sealed class FixtureScript : IDisposable
         _launch?.Dispose();
     }
 
+    /// <summary>Builds a fixture's script that waits for none of the fixture's tasks, through the production action list.</summary>
+    /// <param name="script">The script's YAML.</param>
+    /// <returns>The built script, not yet shown or started.</returns>
+    internal static FixtureScript Load(string script) => new(ScriptEngine.Create().Load(script), execution: null);
+
     /// <summary>
-    /// Builds a fixture's script: through the production action list, with <c>fixture.wait</c> over the fixture's tasks
-    /// when it gives any, so a name it did not make is refused as the script loads.
+    /// Builds a fixture's script: through the production action list with <c>fixture.wait</c> over the fixture's tasks, so
+    /// a name it did not make is refused as the script loads.
     /// </summary>
     /// <param name="script">The script's YAML.</param>
-    /// <param name="tasks">The fixture's tasks by the names the script waits for, or <see langword="null"/> for none.</param>
+    /// <param name="tasks">The fixture's tasks by the names the script waits for.</param>
+    /// <param name="clock">The fixture's real clock, which each wait's timeout runs on.</param>
     /// <param name="execution">
     /// The execution the fixture prepared browser audio for before the script started, run through the internal
     /// <see cref="ScriptProgram"/> overload; <see langword="null"/> for a fresh one.
     /// </param>
     /// <returns>The built script, not yet shown or started.</returns>
-    internal static FixtureScript Load(string script, IReadOnlyDictionary<string, Task>? tasks = null, Guid? execution = null)
-    {
-        ScriptEngine engine = tasks is null ? ScriptEngine.Create() : ScriptEngine.Create(ActionCatalogue.Create().With(FixtureActions.Wait(tasks)));
-        return new FixtureScript(engine.Load(script), execution);
-    }
+    internal static FixtureScript Load(string script, IReadOnlyDictionary<string, Task> tasks, TimeProvider clock, Guid? execution = null) =>
+        new(ScriptEngine.Create(TestActions.With(FixtureActions.Wait(tasks, clock))).Load(script), execution);
 
     /// <summary>
     /// Shows the run on the application's screen, as the launch does: the run's screen channel attached to the application,

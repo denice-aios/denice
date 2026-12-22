@@ -145,7 +145,7 @@ internal static class ScreenSlice
         RunLines lines = RunLines.Tap(layer);
         var timeline = new ConcurrentQueue<string>();
         var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["screen-observations"] = observed.Task });
+        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["screen-observations"] = observed.Task }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, stage);

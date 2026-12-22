@@ -2,10 +2,11 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Scripting;
-using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.Tests;
@@ -444,7 +445,7 @@ public sealed class AudioActionTests : IDisposable
     public void TheSpecificationsAudioAndMarkerExamples_LoadWithTheFixturesOwnWait_AndNotWithoutIt(string script, string task, int line)
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        ScriptEngine fixture = ScriptEngine.Create(ActionCatalogue.Create().With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { [task] = Task.CompletedTask })));
+        ScriptEngine fixture = ScriptEngine.Create(TestActions.With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { [task] = Task.CompletedTask }, new FakeTimeProvider())));
 
         fixture.Load(script).Should().NotBeNull();
         Action production = () => ScriptEngine.Create().Load(script);

@@ -30,6 +30,13 @@
     <Compile Include="../Denice.Tests/RealApplicationHost.cs" Link="Recovery/RealApplicationHost.cs" />
   </ItemGroup>
 
+  <!-- The native fixtures' own fixture.wait and the test-side action list it is added to (Scripting grants this project
+       its internals for it), shared with Denice.Tests rather than copied; never in the shipped Denice.Scripting. -->
+  <ItemGroup>
+    <Compile Include="../Shared/FixtureActions.cs" Link="Shared/FixtureActions.cs" />
+    <Compile Include="../Shared/TestActions.cs" Link="Shared/TestActions.cs" />
+  </ItemGroup>
+
   <!-- The real code-signature fixtures (signed with throwaway self-signed certificates by Fixtures/CodeSignature/
        make-fixtures.sh), copied beside the test assembly so CodeSignatureSpecTests reads them from the base directory. -->
   <ItemGroup>

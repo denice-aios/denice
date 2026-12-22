@@ -7,7 +7,9 @@ using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Values;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.Tests;
@@ -141,7 +143,7 @@ public sealed class ScriptArgumentTests : IDisposable
     public void ADuration_IsAPositiveNumberOfSecondsThatFitsATimeSpan(string timeout, string message)
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        ScriptEngine engine = ScriptEngine.Create(ActionCatalogue.Create().With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = Task.CompletedTask })));
+        ScriptEngine engine = ScriptEngine.Create(TestActions.With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = Task.CompletedTask }, new FakeTimeProvider())));
 
         Action load = () => engine.Load(TestScripts.Script($"- call: {{ action: fixture.wait, with: {{ name: boot-audio-ended, {timeout} }} }}", "- end:"));
 
@@ -191,7 +193,7 @@ public sealed class ScriptArgumentTests : IDisposable
     public void TheDiagnosticsSliceExample_LoadsWithTheFixturesOwnWait_AndNotWithoutIt()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        ScriptEngine fixture = ScriptEngine.Create(ActionCatalogue.Create().With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = Task.CompletedTask })));
+        ScriptEngine fixture = ScriptEngine.Create(TestActions.With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = Task.CompletedTask }, new FakeTimeProvider())));
 
         fixture.Load(DiagnosticsSlice).Should().NotBeNull();
         Action production = () => ScriptEngine.Create().Load(DiagnosticsSlice);
@@ -247,7 +249,7 @@ public sealed class ScriptArgumentTests : IDisposable
         TestScripts.Script(["- call:", "    action: test.segments", "    with:", "      segments:", .. segments, "- end:"]);
 
     // The engine over the production list and the test's segments action, which keeps what it read.
-    private ScriptEngine SegmentsEngine() => ScriptEngine.Create(ActionCatalogue.Create().With(ScriptAction.Of<IReadOnlyList<string>>(
+    private ScriptEngine SegmentsEngine() => ScriptEngine.Create(TestActions.With(ScriptAction.Of<IReadOnlyList<string>>(
         "test.segments",
         Segments,
         (segments, _) => _read.AddRange(segments),

@@ -52,8 +52,9 @@ public sealed class ScriptEngine
     }
 
     /// <summary>
-    /// Makes the engine over a given action list: the production list with a native test fixture's own actions added
-    /// (<see cref="ActionCatalogue.With"/>). Production code makes its engine with <see cref="Create()"/>.
+    /// Makes the engine over a given action list: the production list's actions (<see cref="ActionCatalogue.Actions"/>)
+    /// with a test's own added, such as the native fixtures' <c>fixture.wait</c>, which only the test side has. Production
+    /// code makes its engine with <see cref="Create()"/>.
     /// </summary>
     /// <param name="actions">The action list.</param>
     /// <returns>The engine.</returns>

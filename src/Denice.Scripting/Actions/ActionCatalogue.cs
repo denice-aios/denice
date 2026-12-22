@@ -11,32 +11,31 @@ namespace Denice.Scripting.Actions;
 /// The one closed list of actions a script may call. Every action comes from here and nowhere else. Tim: "All major
 /// Denice API calls MUST be available here that has to be a rule." (the check that enforces it comes once the major
 /// calls are named: "A for now, I'll come up with a better system later."). A new action is added in
-/// <see cref="Create"/>.
+/// <see cref="Actions"/>. A native test fixture's own action (<c>fixture.wait</c>) is never in it: the test side makes its
+/// own list from these actions and its own, and builds its engine over that list.
 /// </summary>
 internal sealed class ActionCatalogue
 {
     private readonly FrozenDictionary<string, ScriptAction> _actions;
 
-    private ActionCatalogue(IEnumerable<ScriptAction> actions) =>
+    /// <summary>Initializes a new instance of the <see cref="ActionCatalogue"/> class over the given actions.</summary>
+    /// <param name="actions">The actions, each named once.</param>
+    internal ActionCatalogue(IEnumerable<ScriptAction> actions) =>
         _actions = actions.ToFrozenDictionary(action => action.Name, StringComparer.Ordinal);
 
     /// <summary>Makes the list: every action Denice offers a script.</summary>
     /// <returns>The list.</returns>
-    internal static ActionCatalogue Create() =>
-        new(DiagnosticsActions.Actions()
+    internal static ActionCatalogue Create() => new(Actions());
+
+    /// <summary>Gets every action Denice offers a script, the production list's actions.</summary>
+    /// <returns>The actions.</returns>
+    internal static IEnumerable<ScriptAction> Actions() =>
+        DiagnosticsActions.Actions()
             .Concat(TimingActions.Actions())
             .Concat(PauseActions.Actions())
             .Concat(ComponentActions.Actions())
             .Concat(ApplicationActions.Actions())
-            .Concat(AudioActions.Actions()));
-
-    /// <summary>
-    /// Gets this list with more actions: a native test fixture's own (<see cref="FixtureActions"/>), which the production
-    /// list never has.
-    /// </summary>
-    /// <param name="actions">The actions to add, none named as one already listed.</param>
-    /// <returns>The longer list.</returns>
-    internal ActionCatalogue With(params IEnumerable<ScriptAction> actions) => new(_actions.Values.Concat(actions));
+            .Concat(AudioActions.Actions());
 
     /// <summary>Finds an action by name.</summary>
     /// <param name="name">The name, such as <c>diagnostics.show</c>.</param>

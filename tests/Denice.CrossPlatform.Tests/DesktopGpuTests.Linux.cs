@@ -563,7 +563,7 @@ public sealed partial class DesktopGpuTests
         var startupLines = new ConcurrentQueue<string>();
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<long> bootAudioEnded = BootAudio.EndedAsync(showFinished.Task, clock);
-        using FixtureScript script = FixtureScript.Load(RampScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded });
+        using FixtureScript script = FixtureScript.Load(RampScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);

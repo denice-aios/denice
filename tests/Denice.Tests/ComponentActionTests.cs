@@ -4,9 +4,9 @@ using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Scripting;
-using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -260,7 +260,7 @@ public sealed class ComponentActionTests : IDisposable
     public void TheSpecificationsWebServerRecoveryExamples_LoadWithTheFixturesOwnWait(string script)
     {
         using TestLayer t = Layer();
-        ScriptEngine fixture = ScriptEngine.Create(ActionCatalogue.Create().With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = Task.CompletedTask })));
+        ScriptEngine fixture = ScriptEngine.Create(TestActions.With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = Task.CompletedTask }, _clock)));
 
         fixture.Load(script).Should().NotBeNull();
     }

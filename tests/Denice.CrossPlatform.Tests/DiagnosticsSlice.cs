@@ -143,7 +143,7 @@ internal static class DiagnosticsSlice
         var timeline = new ConcurrentQueue<string>();
         using var stop = new CancellationTokenSource();
         using var observer = new Observer(clock, stage, stop.Token);
-        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = observer.Done });
+        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = observer.Done }, clock);
         observer.Latest = () => script.Latest;
         _ = layer.Use<IMachineFacts>(new SampleMachine()).Wrap<IDiagnosticsDisplay>(display => new ObservedDisplay(display, observer));
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);

@@ -8,6 +8,7 @@ using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Values;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -267,7 +268,7 @@ public sealed class DegradedDrawingTests : IDisposable
                 _onStep(name);
             },
             name => new StepWords($"Doing {name}", $"Did {name}"));
-        ScriptProgram program = ScriptEngine.Create(ActionCatalogue.Create().With(step))
+        ScriptProgram program = ScriptEngine.Create(TestActions.With(step))
             .Load(TestScripts.Script([.. steps.Select(name => $"- call: {{ action: test.step, with: {{ name: {name} }} }}"), "- end:"]));
         return Task.Run(() => program.Run(_log.Changed, CancellationToken.None), CancellationToken.None);
     }

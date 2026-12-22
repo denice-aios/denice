@@ -397,7 +397,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<long> bootAudioEnded = BootAudio.EndedAsync(showFinished.Task, clock);
-        using FixtureScript script = FixtureScript.Load(tone ? RecoveryToneScript : RecoveryScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded });
+        using FixtureScript script = FixtureScript.Load(tone ? RecoveryToneScript : RecoveryScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);

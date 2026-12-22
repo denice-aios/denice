@@ -7,6 +7,7 @@ using Denice.Scripting;
 using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -30,6 +31,10 @@ public sealed class ScriptExecutionTests : IDisposable
     private readonly List<string> _order = [];
     private readonly List<TimeSpan> _dues = [];
     private readonly TestLayer _registered = TestLookup.Begin(Unfaked.Fail).Register(Engine.Registration.Register).Register(Scripting.Registration.Register);
+    private readonly TimeProvider _clock;
+
+    /// <summary>Initializes a new instance of the <see cref="ScriptExecutionTests"/> class, its clock observed timer by timer.</summary>
+    public ScriptExecutionTests() => _clock = ObservedClock.Create(_time, _timers.Writer);
 
     /// <inheritdoc />
     public void Dispose() => _registered.Dispose();
@@ -131,7 +136,7 @@ public sealed class ScriptExecutionTests : IDisposable
             },
             new StepWords("Peeking", "Peeked"));
         using TestLayer t = Layer();
-        ScriptProgram program = ScriptEngine.Create(ActionCatalogue.Create().With(peek)).Load(TestScripts.Script(
+        ScriptProgram program = ScriptEngine.Create(TestActions.With(peek)).Load(TestScripts.Script(
             "- call: { action: test.peek }",
             "- call: { action: diagnostics.mark, with: { name: m } }",
             "- call: { action: test.peek }",
@@ -163,7 +168,7 @@ public sealed class ScriptExecutionTests : IDisposable
         var executions = new List<Guid>();
         ScriptAction peek = ScriptAction.Of("test.peek", (run, _) => executions.Add(run.Execution), new StepWords("Peeking", "Peeked"));
         using TestLayer t = Layer();
-        ScriptProgram program = ScriptEngine.Create(ActionCatalogue.Create().With(peek)).Load(TestScripts.Script("- call: { action: test.peek }", "- end:"));
+        ScriptProgram program = ScriptEngine.Create(TestActions.With(peek)).Load(TestScripts.Script("- call: { action: test.peek }", "- end:"));
         var prepared = new Guid("6f1c2a5e-8d3b-4c7a-9e21-0b5d4f3a2c19");
 
         program.Run(_log.Changed, prepared, CancellationToken.None).State.Should().Be(StepState.Passed);
@@ -188,7 +193,7 @@ public sealed class ScriptExecutionTests : IDisposable
             },
             new StepWords("Owning", "Owned"));
         using TestLayer t = Layer();
-        ScriptProgram program = ScriptEngine.Create(ActionCatalogue.Create().With(own)).Load(TestScripts.Script(
+        ScriptProgram program = ScriptEngine.Create(TestActions.With(own)).Load(TestScripts.Script(
             "- call: { action: test.own }",
             "- call: { action: diagnostics.wait, with: { since: nothing, seconds: 1 } }",
             "- end:"));
@@ -305,15 +310,15 @@ public sealed class ScriptExecutionTests : IDisposable
     }
 
     // The engine over the production list and a fixture's own wait over its tasks.
-    private static ScriptEngine FixtureEngine(params (string Name, Task Task)[] tasks) =>
-        ScriptEngine.Create(ActionCatalogue.Create().With(FixtureActions.Wait(tasks.ToDictionary(task => task.Name, task => task.Task, StringComparer.Ordinal))));
+    private ScriptEngine FixtureEngine(params (string Name, Task Task)[] tasks) =>
+        ScriptEngine.Create(TestActions.With(FixtureActions.Wait(tasks.ToDictionary(task => task.Name, task => task.Task, StringComparer.Ordinal), _clock)));
 
     // The layer a run's services come from: the display (drawing at once), the observed clock, the console, a recording and
     // a run control that write the order they are used in, over the engine's and the script language's own.
     private TestLayer Layer(Action? onEnd = null) =>
         TestLookup.Begin(Unfaked.Production)
             .Use(TestDiagnosticsDisplay.Showing(_log))
-            .Use<TimeProvider>(ObservedClock.Create(_time, _timers.Writer))
+            .Use(_clock)
             .Use(_console.Console)
             .Use<IRunRecorder>(new OrderedRecorder(_order))
             .Use<IRunControl>(new OrderedControl(_order, onEnd));

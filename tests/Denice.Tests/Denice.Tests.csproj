@@ -26,6 +26,8 @@
   <ItemGroup>
     <Compile Include="../Shared/LongRunningTestCommand.cs" Link="Shared/LongRunningTestCommand.cs" />
     <Compile Include="../Shared/UnstableTestsProgram.cs" Link="Shared/UnstableTestsProgram.cs" />
+    <Compile Include="../Shared/FixtureActions.cs" Link="Shared/FixtureActions.cs" />
+    <Compile Include="../Shared/TestActions.cs" Link="Shared/TestActions.cs" />
   </ItemGroup>
 
   <!-- The entry point is the shared UnstableTestsProgram, which writes this project's unstable-test listing. -->

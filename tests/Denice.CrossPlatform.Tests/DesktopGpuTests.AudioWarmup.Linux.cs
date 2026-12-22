@@ -184,7 +184,7 @@ public sealed partial class DesktopGpuTests
 
         // The script's measurement waits for the boot show and its sound, and, prepared, for its preparation.
         Task bootAudioEnded = Task.WhenAll(WarmupBootOverAsync(trace, showFinished.Task, clock), warm ? prepared.Task : Task.CompletedTask);
-        using FixtureScript script = FixtureScript.Load(AudioWarmupScript.Replace("OPEN", warm ? "false" : "true", StringComparison.Ordinal), new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, execution);
+        using FixtureScript script = FixtureScript.Load(AudioWarmupScript.Replace("OPEN", warm ? "false" : "true", StringComparison.Ordinal), new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock, execution);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => trace.Event("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);
