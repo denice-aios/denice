@@ -209,6 +209,9 @@ public sealed class AudioActionTests : IDisposable
         { "- call: { action: diagnostics.audio.close, with: { context: first, timeout: 0 } }", "Line 3: parameter timeout: is a number greater than 0, not 0." },
         { "- call: { action: diagnostics.sync-marker, with: { name: sync } }", "Line 3: diagnostics.sync-marker needs parameter timeout:." },
         { "- call: { action: diagnostics.sync-marker, with: { name: sync, timeout: 10, tone: 3000 } }", "Line 3: diagnostics.sync-marker takes parameters name: and timeout:, not tone:." },
+        { "- call: { action: diagnostics.audio.tone, with: { name: \"the tone\", frequencyHz: 440, seconds: 1, level: 0.25, channel: both, timeout: 5 } }", "Line 3: parameter name: is a name of letters, digits, - and ., not the tone." },
+        { "- call: { action: diagnostics.audio.close, with: { context: \"first=1\", timeout: 6 } }", "Line 3: parameter context: is a name of letters, digits, - and ., not first=1." },
+        { "- call: { action: diagnostics.sync-marker, with: { name: \"screen_sync\", timeout: 10 } }", "Line 3: parameter name: is a name of letters, digits, - and ., not screen_sync." },
     };
 
     public static TheoryData<string[], string[], string> SequenceRefusals() => new()
@@ -226,6 +229,7 @@ public sealed class AudioActionTests : IDisposable
         { ["open: true", "keepOpen: false"], ["- { name: lead, waveform: ramp, seconds: 0.4, level: 0.5, channel: left }"], "Line 11: parameter segments[0]: needs offset:." },
         { ["open: true", "keepOpen: false"], ["- { name: lead, waveform: ramp, offset: 0.1, seconds: 0.4, level: 2, channel: left }"], "Line 11: parameter segments[0].level: is a number greater than 0 and at most 1, not 2." },
         { ["open: true", "keepOpen: false"], ["- lead"], "Line 11: parameter segments[0]: is a record, not lead." },
+        { ["open: true", "keepOpen: false"], [Ramp("\"the lead\"", "0.1")], "Line 11: parameter segments[0].name: is a name of letters, digits, - and ., not the lead." },
     };
 
     // The specification's audio and marker examples, each with the fixture task its fixture.wait names and that call's line.
@@ -269,6 +273,46 @@ public sealed class AudioActionTests : IDisposable
         sequence.Segments.Should().Equal(
             new AudioSegment("first", AudioWaveform.Ramp, TimeSpan.Zero, TimeSpan.FromSeconds(0.4), 0.5, AudioChannel.Left, null),
             new AudioSegment("hum", AudioWaveform.Sine, TimeSpan.FromSeconds(17), TimeSpan.FromSeconds(10), 1, AudioChannel.Right, 23999.5));
+    }
+
+    [Theory]
+    [InlineData("name: \"first measured\"", "context: first", "Line 6: parameter name: is a name of letters, digits, - and ., not first measured.")]
+    [InlineData("name: measured", "context: \"first/1\"", "Line 7: parameter context: is a name of letters, digits, - and ., not first/1.")]
+    public void Sequence_RefusesANameOrContextThatIsNotPlain_WhenTheScriptLoads(string name, string context, string message)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string script = SequenceScript(["open: true", "keepOpen: false"], [Ramp("lead", "0.1")])
+            .Replace("name: measured", name, StringComparison.Ordinal)
+            .Replace("context: first", context, StringComparison.Ordinal);
+
+        Action load = () => ScriptEngine.Create().Load(script);
+
+        ScriptException refused = load.Should().Throw<ScriptException>().Which;
+        refused.Message.Should().Be(message);
+        refused.Gate.Should().Be(ScriptGate.Meaning);
+    }
+
+    [Fact]
+    public void Sequence_StoresTheMarkNameStarted_AsItSendsTheSequence_WithDiagnosticsMarksLine_AndAWaitCountsFromIt()
+    {
+        var console = new RecordingConsole();
+        using TestLayer t = Layer().Use(console.Console);
+        _browser.Outcome = _ =>
+        {
+            _browser.Calls.Add("marks then " + string.Join(" ", console.Output.Split('\n').Where(line => line.StartsWith("marker ", StringComparison.Ordinal)).Select(line => line.Split(' ')[1])));
+            return Task.CompletedTask;
+        };
+
+        RunSnapshot end = Run(TestScripts.Script(
+            "- call: { action: diagnostics.audio.sequence, with: { name: first-measured, context: first, open: true, keepOpen: true, segments: [ { name: first, waveform: ramp, offset: 0.1, seconds: 0.4, level: 0.5, channel: left } ], timeout: 6 } }",
+            "- call: { action: diagnostics.wait, with: { since: first-measured.started, seconds: 0.000001 } }",
+            "- end:"));
+
+        end.State.Should().Be(StepState.Passed);
+        Guid execution = _browser.Executions[0];
+        _browser.Calls.Should().Equal($"sequence {execution}", "marks then name=first-measured.started", $"release {execution}");
+        console.Output.Split('\n').Where(line => line.StartsWith("marker ", StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Should().MatchRegex("^marker name=first-measured.started ms=[0-9]+$");
     }
 
     [Fact]

@@ -158,6 +158,19 @@ internal sealed class ActionParameter
     internal static ActionParameter Text(string name, ParameterCondition condition) => new(name, typeof(string), NotEmpty, TextRefusal, condition);
 
     /// <summary>
+    /// Makes a parameter that accepts a plain name: one or more letters, digits, <c>-</c> and <c>.</c>, such as
+    /// <c>first-measured</c> or <c>first-measured.started</c>, so a run-output line can print it as it is, with no quoting.
+    /// </summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as a <see cref="string"/>.</returns>
+    internal static ActionParameter Plain(string name) => new(
+        name,
+        typeof(string),
+        value => NotEmpty(value) is { } text && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '.') ? text : null,
+        value => value.Kind == ScriptValueKind.Text && value.ToString().Length == 0 ? "is empty" : Refused("a name of letters, digits, - and .")(value),
+        condition: null);
+
+    /// <summary>
     /// Makes a parameter whose literal (a scalar, list or record) the action's own typed reader reads, refusing what it does
     /// not accept with the literal's path and line (<see cref="ArgumentLiteral"/>).
     /// </summary>

@@ -70,13 +70,13 @@ internal sealed class BrowserDiagnostics : IBrowserDiagnostics
     private static async Task PlayToneAsync(Guid execution, ToneSpec tone, CancellationToken bound)
     {
         PageAnswer played = await ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.Tone, Tone(tone), bound).ConfigureAwait(false);
-        Publish($"browser audio tone name={IRunClock.Quoted(tone.Name)} state=ended", played);
+        Publish($"browser audio tone name={tone.Name} state=ended", played);
     }
 
     // The scheduling acknowledgement, then every source's end; each stage's evidence is published as it arrives.
     private static async Task PlaySequenceAsync(Guid execution, AudioSequence sequence, CancellationToken bound)
     {
-        string named = $"browser audio sequence name={IRunClock.Quoted(sequence.Name)} context={IRunClock.Quoted(sequence.Context)}";
+        string named = $"browser audio sequence name={sequence.Name} context={sequence.Context}";
         PageAnswer scheduled = await ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.Schedule, Sequence(sequence), bound).ConfigureAwait(false);
         Publish($"{named} state=scheduled", scheduled);
         PageAnswer ended = await ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.Finish, new JsonObject { ["name"] = sequence.Name }, bound).ConfigureAwait(false);
@@ -86,7 +86,7 @@ internal sealed class BrowserDiagnostics : IBrowserDiagnostics
     private static async Task CloseAsync(Guid execution, string context, CancellationToken bound)
     {
         PageAnswer closed = await ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.Close, new JsonObject { ["context"] = context }, bound).ConfigureAwait(false);
-        Publish($"browser audio close context={IRunClock.Quoted(context)} state=closed", closed);
+        Publish($"browser audio close context={context} state=closed", closed);
     }
 
     // AvSync's technique: the layer laid over the page, the press that starts its audio, a second, the press that flashes
@@ -94,7 +94,7 @@ internal sealed class BrowserDiagnostics : IBrowserDiagnostics
     private static async Task MarkAsync(Guid execution, string name, CancellationToken bound)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        string named = $"sync-marker name={IRunClock.Quoted(name)}";
+        string named = $"sync-marker name={name}";
         PageAnswer armed = await ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.Arm, new JsonObject(), bound).ConfigureAwait(false);
         var point = new PagePoint(armed.Value["x"]!.GetValue<int>(), armed.Value["y"]!.GetValue<int>());
         Publish($"{named} state=armed", armed);

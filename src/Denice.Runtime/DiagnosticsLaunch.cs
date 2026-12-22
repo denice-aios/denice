@@ -146,10 +146,10 @@ internal sealed class DiagnosticsLaunch : IDisposable
         RunSnapshot snapshot = outcome.Snapshot!;
         foreach (StepSnapshot step in snapshot.Steps)
         {
-            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State}{TimeText("start-ms", step.Started)}{TimeText("end-ms", step.Ended)} command={IRunClock.Quoted(step.Command)}{ReasonText(step.Reason)}");
+            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State}{TimeText("start-ms", step.Started)}{TimeText("end-ms", step.Ended)} command={RunOutputText.Quoted(step.Command)}{ReasonText(step.Reason)}");
         }
 
-        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={IRunClock.Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
+        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={RunOutputText.Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
     }
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
@@ -159,7 +159,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
         ? string.Create(CultureInfo.InvariantCulture, $" {name}={ServiceLookup.Get<IRunClock>().MillisecondsAt(at)}")
         : string.Empty;
 
-    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + IRunClock.Quoted(reason);
+    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + RunOutputText.Quoted(reason);
 
     // The run's snapshot as the runner panel draws it.
     private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(

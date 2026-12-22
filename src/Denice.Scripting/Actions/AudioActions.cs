@@ -16,9 +16,11 @@ namespace Denice.Scripting.Actions;
 /// The browser's sound and marker actions, each one named operation of the current browser's Diagnostics
 /// (<see cref="IBrowserDiagnostics"/>) for this execution, which then owns its browser operations until the run finishes
 /// (<see cref="BrowserRelease"/>). <c>diagnostics.audio.tone</c> plays a sine (<see cref="ToneSpec"/>);
-/// <c>diagnostics.audio.sequence</c> schedules segments on one context's clock (<see cref="AudioSequence"/>);
+/// <c>diagnostics.audio.sequence</c> schedules segments on one context's clock (<see cref="AudioSequence"/>), and as it
+/// sends them to the browser stores the mark <c>&lt;name&gt;.started</c> exactly as <c>diagnostics.mark</c> does;
 /// <c>diagnostics.audio.close</c> closes one of the execution's contexts; <c>diagnostics.sync-marker</c> records a named
-/// marker in picture and sound with AvSync's flash and tone. Their typed readers refuse, when the script loads, a field they
+/// marker in picture and sound with AvSync's flash and tone. Names and contexts are plain names (letters, digits, <c>-</c>
+/// and <c>.</c>), printed as they are. Their typed readers refuse, when the script loads, a field they
 /// do not take, one they need and are not given, a repeated segment name, a value of the wrong kind or out of range, a
 /// <c>frequencyHz</c> for a ramp and a sine without one, each with its YAML path and line. A step fails when its operation
 /// fails or its timeout passes, and stops when the run is stopped.
@@ -27,8 +29,11 @@ internal static class AudioActions
 {
     private const string Sine = "sine";
 
-    private static readonly ActionParameter Name = ActionParameter.Text("name");
-    private static readonly ActionParameter Context = ActionParameter.Text("context");
+    // What a sequence's mark adds to its name: the mark first-measured.started for the sequence first-measured.
+    private const string Started = ".started";
+
+    private static readonly ActionParameter Name = ActionParameter.Plain("name");
+    private static readonly ActionParameter Context = ActionParameter.Plain("context");
     private static readonly ActionParameter Frequency = ActionParameter.Hertz("frequencyHz");
     private static readonly ActionParameter Seconds = ActionParameter.Seconds("seconds");
     private static readonly ActionParameter Level = ActionParameter.Level("level");
@@ -68,8 +73,13 @@ internal static class AudioActions
     private static void Tone(ScriptRun run, ToneSpec tone, CancellationToken stopping) =>
         Done(Browser(run).ToneAsync(run.Execution, tone, stopping));
 
-    private static void Sequence(ScriptRun run, AudioSequence sequence, CancellationToken stopping) =>
-        Done(Browser(run).SequenceAsync(run.Execution, sequence, stopping));
+    // The sequence is sent to the browser under the mark <name>.started, stored and written as diagnostics.mark does.
+    private static void Sequence(ScriptRun run, AudioSequence sequence, CancellationToken stopping)
+    {
+        IBrowserDiagnostics browser = Browser(run);
+        TimingActions.Mark(run, sequence.Name + Started, stopping);
+        Done(browser.SequenceAsync(run.Execution, sequence, stopping));
+    }
 
     private static void Close(ScriptRun run, string context, TimeSpan timeout, CancellationToken stopping) =>
         Done(Browser(run).CloseAudioAsync(run.Execution, context, timeout, stopping));

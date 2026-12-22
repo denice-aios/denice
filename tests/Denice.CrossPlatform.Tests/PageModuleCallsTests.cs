@@ -294,8 +294,8 @@ public sealed class PageModuleCallsTests
         await played;
 
         _console.Output.Split('\n').Where(line => line.StartsWith("browser audio", StringComparison.Ordinal)).Should().Equal(
-            $$"""browser audio sequence name="ramps" context="ramps" state=scheduled evidence={"execution":"{{Execution}}","revision":7,"sampleRate":48000,"contextSeconds":1.25} ms=0""",
-            $$"""browser audio sequence name="ramps" context="ramps" state=ended evidence={"execution":"{{Execution}}","revision":7,"ended":[{"name":"lead"}]} ms=0""");
+            $$"""browser audio sequence name=ramps context=ramps state=scheduled evidence={"execution":"{{Execution}}","revision":7,"sampleRate":48000,"contextSeconds":1.25} ms=0""",
+            $$"""browser audio sequence name=ramps context=ramps state=ended evidence={"execution":"{{Execution}}","revision":7,"ended":[{"name":"lead"}]} ms=0""");
     }
 
     [Fact]
@@ -320,9 +320,9 @@ public sealed class PageModuleCallsTests
         (_clock.GetUtcNow() - activation).Should().BeGreaterThanOrEqualTo(BrowserDiagnostics.SyncPause * 2, "a trailing second follows the flash");
         _events.Skip(3).Should().Equal("move 320,180 False", "click 320,180 0 False 1", "click 320,180 0 True 1");
         _console.Output.Split('\n').Where(line => line.StartsWith("sync-marker", StringComparison.Ordinal)).Select(line => line[..line.IndexOf(" ms=", StringComparison.Ordinal)]).Should().Equal(
-            $$"""sync-marker name="screen-sync" state=armed evidence={"execution":"{{Execution}}","revision":7,"x":320,"y":180}""",
-            "sync-marker name=\"screen-sync\" state=activation-pressed",
-            "sync-marker name=\"screen-sync\" state=flash-pressed");
+            $$"""sync-marker name=screen-sync state=armed evidence={"execution":"{{Execution}}","revision":7,"x":320,"y":180}""",
+            "sync-marker name=screen-sync state=activation-pressed",
+            "sync-marker name=screen-sync state=flash-pressed");
     }
 
     // The module's answer by value for an execution and revision, with more fields.

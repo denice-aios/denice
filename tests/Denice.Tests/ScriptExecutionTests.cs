@@ -207,19 +207,35 @@ public sealed class ScriptExecutionTests : IDisposable
         _time.Advance(TimeSpan.FromMilliseconds(1500));
 
         RunSnapshot end = await RunAsync(TestScripts.Script(
-            "- call: { action: diagnostics.mark, with: { name: \"measured audio\" } }",
+            "- call: { action: diagnostics.mark, with: { name: measured-audio } }",
             "- call: { action: pause, with: { seconds: 2 } }",
-            "- call: { action: diagnostics.wait, with: { since: \"measured audio\", seconds: 6 } }",
-            "- call: { action: diagnostics.wait, with: { since: \"measured audio\", seconds: 3 } }",
-            "- call: { action: diagnostics.mark, with: { name: \"measured audio\" } }",
-            "- call: { action: diagnostics.wait, with: { since: \"measured audio\", seconds: 1 } }",
+            "- call: { action: diagnostics.wait, with: { since: measured-audio, seconds: 6 } }",
+            "- call: { action: diagnostics.wait, with: { since: measured-audio, seconds: 3 } }",
+            "- call: { action: diagnostics.mark, with: { name: measured-audio } }",
+            "- call: { action: diagnostics.wait, with: { since: measured-audio, seconds: 1 } }",
             "- end:"));
 
         end.State.Should().Be(StepState.Passed);
         _console.Output.Split('\n').Where(line => line.StartsWith("marker ", StringComparison.Ordinal))
-            .Should().Equal("marker name=\"measured audio\" ms=1500", "marker name=\"measured audio\" ms=7500");
+            .Should().Equal("marker name=measured-audio ms=1500", "marker name=measured-audio ms=7500");
         _dues.Should().Equal([TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(1)], "the first wait sleeps what is left of six seconds, the one already past does not sleep, and a mark of the same name replaces the first");
-        end.Steps[2].Stage.Should().Be("6 seconds after measured audio passed");
+        end.Steps[2].Stage.Should().Be("6 seconds after measured-audio passed");
+    }
+
+    [Theory]
+    [InlineData("- call: { action: diagnostics.mark, with: { name: \"measured audio\" } }", "Line 3: parameter name: is a name of letters, digits, - and ., not measured audio.")]
+    [InlineData("- call: { action: diagnostics.mark, with: { name: \"a=b\" } }", "Line 3: parameter name: is a name of letters, digits, - and ., not a=b.")]
+    [InlineData("- call: { action: diagnostics.mark, with: { name: \"\" } }", "Line 3: parameter name: is empty.")]
+    [InlineData("- call: { action: diagnostics.wait, with: { since: \"m\\\"\", seconds: 1 } }", "Line 3: parameter since: is a name of letters, digits, - and ., not m\".")]
+    public void MarkAndWait_RefuseANameThatIsNotPlain_WhenTheScriptLoads(string call, string message)
+    {
+        using TestLayer t = Layer();
+
+        Action load = () => ScriptEngine.Create().Load(TestScripts.Script(call, "- end:"));
+
+        ScriptException refused = load.Should().Throw<ScriptException>().Which;
+        refused.Message.Should().Be(message);
+        refused.Gate.Should().Be(ScriptGate.Meaning);
     }
 
     [Fact]
