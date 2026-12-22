@@ -24,7 +24,7 @@ globalThis.__deniceDiagnostics ??= (() => {
   const own = execution => {
     let held = executions.get(execution);
     if (!held) {
-      held = { contexts: new Map(), sequences: new Map(), loose: new Set(), sources: new Set() };
+      held = { contexts: new Map(), played: new Map(), sequences: new Map(), loose: new Set(), sources: new Set() };
       executions.set(execution, held);
     }
     return held;
@@ -111,8 +111,27 @@ globalThis.__deniceDiagnostics ??= (() => {
     const sources = segments.map(segment => source(c, held, segment, at));
     return {
       evidence: { sampleRate: c.sampleRate, contextSeconds: at, pageMs, output, planned: sources.map(item => item.planned) },
+      end: Math.max(...sources.map(item => item.planned.end)),
       ended: Promise.all(sources.map(item => item.ended)),
     };
+  };
+
+  // Closes a context whose sources have ended once its output has played past the last scheduled end: a source's end
+  // comes when the context has rendered it, and the context reports what has reached its output (getOutputTimestamp),
+  // read on each of the page's timer turns. Closing before that drops the audio rendered but not yet delivered. A context
+  // that stops running first never gets there and is refused. Answers the output timestamp that reached the end.
+  const closePlayed = async (c, end) => {
+    for (;;) {
+      const output = c.getOutputTimestamp();
+      if (output.contextTime >= end) {
+        await c.close();
+        return output;
+      }
+      if (c.state !== 'running') {
+        throw new Error('the audio context stopped (' + c.state + ') with its output at ' + output.contextTime + ' s, before it played to ' + end + ' s');
+      }
+      await new Promise(resolve => setTimeout(resolve));
+    }
   };
 
   const operations = {
@@ -121,9 +140,9 @@ globalThis.__deniceDiagnostics ??= (() => {
       const c = await fresh(held);
       const played = schedule(c, held, [{ name: args.name, waveform: 'sine', offset: 0, seconds: args.seconds, level: args.level, channel: args.channel, frequencyHz: args.frequencyHz }]);
       const ended = await played.ended;
-      await c.close();
+      const drained = await closePlayed(c, played.end);
       held.loose.delete(c);
-      return answer(args.execution, Object.assign({ name: args.name, ended }, played.evidence));
+      return answer(args.execution, Object.assign({ name: args.name, ended }, played.evidence, { drained }));
     },
 
     async schedule(args) {
@@ -147,7 +166,7 @@ globalThis.__deniceDiagnostics ??= (() => {
         await running(c);
       }
       const played = schedule(c, held, args.segments);
-      held.sequences.set(args.name, { c, context: args.context, keepOpen: args.keepOpen, ended: played.ended });
+      held.sequences.set(args.name, { c, context: args.context, keepOpen: args.keepOpen, end: played.end, ended: played.ended });
       return answer(args.execution, Object.assign({ name: args.name, context: args.context }, played.evidence));
     },
 
@@ -159,12 +178,15 @@ globalThis.__deniceDiagnostics ??= (() => {
       }
       const ended = await sequence.ended;
       held.sequences.delete(args.name);
+      held.played.set(sequence.context, Math.max(held.played.get(sequence.context) ?? 0, sequence.end));
       const output = sequence.c.getOutputTimestamp();
-      if (!sequence.keepOpen) {
-        await sequence.c.close();
-        held.contexts.delete(sequence.context);
+      if (sequence.keepOpen) {
+        return answer(args.execution, { name: args.name, context: sequence.context, ended, output, pageMs: performance.now() });
       }
-      return answer(args.execution, { name: args.name, context: sequence.context, ended, output, pageMs: performance.now() });
+      const drained = await closePlayed(sequence.c, held.played.get(sequence.context));
+      held.contexts.delete(sequence.context);
+      held.played.delete(sequence.context);
+      return answer(args.execution, { name: args.name, context: sequence.context, ended, output, drained, pageMs: performance.now() });
     },
 
     async close(args) {
@@ -173,12 +195,14 @@ globalThis.__deniceDiagnostics ??= (() => {
       if (!c) {
         throw new Error('this execution has no audio context ' + args.context);
       }
+      const end = held.played.get(args.context) ?? 0;
       held.contexts.delete(args.context);
+      held.played.delete(args.context);
       if (c.state === 'closed') {
         throw new Error('the audio context ' + args.context + ' is lost');
       }
-      await c.close();
-      return answer(args.execution, { context: args.context, state: c.state, pageMs: performance.now() });
+      const drained = await closePlayed(c, end);
+      return answer(args.execution, { context: args.context, state: c.state, drained, pageMs: performance.now() });
     },
 
     arm(args) {
