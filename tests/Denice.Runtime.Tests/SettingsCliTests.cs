@@ -37,8 +37,8 @@ public sealed class SettingsCliTests : IDisposable
 
         result.ExitCode.Should().Be(0, result.StandardError);
         result.StandardOutput.Should().MatchRegex(@"(?m)^run\.record: none \(default: none; from: shipped\)\r?$")
-            .And.MatchRegex(@"(?m)^run\.duration: none \(default: none; from: shipped\)\r?$")
             .And.MatchRegex(@"(?m)^run\.diagnosticsScript: none \(default: none; from: shipped\)\r?$")
+            .And.NotContain("run.duration", "run.duration is retired; a run's script decides when it ends")
             .And.Contain("cli-sample.colour: red (default: red; from: shipped)")
             .And.Contain("cli-sample.mode: a (default: a; from: shipped)");
     }
@@ -156,6 +156,16 @@ public sealed class SettingsCliTests : IDisposable
     }
 
     [Fact]
+    public void TheRetiredRunDuration_IsNotASetting()
+    {
+        using TestLayer t = Begin();
+        CliResult result = CliRunner.RunInHome(home!, "settings", "reset", "run.duration");
+
+        result.ExitCode.Should().Be(1);
+        result.StandardError.Should().Contain("'run.duration' is not a setting; the settings are ");
+    }
+
+    [Fact]
     public void SettingsReset_OfAnUnknownName_FailsNamingTheSettings()
     {
         using TestLayer t = Begin();
@@ -163,7 +173,7 @@ public sealed class SettingsCliTests : IDisposable
 
         result.ExitCode.Should().Be(1);
         result.StandardError.Should().Contain("'cli-sample.size' is not a setting; the settings are ")
-            .And.Contain("run.record").And.Contain("run.diagnosticsScript")
+            .And.Contain("run.record").And.Contain("run.diagnosticsScript").And.NotContain("run.duration")
             .And.Contain("cli-sample.colour, cli-sample.mode");
     }
 

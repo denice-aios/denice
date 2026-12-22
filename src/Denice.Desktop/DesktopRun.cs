@@ -371,8 +371,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     frames.Ready();
                 }
 
-                // The run's normal break point: the duration has passed, or code asked the run to end.
-                if (ServiceLookup.Get<IRunControl>().EndRequested || (follower.FirstApplicationReady is { } ready && ServiceLookup.Get<ISettings>().Read(RunSettings.Duration) is { } duration && ServiceLookup.Get<TimeProvider>().GetElapsedTime(ready) >= duration))
+                // The run's normal break point: code asked the run to end (a diagnostics script's application.stop or end).
+                if (ServiceLookup.Get<IRunControl>().EndRequested)
                 {
                     break;
                 }

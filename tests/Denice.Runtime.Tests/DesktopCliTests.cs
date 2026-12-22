@@ -88,9 +88,9 @@ public sealed class DesktopCliTests
     }
 
     [Theory]
+    [InlineData("2.5")]
     [InlineData("soon")]
-    [InlineData("0")]
-    public async Task ARefusedRunSettingOnTheCommandLine_StopsTheLaunch_NamingTheSettingAndWhy(string seconds)
+    public async Task TheRetiredRunDuration_IsRefusedOnTheCommandLine_AndStopsTheLaunch(string seconds)
     {
         var console = new RecordingConsole();
         bool opened = false;
@@ -101,9 +101,8 @@ public sealed class DesktopCliTests
 
         int exit = await new Program(["gui", "--run.duration", seconds]).Run();
 
-        exit.Should().Be(1);
-        console.Error.Should().Contain($"--run.duration: '{seconds}' is not a valid value for run.duration");
-        opened.Should().BeFalse("a refused setting stops the launch before the desktop opens");
+        exit.Should().Be(1, "run.duration is retired: the command line no longer has the option, so it does not parse");
+        opened.Should().BeFalse("a refused option stops the launch before the desktop opens");
         console.Output.Should().NotContain("startup event=");
     }
 

@@ -17,7 +17,7 @@ namespace Denice.Desktop;
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
 /// the CEF library loader, the hold that keeps what a run whose browser did not close still retains undisposed at
 /// shutdown, the page speech of a desktop with none, the redirection's trace probe, and the desktop's
-/// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, and the run settings run.record, run.duration, run.diagnosticsScript). Each per-OS
+/// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, and the run settings run.record, run.diagnosticsScript). Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), frames thread priority
 /// (IDisplayThreadPriority), encoder (IVideoEncoder), mixer output
 /// (IMixerOutput), CEF host (IChromiumHost), audio redirection

@@ -1,14 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System;
-using System.Globalization;
-
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// The run settings (run-inputs-are-settings): how a desktop run is recorded, how long it lasts and which diagnostics
-/// script it runs. They are this run's inputs, never saved, given on the command line (<c>--run.record</c>,
-/// <c>--run.duration</c>, <c>--run.diagnosticsScript</c>) or by a test; none is set by default. Declared here so the
+/// The run settings (run-inputs-are-settings): how a desktop run is recorded and which diagnostics script it runs; the
+/// script, not a timer, decides when a run ends (<c>application.stop</c>). They are this run's inputs, never saved, given on
+/// the command line (<c>--run.record</c>, <c>--run.diagnosticsScript</c>) or by a test; none is set by default. Declared here so the
 /// desktop (which records and ends the run) and the runtime (which runs the diagnostics script) read the same settings;
 /// registered once, in Denice.Desktop's Register method, which every composition that runs the desktop includes.
 /// </summary>
@@ -18,17 +15,6 @@ public sealed record RunSettings
     public static readonly Setting<string?> Record = Path(
         "run.record",
         "Record the complete window to a new MP4 file.");
-
-    /// <summary>How long the run lasts before Denice closes and finishes its recording; none runs until it is closed.</summary>
-    public static readonly Setting<TimeSpan?> Duration = new(
-        "run.duration",
-        "Close after this many seconds and finalize recording.",
-        null,
-        ParseSeconds,
-        value => value is { } duration ? duration.TotalSeconds.ToString("R", CultureInfo.InvariantCulture) : string.Empty,
-        SettingTakesEffect.NextStart,
-        saved: false,
-        commandLine: true);
 
     /// <summary>The diagnostics script the run loads and runs from the boot show's thump; none runs no script.</summary>
     public static readonly Setting<string?> DiagnosticsScript = Path(
@@ -45,18 +31,4 @@ public sealed record RunSettings
         SettingTakesEffect.NextStart,
         saved: false,
         commandLine: true);
-
-    // A positive, finite number of seconds that fits a TimeSpan; empty text is none.
-    private static Result<TimeSpan?> ParseSeconds(string text)
-    {
-        if (text.Length == 0)
-        {
-            return new Ok<TimeSpan?>(null);
-        }
-
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
-            && double.IsFinite(seconds) && seconds > 0 && seconds <= TimeSpan.MaxValue.TotalSeconds
-                ? new Ok<TimeSpan?>(TimeSpan.FromSeconds(seconds))
-                : Setting.Refuse<TimeSpan?>(Duration.Name, text, "a positive number of seconds");
-    }
 }

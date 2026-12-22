@@ -30,9 +30,8 @@ public interface IPlatformDesktop
     /// <summary>
     /// Runs the desktop on the calling application main thread until its window closes or code ends it, then closes the
     /// browser and finishes the recording. The browser engine is still up: call <see cref="Shutdown"/> once the run's results
-    /// are written, also when this throws. The run's inputs (run.record: the optional MP4 destination, which
-    /// must not already exist; run.duration: how long after the first application page the run closes and finalizes the
-    /// recording) and the desktop's settings (browser, web engine and recording) are read through
+    /// are written, also when this throws. The run's input (run.record: the optional MP4 destination, which
+    /// must not already exist) and the desktop's settings (browser, web engine and recording) are read through
     /// <see cref="ISettings"/>, and the run control (<see cref="IRunControl"/>) and clock (<see cref="TimeProvider"/>) got
     /// from the lookup, at each use.
     /// </summary>
