@@ -115,7 +115,7 @@ internal static class SettingsYaml
             }
 
             Setting setting = local.FirstOrDefault(each => string.Equals(each.Name, name, StringComparison.Ordinal))
-                ?? throw Error(source, number, SettingsCatalogue.UnknownNameProblemAmong(name, local));
+                ?? throw Error(source, number, SettingInputs.UnknownNameProblem(name, local));
             values[name] = Value(setting, rest, source, number);
         }
 

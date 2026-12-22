@@ -17,6 +17,20 @@ namespace Denice.Settings;
 /// </summary>
 public static class SettingInputs
 {
+    /// <summary>
+    /// Describes a name that is not one of the given settings, listing the names that are: every declared setting for a
+    /// launch input or a settings command, the settings the file may hold for <c>settings.yaml</c>. The one wording of
+    /// that refusal.
+    /// </summary>
+    /// <param name="name">The unknown name.</param>
+    /// <param name="among">The settings the name was looked for among.</param>
+    /// <returns>The problem, for a message.</returns>
+    public static string UnknownNameProblem(string name, IReadOnlyList<Setting> among)
+    {
+        ArgumentNullException.ThrowIfNull(among);
+        return $"'{name}' is not a setting; the settings are {string.Join(", ", among.Select(setting => setting.Name))}";
+    }
+
     /// <summary>Attaches the command line's settings: only settings that allow the command line.</summary>
     /// <param name="inputs">The settings the command line gave.</param>
     /// <returns>Every refusal, each naming its option; empty when the provider is attached.</returns>
@@ -66,7 +80,7 @@ public static class SettingInputs
 
         if (settings.Find(input.Name) is not { } setting)
         {
-            return SettingsCatalogue.UnknownNameProblemAmong(input.Name, settings.All);
+            return UnknownNameProblem(input.Name, settings.All);
         }
 
         if (!accepts(setting))

@@ -15,7 +15,7 @@
 # lets the test-only fake cosign (eng/install/fake-cosign/cosign) "sign" and check it; the real signature check is the
 # --release mode.
 # With --release=<tag> instead of a layout, it installs a PUBLISHED release the way a user does (rust/REQUIREMENTS.md I5
-# I6): `curl -fsSL <release>/install.sh | sh -s -- --version <tag>`, which downloads the release's zip from GitHub and
+# I6): `curl -fsSL <release>/install.sh | sh -s -- --version <tag> --no-run`, which downloads the release's zip from GitHub and
 # checks its .zip.sha256, its SHA256SUMS and their real cosign signature by Denice's release workflow (I11; with the
 # cosign on PATH when it is 3.0.4 or newer, else with Sigstore's cosign downloaded into a temporary folder); Denice then
 # runs `denice update` against GitHub Releases, and the release's own install.sh uninstalls. Then two altered copies of
@@ -38,10 +38,10 @@ case "$SOURCE" in
     INSTALL_URL="https://github.com/denice-aios/denice/releases/download/$TAG/install.sh"
     if [ -n "$OWN_SCRIPT" ]; then
       cp "$OWN_SCRIPT" "$SCRIPT"
-      install_denice() { sh -s -- --version "$TAG" < "$SCRIPT"; }
+      install_denice() { sh -s -- --version "$TAG" --no-run < "$SCRIPT"; }
     else
       curl -fsSL -o "$SCRIPT" "$INSTALL_URL" || fail "could not download $INSTALL_URL"
-      install_denice() { curl -fsSL "$INSTALL_URL" | sh -s -- --version "$TAG"; }
+      install_denice() { curl -fsSL "$INSTALL_URL" | sh -s -- --version "$TAG" --no-run; }
     fi
     ;;
   *)
@@ -60,7 +60,7 @@ case "$SOURCE" in
     # The layout must be on a release channel (-internal, -pre-release or stable), as install.sh installs nothing else;
     # CI builds an -internal copy for pull-request and working runs ("Build the install-test layout" in ci.yml).
     case "$VERSION" in *-internal+*|*-pre-release+*) ;; *-*) fail "$VERSION is not on a release channel; install.sh refuses it" ;; esac
-    install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" sh "$SCRIPT" --from "$ZIP"; }
+    install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" sh "$SCRIPT" --from "$ZIP" --no-run; }
     ;;
 esac
 
@@ -93,6 +93,8 @@ if [ -z "$TAG" ]; then
   esac
 fi
 
+# install.sh installs with --no-run: its own `denice version` could not carry the update controls, so the proof runs the
+# installed Denice itself, with them, right after.
 install_denice 2>&1 | tee "$WORK/install.log" || fail "the install failed"
 grep -qF "signature verified: signed by Denice's release workflow" "$WORK/install.log" \
   || fail "the install did not report a verified release signature"

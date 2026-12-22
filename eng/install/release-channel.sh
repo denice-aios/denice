@@ -34,8 +34,9 @@ can_update_from() {
 # without_background_updates <program> [args...]: runs the installed Denice with its background update check off and on
 # the release's own channel ($CHANNEL, when set), through the route the running version supports. A version with the
 # update controls on its command line (updates.enabled kept for one run, updates.channel from the command line) gets
-# them there; an older published version refuses those options before it starts any check, and then runs as before, on
-# the controls its settings.yaml holds (which the proofs write before they install it). Its output and error output are
+# them there. An older published version refuses those options and the run ends with exit 1 (its background check, which
+# its settings.yaml keeps off, starts and is cancelled as the command ends); it then runs again as before, on the controls
+# its settings.yaml holds (which the proofs write before they install it). Its output and error output are
 # the run's. When DENICE_CONTROLS_FILE names a file, the controls that worked (none for an older version) are written
 # there, for a run the proof starts another way (a login shell).
 without_background_updates() {

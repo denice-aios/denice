@@ -123,6 +123,41 @@ public sealed class SettingsManagerTests
     }
 
     [Fact]
+    public void AProviderBelowAnAssignedValueOrAHalt_IsNeverRead()
+    {
+        var cli = new Dictionary<string, SettingAssignment>(StringComparer.Ordinal) { [Nullable.Name] = SettingAssignment.Assigned(null) };
+        ISettingsManager manager = Standalone(
+            [Nullable],
+            ProviderStub.Create("command-line", cli, new Dictionary<string, int>(StringComparer.Ordinal)),
+            ProviderStub.Throwing("diagnostics"),
+            new ShippedSettingsProvider());
+
+        ((ISettings)manager).Read(Nullable).Should().BeNull("the assigned null above answers; the provider below, whose read throws, is never asked");
+        manager.Describe(Nullable).From.Should().Be(CommandLine);
+
+        using var bed = SettingsTestBed.Begin();
+        using TestLayer t = SettingsTestBed.WithTestProvider();
+        ServiceLookup.Get<ISettingsManager>().AddProvider(1, ProviderStub.Throwing("command-line"));
+        t.Settings(s => s.Halt(SampleSettings.Channel));
+
+        FluentActions.Invoking(() => ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel)).Should().Throw<InvalidOperationException>()
+            .WithMessage("sample.channel is halted by the test settings provider.", "the halt stops the read before the provider below, whose read throws");
+    }
+
+    [Fact]
+    public void Inspect_TellsAnAssignedNullFromAnAssignedEmptyString_AndFromNoAssignment()
+    {
+        using var bed = SettingsTestBed.Begin();
+
+        bed.Manager.Inspect(SampleSettings.Label, Local).Current.Should().Be(SettingAssignment.Unassigned);
+        bed.Manager.Change(SampleSettings.Label, null);
+        bed.Manager.Inspect(SampleSettings.Label, Local).Current.Should().Be(SettingAssignment.Assigned(null));
+        bed.Manager.Change(SampleSettings.Label, string.Empty);
+        bed.Manager.Inspect(SampleSettings.Label, Local).Current.Should().Be(SettingAssignment.Assigned(string.Empty));
+        bed.Manager.Inspect(SampleSettings.Label, Default).Current.Should().Be(SettingAssignment.Assigned(null));
+    }
+
+    [Fact]
     public void AProviderThatDoesNotAcceptASetting_IsSkipped_EvenWithAnEntry()
     {
         var file = new Dictionary<string, SettingAssignment>(StringComparer.Ordinal) { [SampleSettings.Record.Name] = SettingAssignment.Assigned("kept.mp4") };
@@ -299,7 +334,21 @@ public sealed class SettingsManagerTests
 
         reset.Should().Be(new SettingValue(SampleSettings.Channel, "stable", Default, Local, null));
         bed.Manager.Reset(SampleSettings.Channel).Should().BeOfType<Ok<SettingValue>>();
-        SettingsTestBed.Read().Should().NotContain("sample.channel:");
+        SettingsTestBed.Read().Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().OnlyContain(line => line.StartsWith('#'));
+    }
+
+    [Fact]
+    public void Reset_OfOneSetting_KeepsTheOthersSaved()
+    {
+        using var bed = SettingsTestBed.Begin();
+        bed.Manager.Change(SampleSettings.Channel, "internal");
+        bed.Manager.Change(SampleSettings.Interval, "12");
+
+        bed.Manager.Reset(SampleSettings.Channel).Should().BeOfType<Ok<SettingValue>>()
+            .Which.Value.Should().Be(new SettingValue(SampleSettings.Channel, "stable", Default, Local, null));
+
+        bed.Manager.Describe(SampleSettings.Interval).Should().Be(new SettingValue(SampleSettings.Interval, TimeSpan.FromHours(12), Local, Local, null));
+        SettingsTestBed.Read().Should().NotContain("sample.channel:").And.EndWith("\nsample.checkIntervalHours: 12\n");
     }
 
     [Fact]

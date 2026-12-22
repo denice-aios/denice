@@ -126,7 +126,7 @@ public sealed class LinuxSharedFrameTests
         Copy(frame, picture);
 
         _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "CopyToTexture", "DeleteTexture", "DestroyImage");
-        _egl.LastCopyTimeout.Should().Be(2_000_000_000UL, "the browser's GPU copy timeout bounds the fence wait");
+        _egl.LastCopyTimeout.Should().Be(10_000_000_000UL, "the fixed browser GPU copy timeout (10 s) bounds the fence wait");
         _egl.LastAttributes.Should().NotBeEmpty();
         using var pixels = new SKBitmap(Width, Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         picture.Surface!.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0).Should().BeTrue();

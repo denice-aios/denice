@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -92,6 +94,84 @@ public sealed class SettingsFileRecoveryTests
         bed.Settings.Read(SampleSettings.Enabled).Should().BeFalse();
 
         SettingsTestBed.Read().Should().EndWith("\nsample.enabled: false\n").And.NotContain("updates.channel");
+    }
+
+    [Fact]
+    public void ALaterBreakage_ReplacesTheKeptBrokenFile()
+    {
+        using var bed = SettingsTestBed.Begin();
+        ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically("settings.yaml.broken", Broken);
+        const string Later = "sample.enabled: maybe\n";
+        SettingsTestBed.Write(Later);
+
+        bed.Settings.Read(SampleSettings.Enabled).Should().BeTrue();
+
+        ServiceLookup.Get<IFileReader>().ReadAllText(SettingsTestBed.FilePath + ".broken").Should().Be(Later);
+    }
+
+    [Fact]
+    public void SetAndReset_WorkAfterTheFileBreaksOnDisk_AndKeepTheOtherValues()
+    {
+        using var bed = SettingsTestBed.Begin();
+        SettingsTestBed.Write("sample.channel: internal\n");
+        bed.Settings.Read(SampleSettings.Channel).Should().Be("internal");
+        SettingsTestBed.Write(Broken);
+
+        bed.Manager.Change(SampleSettings.Interval, "12").Should().BeOfType<Ok<SettingValue>>();
+        bed.Settings.Read(SampleSettings.Channel).Should().Be("internal");
+        bed.Settings.Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(12));
+
+        SettingsTestBed.Write(Broken);
+        bed.Manager.Reset(SampleSettings.Channel).Should().BeOfType<Ok<SettingValue>>();
+        bed.Settings.Read(SampleSettings.Channel).Should().Be("stable", "the reset removes its assignment, so the default answers");
+        bed.Settings.Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(12));
+        SettingsTestBed.Read().Should().EndWith("\nsample.checkIntervalHours: 12\n").And.NotContain("sample.channel");
+    }
+
+    [Fact]
+    public void SetAndReset_WriteTheFile_AndARecoveryCopyFollowsOnlyOnTheNextLoad()
+    {
+        string home;
+        string saved;
+        using (var bed = SettingsTestBed.Begin())
+        {
+            bed.Manager.Change(SampleSettings.Channel, "internal");
+            bed.Manager.Change(SampleSettings.Interval, "12");
+            bed.Manager.Reset(SampleSettings.Channel);
+
+            saved = SettingsTestBed.Read();
+            saved.Should().EndWith("\nsample.checkIntervalHours: 12\n").And.NotContain("sample.channel");
+            bed.Settings.Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(12));
+            SettingsTestBed.Copies().Should().BeEmpty("the file was missing when it loaded; a saved file is copied when it next loads");
+            home = bed.Home;
+        }
+
+        using var next = SettingsTestBed.Begin(home);
+        next.Settings.Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(12));
+        SettingsTestBed.Copies().Should().ContainSingle();
+        ServiceLookup.Get<IFileReader>().ReadAllText(SettingsTestBed.Copies()[0]).Should().Be(saved);
+    }
+
+    [Fact]
+    public void TheRecoveryCopiesKeep20_DroppingTheOldest()
+    {
+        using var bed = SettingsTestBed.Begin();
+        IUserDataFolder folder = ServiceLookup.Get<IUserDataFolder>();
+        for (int sequence = 1; sequence <= 20; sequence++)
+        {
+            folder.WriteTextAtomically(
+                $"settings-history/{sequence.ToString("D6", CultureInfo.InvariantCulture)}-20261116T093000Z.yaml",
+                $"sample.checkIntervalHours: {sequence.ToString(CultureInfo.InvariantCulture)}\n");
+        }
+
+        SettingsTestBed.Write("sample.checkIntervalHours: 25\n");
+
+        bed.Settings.Read(SampleSettings.Interval).Should().Be(TimeSpan.FromHours(25));
+
+        List<string> copies = SettingsTestBed.Copies();
+        copies.Should().HaveCount(20);
+        copies[0].Should().EndWith("000002-20261116T093000Z.yaml", "the oldest copy was dropped");
+        ServiceLookup.Get<IFileReader>().ReadAllText(copies[^1]).Should().Be("sample.checkIntervalHours: 25\n");
     }
 
     [Fact]

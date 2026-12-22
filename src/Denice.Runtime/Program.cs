@@ -458,7 +458,7 @@ internal sealed class Program
     {
         if (ServiceLookup.Get<ISettings>().Find(name) is not { } setting)
         {
-            return Refuse($"'{name}' is not a setting; the settings are {string.Join(", ", ServiceLookup.Get<ISettings>().All.Select(each => each.Name))}.");
+            return Refuse(SettingInputs.UnknownNameProblem(name, ServiceLookup.Get<ISettings>().All) + ".");
         }
 
         return write(setting).Match(

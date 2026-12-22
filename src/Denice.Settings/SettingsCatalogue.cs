@@ -26,16 +26,6 @@ internal sealed class SettingsCatalogue
     /// <summary>Gets every declared setting, in the order it was declared.</summary>
     internal IReadOnlyList<Setting> All => [.. all];
 
-    /// <summary>
-    /// Describes a name that is not one of the given settings, listing the names that are: every declared setting for a
-    /// launch input, the settings the file may hold for <c>settings.yaml</c>.
-    /// </summary>
-    /// <param name="name">The unknown name.</param>
-    /// <param name="among">The settings the name was looked for among.</param>
-    /// <returns>The problem, for a message.</returns>
-    internal static string UnknownNameProblemAmong(string name, IReadOnlyList<Setting> among) =>
-        $"'{name}' is not a setting; the settings are {string.Join(", ", among.Select(setting => setting.Name))}";
-
     /// <summary>Declares settings, all or none.</summary>
     /// <param name="declarations">The settings, in order.</param>
     /// <exception cref="InvalidOperationException">A name is declared by another setting, or a default is refused by its
