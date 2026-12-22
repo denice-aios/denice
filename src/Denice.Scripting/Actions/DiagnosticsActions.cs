@@ -16,7 +16,9 @@ namespace Denice.Scripting.Actions;
 /// display.  WE'll have 2 "actions" one to show the OS and one for the Chip." Decided: one show action, called twice,
 /// because both cards are one component: <c>diagnostics.show</c> with <c>card: os</c> or <c>card: cpu</c>. The message
 /// card (Tim, 2026-12-06: "We need a dignostics.show: { card: message, message: "Display Graphics System Crash" }") is
-/// <c>card: message</c> with its <c>message</c>, which goes only with it.
+/// <c>card: message</c> with its <c>message</c>, which goes only with it. A run starts with Diagnostics closed (Tim):
+/// <c>diagnostics.open</c> opens it and <c>diagnostics.close</c> closes it, neither with parameters, and a card shown opens
+/// it first when it is closed.
 /// </summary>
 internal static class DiagnosticsActions
 {
@@ -25,6 +27,12 @@ internal static class DiagnosticsActions
     /// an animation of about a second; ten covers a slow machine without leaving a stuck run waiting for long.
     /// </summary>
     internal static readonly TimeSpan ShownLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The longest Diagnostics may take to open or close, on the lookup's clock. The screen is ready before the boot show
+    /// finishes, and opening is its warm-up and slide, about a second; ten covers a slow machine.
+    /// </summary>
+    internal static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(10);
 
     private const string MessageWord = "message";
 
@@ -37,7 +45,11 @@ internal static class DiagnosticsActions
     /// <summary>Lists the actions.</summary>
     /// <returns>The actions.</returns>
     internal static IEnumerable<ScriptAction> Actions() =>
-        [ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Message, Show, WordsFor)];
+    [
+        ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Message, Show, WordsFor),
+        ScriptAction.Of("diagnostics.open", Open, new StepWords("Opening Diagnostics", "Diagnostics is open")),
+        ScriptAction.Of("diagnostics.close", Close, new StepWords("Closing Diagnostics", "Diagnostics is closed")),
+    ];
 
     // The stage lines the Diagnostics runner shows (diagnostics.js COMMANDS; diagnostics-message.html for the message).
     private static StepWords WordsFor(DiagnosticsCard card, string? message) => card switch
@@ -46,6 +58,27 @@ internal static class DiagnosticsActions
         DiagnosticsCard.Cpu => new StepWords("Showing the chip", "The chip is shown"),
         _ => new StepWords("Showing the message", "The message is shown"),
     };
+
+    // Opens Diagnostics and returns once it is open: Passed when it is.
+    private static void Open(CancellationToken stopping) =>
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().OpenAsync(stopping), $"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.", stopping);
+
+    // Closes Diagnostics and returns once it is closed: Passed when it is.
+    private static void Close(CancellationToken stopping) =>
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().CloseAsync(stopping), $"Diagnostics did not close within {OpenLimit.TotalSeconds:0} seconds.", stopping);
+
+    // Waits for the screen to have done it, failing the step with the reason once the limit has passed.
+    private static void Within(Task done, string late, CancellationToken stopping)
+    {
+        try
+        {
+            done.WaitAsync(OpenLimit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
+        }
+        catch (TimeoutException timeout)
+        {
+            throw new ScriptStepException(late, timeout);
+        }
+    }
 
     // Shows a card and returns once its entrance has ended: Passed when it is shown.
     private static void Show(DiagnosticsCard card, string? message, CancellationToken stopping)

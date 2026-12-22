@@ -58,6 +58,7 @@ internal sealed class DesktopFrames
     private bool _drawing;
     private long _lastSignaled = -1;
     private bool _degraded;
+    private double _drawnSeconds = double.NegativeInfinity;
 
     // The main thread's own: the last frame-clock slot a frame request was sent to Chromium in.
     private long _lastRequested = -1;
@@ -110,6 +111,18 @@ internal sealed class DesktopFrames
             lock (_state)
             {
                 return _show.Finished;
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether the boot show's jitter, its thump, has started in a frame drawn.</summary>
+    internal bool Thumped
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _drawnSeconds >= _show.JitterAt;
             }
         }
     }
@@ -609,6 +622,7 @@ internal sealed class DesktopFrames
         SKSizeI size = _points;
         bool anyDown = ServiceLookup.Get<IStatus>().AnyDown;
         OrbPose pose = _show.Advance(seconds, anyDown);
+        _drawnSeconds = seconds;
         NoteOrbChange();
 
         // From the moment a part goes Down until the orb is back to normal, the orb keeps the slot it was shown in: the page

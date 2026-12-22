@@ -336,6 +336,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         var follower = new ApplicationPageFollower();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
         bool showFinishedReported = false;
+        bool thumpReported = false;
         while (window.IsOpen && !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
         {
             using (window.BeginIteration())
@@ -352,6 +353,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 FollowWindow(window, frames);
                 frames.ShowPendingStatus();
                 firstFrameReported = firstFrameReported || ReportFirstFrame(frames, startup);
+                if (!thumpReported && frames.Thumped)
+                {
+                    thumpReported = true;
+                    startup.Thump();
+                }
+
                 if (!showFinishedReported && frames.ShowFinished)
                 {
                     showFinishedReported = true;

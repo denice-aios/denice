@@ -17,7 +17,7 @@ namespace Denice.Runtime.Tests;
 /// The <c>run.diagnosticsScript</c> setting (<c>gui --run.diagnosticsScript &lt;path&gt;</c>), given here by the test's
 /// settings as a test gives every setting: the script is read once and passes the four gates before any
 /// window, a failure names the file and the line and ends the launch with exit code 1 without opening the desktop, a
-/// relative path is read from the current directory, and the run starts only when the boot show finishes.
+/// relative path is read from the current directory, and the run starts only at the boot show's thump.
 /// </summary>
 public sealed class DiagnosticsCliTests
 {
@@ -63,22 +63,22 @@ public sealed class DiagnosticsCliTests
 
         int exit = await launch.RunAsync(record: "out.mp4", script: "show.yaml");
 
-        exit.Should().Be(1, "the boot show never finished, so the run never started");
+        exit.Should().Be(1, "the boot show never reached its thump, so the run never started");
         launch.Console.Error.Should().NotContain("DENICE diagnostics script", "the relative path was read and loaded");
-        launch.Console.Error.Should().Contain("DENICE diagnostics run did not start: the boot show did not finish.");
+        launch.Console.Error.Should().Contain("DENICE diagnostics run did not start: the boot show did not reach its thump.");
     }
 
     [Fact]
     public async Task ARunStartedByTheBootShow_IsStoppedWhenTheDesktopCloses_AndTheExitIsNonzero()
     {
-        using Launch launch = Prepare((startup, _) => startup.ShowFinished());
+        using Launch launch = Prepare((startup, _) => startup.Thump());
         string path = launch.Write("show.yaml", YourScript);
 
         int exit = await launch.RunAsync(script: path);
 
-        exit.Should().Be(1, "no screen opened Diagnostics before the desktop closed");
-        launch.Console.Output.Should().Contain("startup event=show-finished ms=");
-        launch.Console.Error.Should().Contain("DENICE diagnostics could not open: ");
+        exit.Should().Be(1, "no screen showed the first card, which opens Diagnostics, before the desktop closed");
+        launch.Console.Output.Should().Contain("startup event=thump ms=");
+        launch.Console.Output.Should().Contain("diagnostics run state=Stopped");
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare(
             (startup, control) =>
             {
-                startup.ShowFinished();
+                startup.Thump();
                 endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
                 errorWhenEndRequested = running!.Console.Error;
             },
@@ -117,14 +117,14 @@ public sealed class DiagnosticsCliTests
 
         int exit = await launch.RunAsync(record: "out.mp4", script: path);
 
-        exit.Should().Be(1, "the boot show never finished, so the run never started");
-        errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not finish.", "the browser engine's shutdown can end the process, so the run's result is out before it");
+        exit.Should().Be(1, "the boot show never reached its thump, so the run never started");
+        errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not reach its thump.", "the browser engine's shutdown can end the process, so the run's result is out before it");
     }
 
     [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
-        using Launch launch = Prepare((startup, _) => startup.ShowFinished());
+        using Launch launch = Prepare((startup, _) => startup.Thump());
 
         int exit = await launch.RunAsync(duration: TimeSpan.FromSeconds(1));
 

@@ -544,7 +544,7 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
-    public void TheBootShowsEndIsWrittenToTheStartsTimelineOnce()
+    public void TheBootShowsThumpAndEndAreEachWrittenToTheStartsTimelineOnce_TheThumpFirst()
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Script.Ready = true;
@@ -556,6 +556,9 @@ public sealed class DesktopRunTests : IDisposable
         exit.Should().Be(0);
         _startupLines.Should().Contain(line => line.StartsWith("startup event=ready ms=", StringComparison.Ordinal), "the page was ready, so the show could play its jitter");
         _startupLines.Where(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)).Should().ContainSingle("the run reports the show's end once, though it renders frames long after it");
+        _startupLines.Where(line => line.StartsWith("startup event=thump", StringComparison.Ordinal)).Should().ContainSingle("the run reports the thump once, the moment a diagnostics run starts from");
+        _startupLines.FindIndex(line => line.StartsWith("startup event=thump", StringComparison.Ordinal))
+            .Should().BeLessThan(_startupLines.FindIndex(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)), "the jitter starts before the show ends");
         host.Sounds.Should().ContainSingle("the show's sound plays once").Which.Should().BeSameAs(HostSound.Inviting);
     }
 
