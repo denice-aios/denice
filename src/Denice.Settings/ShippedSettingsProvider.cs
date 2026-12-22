@@ -6,8 +6,9 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Settings;
 
 /// <summary>
-/// What ships: answers every setting with its own default, so nothing outside the setting repeats a default. Always the
-/// lowest provider. Its values never change.
+/// The Default provider: answers every setting with the typed default its own declaration holds, so there is no second
+/// table of defaults. Always assigned, null included; read-only and always the lowest provider. It stores nothing, looks
+/// nothing up and never calls back into the manager; its manager has validated each default when it was declared.
 /// </summary>
 internal sealed class ShippedSettingsProvider : ISettingsProvider
 {
@@ -17,15 +18,18 @@ internal sealed class ShippedSettingsProvider : ISettingsProvider
     }
 
     /// <inheritdoc />
-    public SettingsProviderId Id { get; } = new("shipped");
+    public SettingsProviderId Id => SettingsSources.Default;
 
     /// <inheritdoc />
-    public bool Holds(Setting setting) => true;
+    public bool Accepts(Setting setting) => true;
 
     /// <inheritdoc />
-    public SettingAnswer Answer(Setting setting)
+    public SettingAssignment Read(Setting setting)
     {
         ArgumentNullException.ThrowIfNull(setting);
-        return SettingAnswer.Value(setting.DefaultText);
+        return SettingAssignment.Assigned(setting.DefaultValue);
     }
+
+    /// <inheritdoc />
+    public bool IsDirty(Setting setting) => false;
 }

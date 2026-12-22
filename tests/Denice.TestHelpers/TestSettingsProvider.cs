@@ -2,42 +2,49 @@
 
 using System;
 using Denice.Abstractions.Contracts;
+using Denice.Settings;
 
 namespace Denice.TestHelpers;
 
 /// <summary>
-/// The test provider (Tim, 2026-12-09: "we add a new settings provier (with highest priority) then the test can override
-/// any setting, halt it , or pass it through."): every test layer starts with one, empty, on top of production's
-/// providers. A setting the test does not name passes through. It is not a production provider and is never in the
-/// production registration. A test never builds one; it gives instructions through
-/// <see cref="TestLayer.Settings"/>. No mocks of settings: tests read through the real <see cref="ISettings"/>.
+/// The Test provider (Tim, 2026-12-09: "we add a new settings provier (with highest priority) then the test can override
+/// any setting, halt it , or pass it through."): the first, writable provider of each test layer's real settings manager.
+/// It accepts every declared setting and answers from its layer's <see cref="TestSettings"/>, which holds the assigned
+/// values (null included) and the separate Halt control; the manager validates each value before it writes it here. A test
+/// never builds one; it gives instructions through <see cref="TestLayer.Settings"/>. No mocks of settings: tests read
+/// through the real manager.
 /// </summary>
-internal sealed class TestSettingsProvider : ISettingsProvider
+internal sealed class TestSettingsProvider : IWritableSettingsProvider
 {
-    private readonly TestSettings instructions;
+    private readonly TestSettings store;
 
-    private TestSettingsProvider(SettingsProviderId id, TestSettings instructions)
-    {
-        Id = id;
-        this.instructions = instructions;
-    }
+    private TestSettingsProvider(TestSettings store) => this.store = store;
 
     /// <inheritdoc />
-    public SettingsProviderId Id { get; }
+    public SettingsProviderId Id => SettingsSources.Test;
 
     /// <inheritdoc />
-    public bool Holds(Setting setting) => true;
+    public bool Accepts(Setting setting) => true;
 
     /// <inheritdoc />
-    public SettingAnswer Answer(Setting setting)
+    public SettingAssignment Read(Setting setting)
     {
         ArgumentNullException.ThrowIfNull(setting);
-        return instructions.For(setting);
+        return store.Read(setting, Id);
     }
 
-    /// <summary>Makes a layer's test provider.</summary>
-    /// <param name="id">The provider's id on its layer.</param>
-    /// <param name="instructions">The instructions it answers from.</param>
+    /// <inheritdoc />
+    public bool IsDirty(Setting setting) => store.IsDirty(setting);
+
+    /// <inheritdoc />
+    public string? Write(Setting setting, SettingAssignment assignment)
+    {
+        store.Write(setting, assignment);
+        return null;
+    }
+
+    /// <summary>Makes a layer's Test provider over its store.</summary>
+    /// <param name="store">The layer's test settings, which the provider answers from.</param>
     /// <returns>The provider.</returns>
-    internal static ISettingsProvider Create(SettingsProviderId id, TestSettings instructions) => new TestSettingsProvider(id, instructions);
+    internal static IWritableSettingsProvider Create(TestSettings store) => new TestSettingsProvider(store);
 }

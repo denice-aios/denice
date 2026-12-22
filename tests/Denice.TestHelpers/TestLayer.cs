@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
-using System.Globalization;
 using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -10,14 +9,12 @@ using Denice.Settings;
 namespace Denice.TestHelpers;
 
 /// <summary>
-/// One test's layer on top of production, from <see cref="TestLookup.Begin"/>. What the test registers here is answered
+/// One test's layer on top of production, from <see cref="TestLookup.Begin(Unfaked)"/>. What the test registers here is answered
 /// first for the test's flow of work; the rest fails by name or falls through to production, as the test chose. Disposing
 /// it ends the layer and disposes what it built.
 /// </summary>
 public sealed class TestLayer : IDisposable
 {
-    private const string TestProviderName = "test";
-
     private readonly Layer layer;
     private TestSettings? settings;
 
@@ -42,9 +39,9 @@ public sealed class TestLayer : IDisposable
     }
 
     /// <summary>
-    /// Gives this layer's one test settings provider instructions: override a setting, halt it, or pass it through
-    /// (<c>t.Settings(s =&gt; s.Override(WebEngineSettings.GpuProcess, GpuProcess.InProcess).Halt(RecordingSettings.Size))</c>).
-    /// Every setting the test does not name passes through.
+    /// Gives this layer's Test provider instructions: override a setting, halt it, pass it through, or reset them all
+    /// (<c>t.Settings(s =&gt; s.Override(RecordingSettings.Size, null).Halt(BrowserSettings.DebugPort))</c>). Every setting
+    /// the test does not name reads through to the existing settings manager.
     /// </summary>
     /// <param name="instruct">Gives the provider its instructions.</param>
     /// <returns>This layer, to fake the next service.</returns>
@@ -52,7 +49,7 @@ public sealed class TestLayer : IDisposable
     {
         ArgumentNullException.ThrowIfNull(instruct);
         instruct(settings ?? throw new InvalidOperationException(
-            "This layer has no test settings provider: begin it with TestLookup.Begin, BeginForProcess or BeginReal."));
+            "This layer has no Test settings provider: begin it with TestLookup.Begin(Unfaked), BeginForProcess or BeginReal."));
         return this;
     }
 
@@ -144,26 +141,34 @@ public sealed class TestLayer : IDisposable
     public void Dispose() => ServiceLookup.Process.End(layer);
 
     /// <summary>
-    /// Puts this layer's one empty test settings provider on top of the providers below, so every setting the test does not
-    /// name passes through. Its id is <c>test</c> and the layer's depth (<c>test 2</c> for a test
-    /// layer on the test process's own layer), so a test layer inside another has its own. On a layer that fails
-    /// what it does not fake, the settings services are set up on the layer itself (Tim: "Core services must be setup"):
-    /// the settings assembly's own registration runs on it, as a test registers any assembly's services, and production's
-    /// registered settings are declared on it, so it has its own settings services, providers and settings, with its test
-    /// provider on top. Every other service it does not fake still fails by name.
+    /// Gives this layer its own real settings manager, the same object under <see cref="ISettings"/> and
+    /// <see cref="ISettingsManager"/>, with the existing manager's declarations (the same objects) and two providers: the
+    /// writable Test provider, empty, then the read-through provider to the existing manager the layer below answers. So
+    /// application code in the test reads and writes through the real manager, writes reach only the Test provider, and
+    /// every setting the test does not name reads what the existing manager answers. On a layer that fails what it does
+    /// not fake, the settings are still there (Tim: "Core services must be setup"); every other service it does not fake
+    /// still fails by name.
     /// </summary>
     /// <returns>This layer.</returns>
     internal TestLayer WithTestSettings()
     {
-        if (!layer.FallsThrough)
-        {
-            _ = Register(Denice.Settings.Registration.Register);
-            layer.Add<ISettingDeclarations>(new TestSettingDeclarations([.. ServiceLookup.Process.Production<ISettingsCatalog>().All]));
-        }
+        ISettingsManager existing = layer.FromBelow<ISettingsManager>();
+        var test = new TestSettings();
+        ISettings manager = new SettingsManager(layer.FromBelow<ISettings>().All, [TestSettingsProvider.Create(test), new ReadThroughProvider(existing)]);
+        layer.Use(manager);
+        layer.Use((ISettingsManager)manager);
+        test.Use((ISettingsManager)manager);
+        settings = test;
+        return this;
+    }
 
-        var id = new SettingsProviderId(string.Create(CultureInfo.InvariantCulture, $"{TestProviderName} {layer.Depth}"));
-        settings = new TestSettings(id);
-        layer.Add(TestSettingsProvider.Create(id, settings));
+    /// <summary>Hands out a standalone settings manager the test made, under both settings interfaces.</summary>
+    /// <param name="manager">The manager.</param>
+    /// <returns>This layer.</returns>
+    internal TestLayer WithSettings(ISettings manager)
+    {
+        layer.Use(manager);
+        layer.Use((ISettingsManager)manager);
         return this;
     }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,14 +14,17 @@ using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Scripting;
 using Denice.Scripting.Run;
+using Denice.Settings;
 
 namespace Denice.Runtime;
 
 /// <summary>
 /// A diagnostics script launched with <c>denice gui --run.diagnosticsScript &lt;path&gt;</c> (the <c>run.diagnosticsScript</c> setting) (Tim: "Diagnostic scripts must
 /// be cli launched for now.  So it would be a command line param to load it so it can't be hijacked until we have
-/// security."). Before any window: the file is read once and passes the four gates, and its tree is built; a failure
-/// prints the line-numbered error and the launch ends with exit code 1. The run starts at the boot show's thump, on
+/// security."). Before the command runs, and so before any window, recording or update check: the file is read once and
+/// passes the four gates, its tree is built and kept for the run, and the settings its <c>settings</c> mapping gives are
+/// attached as the read-only Diagnostics provider (<see cref="Prepare"/>); a failure prints the line-numbered error and the
+/// launch ends with exit code 1. The run starts at the boot show's thump, on
 /// its own thread: the cards' facts are sent and the script runs, each snapshot drawn by the runner. Diagnostics starts
 /// closed: the script opens it (<c>diagnostics.open</c>, or a card shown), so a run that never opens it never shows it.
 /// Recorded, its <c>end</c> stops the recording and closes Denice; not recorded, Denice stays open, unless the script asks
@@ -76,32 +80,49 @@ internal sealed class DiagnosticsLaunch : IDisposable
     }
 
     /// <summary>
-    /// Reads the script once, relative to the current directory, and loads it: the four gates, then the build. A failure
-    /// is written to standard error as <c>DENICE diagnostics script &lt;path&gt;: &lt;error&gt;</c>, the error naming the line.
+    /// Prepares a <c>gui</c> run's Diagnostics: when <c>run.diagnosticsScript</c> names a script, reads it once, relative
+    /// to the current directory, and loads it (the four gates, then the build), then attaches the settings its
+    /// <c>settings</c> mapping gives as the read-only Diagnostics provider, all or none; with no script the provider is
+    /// empty. A failure is written to standard error as <c>DENICE diagnostics script &lt;path&gt;: &lt;error&gt;</c>, the
+    /// error naming the line. The script is selected before its settings load, so a script setting of
+    /// <c>run.diagnosticsScript</c> loads no other script.
     /// </summary>
-    /// <returns><see langword="true"/> when the script is built and ready to run.</returns>
-    /// <exception cref="InvalidOperationException">No script is named in the <c>run.diagnosticsScript</c> setting.</exception>
-    internal bool Load()
+    /// <param name="script">The prepared script, or <see langword="null"/> when the run has none or it failed.</param>
+    /// <returns><see langword="true"/> when the provider is attached, with the script built and ready to run if there is one.</returns>
+    internal static bool Prepare(out ScriptProgram? script)
     {
-        string path = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript)
-            ?? throw new InvalidOperationException("Diagnostics loads only a script run.diagnosticsScript names.");
+        script = null;
+        if (ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is not { } path)
+        {
+            return Attached(SettingInputs.AttachDiagnostics([]), path: null);
+        }
+
         string full = Path.GetFullPath(path, ServiceLookup.Get<IEnvironment>().GetCurrentDirectory());
+        ScriptProgram loaded;
         try
         {
-            string text = ServiceLookup.Get<IFileReader>().ReadAllText(full);
-            Show(ScriptEngine.Create().Load(text).Run);
-            return true;
+            loaded = ScriptEngine.Create().Load(ServiceLookup.Get<IFileReader>().ReadAllText(full));
         }
         catch (Exception error) when (error is ScriptException or IOException or UnauthorizedAccessException)
         {
             ServiceLookup.Get<IConsole>().ErrorWriteLine($"DENICE diagnostics script {full}: {error.Message}");
             return false;
         }
+
+        IReadOnlyList<SettingInput> inputs = [.. loaded.Settings.Select(setting => new SettingInput(
+            setting.Name, setting.Text, string.Create(CultureInfo.InvariantCulture, $"Line {setting.Line}")))];
+        if (!Attached(SettingInputs.AttachDiagnostics(inputs), full))
+        {
+            return false;
+        }
+
+        script = loaded;
+        return true;
     }
 
     /// <summary>
     /// Opens Diagnostics' display on the run's screen, which draws each step before it runs, and keeps the built script the
-    /// thump starts: <see cref="Load"/>'s, or a native test fixture's, built with its own action list.
+    /// thump starts: the one <see cref="Prepare"/> built, or a native test fixture's, built with its own action list.
     /// </summary>
     /// <param name="program">Runs the built script on the calling thread, each snapshot to the first argument.</param>
     internal void Show(Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program)
@@ -184,6 +205,17 @@ internal sealed class DiagnosticsLaunch : IDisposable
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
 
+    // Writes each refusal of the script's settings on standard error, naming the script; true when there was none.
+    private static bool Attached(IReadOnlyList<string> problems, string? path)
+    {
+        foreach (string problem in problems)
+        {
+            ServiceLookup.Get<IConsole>().ErrorWriteLine($"DENICE diagnostics script {path}: {problem}");
+        }
+
+        return problems.Count == 0;
+    }
+
     // A step's start or end on the run's clock, as its status and startup lines count; nothing for a moment it never reached.
     private static string TimeText(string name, long? timestamp) => timestamp is { } at
         ? string.Create(CultureInfo.InvariantCulture, $" {name}={ServiceLookup.Get<IRunClock>().MillisecondsAt(at)}")
@@ -215,7 +247,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
     // once: when the script's own finish has stopped it, the finally's stop does nothing.
     private RunOutcome Run(Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program)
     {
-        ServiceLookup.Get<RunRecording>().Open(ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not null, _desktopEnded.Task);
+        ServiceLookup.Get<RunRecording>().Open(ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath) is not null, _desktopEnded.Task);
         try
         {
             RunOutcome outcome;

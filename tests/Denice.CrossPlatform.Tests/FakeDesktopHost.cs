@@ -8,7 +8,6 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -49,9 +48,8 @@ internal sealed class FakeDesktopHost : IDisposable
         FrameSink = (IPlatformBrowserFrameSink)desktop;
         AudioSink = (IPlatformBrowserAudioSink)desktop;
 
-        // An import waits for a free picture at most 5 s (browser.gpuCopyTimeoutSeconds): long, so only a stuck GPU reaches it.
+        // An import waits for a free picture at most the fixed browser GPU copy timeout (10 s): long, so only a stuck GPU reaches it.
         _layer = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))
-            .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(5)))
             .RecordsCallbackFailures()
             .Use(clock)
             .Use(RecordingStatus.Create(Status))

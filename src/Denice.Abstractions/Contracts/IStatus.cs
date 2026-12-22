@@ -17,7 +17,7 @@ namespace Denice.Abstractions.Contracts;
 /// </summary>
 public interface IStatus
 {
-    /// <summary>The web engine's graphics (GPU) process, which runs as its own process when the Setting webengine.gpuProcess is own-process.</summary>
+    /// <summary>The web engine's graphics (GPU) process, which runs as its own process.</summary>
     const string WebEngineGraphics = "webengine.graphics";
 
     /// <summary>The embedded Kestrel web server's current host and the application it serves.</summary>

@@ -15,6 +15,19 @@ namespace Denice.Yaml;
 /// </summary>
 public static class YamlScalars
 {
+    /// <summary>
+    /// Decodes a scalar's text into its value: a plain <c>null</c> or <c>~</c> is YAML's null; every other scalar, and any
+    /// quoted one (so <c>"null"</c> is the text null), is its text. The one place a Denice YAML reader decides null.
+    /// </summary>
+    /// <param name="text">The scalar's text, unescaped.</param>
+    /// <param name="isQuoted">Whether the scalar was quoted.</param>
+    /// <returns>The text, or <see langword="null"/> for YAML's null.</returns>
+    public static string? Decode(string text, bool isQuoted)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return !isQuoted && text is "null" or "~" ? null : text;
+    }
+
     /// <summary>Gets a value indicating whether a character is YAML white space (a space or a tab).</summary>
     /// <param name="character">The character.</param>
     /// <returns><see langword="true"/> for a space or a tab.</returns>

@@ -4,7 +4,6 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
-using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -22,7 +21,6 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class WindowsSharedFrameTests
 {
     private const nint Handle = 0x5500;
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(3);
     private readonly FakeTimeProvider _clock = new();
     private readonly FakeGraphicsAdapters _gpu = new();
     private readonly FakeGpuDevice _device;
@@ -62,8 +60,8 @@ public sealed class WindowsSharedFrameTests
 
         Action copy = () => Copy(frame, 64, 48);
 
-        copy.Should().Throw<FakeFailFastException>().WithMessage("The browser GPU frame copy was still pending after 3 s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device.");
-        _fence.Polls.Should().Be(4, "three seconds is still within the deadline; four is past it");
+        copy.Should().Throw<FakeFailFastException>().WithMessage("The browser GPU frame copy was still pending after 10 s (the browser GPU copy timeout) on a live D3D11 device.");
+        _fence.Polls.Should().Be(11, "ten seconds is still within the fixed deadline; eleven is past it");
     }
 
     [Fact]
@@ -214,11 +212,9 @@ public sealed class WindowsSharedFrameTests
 
     /// <summary>
     /// Begins the test's layer with this test's GPU and clock, an environment whose fail-fast throws, a faked per-user data
-    /// folder (<see cref="FakeUserDataFolder"/>; the override below reads the settings.yaml provider to tell whether the read
-    /// value changed), and the browser's GPU copy deadline (browser.gpuCopyTimeoutSeconds) at <see cref="Deadline"/>.
+    /// folder (<see cref="FakeUserDataFolder"/>); the copy's deadline is the fixed browser GPU copy timeout (10 s).
     /// </summary>
-    private TestLayer Fake() => _gpu.Use(FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost())
-        .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, Deadline));
+    private TestLayer Fake() => _gpu.Use(FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost());
 
     private WindowsSharedFrame NewFrame() => new(_device.State, _draw.State);
 }

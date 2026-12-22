@@ -106,7 +106,7 @@ public sealed class DesktopFramesTests : IDisposable
         int imports = host.Window.Imports.Count;
 
         FluentActions.Invoking(() => Import(frames, SKRect.Create(400, 400))).Should().Throw<BrowserFrameException>()
-            .WithMessage("No Page picture came free: the GPU did not finish frame * within 5 s (browser.gpuCopyTimeoutSeconds).");
+            .WithMessage("No Page picture came free: the GPU did not finish frame * within 10 s (the browser GPU copy timeout).");
         host.Window.Imports.Should().HaveCount(imports, "nothing was copied");
     }
 

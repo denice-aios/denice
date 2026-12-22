@@ -71,7 +71,7 @@ internal static class SecondBrowserScenario
             Assert.True(browser.IsReady, $"DENICE's own page did not load: {browser.LastLoadError}");
             stage("DENICE's own page loaded");
 
-            // Its own context: a cache folder of its own under the root cache (the selected browser profile's), as CEF requires.
+            // Its own context: a cache folder of its own under the root cache (the fixed Browser/default folder), as CEF requires.
             using CefRequestContext context = CefRequestContext.CreateContext(new CefRequestContextSettings { CachePath = Path.Combine(BrowserSettings.CachePath(), "second-instance") }, null!);
             Assert.False(context.IsGlobal, "The second instance must not use the global request context.");
             Assert.False(context.IsSame(CefRequestContext.GetGlobalContext()), "The second instance's request context must be its own.");

@@ -5,7 +5,6 @@ using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
-using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
@@ -40,14 +39,19 @@ public sealed partial class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Start_LoadsCefThenRedirectsAudioThenInitializesThenCreatesTheBrowser()
     {
-        using TestLayer layer = Begin().Settings(s => s.Override(WebEngineSettings.GpuProcess, GpuProcess.InProcess));
+        using TestLayer layer = Begin();
         using BrowserMixer mixer = StartMixer();
         var browser = new CefPlatformBrowser();
 
-        // The setting webengine.gpuProcess: in-process (not what ships): CEF starts with the graphics inside Denice.
+        // The graphics always run in their own process: CEF starts with the address that process announces itself on.
         browser.Start(Page, 640, 360);
 
-        Assert.Equal(["load", "redirect audio", "initialize in-process", "create " + Page.AbsoluteUri], _runtime.Events);
+        Assert.Equal(4, _runtime.Events.Count);
+        Assert.Equal("load", _runtime.Events[0]);
+        Assert.Equal("redirect audio", _runtime.Events[1]);
+        Assert.StartsWith("initialize ", _runtime.Events[2], StringComparison.Ordinal);
+        Assert.NotEqual("initialize in-process", _runtime.Events[2]);
+        Assert.Equal("create " + Page.AbsoluteUri, _runtime.Events[3]);
         Assert.Same(_core, _redirection.Core);
         Assert.Same(_clock, _redirection.Clock);
         Assert.False(browser.IsClosed);

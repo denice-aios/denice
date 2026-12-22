@@ -14,47 +14,63 @@ namespace Denice.Settings;
 /// Reads and writes <c>settings.yaml</c> in a strict YAML subset, so no YAML library is needed. The subset is one flat mapping of <c>name: value</c> lines:
 /// <list type="bullet">
 /// <item>blank lines and <c>#</c> comment lines are allowed, and a value may end with a comment after whitespace;</item>
-/// <item>a name is written plain, starts the line, and must be a registered setting the file holds (a saved one), at most
-/// once;</item>
+/// <item>a name is written plain, starts the line, and must be a declared Local setting, at most once, or one of the
+/// exact retired or moved names (<see cref="RetiredNames"/>), whose entry is dropped;</item>
 /// <item>the name is followed by a colon and a space (or the end of the line, which leaves no value and is refused);</item>
 /// <item>a value is a plain scalar, a single-quoted scalar (<c>''</c> is a quote), or a double-quoted scalar (only the
-/// escapes <c>\"</c> and <c>\\</c>), on one line;</item>
+/// escapes <c>\"</c> and <c>\\</c>), on one line; a plain <c>null</c> or <c>~</c> is null, decoded by the shared scalar
+/// rules;</item>
 /// <item>everything else is refused with a message naming the line: indentation (nesting), lists, flow style, anchors,
 /// aliases and tags, block scalars, complex keys, directives, document markers (so also multiple documents), duplicate
 /// names, unknown names, and invalid values.</item>
 /// </list>
-/// What Denice writes is a header of comments and one <c>name: value</c> line per set setting, all plain scalars that
-/// any YAML reader reads the same way. The scalar rules are Denice's one copy in <see cref="YamlScalars"/>, shared with
-/// the diagnostics script language; only the flat-subset rules (no indentation, lists, flow style or quoted names) are
-/// this file's own.
+/// What Denice writes is a header of comments and one <c>name: value</c> line per assigned setting: a plain scalar when
+/// every YAML reader reads it back as the same text, otherwise a double-quoted one, and <c>null</c> for null. The scalar
+/// rules are Denice's one copy in <see cref="YamlScalars"/>, shared with the diagnostics script language; only the
+/// flat-subset rules (no indentation, lists, flow style or quoted names) are this file's own.
 /// </summary>
 internal static class SettingsYaml
 {
+    /// <summary>
+    /// The exact names of settings that are retired or moved out of this file: their entries are dropped when the file
+    /// loads, and any other name that is not a Local setting is still refused.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> RetiredNames =
+    [
+        "browser.profile",
+        "browser.gpuCopyTimeoutSeconds",
+        "webengine.gpuProcess",
+        "updates.enabled",
+        "updates.checkIntervalHours",
+        "updates.channel",
+        "recording.size",
+    ];
+
     private static readonly string[] Header =
     [
         "# Denice settings. Change them through Denice:",
         "#   denice settings                       lists every setting with its value and default",
         "#   denice settings set <name> <value>    changes one",
+        "#   denice settings null <name>           sets one to null",
         "#   denice settings reset <name>          returns one to its default",
-        "#   denice settings history               lists earlier settings that loaded, newest first",
-        "#   denice settings restore <number>      brings one of them back (0 is every default)",
         "# Only settings that were set are listed here; every other setting has its default.",
         "# Denice rewrites this file on every change, so comments added by hand are not kept.",
     ];
 
     /// <summary>
-    /// Parses the settings file's text into the values it sets, each already validated with the setting's own
-    /// <see cref="Setting.Problem"/>.
+    /// Parses the settings file's text into the values it assigns, each validated by its own declaration, and the retired
+    /// or moved names it still holds.
     /// </summary>
     /// <param name="text">The file's text.</param>
     /// <param name="source">The file's path, named in every error message.</param>
-    /// <param name="saved">The settings the file may hold, in the order they are listed.</param>
-    /// <returns>The value of each setting the file sets, by name.</returns>
-    /// <exception cref="InvalidDataException">The text is outside the subset or sets an invalid value; the message
+    /// <param name="local">The Local settings the file may hold, in the order they are listed.</param>
+    /// <returns>What the file holds.</returns>
+    /// <exception cref="InvalidDataException">The text is outside the subset or assigns an invalid value; the message
     /// names the file and the line.</exception>
-    internal static IReadOnlyDictionary<string, string> Parse(string text, string source, IReadOnlyList<Setting> saved)
+    internal static SettingsFileContent Parse(string text, string source, IReadOnlyList<Setting> local)
     {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var retired = new List<string>();
         var lineOfName = new Dictionary<string, int>(StringComparer.Ordinal);
         string[] lines = text.Split('\n');
         for (int index = 0; index < lines.Length; index++)
@@ -83,38 +99,37 @@ internal static class SettingsYaml
             string rest = line[(colon + 1)..].TrimStart(' ', '\t');
             if (rest.Length == 0 || rest[0] == '#')
             {
-                throw Error(source, number, $"{name} has no value; empty values and nested settings are not supported");
+                throw Error(source, number, $"{name} has no value; write null for null; empty values and nested settings are not supported");
             }
 
-            Setting setting = saved.FirstOrDefault(each => string.Equals(each.Name, name, StringComparison.Ordinal))
-                ?? throw Error(source, number, SettingsCatalog.UnknownNameProblemAmong(name, saved));
             if (lineOfName.TryGetValue(name, out int first))
             {
                 throw Error(source, number, $"{name} is already set on line {first}; each setting may appear only once");
             }
 
-            string? problem = ValueProblem(rest, out string value) ?? setting.Problem(value);
-
-            if (problem is not null)
+            lineOfName[name] = number;
+            if (RetiredNames.Contains(name, StringComparer.Ordinal))
             {
-                throw Error(source, number, problem);
+                retired.Add(name);
+                continue;
             }
 
-            values[name] = value;
-            lineOfName[name] = number;
+            Setting setting = local.FirstOrDefault(each => string.Equals(each.Name, name, StringComparison.Ordinal))
+                ?? throw Error(source, number, SettingsCatalogue.UnknownNameProblemAmong(name, local));
+            values[name] = Value(setting, rest, source, number);
         }
 
-        return values;
+        return new SettingsFileContent(values, retired);
     }
 
     /// <summary>
-    /// Writes the settings file's text: the header comments, then one plain <c>name: value</c> line per set setting in
-    /// the order the settings are listed.
+    /// Writes the settings file's text: the header comments, then one <c>name: value</c> line per assigned setting in the
+    /// order the settings are listed.
     /// </summary>
-    /// <param name="values">The value of each set setting, by name; every value is already valid.</param>
-    /// <param name="saved">The settings the file may hold, in the order they are listed.</param>
+    /// <param name="values">The value of each assigned setting, by name; every value is already valid.</param>
+    /// <param name="local">The Local settings the file may hold, in the order they are listed.</param>
     /// <returns>The file's text, with <c>\n</c> line endings.</returns>
-    internal static string Format(IReadOnlyDictionary<string, string> values, IReadOnlyList<Setting> saved)
+    internal static string Format(IReadOnlyDictionary<string, object?> values, IReadOnlyList<Setting> local)
     {
         var text = new StringBuilder();
         foreach (string line in Header)
@@ -122,12 +137,23 @@ internal static class SettingsYaml
             text.Append(line).Append('\n');
         }
 
-        foreach (string name in saved.Select(setting => setting.Name).Where(values.ContainsKey))
+        foreach (Setting setting in local.Where(setting => values.ContainsKey(setting.Name)))
         {
-            text.Append(name).Append(": ").Append(values[name]).Append('\n');
+            text.Append(setting.Name).Append(": ").Append(Scalar(setting.Format(values[setting.Name]))).Append('\n');
         }
 
         return text.ToString();
+    }
+
+    // Reads and validates one entry's value through its declaration, as every other input is.
+    private static object? Value(Setting setting, string rest, string source, int number)
+    {
+        if (ValueProblem(rest, out string? scalar) is { } problem)
+        {
+            throw Error(source, number, problem);
+        }
+
+        return setting.Parse(scalar).Match(value => value, refused => throw Error(source, number, refused));
     }
 
     private static InvalidDataException Error(string source, int number, string problem) =>
@@ -163,16 +189,41 @@ internal static class SettingsYaml
     }
 
     // Reads the non-empty value after "name: " (leading whitespace already removed): a quoted or plain scalar with an
-    // optional trailing comment. Returns the problem when it is outside the subset, else null with the value set.
-    private static string? ValueProblem(string text, out string value)
+    // optional trailing comment, decoded by the shared scalar rules (a plain null is null). Returns the problem when it
+    // is outside the subset, else null with the value set.
+    private static string? ValueProblem(string text, out string? value)
     {
         if (text[0] is '"' or '\'')
         {
-            return YamlScalars.QuotedScalarProblem(text, 0, out value, out int next)
+            string? problem = YamlScalars.QuotedScalarProblem(text, 0, out string quoted, out int next)
                 ?? YamlScalars.TrailingCommentProblem(text, next, "quote");
+            value = YamlScalars.Decode(quoted, isQuoted: true);
+            return problem;
         }
 
-        value = string.Empty;
-        return IndicatorProblem(text) ?? YamlScalars.PlainScalarProblem(text, out value);
+        string plain = string.Empty;
+        string? plainProblem = IndicatorProblem(text) ?? YamlScalars.PlainScalarProblem(text, out plain);
+        value = YamlScalars.Decode(plain, isQuoted: false);
+        return plainProblem;
+    }
+
+    // A value as the file writes it: null as null; text every YAML reader reads back unchanged as a plain scalar; any
+    // other text double-quoted, with its quotes and backslashes escaped.
+    private static string Scalar(string? text)
+    {
+        if (text is null)
+        {
+            return "null";
+        }
+
+        bool plain = text.Length > 0
+            && YamlScalars.Decode(text, isQuoted: false) is not null
+            && !YamlScalars.IsSpace(text[0])
+            && !YamlScalars.IsSpace(text[^1])
+            && IndicatorProblem(text) is null
+            && text[0] != '#'
+            && YamlScalars.PlainScalarProblem(text, out string read) is null
+            && string.Equals(read, text, StringComparison.Ordinal);
+        return plain ? text : "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
     }
 }

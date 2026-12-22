@@ -9,8 +9,8 @@ using Denice.Yaml;
 namespace Denice.Scripting.Script;
 
 /// <summary>
-/// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c> and a
-/// <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
+/// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c>, an
+/// optional <c>settings</c> mapping of setting names to scalar values, and a <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
 /// <c>while</c>) with its own fields. Every key in a mapping is different; repeats are list items.
 /// </summary>
 internal static class ScriptShape
@@ -31,7 +31,7 @@ internal static class ScriptShape
             throw ScriptFields.Shape(root.Line, $"A script is a mapping that starts with language: {Language}.");
         }
 
-        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], []);
+        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], ["settings"]);
         YamlEntry language = fields.Required("language");
         if (language.Value is not YamlScalar { Text: Language })
         {
@@ -46,7 +46,29 @@ internal static class ScriptShape
         }
 
         YamlEntry run = fields.Required("run");
-        return new ScriptDocument(Steps(run), run.Value.LastLine);
+        return new ScriptDocument(Settings(fields.Optional("settings")), Steps(run), run.Value.LastLine);
+    }
+
+    // settings: name: value pairs, each value one scalar; a plain null is null. A name with no value is refused: null is
+    // written as null. The names and values are checked against the setting declarations when the run's settings load.
+    private static IReadOnlyList<ScriptSetting> Settings(YamlEntry? field)
+    {
+        if (field is null)
+        {
+            return [];
+        }
+
+        if (field.Value is not YamlMapping settings)
+        {
+            throw ScriptFields.Shape(field.Line, "settings holds setting: value pairs, like settings: { browser.debugPort: 9222 }.");
+        }
+
+        return [.. settings.Entries.Select(entry => entry.Value switch
+        {
+            YamlScalar scalar => new ScriptSetting(entry.Line, entry.Key, scalar.Value),
+            YamlEmpty => throw ScriptFields.Shape(entry.Line, $"{entry.Key} has no value; write null for null."),
+            _ => throw ScriptFields.Shape(entry.Line, $"{entry.Key} takes one value, not a list or a mapping."),
+        })];
     }
 
     // A field that holds a list of steps, at least one.

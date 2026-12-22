@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The settings code (settings-assembly, Tim 2026-12-09: "Okay approved, update the spec."): the ISettings door, the
-       catalog of registered settings, the production providers (shipped, settings.yaml, command line) and the
-       settings.yaml handling moved from Denice.Updates (20-copy history, version 0, broken-file recovery). The shapes code
-       reads against live in Denice.Abstractions; everything here is internal, and only Denice.Runtime references this
-       assembly (settings-guards): Runtime.Registration.Register calls its Registration.Register. -->
+  <!-- The settings code (settings-assembly, Tim 2026-12-09: "Okay approved, update the spec."): the one SettingsManager
+       (ISettings and ISettingsManager) with its own catalogue, resolver and providers (Local settings.yaml, Default, and
+       the read-only command-line and Diagnostics launch providers), the settings.yaml handling (migration of retired
+       names, 20-copy private recovery history, version 0, broken-file recovery), and the shared launch input reader. The
+       shapes code reads against live in Denice.Abstractions; only Registration and the launch input reader are public,
+       and only Denice.Runtime references this assembly (settings-guards). -->
   <PropertyGroup>
     <RootNamespace>Denice.Settings</RootNamespace>
     <AssemblyName>Denice.Settings</AssemblyName>
@@ -12,11 +13,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Tests" />
-    <!-- A Runtime test gives its run its own command line: t.Use<ICommandLineSettings>(new CommandLineValues())
-         (command-line-values). -->
+    <!-- A Runtime test runs a command against a standalone SettingsManager when it needs one without a Test provider. -->
     <InternalsVisibleTo Include="Denice.Runtime.Tests" />
-    <!-- The test provider tells ISettings about a change through the same internal ISettingsChanges as the production
-         providers (settings-listeners). -->
+    <!-- The test helpers build each test layer's real SettingsManager over its Test and read-through providers, sharing
+         the mutable providers' assignment comparison. -->
     <InternalsVisibleTo Include="Denice.TestHelpers" />
   </ItemGroup>
 

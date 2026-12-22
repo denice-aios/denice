@@ -33,6 +33,8 @@ public sealed class DiagnosticsCliTests
     private const string FailingScript = "language: denice-script/1\nrun:\n  - call:\n      action: diagnostics.wait\n      with: { since: never-marked, seconds: 1 }\n"
         + "  - call:\n      action: application.stop\n  - end:\n";
 
+    private static readonly string[] ScriptSettingNames = ["recording.size", "browser.debugPort", "updates.channel", "updates.enabled"];
+
     [Fact]
     public async Task AScriptThatFailsAGate_NamesTheFileAndLine_AndNeverOpensTheDesktop()
     {
@@ -177,7 +179,7 @@ public sealed class DiagnosticsCliTests
     public async Task DisposingTheLaunch_StopsItsRunningScript_AndReleasesTheRecordingItOpened()
     {
         using Launch launch = Prepare(null);
-        launch.Layer.Settings(s => s.Override(RunSettings.Record, "out.mp4"));
+        launch.Layer.Settings(s => s.Override(RunSettings.RecordingOutputPath, "out.mp4"));
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -215,6 +217,56 @@ public sealed class DiagnosticsCliTests
 
         exit.Should().Be(0, launch.Console.Error);
         launch.Console.Output.Should().NotContain("diagnostics run");
+    }
+
+    [Fact]
+    public async Task AScriptsSettings_ReachTheRunThroughISettings_BelowTheCommandLine_AndForNoneAndServerSettings()
+    {
+        var seen = new Dictionary<string, object?>(StringComparer.Ordinal);
+        using Launch launch = Prepare((startup, _) =>
+        {
+            foreach (string name in ScriptSettingNames)
+            {
+                SettingValue value = ServiceLookup.Get<ISettingsManager>().Describe(ServiceLookup.Get<ISettings>().Find(name)!);
+                seen[name] = $"{value.Setting.Format(value.Value) ?? "null"} from {value.From}";
+            }
+
+            startup.Thump();
+        });
+        const string Script = "language: denice-script/1\nsettings:\n  recording.size: null\n  browser.debugPort: 9222\n"
+            + "  updates.channel: internal\n  updates.enabled: false\nrun:\n  - call:\n      action: application.stop\n  - end:\n";
+        string path = launch.Write("with-settings.yaml", Script);
+        launch.Layer.Settings(s => s.Override(RunSettings.DiagnosticsScript, path).PassThrough(RunSettings.RecordingOutputPath));
+
+        _ = await new Program(["gui", "--browser.debugPort", "9333"]).Run();
+
+        seen.Should().Equal(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["recording.size"] = "null from diagnostics",
+            ["browser.debugPort"] = "9333 from command-line",
+            ["updates.channel"] = "internal from diagnostics",
+            ["updates.enabled"] = "false from diagnostics",
+        });
+    }
+
+    [Theory]
+    [InlineData("  browser.debugPort: 80\n", "Line 3: '80' is not a valid value for browser.debugPort; use 0 to disable, or a port from 1024 to 65535.")]
+    [InlineData("  browser.debugPort: null\n", "Line 3: browser.debugPort cannot be null.")]
+    [InlineData("  run.record: out.mp4\n", "Line 3: 'run.record' is not a setting; the settings are ")]
+    [InlineData("  recording.size:\n", "Line 3: recording.size has no value; write null for null.")]
+    [InlineData("  recording.size: '1280x720'\n  recording.size: 640x480\n", "Line 4: ")]
+    public async Task AScriptSettingThatIsRefused_StopsTheLaunch_NamingTheFileAndLine(string settings, string problem)
+    {
+        bool opened = false;
+        using Launch launch = Prepare((_, _) => opened = true);
+        string path = launch.Write("refused.yaml", "language: denice-script/1\nsettings:\n" + settings + "run:\n  - call:\n      action: application.stop\n  - end:\n");
+
+        int exit = await launch.RunAsync(script: path);
+
+        exit.Should().Be(1);
+        launch.Console.Error.Should().Contain($"DENICE diagnostics script {path}: {problem}");
+        opened.Should().BeFalse("a refused script setting ends the launch before any window, recording or update work");
+        launch.Console.Output.Should().NotContain("startup event=");
     }
 
     private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during, bool unreadableFacts = false, Action<RecordingConsole>? atShutdown = null)
@@ -263,7 +315,7 @@ public sealed class DiagnosticsCliTests
         // Opens the desktop with the run settings the test gives, as the command line would.
         internal Task<int> RunAsync(string? record = null, string? script = null)
         {
-            Layer.Settings(s => s.Override(RunSettings.Record, record)
+            Layer.Settings(s => s.Override(RunSettings.RecordingOutputPath, record)
                 .Override(RunSettings.DiagnosticsScript, script));
             return new Program(["gui"]).Run();
         }

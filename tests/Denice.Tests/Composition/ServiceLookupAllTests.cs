@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Linq;
-using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -19,17 +17,22 @@ public sealed class ServiceLookupAllTests
     public void ATestLayersItems_GoOnTopOfProductions_AndLeaveWithIt()
     {
         int production;
+        IShutdownHold mine = new HoldsNothing();
         using (TestLayer t = TestLookup.Begin(Unfaked.Production))
         {
-            production = ServiceLookup.All<ISettingsProvider>().Count;
-            ISettingsProvider mine = Settings.SettingsProviderStub.Create("mine");
+            production = ServiceLookup.All<IShutdownHold>().Count;
             t.Add(mine);
 
-            ServiceLookup.All<ISettingsProvider>().Should().HaveCount(production + 1).And.EndWith(mine);
+            ServiceLookup.All<IShutdownHold>().Should().HaveCount(production + 1).And.EndWith(mine);
         }
 
         using TestLayer again = TestLookup.Begin(Unfaked.Production);
-        ServiceLookup.All<ISettingsProvider>().Should().HaveCount(production);
-        ServiceLookup.All<ISettingsProvider>().Select(provider => provider.Id.Value).Should().NotContain("mine");
+        ServiceLookup.All<IShutdownHold>().Should().HaveCount(production).And.NotContain(mine);
+    }
+
+    /// <summary>A shutdown hold the test adds as its own item: it keeps nothing.</summary>
+    private sealed class HoldsNothing : IShutdownHold
+    {
+        public string? Keeps(object service) => null;
     }
 }
