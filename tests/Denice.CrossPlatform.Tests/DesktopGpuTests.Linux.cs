@@ -76,6 +76,9 @@ public sealed partial class DesktopGpuTests
     /// </summary>
     private const double RecordingSeconds = 10;
 
+    /// <summary>The recording scenario script's measurement mark, which the recording's least length is measured from.</summary>
+    private const string RampMeasurementMark = "ramp-measurement";
+
     /// <summary>The page's time from the lead ramp's start to the after-silence ramp's start: 0.4 s of ramp, then 2 s of silence.</summary>
     private const double LeadToAfterSeconds = 2.4;
 
@@ -496,6 +499,7 @@ public sealed partial class DesktopGpuTests
     private static void AssertDesktopRecording(TestLayer t, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
+        RunLines lines = RunLines.Tap(t);
         using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         WindowSizeHost? host = null;
         var pushed = new PushedAudio();
@@ -538,7 +542,7 @@ public sealed partial class DesktopGpuTests
         Assert.False(audio.StartsWithEmptyEdit, "The audio track starts after the video: " + audio);
         Assert.InRange(audio.FirstMediaSeconds, 0, 0.05);
         Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
-        Assert.True(video.DurationSeconds >= RecordingSeconds - 0.5, "The recording is shorter than the script's 10 s after its measurement mark: " + video);
+        AssertRecordedAfterTheMark(lines, video);
 
         // The recording is the presented frame at the window's real pixel size (the window opens maximized; the window
         // manager decides that size), made even for the encoder.
@@ -546,9 +550,18 @@ public sealed partial class DesktopGpuTests
         Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        double bootShowOverMs = clock.GetElapsedTime(zero, bootAudioEnded.GetAwaiter().GetResult()).TotalMilliseconds;
-        AssertRampsAfterTheBootShow(recording, audio, pushed, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOverMs);
+        AssertRampsAfterTheBootShow(recording, audio, pushed, StartupEventMilliseconds(startupLines, "first-frame"), clock.GetElapsedTime(zero, bootAudioEnded.GetAwaiter().GetResult()).TotalMilliseconds);
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
+    }
+
+    /// <summary>
+    /// The recording runs at least the script's 10 s after its measurement mark, less half a second: the video's length after
+    /// the mark's movie time (<see cref="RunLines.MarkMovieSeconds"/>).
+    /// </summary>
+    private static void AssertRecordedAfterTheMark(RunLines lines, Mp4Track video)
+    {
+        double markedAt = lines.MarkMovieSeconds(RampMeasurementMark);
+        Assert.True(video.DurationSeconds - markedAt >= RecordingSeconds - 0.5, string.Create(CultureInfo.InvariantCulture, $"The recording is shorter than the script's 10 s after its measurement mark at movie {markedAt:F3} s: {video}"));
     }
 
     /// <summary>

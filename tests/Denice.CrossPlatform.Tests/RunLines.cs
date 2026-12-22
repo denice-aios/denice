@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.TestHelpers;
 
@@ -87,6 +88,27 @@ internal sealed class RunLines
     /// <exception cref="InvalidOperationException">No such line was written.</exception>
     internal string First(string prefix) =>
         Lines.FirstOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal)) ?? throw new InvalidOperationException("The run wrote no line starting " + prefix);
+
+    /// <summary>
+    /// Gets a script mark's run time on the run's clock, from its <c>marker name=&lt;name&gt; ms=</c> line (the first, as
+    /// the script marks it once).
+    /// </summary>
+    /// <param name="name">The mark's name in the script.</param>
+    /// <returns>The mark's milliseconds on the run's clock.</returns>
+    /// <exception cref="InvalidOperationException">The run wrote no such mark.</exception>
+    internal long MarkMilliseconds(string name) => Milliseconds(First("marker name=" + name + " "));
+
+    /// <summary>
+    /// Gets a script mark's movie seconds: its run time less the recording's movie origin's
+    /// (<c>recording origin ... ms=</c>), both on the run's clock.
+    /// </summary>
+    /// <param name="name">The mark's name in the script.</param>
+    /// <returns>The mark's seconds in the recording's movie.</returns>
+    /// <exception cref="InvalidOperationException">The run wrote no such mark or no recording origin.</exception>
+    internal double MarkMovieSeconds(string name) => (MarkMilliseconds(name) - Milliseconds(First("recording origin "))) / 1000.0;
+
+    // A run-output line's run time on the run's clock: its ms field.
+    private static long Milliseconds(string line) => long.Parse(Field(line, "ms"), CultureInfo.InvariantCulture);
 
     // Keeps a written line, and completes the waits it starts.
     private void Keep(string text)

@@ -52,6 +52,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// <summary>The length of the recovery script's tone.</summary>
     private const double ToneSeconds = 1;
 
+    /// <summary>The recovery script's measurement mark, which the run's and the recording's six seconds are measured from.</summary>
+    private const string RecoveryMeasurementMark = "recovery-measurement";
+
     /// <summary>Selects the software-graphics browser host (<see cref="SoftwareGraphicsChromiumHost"/>) for the scenario it prefixes.</summary>
     private const string SoftwareGraphicsPrefix = "software-";
 
@@ -314,7 +317,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         long started = clock.GetTimestamp();
         _ = layer.Settings(s => s.Run(recording));
         int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
-        double seconds = clock.GetElapsedTime(started).TotalSeconds;
+        long ended = clock.GetTimestamp();
+        double seconds = clock.GetElapsedTime(started, ended).TotalSeconds;
         console.WriteLine(desktop.LastFrameStatistics);
         console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Recovery run lasted {seconds:F2} s. Recording artifact: {recording}"));
         if (silent is { } output)
@@ -336,10 +340,12 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
         // The script's measured interval lasts at least six seconds from its mark, through the outage. Each frame stays on
         // screen until the next one through every missed slot, so the video is one continuous timeline of at least those six
-        // seconds; window setup and browser shutdown lie outside the recording.
-        Assert.True(seconds >= 6, "The run must last through the script's six measured seconds, through the outage.");
+        // seconds after the mark; window setup and browser shutdown lie outside the recording.
+        double runAfterMark = (ServiceLookup.Get<IRunClock>().MillisecondsAt(ended) - lines.MarkMilliseconds(RecoveryMeasurementMark)) / 1000.0;
+        Assert.True(runAfterMark >= 6, string.Create(CultureInfo.InvariantCulture, $"The run must last through the script's six measured seconds after its mark, through the outage; it lasted {runAfterMark:F3} s after it."));
+        double markedAt = lines.MarkMovieSeconds(RecoveryMeasurementMark);
         double timeline = Mp4VideoTiming.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording)).DurationSeconds.Sum();
-        Assert.True(timeline >= 6, string.Create(CultureInfo.InvariantCulture, $"Expected one continuous video timeline of at least six seconds through the outage; it is {timeline:F3} s."));
+        Assert.True(timeline - markedAt >= 6, string.Create(CultureInfo.InvariantCulture, $"Expected one continuous video timeline of at least six seconds after the mark at movie {markedAt:F3} s, through the outage; it is {timeline:F3} s in all."));
         if (tone)
         {
             AssertToneSilenceTone(recording, outage, outage.MovieSeconds(bootAudioEnded.GetAwaiter().GetResult()));
