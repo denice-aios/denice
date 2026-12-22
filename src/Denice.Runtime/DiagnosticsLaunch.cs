@@ -42,6 +42,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
     private Func<Action<RunSnapshot>, CancellationToken, RunSnapshot>? _program;
     private Task<RunOutcome>? _run;
     private bool _ended;
+    private int _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DiagnosticsLaunch"/> class, with the core's side of the Diagnostics
@@ -51,7 +52,28 @@ internal sealed class DiagnosticsLaunch : IDisposable
     internal DiagnosticsLaunch(ScreenChannel channel) => _screen = DiagnosticsScreen.Create(channel);
 
     /// <inheritdoc />
-    public void Dispose() => _stopping.Dispose();
+    /// <remarks>
+    /// Ends the launch as <see cref="Finish"/> does, without waiting: a run still going is stopped and the recording it opened
+    /// is released, also when the desktop never returned to <see cref="Finish"/> (it threw, or a test fixture failed before
+    /// its end). The stop's token source is disposed once the run has ended, since the run's thread still reads it until then.
+    /// </remarks>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        End();
+        Task<RunOutcome>? run = _run;
+        if (run is null || run.IsCompleted)
+        {
+            _stopping.Dispose();
+            return;
+        }
+
+        _ = run.ContinueWith(_ => _stopping.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
 
     /// <summary>
     /// Reads the script once, relative to the current directory, and loads it: the four gates, then the build. A failure
@@ -113,15 +135,8 @@ internal sealed class DiagnosticsLaunch : IDisposable
     /// <returns>The desktop's exit code, made nonzero when the run did not pass.</returns>
     internal int Finish(int desktopResult)
     {
-        Task<RunOutcome>? run;
-        lock (_gate)
-        {
-            _ended = true;
-            run = _run;
-        }
-
-        _desktopEnded.TrySetResult();
-        _stopping.Cancel();
+        End();
+        Task<RunOutcome>? run = _run;
         if (run is null)
         {
             ServiceLookup.Get<IConsole>().ErrorWriteLine("DENICE diagnostics run did not start: the boot show did not reach its thump.");
@@ -180,6 +195,19 @@ internal sealed class DiagnosticsLaunch : IDisposable
     private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(
         new RunStatus(snapshot.State, snapshot.Stage),
         [.. snapshot.Steps.Select(step => new RunStep(step.Line, step.Command, step.State, step.Stage, step.Reason))]);
+
+    // Ends the launch, once or again: nothing starts after it, so the run field is final once it returns; the recording's
+    // wait for the desktop's end is released and a run still going is stopped.
+    private void End()
+    {
+        lock (_gate)
+        {
+            _ended = true;
+        }
+
+        _desktopEnded.TrySetResult();
+        _stopping.Cancel();
+    }
 
     // The run, on its own thread: the cards' facts, then the script, Diagnostics closed until the script opens it. However
     // the run ends (passed, failed, stopped, or something thrown) the recording stops, in the finally around the whole run (Tim: "A

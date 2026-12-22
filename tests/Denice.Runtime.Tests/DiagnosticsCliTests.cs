@@ -171,6 +171,41 @@ public sealed class DiagnosticsCliTests
         errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not reach its thump.", "the browser engine's shutdown can end the process, so the run's result is out before it");
     }
 
+    // The desktop never returns to Finish (it threw, or a native fixture failed before its end): disposing the launch, as
+    // the gui command's using does, stops the running script and releases the recording's wait for the desktop's end.
+    [Fact]
+    public async Task DisposingTheLaunch_StopsItsRunningScript_AndReleasesTheRecordingItOpened()
+    {
+        using Launch launch = Prepare(null);
+        launch.Layer.Settings(s => s.Override(RunSettings.Record, "out.mp4"));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var diagnostics = new DiagnosticsLaunch(Program.NewScreenChannel(ServiceLookup.Get<IConsole>().ErrorWriteLine));
+        try
+        {
+            diagnostics.Show((_, stopping) =>
+            {
+                using CancellationTokenRegistration watch = stopping.Register(stopped.SetResult);
+                entered.SetResult();
+                released.Task.Wait(stopping);
+                throw new InvalidOperationException("the test released the script: disposing the launch never stopped it");
+            });
+            diagnostics.Start();
+            await entered.Task;
+
+            diagnostics.Dispose();
+
+            stopped.Task.IsCompleted.Should().BeTrue("disposing the launch stops the script it is running");
+            ServiceLookup.Get<IRunRecorder>().StopAsync().IsCompleted.Should().BeTrue("disposing the launch releases the recording's wait for the desktop's end, so the run's stop cannot wait forever");
+        }
+        finally
+        {
+            released.TrySetResult();
+            diagnostics.Dispose();
+        }
+    }
+
     [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
