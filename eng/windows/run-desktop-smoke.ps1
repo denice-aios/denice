@@ -6,7 +6,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$PayloadDirectory,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [ValidateRange(1, 10)][double]$DurationSeconds = 2.5,
+    [ValidateRange(1, 10)][double]$PauseSeconds = 2.5,
     [ValidateRange(10, 600)][int]$TimeoutSeconds = 120,
     [switch]$HardwareFixtures,
     [string]$HardwareFilter = 'Category=GpuHardware',
@@ -136,7 +136,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $localAppData 'Denice'), $a
 [IO.File]::WriteAllText((Join-Path $localAppData 'Denice\settings.yaml'), "updates.enabled: false`n")
 # The run's Diagnostics script: from the boot thump it pauses for the selected interval, then asks for Denice's normal
 # shutdown, which finishes the recording. The external timeout stays: a script cannot stop a Denice that hangs.
-$pause = $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+$pause = $PauseSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
 $script = Join-Path $userData 'smoke.yaml'
 [IO.File]::WriteAllText($script, "language: denice-script/1`nrun:`n- call:`n    action: pause`n    with:`n      seconds: $pause`n- call:`n    action: application.stop`n- end:`n")
 # Windows PowerShell 5.1's Start-Process has no -Environment: the child inherits this process's values, restored after.

@@ -23,7 +23,7 @@ namespace Denice.Desktop;
 /// <see cref="DesktopFrames"/> on their own thread (<see cref="FrameThread"/>) from the first frame, so the orb plays while
 /// the browser starts; the loop (iteration scope, OS events, browser pump, graphics and frame failures rethrown, the page and
 /// the frames following the window's size, the orb's slot and the motion preference, the recording's status shown, the page
-/// follower and the readiness it gives the boot show, the duration or an end asked from code, the browser asked for its
+/// follower and the readiness it gives the boot show, an end asked from code, the browser asked for its
 /// next frame after each rendered one, a 1 ms delay); the boot show's sound played through the browser mixer; stop order
 /// rendering stop, session stop, recording intake stop, browser close within ten seconds, recording finish, then, once the
 /// caller has written the run's results (<see cref="Shutdown"/>), CEF shutdown, page speech stop, and the frames thread,

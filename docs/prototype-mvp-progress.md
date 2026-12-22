@@ -89,7 +89,7 @@ The run rendered 82 frames and accepted 61 new captured images. The 271 encoded 
 
 This work is isolated in `../denice-windows-linux-prototype` on `prototype-mvp-windows-linux`. The starting tree copies the prototype baseline, including its uncommitted source, without changing the macOS worktree. Strict Debug builds targeting `linux-x64` and `win-x64` pass. These builds still contain unavailable desktop implementations; they are not graphics execution evidence.
 
-The existing layout command is `eng/build-install-layout.sh <rid> <out>`. Its entry is `<out>/versions/<version>/denice-v<version>-<rid>[.exe]`, beside `Denice.Runtime.dll`. The existing execution command is `gui --duration <seconds> --record <new-file.mp4>`. This contract has been sent to the infrastructure agent. A later recording error previously printed an error while returning zero when desktop shutdown succeeded. The portability tree changes that final result to nonzero while retaining an already nonzero desktop result.
+The existing layout command is `eng/build-install-layout.sh <rid> <out>`. Its entry is `<out>/versions/<version>/denice-v<version>-<rid>[.exe]`, beside `Denice.Runtime.dll`. The execution command is `gui --run.diagnosticsScript <script.yaml> --run.record <new-file.mp4>`; the Diagnostics script decides when the run ends (it pauses, then `application.stop`). This contract has been sent to the infrastructure agent. A later recording error previously printed an error while returning zero when desktop shutdown succeeded. The portability tree changes that final result to nonzero while retaining an already nonzero desktop result.
 
 ### Decisions needed for native implementation
 

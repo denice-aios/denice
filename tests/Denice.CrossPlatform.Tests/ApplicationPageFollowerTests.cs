@@ -71,7 +71,7 @@ public sealed class ApplicationPageFollowerTests
     }
 
     [Fact]
-    public void AReadyRevisionOpensTheApplicationPageAndStartsTheDuration()
+    public void AReadyRevisionOpensTheApplicationPageAndRecordsWhenItWasFirstReady()
     {
         using TestLayer layer = Begin();
         StartSession();
