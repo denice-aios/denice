@@ -167,7 +167,7 @@ internal sealed class ActionParameter
         name,
         typeof(string),
         value => NotEmpty(value) is { } text && text.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '.') ? text : null,
-        value => value.Kind == ScriptValueKind.Text && value.ToString().Length == 0 ? "is empty" : Refused("a name of letters, digits, - and .")(value),
+        PlainRefusal,
         condition: null);
 
     /// <summary>
@@ -209,6 +209,18 @@ internal sealed class ActionParameter
 
     // An empty text is "empty"; any other value is not a text.
     private static string TextRefusal(ScriptValue value) => value.Kind == ScriptValueKind.Text ? "is empty" : Refused("a text")(value);
+
+    // A plain name's refusal: an empty text is "empty", another text names its wrong characters' value ("is a name of letters,
+    // digits, - and ., not the tone"), and a value that is not a text says what it is instead, so an unquoted 4, which YAML
+    // reads as a number, is not refused as if its digits were wrong.
+    private static string PlainRefusal(ScriptValue value) => value.Kind switch
+    {
+        ScriptValueKind.Text when value.ToString().Length == 0 => "is empty",
+        ScriptValueKind.Text => Refused("a name of letters, digits, - and .")(value),
+        ScriptValueKind.Number => $"must be a plain name of letters, digits, - and .; {value.Describe()} is a number",
+        ScriptValueKind.Truth => $"must be a plain name of letters, digits, - and .; {value.Describe()} is true or false",
+        _ => $"must be a plain name of letters, digits, - and .; it is {value.Describe()}",
+    };
 
     // The refusal of a value a parameter does not accept: "is os, cpu or message, not gpu", the value bare.
     private static Func<ScriptValue, string> Refused(string accepts) =>
