@@ -176,7 +176,7 @@ public sealed class DiagnosticsCliTests
     {
         using Launch launch = Prepare((startup, _) => startup.Thump());
 
-        int exit = await launch.RunAsync(duration: TimeSpan.FromSeconds(1));
+        int exit = await launch.RunAsync();
 
         exit.Should().Be(0, launch.Console.Error);
         launch.Console.Output.Should().NotContain("diagnostics run");
@@ -226,11 +226,10 @@ public sealed class DiagnosticsCliTests
         }
 
         // Opens the desktop with the run settings the test gives, as the command line would.
-        internal Task<int> RunAsync(string? record = null, string? script = null, TimeSpan? duration = null)
+        internal Task<int> RunAsync(string? record = null, string? script = null)
         {
             Layer.Settings(s => s.Override(RunSettings.Record, record)
-                .Override(RunSettings.DiagnosticsScript, script)
-                .Override(RunSettings.Duration, duration));
+                .Override(RunSettings.DiagnosticsScript, script));
             return new Program(["gui"]).Run();
         }
     }

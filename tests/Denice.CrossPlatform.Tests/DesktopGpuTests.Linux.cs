@@ -312,7 +312,7 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        _ = t.Settings(s => s.Run(existing, 1));
+        _ = t.Settings(s => s.Run(existing));
         Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()))));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));

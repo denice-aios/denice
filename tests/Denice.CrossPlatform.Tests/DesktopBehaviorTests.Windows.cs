@@ -105,7 +105,7 @@ public sealed class DesktopBehaviorTests
 
             // The run's clock, from the lookup: one whose short waits end at once.
             TimeProvider clock = InstantWaitClock.Create();
-            _ = t.Use(clock).Settings(s => s.Run(existing, 1));
+            _ = t.Use(clock).Settings(s => s.Run(existing));
             Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock))));
 
             Assert.NotNull(failure);
