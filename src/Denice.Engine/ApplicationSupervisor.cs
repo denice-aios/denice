@@ -15,7 +15,10 @@ namespace Denice.Engine;
 /// Every start attempt and transition publishes a new <see cref="ApplicationPageState"/> revision. The supervisor owns the
 /// session's attached WebSocket endpoints, which every attempt serves. Its attempts come from the registered
 /// <see cref="IApplicationHost"/>, and its limits, probes and back-off run on the lookup's clock; it is made by the
-/// registered <see cref="ApplicationSessionMaker"/>.
+/// registered <see cref="ApplicationSessionMaker"/>. Each ready attempt is handed to the web server's Diagnostics
+/// (<see cref="IApplicationDiagnosticsOwner.Observe"/>) until it ends, before its teardown, so a Diagnostics crash stops
+/// only the live host and DENICE's own closing is never a failure; a failed start, a stopped server or the missed-probe limit
+/// reports <c>webserver.application</c> Down to the status door.
 /// </summary>
 public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
 {
@@ -168,6 +171,12 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
             error = "The DENICE server could not start: " + failure.Message;
         }
 
+        // A failed start, a stop or the missed-probe limit is the web server Down; DENICE closing is not a failure.
+        if (!stop.IsCancellationRequested)
+        {
+            ServiceLookup.Get<IStatus>().Report(IStatus.WebServerApplication, PartState.Down, error);
+        }
+
         Publish(null, error, stop);
         if (server is not null)
         {
@@ -182,12 +191,16 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
             return "The DENICE server started but did not answer its health check.";
         }
 
-        if (Publish(server.Address, null, stop))
+        if (!Publish(server.Address, null, stop, out long revision))
         {
-            becameReady();
-            _ready?.Invoke(server.Address);
+            return await WatchAsync(server, stop).ConfigureAwait(false);
         }
 
+        becameReady();
+        _ready?.Invoke(server.Address);
+
+        // The web server's Diagnostics observes the ready attempt until it ends, before its teardown.
+        using IDisposable observed = ServiceLookup.Get<IApplicationDiagnosticsOwner>().Observe(server, revision);
         return await WatchAsync(server, stop).ConfigureAwait(false);
     }
 
@@ -241,17 +254,21 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     }
 
     /// <summary>Publishes the next revision unless the session is stopping; a ready state is never published after a stop.</summary>
-    private bool Publish(Uri? address, string? error, CancellationToken stop)
+    private void Publish(Uri? address, string? error, CancellationToken stop) => _ = Publish(address, error, stop, out _);
+
+    /// <summary>Publishes the next revision unless the session is stopping, and gives the revision published.</summary>
+    private bool Publish(Uri? address, string? error, CancellationToken stop, out long revision)
     {
         lock (_publish)
         {
+            revision = Volatile.Read(ref _state).Revision;
             if (stop.IsCancellationRequested)
             {
                 return false;
             }
 
-            ApplicationPageState current = Volatile.Read(ref _state);
-            Volatile.Write(ref _state, new ApplicationPageState(current.Revision + 1, address, error));
+            revision++;
+            Volatile.Write(ref _state, new ApplicationPageState(revision, address, error));
             return true;
         }
     }

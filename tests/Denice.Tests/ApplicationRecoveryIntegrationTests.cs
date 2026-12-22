@@ -27,6 +27,9 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     private readonly Channel<TimeSpan> _timers = Channel.CreateUnbounded<TimeSpan>();
     private readonly Channel<Uri> _ready = Channel.CreateUnbounded<Uri>();
     private readonly RealApplicationHost _host = RealApplicationHost.Create();
+    private readonly TestLayer _registered = TestLookup.Begin(Unfaked.Fail).Register(Engine.Registration.Register);
+    private readonly RecordingConsole _console = new();
+    private readonly TestPages _pages = new();
     private IApplicationSession? _session;
     private TestLayer? _layer;
 
@@ -39,6 +42,7 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
         _session?.RequestStop();
         await _host.DisposeAsync().ConfigureAwait(false);
         _layer?.Dispose();
+        _registered.Dispose();
     }
 
     [Fact]
@@ -154,6 +158,49 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     }
 
     /// <summary>Asks an address's health endpoint directly, so a closed listener shows as not answering.</summary>
+    [Fact]
+    public async Task ARealHostAskedToFail_IsDownAtItsStop_IsReplacedAtANewRevision_AndIsUpOnlyOnceTheReplacementsPageIsReady()
+    {
+        IApplicationSession session = StartSession();
+        _ = await NextReadyAsync();
+        long firstRevision = session.State.Revision;
+        long firstReadyAt = _clock.GetTimestamp();
+        _pages.Ready(firstRevision, firstReadyAt);
+        SpinWait.SpinUntil(() => WebServer() == PartState.Up, TimeSpan.FromSeconds(10)).Should().BeTrue();
+        await NextTimerAsync(ProbeInterval);
+        long failedAt = _clock.GetTimestamp();
+
+        // The host's lifetime runs its stop callbacks at once: the loss is observed at the request, before the supervisor's
+        // next check.
+        _host.Servers[0].RequestFailure();
+        WebServer().Should().Be(PartState.Down);
+        _host.Servers[0].DisposedBySupervisor.Should().BeFalse("the request queues the stop; the supervisor tears the host down");
+
+        _clock.Advance(ProbeInterval);
+        await NextTimerAsync(FirstRetry);
+        _host.Servers[0].DisposedBySupervisor.Should().BeTrue();
+        _clock.Advance(FirstRetry);
+        Uri second = await NextReadyAsync();
+        long secondRevision = session.State.Revision;
+        secondRevision.Should().BeGreaterThan(firstRevision + 1);
+        (await AnswersHealthAsync(second)).Should().BeTrue();
+        SpinWait.SpinUntil(() => _pages.Asked.Contains(secondRevision), TimeSpan.FromSeconds(10)).Should().BeTrue();
+        WebServer().Should().Be(PartState.Down, "the replacement's health alone is not Up");
+
+        long readyAt = _clock.GetTimestamp();
+        _pages.Ready(secondRevision, readyAt);
+        SpinWait.SpinUntil(() => Lines("status part=webserver.application").Length == 3, TimeSpan.FromSeconds(10)).Should().BeTrue();
+        WebServer().Should().Be(PartState.Up);
+        session.RequestStop();
+        SpinWait.SpinUntil(() => session.Stopped.IsCompleted, TimeSpan.FromSeconds(10)).Should().BeTrue();
+
+        Lines("webserver.application ").Should().Equal(
+            $"webserver.application ready attempt=1 revision={firstRevision} timestamp={firstReadyAt}",
+            $"webserver.application failed attempt=1 revision={firstRevision} timestamp={failedAt}",
+            $"webserver.application ready attempt=2 revision={secondRevision} timestamp={readyAt}");
+        Lines("status part=webserver.application").Should().HaveCount(3, "Up, Down at the stop, Up after the replacement; DENICE closing is no failure");
+    }
+
     private static async Task<bool> AnswersHealthAsync(Uri address)
     {
         try
@@ -169,17 +216,30 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
         }
     }
 
+    // The web server's state at the status door, or null before it reported.
+    private static PartState? WebServer() =>
+        ServiceLookup.Get<IStatus>().Read(IStatus.WebServerApplication) is { State: MachineFactState.Known } fact ? fact.Value : null;
+
     // Begins the test's layer, which ends once the session has been asked to stop and the servers are released (see
     // DisposeAsync): the real services, with the supervisor's observed clock and the host of real servers.
     private IApplicationSession StartSession()
     {
+        // The status door and the web server's Diagnostics are this test's own (_registered); its page readiness is the test's.
         _layer = TestLookup.Begin(Unfaked.Production)
             .Use<TimeProvider>(ObservedClock.Create(_clock, _timers.Writer))
-            .Use<IApplicationHost>(_host);
+            .Use<IApplicationHost>(_host)
+            .Use(TestBrowserDiagnostics.Create(_pages))
+            .Use(_console.Console);
         _session = ServiceLookup.Get<ApplicationSessionMaker>()(address => _ready.Writer.TryWrite(address), null);
         _session.Start();
         return _session;
     }
+
+    // The output lines that start so, without their run-clock times.
+    private string[] Lines(string start) =>
+        [.. _console.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => line.StartsWith(start, StringComparison.Ordinal))
+            .Select(line => line[..line.LastIndexOf(" ms=", StringComparison.Ordinal)])];
 
     private Task<Uri> NextReadyAsync() => WhileSupervisingAsync(_ready.Reader.ReadAsync().AsTask());
 
