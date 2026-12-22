@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Text;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -16,10 +15,12 @@ using Xunit;
 namespace Denice.Tests;
 
 /// <summary>
-/// The forced crash of the web engine's graphics as a script runs it (diagnostics/graphics-crash.yaml): the message card,
-/// the pause, the crash action that ends when the part reports Down through the status door, and the loop that reads the
-/// part's state as the fact <c>webengine.graphics</c>, then the CPU card once the part is up again. The status door is the real one; the crash is a test trigger and
-/// the clock is fake, advanced timer by timer.
+/// The forced crash of the web engine's graphics as a script runs it (diagnostics/graphics-crash.yaml, the specification's
+/// graphics-crash example): the message card, the OS card, the pause, the crash action, whose accepted request has the part
+/// report Down through the status door, the matching wait with the crash's watch, during which the part is Up again, then
+/// the CPU card, the pause and the application's stop. The status door is the real one; the crash is a test trigger, the
+/// graphics' Diagnostics asks it as the desktop's does and answers the wait with the test's evidence, and the clock is fake,
+/// advanced timer by timer.
 /// </summary>
 public sealed class GraphicsCrashScriptTests : IDisposable
 {
@@ -27,13 +28,16 @@ public sealed class GraphicsCrashScriptTests : IDisposable
 
     // diagnostics/graphics-crash.yaml itself, embedded in this assembly (Denice.Tests.csproj), so the tests below run the
     // script CI runs.
-    private static readonly string CrashScript = EmbeddedScript("Denice.Tests.Diagnostics.graphics-crash.yaml");
+    private static readonly string CrashScript = TestScripts.Shipped("graphics-crash.yaml");
 
     private readonly ScriptRunLog _log = new();
     private readonly FakeTimeProvider _time = new();
     private readonly RecordingConsole _console = new();
     private readonly Channel<TimeSpan> _timers = Channel.CreateUnbounded<TimeSpan>();
+    private readonly ComponentCalls _graphics;
     private TestLayer? _registered;
+
+    public GraphicsCrashScriptTests() => _graphics = new ComponentCalls(_time);
 
     public static TheoryData<string, string> Refusals() => new()
     {
@@ -53,33 +57,42 @@ public sealed class GraphicsCrashScriptTests : IDisposable
     public void Dispose() => _registered?.Dispose();
 
     [Fact]
-    public async Task TheCrashScript_ShowsTheMessageThenTheOs_ForcesTheCrash_WaitsWhileDown_UntilUpAgain_ThenShowsTheCpu_AndPasses()
+    public async Task TheCrashScript_ShowsTheMessageThenTheOs_ForcesTheCrash_WaitsForItsRecovery_ThenShowsTheCpu_StopsAndPasses()
     {
         var trigger = TestGraphicsCrashTrigger.Create(_log, () => Report(PartState.Down, "process 2 ended"));
         using TestLayer t = Layer(trigger);
         Report(PartState.Up, "process 2 started");
 
-        RunSnapshot end = await RunAsync(due =>
-        {
-            // The web engine relaunches its graphics during the first pause while they are down.
-            if (due == TimeSpan.FromSeconds(0.1))
-            {
-                Report(PartState.Up, "process 3 started");
-            }
-        });
+        // The web engine relaunches its graphics, which are Up again, while the wait observes their recovery.
+        _graphics.Recovering = () => Report(PartState.Up, "process 3 started");
+        _graphics.Recovered = new RecoveryEvidence(IStatus.WebEngineGraphics, 1, 2, 5);
+
+        RunSnapshot end = await RunAsync(_ => { });
 
         Listing(end).Should().Equal(
             "3 Passed",
-            "4 Passed",
-            "5 Passed",
-            "6 Passed",
-            "7 Passed",
-            "10 Passed",
-            "11 Passed",
+            "8 Passed",
             "12 Passed",
-            "13 Passed",
-            "14 Passed");
+            "16 Passed",
+            "18 Passed",
+            "22 Passed",
+            "26 Passed",
+            "30 Passed",
+            "34 Passed",
+            "36 Passed");
+        end.Steps.Select(step => step.Command).Should().Equal(
+            "diagnostics.show card: message message: Display Graphics System Crash",
+            "diagnostics.show card: os",
+            "pause seconds: 1",
+            "webengine.graphics.crash",
+            "webengine.graphics.wait timeout: 30",
+            "pause seconds: 1",
+            "diagnostics.show card: cpu",
+            "pause seconds: 1",
+            "application.stop",
+            "end");
         end.State.Should().Be(StepState.Passed);
+        _graphics.WaitedAfter.Should().Equal(_graphics.Watches.Should().ContainSingle().Subject);
         _log.Shown.Should().Equal(DiagnosticsCard.Message, DiagnosticsCard.Os, DiagnosticsCard.Cpu);
         _log.Messages.Should().Equal(Message);
         _log.Crashes.Should().Be(1);
@@ -125,16 +138,6 @@ public sealed class GraphicsCrashScriptTests : IDisposable
     // Each step as "line state".
     private static string[] Listing(RunSnapshot run) => [.. run.Steps.Select(step => $"{step.Line} {step.State}")];
 
-    // An embedded script's text.
-    private static string EmbeddedScript(string resource)
-    {
-        using Stream stream = typeof(GraphicsCrashScriptTests).Assembly.GetManifestResourceStream(resource)
-            ?? throw new InvalidOperationException($"Denice.Tests is missing its embedded script {resource}.");
-        using var bytes = new MemoryStream();
-        stream.CopyTo(bytes);
-        return Encoding.UTF8.GetString(bytes.ToArray());
-    }
-
     // A part's report, as the watcher of the web engine's graphics process makes it.
     private static void Report(PartState state, string reason) => ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, state, reason);
 
@@ -147,7 +150,7 @@ public sealed class GraphicsCrashScriptTests : IDisposable
         return TestLookup.Begin(Unfaked.Production)
             .Use(TestDiagnosticsDisplay.Showing(_log))
             .Use(trigger)
-            .Use(TestComponentDiagnostics.Graphics(new ComponentCalls(_time), () => ServiceLookup.Get<IGraphicsCrashTrigger>().Request()))
+            .Use(TestComponentDiagnostics.Graphics(_graphics, () => ServiceLookup.Get<IGraphicsCrashTrigger>().Request()))
             .Use<TimeProvider>(ObservedClock.Create(_time, _timers.Writer))
             .Use(TestRunRecorder.Create(_log))
             .Use(_console.Console);

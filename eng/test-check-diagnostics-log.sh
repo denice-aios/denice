@@ -2,8 +2,8 @@
 # Copyright (c) Denice.ai. All rights reserved.
 # Tests eng/check-diagnostics-log.sh, the rules eng/run-diagnostics.sh holds a diagnostics run's log to, on logs written
 # here: a real recorded run, and a one-crash run made to the shape of diagnostics/graphics-crash.yaml (Tim's script:
-# force a crash of the web engine's graphics once, wait while webengine.graphics is down, then 1 s, the CPU card, 1 s)
-# with each rule broken in turn.
+# force a crash of the web engine's graphics once, wait for its recovery, then 1 s, the CPU card, 1 s, the application's
+# stop) with each rule broken in turn.
 #   1. The real run (graphics-crash-everything, macOS, 001): a branch's script that forced the crash twice with fixed
 #      pauses. Every step Passed, so it meets the rules every run has, and FAILS the graphics-crash rules.
 #   2. The one-crash run passes; with each rule broken it fails, naming what broke.
@@ -121,31 +121,38 @@ EOF
 # is added, so the excerpt meets the rules every run has.
 echo "shutdown disposed=23 kept=0 failed=0 duration-ms=4" >> "$work/two-crashes.log"
 
-# One crash, as diagnostics/graphics-crash.yaml runs it: the message, the OS, 1 s, the crash, the while loop's pauses
-# (lines 7 and 10) while the graphics are down, 1 s, the CPU, 1 s, the end. Times on the run's clock.
+# One crash, as diagnostics/graphics-crash.yaml runs it: the message, the OS, 1 s, the crash, the wait for the graphics'
+# recovery (timeout 30 s), 1 s, the CPU, 1 s, the application's stop, the end. The first application page has its own page
+# check at the start, before the crash; the recovered page's check answers after the graphics are up again, before the
+# wait ends with its recovery result. Times on the run's clock.
 cat > "$work/one-crash.log" <<'EOF'
 startup event=main ms=0
 startup event=first-frame ms=3338
 webengine.graphics process=31215 started ms=4360
 status part=webengine.graphics state=up reason="gpu process 31215 drawing the page for 1 s" ms=9274
+page check state=asked ms=9275
+page check state=answered pointer=960,540 ms=9310
+status part=webengine.page state=up reason="page revision 1 loaded, connected, drawing and answering" ms=9311
 startup event=ready ms=9754
 startup event=show-finished ms=14926
 status part=webengine.graphics state=down reason="gpu process 31215 exited" ms=18840
 orb state=degraded ms=18930
 webengine.graphics process=31584 started ms=19010
 status part=webengine.graphics state=up reason="gpu process 31584 drawing the page for 1 s" ms=21360
+page check state=asked ms=21361
+page check state=answered pointer=960,540 ms=21390
+webengine.graphics recovered revision=1 failed=18838 ready=21390
 orb state=normal ms=21900
 diagnostics step line=3 turn=1 state=Passed start-ms=15550 end-ms=17119 command="diagnostics.show card: message message: Display Graphics System Crash"
-diagnostics step line=4 turn=1 state=Passed start-ms=17119 end-ms=17754 command="diagnostics.show card: os"
-diagnostics step line=5 turn=1 state=Passed start-ms=17754 end-ms=18760 command="pause seconds: 1"
-diagnostics step line=6 turn=1 state=Passed start-ms=18761 end-ms=18790 command="webengine.graphics.crash"
-diagnostics step line=7 turn=1 state=Passed start-ms=18790 end-ms=18791 command="while"
-diagnostics step line=10 turn=1 state=Passed start-ms=18791 end-ms=18892 command="pause seconds: 0.1"
-diagnostics step line=7 turn=26 state=Passed start-ms=21400 end-ms=21401 command="while"
-diagnostics step line=11 turn=1 state=Passed start-ms=21401 end-ms=22402 command="pause seconds: 1"
-diagnostics step line=12 turn=1 state=Passed start-ms=22402 end-ms=23000 command="diagnostics.show card: cpu"
-diagnostics step line=13 turn=1 state=Passed start-ms=23000 end-ms=24001 command="pause seconds: 1"
-diagnostics step line=14 turn=1 state=Passed start-ms=24001 end-ms=24700 command="end"
+diagnostics step line=8 turn=1 state=Passed start-ms=17119 end-ms=17754 command="diagnostics.show card: os"
+diagnostics step line=12 turn=1 state=Passed start-ms=17754 end-ms=18760 command="pause seconds: 1"
+diagnostics step line=16 turn=1 state=Passed start-ms=18761 end-ms=18790 command="webengine.graphics.crash"
+diagnostics step line=18 turn=1 state=Passed start-ms=18790 end-ms=21401 command="webengine.graphics.wait timeout: 30"
+diagnostics step line=22 turn=1 state=Passed start-ms=21401 end-ms=22402 command="pause seconds: 1"
+diagnostics step line=26 turn=1 state=Passed start-ms=22402 end-ms=23000 command="diagnostics.show card: cpu"
+diagnostics step line=30 turn=1 state=Passed start-ms=23000 end-ms=24000 command="pause seconds: 1"
+diagnostics step line=34 turn=1 state=Passed start-ms=24000 end-ms=24001 command="application.stop"
+diagnostics step line=36 turn=1 state=Passed start-ms=24001 end-ms=24700 command="end"
 diagnostics run state=Passed stage="Run ended; the recording stopped"
 shutdown disposed=23 kept=0 failed=0 duration-ms=4
 EOF
@@ -162,7 +169,7 @@ expect fail "the two-crash run fails the graphics-crash rules: two downs and ups
 
 expect pass "the one-crash run passes" "" "$work/one-crash.log" "${part[@]}"
 expect fail "a step that did not pass fails" "1 step(s) did not pass" \
-  "$(broken step-failed 's/line=13 turn=1 state=Passed/line=13 turn=1 state=Failed/')" "${part[@]}"
+  "$(broken step-failed 's/line=30 turn=1 state=Passed/line=30 turn=1 state=Failed/')" "${part[@]}"
 expect fail "a run with no steps fails" "the run lists no steps" "$(broken no-steps '/^diagnostics step /d')"
 expect fail "no forced crash fails" "the run forced 0 crash(es) of webengine.graphics, not exactly one" \
   "$(broken no-crash '/command="webengine.graphics.crash"/d')" "${part[@]}"
@@ -189,6 +196,39 @@ expect fail "an orb back to normal before the up fails" \
 expect fail "an orb back to normal after the end step starts fails" \
   "the orb went back to normal at 25000 ms, not between webengine.graphics's up (21360 ms) and the end step (24001 ms)" \
   "$(broken late-normal 's/^orb state=normal ms=21900/orb state=normal ms=25000/')" "${part[@]}"
+
+expect fail "no wait for the recovery fails" "the run waited for webengine.graphics's recovery 0 time(s), not exactly once" \
+  "$(broken no-wait '/command="webengine.graphics.wait /d')" "${part[@]}"
+expect fail "two waits for the recovery fail" "the run waited for webengine.graphics's recovery 2 time(s), not exactly once" \
+  "$(broken two-waits '/command="webengine.graphics.wait /p')" "${part[@]}"
+expect fail "a wait that starts before the crash fails" \
+  "the wait for webengine.graphics's recovery started at 18700 ms, before the forced crash (18761 ms)" \
+  "$(broken early-wait 's/start-ms=18790 end-ms=21401/start-ms=18700 end-ms=21401/')" "${part[@]}"
+expect fail "a wait that ends before the up fails" \
+  "the wait for webengine.graphics's recovery ended at 21000 ms, before webengine.graphics's up (21360 ms)" \
+  "$(broken short-wait 's/start-ms=18790 end-ms=21401/start-ms=18790 end-ms=21000/')" "${part[@]}"
+expect fail "no page check answered after the up fails" \
+  "no page check answered between webengine.graphics's up (21360 ms) and the end of its wait (21401 ms)" \
+  "$(broken no-recovered-check '/^page check state=answered pointer=960,540 ms=21390$/d')" "${part[@]}"
+expect fail "a page check answered only after the wait ended fails" \
+  "no page check answered between webengine.graphics's up (21360 ms) and the end of its wait (21401 ms)" \
+  "$(broken late-check '/^page check state=answered pointer=960,540 ms=21390$/s/ms=21390$/ms=21500/')" "${part[@]}"
+expect fail "no recovery result fails" "webengine.graphics recovered 0 time(s), not exactly once" \
+  "$(broken no-result '/^webengine.graphics recovered /d')" "${part[@]}"
+expect fail "two recovery results fail" "webengine.graphics recovered 2 time(s), not exactly once" \
+  "$(broken two-results '/^webengine.graphics recovered /p')" "${part[@]}"
+expect fail "a recovery result without the observed loss fails" \
+  "webengine.graphics recovered from a loss at failed=none, not between the forced crash (18761 ms) and webengine.graphics's up (21360 ms)" \
+  "$(broken no-loss 's/failed=18838/failed=none/')" "${part[@]}"
+expect fail "a recovery result from a loss before the crash fails" \
+  "webengine.graphics recovered from a loss at failed=18000, not between the forced crash (18761 ms) and webengine.graphics's up (21360 ms)" \
+  "$(broken early-loss 's/failed=18838/failed=18000/')" "${part[@]}"
+expect fail "a recovery result ready before the up fails" \
+  "webengine.graphics recovered ready at 21300 ms, not between webengine.graphics's up (21360 ms) and the end of its wait (21401 ms)" \
+  "$(broken early-ready 's/ready=21390/ready=21300/')" "${part[@]}"
+expect fail "a recovery result ready after the wait ended fails" \
+  "webengine.graphics recovered ready at 21500 ms, not between webengine.graphics's up (21360 ms) and the end of its wait (21401 ms)" \
+  "$(broken late-ready 's/ready=21390/ready=21500/')" "${part[@]}"
 
 expect fail "a CPU card that never shows fails" "the step diagnostics.show card: cpu ran 0 time(s), not exactly once" \
   "$(broken no-cpu '/command="diagnostics.show card: cpu"/d')" "${part[@]}"

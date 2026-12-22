@@ -7,8 +7,9 @@ namespace Denice.Tests;
 /// <summary>
 /// A component's crash and wait as a test answers them (<see cref="ComponentCalls"/>), under either component's interface:
 /// a crash does what the test chose (or is refused with the test's reason) and returns a new watch that counts its
-/// disposals; a wait notes the watch it was given and returns the test's evidence at once, or, with none, waits out its
-/// timeout on the test's clock and fails naming the condition the test says is missing. Stopping the run stops the wait.
+/// disposals; a wait notes the watch it was given and returns the test's evidence at once, after what the test has the
+/// component do as it recovers, or, with none, waits out its timeout on the test's clock and fails naming the condition the
+/// test says is missing. Stopping the run stops the wait.
 /// </summary>
 internal sealed class TestComponentDiagnostics : IGraphicsDiagnostics, IApplicationDiagnostics
 {
@@ -40,6 +41,7 @@ internal sealed class TestComponentDiagnostics : IGraphicsDiagnostics, IApplicat
         _calls.Waited(after);
         if (_calls.Recovered is { } recovered)
         {
+            _calls.Recovering?.Invoke();
             return recovered;
         }
 

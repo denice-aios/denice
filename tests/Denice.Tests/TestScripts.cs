@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Text;
+
 namespace Denice.Tests;
 
 /// <summary>The diagnostics scripts the tests read and run, written the way the script-language page writes them.</summary>
@@ -19,6 +21,22 @@ internal static class TestScripts
         "      action: diagnostics.show",
         "      with: { card: cpu }",
         "  - end:");
+
+    /// <summary>
+    /// Reads a shipped diagnostics script itself, embedded in this assembly by its file name (Denice.Tests.csproj), so a
+    /// test runs the script Denice ships rather than a copy.
+    /// </summary>
+    /// <param name="name">The script's file name, such as <c>graphics-crash.yaml</c>.</param>
+    /// <returns>The script's text.</returns>
+    internal static string Shipped(string name)
+    {
+        string resource = "Denice.Tests.Diagnostics." + name;
+        using Stream stream = typeof(TestScripts).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Denice.Tests is missing its embedded script {resource}.");
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
 
     /// <summary>Joins lines into a document.</summary>
     /// <param name="lines">The lines.</param>

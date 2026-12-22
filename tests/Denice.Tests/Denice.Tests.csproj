@@ -43,10 +43,15 @@
   </ItemGroup>
 
   <!-- Tim's approved graphics-crash diagnostics script itself, not a copy: GraphicsCrashScriptTests runs it, so a change
-       to the script's shape fails those tests. -->
+       to the script's shape fails those tests. The other shipped scripts, the OS-and-chip recording and the CI probe's
+       OS recording, are loaded through the engine by ScriptArgumentTests. -->
   <ItemGroup>
     <EmbeddedResource Include="../../diagnostics/graphics-crash.yaml" Link="Diagnostics/graphics-crash.yaml"
                       LogicalName="Denice.Tests.Diagnostics.graphics-crash.yaml" />
+    <EmbeddedResource Include="../../diagnostics/show-os-and-chip.yaml" Link="Diagnostics/show-os-and-chip.yaml"
+                      LogicalName="Denice.Tests.Diagnostics.show-os-and-chip.yaml" />
+    <EmbeddedResource Include="../../.github/ci-probe-fixtures/show-os.yaml" Link="Diagnostics/show-os.yaml"
+                      LogicalName="Denice.Tests.Diagnostics.show-os.yaml" />
   </ItemGroup>
 
   <ItemGroup>

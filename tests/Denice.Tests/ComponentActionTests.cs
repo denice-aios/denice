@@ -21,50 +21,11 @@ namespace Denice.Tests;
 /// and keeps no watch; a wait needs an explicit timeout greater than zero, uses the watch of the crash before it (none
 /// without one), passes with the component's evidence written on the run's clock, fails at its timeout naming the
 /// component, the timeout and the condition still missing, and is stopped by stopping the run. The specification's
-/// graphics-crash and web-server examples load through the engine, and the graphics one runs. The components are the
-/// test's; the clock is fake, advanced timer by timer.
+/// web-server examples load through the engine; its graphics-crash example is the shipped diagnostics/graphics-crash.yaml,
+/// which GraphicsCrashScriptTests runs. The components are the test's; the clock is fake, advanced timer by timer.
 /// </summary>
 public sealed class ComponentActionTests : IDisposable
 {
-    private const string GraphicsCrash = """
-        language: denice-script/1
-        run:
-        - call:
-            action: diagnostics.show
-            with:
-              card: message
-              message: Display Graphics System Crash
-        - call:
-            action: diagnostics.show
-            with:
-              card: os
-        - call:
-            action: pause
-            with:
-              seconds: 1
-        - call:
-            action: webengine.graphics.crash
-        - call:
-            action: webengine.graphics.wait
-            with:
-              timeout: 30
-        - call:
-            action: pause
-            with:
-              seconds: 1
-        - call:
-            action: diagnostics.show
-            with:
-              card: cpu
-        - call:
-            action: pause
-            with:
-              seconds: 1
-        - call:
-            action: application.stop
-        - end:
-        """;
-
     private const string RecoveryWithTones = """
         language: denice-script/1
         run:
@@ -291,30 +252,6 @@ public sealed class ComponentActionTests : IDisposable
         end.Steps.Select(step => step.State).Should().Equal(StepState.Failed, StepState.Skipped, StepState.Skipped);
         Component(part).Watches.Should().BeEmpty();
         Component(part).WaitedAfter.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task TheSpecificationsGraphicsCrashExample_LoadsAndRuns_TheWaitUsingTheCrashsWatch()
-    {
-        using TestLayer t = Layer();
-        _graphics.Recovered = new RecoveryEvidence(IStatus.WebEngineGraphics, 1, 2, 5);
-
-        RunSnapshot end = await RunAsync(GraphicsCrash);
-
-        end.State.Should().Be(StepState.Passed);
-        end.Steps.Select(step => step.Command).Should().Equal(
-            "diagnostics.show card: message message: Display Graphics System Crash",
-            "diagnostics.show card: os",
-            "pause seconds: 1",
-            "webengine.graphics.crash",
-            "webengine.graphics.wait timeout: 30",
-            "pause seconds: 1",
-            "diagnostics.show card: cpu",
-            "pause seconds: 1",
-            "application.stop",
-            "end");
-        _graphics.WaitedAfter.Should().Equal(_graphics.Watches.Should().ContainSingle().Subject);
-        _log.Shown.Should().Equal(DiagnosticsCard.Message, DiagnosticsCard.Os, DiagnosticsCard.Cpu);
     }
 
     [Theory]

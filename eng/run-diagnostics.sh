@@ -11,12 +11,13 @@
 #
 # This build's script: diagnostics/this-build names ONE script in diagnostics/ (Tim: "only one can run with a build
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
-# get's a different istruciton."). Run as `denice gui --run.record <mp4> --run.diagnosticsScript <script>`, so the script's end
-# stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
+# get's a different istruciton."). Run as `denice gui --run.record <mp4> --run.diagnosticsScript <script>`, so the script's
+# application.stop and end close Denice, which finishes the recording. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
 # Passed, and Denice ended its services at
-# shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, and
-# the orb degraded between them and normal again before the end, and the CPU card shown after the up), and the video was recorded at RECORDING_SIZE.
+# shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, its
+# one wait with its recovery result and the recovered page's answered check, the orb degraded between them and normal again before the end, and the CPU card shown
+# after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt is written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
 # merge the together and make a composit showing denice on every OS."): before the run, the throwaway user's Setting
@@ -295,7 +296,8 @@ for event in first-frame ready show-finished; do
 done
 grep -q '^diagnostics run state=Passed ' "$LOG" || problems+=("the run did not pass")
 # The log's own rules (eng/check-diagnostics-log.sh): every run lists its steps and every step passed; a script that
-# forces a crash of a part also has the part's crash, its down and up, and the orb's degraded and normal checked.
+# forces a crash of a part also has the part's crash, its down and up, its wait and recovery result, the recovered page's
+# check, and the orb's degraded and normal checked.
 log_check=()
 case "$NAME" in
   diagnostics/graphics-crash.yaml) log_check=(--part-crash webengine.graphics --after-up "diagnostics.show card: cpu") ;;

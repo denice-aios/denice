@@ -34,22 +34,6 @@ public sealed class ScriptArgumentTests : IDisposable
         - end:
         """;
 
-    private const string ShowOsAndChip = """
-        language: denice-script/1
-        run:
-        - call:
-            action: diagnostics.show
-            with:
-              card: os
-        - call:
-            action: diagnostics.show
-            with:
-              card: cpu
-        - call:
-            action: application.stop
-        - end:
-        """;
-
     private const string DiagnosticsSlice = """
         language: denice-script/1
         run:
@@ -182,12 +166,23 @@ public sealed class ScriptArgumentTests : IDisposable
 
     [Theory]
     [InlineData(Smoke)]
-    [InlineData(ShowOsAndChip)]
     public void TheSpecificationsExamples_LoadThroughTheEngine(string script)
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
 
         ScriptEngine.Create().Load(script).Should().NotBeNull();
+    }
+
+    // The specification's OS-and-chip example is the shipped diagnostics/show-os-and-chip.yaml; the CI probe's
+    // show-os.yaml is that example without the CPU card.
+    [Theory]
+    [InlineData("show-os-and-chip.yaml")]
+    [InlineData("show-os.yaml")]
+    public void TheShippedRecordingScripts_LoadThroughTheEngine(string name)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+
+        ScriptEngine.Create().Load(TestScripts.Shipped(name)).Should().NotBeNull();
     }
 
     [Fact]

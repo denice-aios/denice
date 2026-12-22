@@ -10,11 +10,17 @@
 # CEF shutdown), with no service kept undisposed and no Dispose that failed, in at most 1000 ms, well inside the 10 s teardown watchdog of our CEF build
 # (#283).
 #
-# --part-crash <part>: the script forces a crash of <part> once (the step whose command is <part>.crash), as
-# diagnostics/graphics-crash.yaml does with webengine.graphics (Tim's script: force the crash once, wait while the part
-# is down, then go on). The run must show, on the run's clock (the ms= of each line, the start-ms= of steps):
+# --part-crash <part>: the script forces a crash of <part> once (the step whose command is <part>.crash) and waits for its
+# recovery (the step <part>.wait timeout: <seconds>), as diagnostics/graphics-crash.yaml does with webengine.graphics (Tim's
+# script: force the crash once, wait for the part's recovery, then go on). The run must show, on the run's clock (the ms= of
+# each line, the start-ms= and end-ms= of steps):
 #   - exactly one forced crash of <part>;
 #   - <part> never down before that crash, and after it exactly one down and then one up (status part=<part> lines);
+#   - exactly one wait for <part>'s recovery, starting at or after the crash and ending at or after that up;
+#   - exactly one recovery result, "<part> recovered revision=<r> failed=<ms> ready=<ms>": failed (the observed loss) at
+#     or after the crash and at or before that up, ready at or after that up and at or before the wait's end;
+#   - a page check answered (page check state=answered) at or after that up and at or before the wait's end: the
+#     recovered page's input check. Every new page has its own check, so the start's check, before the crash, is not it;
 #   - the orb degraded exactly once, after that down and before that up (orb state=degraded);
 #   - the orb back to normal exactly once, after that up and before the run's end step starts (orb state=normal).
 # --after-up <command>: also the step whose command is <command> (as the log writes it, such as
@@ -50,6 +56,7 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
     steps++
     if ($0 !~ / state=Passed /) { failed++ }
     if (part != "" && index($0, "command=\"" part ".crash\"") > 0 && crashes++ == 0) { crash_ms = field("start-ms") + 0 }
+    if (part != "" && index($0, "command=\"" part ".wait ") > 0 && waits++ == 0) { wait_start = field("start-ms") + 0; wait_end = field("end-ms") + 0 }
     if (after_up != "" && index($0, "command=\"" after_up "\"") > 0 && after_runs++ == 0) { after_ms = field("start-ms") + 0 }
     if (index($0, "command=\"end\"") > 0) { end_ms = field("start-ms") + 0; ended = 1 }
     next
@@ -57,6 +64,8 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
   /^shutdown disposed=/ { shutdowns++; disposal_failed = field("failed") + 0; disposal_kept = field("kept") + 0; disposal_ms = field("duration-ms") + 0; next }
   part != "" && index($0, "status part=" part " ") == 1 { statuses++; state[statuses] = field("state"); at[statuses] = field("ms") + 0 }
   part != "" && /^orb state=/ { orbs++; orb[orbs] = field("state"); orb_at[orbs] = field("ms") + 0 }
+  part != "" && index($0, part " recovered ") == 1 { if (recoveries++ == 0) { failed_at = field("failed"); ready_at = field("ready") + 0 } }
+  part != "" && /^page check state=answered / { answers++; answered_at[answers] = field("ms") + 0 }
   END {
     if (steps == 0) { print "the run lists no steps" }
     if (failed > 0) { print failed " step(s) did not pass" }
@@ -77,6 +86,19 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
     }
     if (downs_before > 0) { print part " went down " downs_before " time(s) before the forced crash" }
     if (after != "down, up") { print "after the forced crash " part " reported " (after == "" ? "nothing" : after) ", not down then up"; exit }
+    if (waits != 1) { print "the run waited for " part "'"'"'s recovery " waits + 0 " time(s), not exactly once" }
+    else {
+      if (wait_start < crash_ms) { print "the wait for " part "'"'"'s recovery started at " wait_start " ms, before the forced crash (" crash_ms " ms)" }
+      if (wait_end < up_ms) { print "the wait for " part "'"'"'s recovery ended at " wait_end " ms, before " part "'"'"'s up (" up_ms " ms)" }
+      checked = 0
+      for (i = 1; i <= answers; i++) { if (answered_at[i] >= up_ms && answered_at[i] <= wait_end) { checked = 1 } }
+      if (!checked) { print "no page check answered between " part "'"'"'s up (" up_ms " ms) and the end of its wait (" wait_end " ms)" }
+    }
+    if (recoveries != 1) { print part " recovered " recoveries + 0 " time(s), not exactly once" }
+    else {
+      if (failed_at !~ /^[0-9]+$/ || failed_at + 0 < crash_ms || failed_at + 0 > up_ms) { print part " recovered from a loss at failed=" failed_at ", not between the forced crash (" crash_ms " ms) and " part "'"'"'s up (" up_ms " ms)" }
+      if (ready_at < up_ms || (waits == 1 && ready_at > wait_end)) { print part " recovered ready at " ready_at " ms, not between " part "'"'"'s up (" up_ms " ms) and the end of its wait (" wait_end " ms)" }
+    }
     for (i = 1; i <= orbs; i++) {
       if (orb[i] == "degraded") { degraded++; degraded_ms = orb_at[i] }
       if (orb[i] == "normal") { normal++; normal_ms = orb_at[i] }

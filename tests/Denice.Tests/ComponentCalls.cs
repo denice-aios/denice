@@ -29,6 +29,9 @@ internal sealed class ComponentCalls(TimeProvider clock)
     /// <summary>Gets or sets the evidence a wait returns, or <see langword="null"/> for a wait that reaches its timeout.</summary>
     internal RecoveryEvidence? Recovered { get; set; }
 
+    /// <summary>Gets or sets what the component does as a wait observes its recovery, before the wait returns its evidence.</summary>
+    internal Action? Recovering { get; set; }
+
     /// <summary>Gets or sets the condition a wait that reaches its timeout names as still missing.</summary>
     internal string Missing { get; set; } = "a replacement";
 
