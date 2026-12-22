@@ -35,6 +35,14 @@
   <ItemGroup>
     <Compile Include="../Shared/FixtureActions.cs" Link="Shared/FixtureActions.cs" />
     <Compile Include="../Shared/TestActions.cs" Link="Shared/TestActions.cs" />
+    <Compile Include="../Shared/ExampleScripts.cs" Link="Shared/ExampleScripts.cs" />
+  </ItemGroup>
+
+  <!-- The specification's example scripts the native fixtures run, one file each, embedded once per project and loaded by
+       the fixtures and the unit tests alike (ExampleScripts), never copied into test source. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../Shared/Scripts/*.yaml" LinkBase="Shared/Scripts" LogicalName="Denice.Scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../eng/desktop-smoke.yaml" Link="Shared/Scripts/desktop-smoke.yaml" LogicalName="Denice.Scripts.desktop-smoke.yaml" />
   </ItemGroup>
 
   <!-- The real code-signature fixtures (signed with throwaway self-signed certificates by Fixtures/CodeSignature/

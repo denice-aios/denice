@@ -12,6 +12,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using SkiaSharp;
 using Xunit;
 
@@ -38,32 +39,6 @@ internal static class ScreenSlice
 
     /// <summary>The synchronization marker's name in the slice's script.</summary>
     internal const string SyncMarker = "screen-sync";
-
-    /// <summary>
-    /// The slice's Diagnostics script (the specification's ScreenSlice document): 17 s from the thump for None, Golden Right
-    /// and None again, the driver's observations, the synchronization marker's flash and tone, then the application's stop.
-    /// </summary>
-    internal const string Script = """
-        language: denice-script/1
-        run:
-        - call:
-            action: pause
-            with:
-              seconds: 17
-        - call:
-            action: fixture.wait
-            with:
-              name: screen-observations
-              timeout: 30
-        - call:
-            action: diagnostics.sync-marker
-            with:
-              name: screen-sync
-              timeout: 10
-        - call:
-            action: application.stop
-        - end:
-        """;
 
     /// <summary>Finds the Diagnostics button in the page, as script.</summary>
     internal const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
@@ -145,7 +120,7 @@ internal static class ScreenSlice
         RunLines lines = RunLines.Tap(layer);
         var timeline = new ConcurrentQueue<string>();
         var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["screen-observations"] = observed.Task }, clock);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.ScreenSlice, new Dictionary<string, Task>(StringComparer.Ordinal) { ["screen-observations"] = observed.Task }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, stage);

@@ -1,0 +1,19 @@
+language: denice-script/1
+run:
+- call:
+    action: pause
+    with:
+      seconds: 17
+- call:
+    action: fixture.wait
+    with:
+      name: screen-observations
+      timeout: 30
+- call:
+    action: diagnostics.sync-marker
+    with:
+      name: screen-sync
+      timeout: 10
+- call:
+    action: application.stop
+- end:

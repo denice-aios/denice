@@ -498,20 +498,10 @@ command -v timeout >/dev/null
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
 mkdir -p "$home/.config/denice" && printf 'updates.enabled: false\n' > "$home/.config/denice/settings.yaml"
-# The run's Diagnostics script: from the boot thump it pauses 2.5 seconds, then asks for Denice's normal shutdown, which
-# finishes the recording. The external timeout stays: a script cannot stop a Denice that hangs.
-script="$home/smoke.yaml"
-cat > "$script" <<'YAML'
-language: denice-script/1
-run:
-- call:
-    action: pause
-    with:
-      seconds: 2.5
-- call:
-    action: application.stop
-- end:
-YAML
+# The run's Diagnostics script (eng/desktop-smoke.yaml, the one the Windows smoke and the Rosetta probe run): from the boot
+# thump it pauses 2.5 seconds, then asks for Denice's normal shutdown, which finishes the recording. The external timeout
+# stays: a script cannot stop a Denice that hangs.
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/desktop-smoke.yaml"
 HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" \
   timeout --kill-after=5s 120s "$loader" gui --run.diagnosticsScript "$script" --run.record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
 if [[ ! -s "$video" ]]; then echo 'DENICE did not produce a nonempty MP4.' >&2; exit 1; fi

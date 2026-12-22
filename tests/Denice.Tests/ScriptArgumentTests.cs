@@ -24,49 +24,14 @@ namespace Denice.Tests;
 /// </summary>
 public sealed class ScriptArgumentTests : IDisposable
 {
-    private const string Smoke = """
-        language: denice-script/1
-        run:
-        - call:
-            action: pause
-            with:
-              seconds: 2.5
-        - call:
-            action: application.stop
-        - end:
-        """;
-
-    private const string DiagnosticsSlice = """
-        language: denice-script/1
-        run:
-        - call:
-            action: diagnostics.open
-        - call:
-            action: diagnostics.show
-            with:
-              card: os
-        - call:
-            action: diagnostics.show
-            with:
-              card: cpu
-        - call:
-            action: pause
-            with:
-              seconds: 20
-        - call:
-            action: fixture.wait
-            with:
-              name: card-observations
-              timeout: 30
-        - call:
-            action: application.stop
-        - end:
-        """;
-
     private static readonly ActionParameter Segments = ActionParameter.Read("segments", ReadSegments);
 
     private readonly TestLayer _registered = TestLookup.Begin(Unfaked.Fail).Register(Denice.Engine.Registration.Register).Register(Scripting.Registration.Register);
     private readonly List<string> _read = [];
+
+    // The desktop smoke run (eng/desktop-smoke.yaml, which the smoke launchers and the Rosetta probe run) and the Mac basic
+    // recording generated from it.
+    public static TheoryData<string> SmokeExamples() => new() { ExampleScripts.DesktopSmoke, ExampleScripts.MacBasicRecording };
 
     public static TheoryData<string[], string> Refusals() => new()
     {
@@ -169,7 +134,7 @@ public sealed class ScriptArgumentTests : IDisposable
     }
 
     [Theory]
-    [InlineData(Smoke)]
+    [MemberData(nameof(SmokeExamples))]
     public void TheSpecificationsExamples_LoadThroughTheEngine(string script)
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
@@ -195,8 +160,8 @@ public sealed class ScriptArgumentTests : IDisposable
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         ScriptEngine fixture = ScriptEngine.Create(TestActions.With(FixtureActions.Wait(new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = Task.CompletedTask }, new FakeTimeProvider())));
 
-        fixture.Load(DiagnosticsSlice).Should().NotBeNull();
-        Action production = () => ScriptEngine.Create().Load(DiagnosticsSlice);
+        fixture.Load(ExampleScripts.DiagnosticsSlice).Should().NotBeNull();
+        Action production = () => ScriptEngine.Create().Load(ExampleScripts.DiagnosticsSlice);
         production.Should().Throw<ScriptException>().WithMessage("Line 18: fixture.wait is not an action.");
     }
 

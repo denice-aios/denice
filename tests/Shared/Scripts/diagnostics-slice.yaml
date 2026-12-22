@@ -1,0 +1,24 @@
+language: denice-script/1
+run:
+- call:
+    action: diagnostics.open
+- call:
+    action: diagnostics.show
+    with:
+      card: os
+- call:
+    action: diagnostics.show
+    with:
+      card: cpu
+- call:
+    action: pause
+    with:
+      seconds: 20
+- call:
+    action: fixture.wait
+    with:
+      name: card-observations
+      timeout: 30
+- call:
+    action: application.stop
+- end:

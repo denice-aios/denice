@@ -18,6 +18,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using SkiaSharp;
 using Xilium.CefGlue;
 using Xunit;
@@ -80,61 +81,6 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>The page's time from the after-silence ramp's start to the tail ramp's start.</summary>
     private const double AfterToTailSeconds = 0.7;
-
-    /// <summary>
-    /// The recording scenario's Diagnostics script (the specification's Linux ramp recording): once the boot show and its
-    /// sound are over, the measurement mark, then the Diagnostics module's left-channel ramps of 19200 samples,
-    /// 0.5 × (i + 1) / 19200, scheduled on one fresh context sample-exactly at 0.1, 2.5 and 3.2 s (the lead, 2 s of silence,
-    /// the after-silence ramp and the tail), then 10 s from the mark, then the application's stop.
-    /// </summary>
-    private const string RampScript = """
-        language: denice-script/1
-        run:
-        - call:
-            action: fixture.wait
-            with:
-              name: boot-audio-ended
-              timeout: 45
-        - call:
-            action: diagnostics.mark
-            with:
-              name: ramp-measurement
-        - call:
-            action: diagnostics.audio.sequence
-            with:
-              name: ramps
-              context: ramps
-              open: true
-              keepOpen: false
-              segments:
-              - name: lead
-                waveform: ramp
-                offset: 0.1
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              - name: after-silence
-                waveform: ramp
-                offset: 2.5
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              - name: tail
-                waveform: ramp
-                offset: 3.2
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              timeout: 6
-        - call:
-            action: diagnostics.wait
-            with:
-              since: ramp-measurement
-              seconds: 10
-        - call:
-            action: application.stop
-        - end:
-        """;
 
     private const string ProcessInformationRoot = "/proc";
 
@@ -542,7 +488,7 @@ public sealed partial class DesktopGpuTests
     /// The Linux desktop's --record path end to end on the GPU: the compositor's frames go through the hardware encoder and
     /// the browser mixer's drained audio, what the device output plays, goes to the same MP4's audio track. The mixer plays
     /// through a device-free test output, so the runner needs no sound device. Denice's normal UI runs the recording
-    /// scenario's Diagnostics script (<see cref="RampScript"/>): the page plays a lead ramp, 2 s of silence, an after-silence
+    /// scenario's Diagnostics script (<see cref="ExampleScripts.LinuxRamp"/>): the page plays a lead ramp, 2 s of silence, an after-silence
     /// ramp and a tail ramp through the Diagnostics module, and the script stops Denice 10 s after its measurement mark; the
     /// decoded AAC track must carry all three, complete, at the page's spacing, with silence between
     /// (<see cref="LossyRampAnalysis"/>).
@@ -563,7 +509,7 @@ public sealed partial class DesktopGpuTests
         var startupLines = new ConcurrentQueue<string>();
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<long> bootAudioEnded = BootAudio.EndedAsync(showFinished.Task, clock);
-        using FixtureScript script = FixtureScript.Load(RampScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.LinuxRamp, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);

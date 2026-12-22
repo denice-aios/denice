@@ -14,6 +14,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -29,105 +30,6 @@ public sealed partial class DesktopGpuTests
     private const string AudioWarmupColdScenario = "audio-warmup-cold";
     private const string AudioWarmupPreparedScenario = "audio-warmup-prepared";
     private const string AudioOutputProductionScenario = "audio-output-production";
-
-    /// <summary>
-    /// The warm-up scenarios' Diagnostics script (the specification's Linux prepared and cold AudioContext documents, which
-    /// differ only in whether the first measured sequence reuses the prepared context, <c>OPEN</c>): once the boot show and
-    /// its sound are over, the first measured ramps on context first, its close 4 s after they were sent, a fresh context
-    /// 20 s after them with the fresh, ten-second sustained and after-idle ramps, 200 ms for their delivery, its close,
-    /// then the application's stop. All offsets and durations are Web Audio seconds; the ramps are the Diagnostics module's,
-    /// the AudioProofPage ramp of 19200 samples.
-    /// </summary>
-    private const string AudioWarmupScript = """
-        language: denice-script/1
-        run:
-        - call:
-            action: fixture.wait
-            with:
-              name: boot-audio-ended
-              timeout: 45
-        - call:
-            action: diagnostics.audio.sequence
-            with:
-              name: first-measured
-              context: first
-              open: OPEN
-              keepOpen: true
-              segments:
-              - name: first
-                waveform: ramp
-                offset: 0.1
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              - name: after-silence
-                waveform: ramp
-                offset: 2.5
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              - name: tail
-                waveform: ramp
-                offset: 3.2
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              timeout: 6
-        - call:
-            action: diagnostics.wait
-            with:
-              since: first-measured.started
-              seconds: 4
-        - call:
-            action: diagnostics.audio.close
-            with:
-              context: first
-              timeout: 6
-        - call:
-            action: diagnostics.wait
-            with:
-              since: first-measured.started
-              seconds: 20
-        - call:
-            action: diagnostics.audio.sequence
-            with:
-              name: fresh-measured
-              context: fresh
-              open: true
-              keepOpen: true
-              segments:
-              - name: fresh
-                waveform: ramp
-                offset: 0.1
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              - name: sustained
-                waveform: ramp
-                offset: 1
-                seconds: 10
-                level: 0.5
-                channel: left
-              - name: after-idle
-                waveform: ramp
-                offset: 17
-                seconds: 0.4
-                level: 0.5
-                channel: left
-              timeout: 24
-        - call:
-            action: pause
-            with:
-              seconds: 0.2
-        - call:
-            action: diagnostics.audio.close
-            with:
-              context: fresh
-              timeout: 6
-        - call:
-            action: application.stop
-        - end:
-        """;
 
     /// <summary>
     /// The prepared scenario's preparation, during boot as the page loads, before the script starts: the original warm-one
@@ -154,7 +56,7 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>
-    /// Records one warm-up scenario on Denice's normal UI, through its Diagnostics script (<see cref="AudioWarmupScript"/>):
+    /// Records one warm-up scenario on Denice's normal UI, through its Diagnostics script (<see cref="ExampleScripts.LinuxAudioWarmup"/>):
     /// cold opens a fresh context for the first measured ramps; prepared reuses the context its preparation opened during
     /// boot (<see cref="WarmupPreparation"/>), made for the script's own execution and run through the same browser
     /// operation the script's sequences use; production-output is cold over the production Linux output. The script ends
@@ -184,7 +86,7 @@ public sealed partial class DesktopGpuTests
 
         // The script's measurement waits for the boot show and its sound, and, prepared, for its preparation.
         Task bootAudioEnded = Task.WhenAll(WarmupBootOverAsync(trace, showFinished.Task, clock), warm ? prepared.Task : Task.CompletedTask);
-        using FixtureScript script = FixtureScript.Load(AudioWarmupScript.Replace("OPEN", warm ? "false" : "true", StringComparison.Ordinal), new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock, execution);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.LinuxAudioWarmup(prepared: warm), new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock, execution);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => trace.Event("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);

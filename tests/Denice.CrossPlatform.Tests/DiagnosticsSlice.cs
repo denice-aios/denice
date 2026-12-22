@@ -11,6 +11,7 @@ using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Scripting.Run;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -30,37 +31,6 @@ internal static class DiagnosticsSlice
 {
     /// <summary>The fixture scenario's name on every OS.</summary>
     internal const string Scenario = "diagnostics";
-
-    /// <summary>
-    /// The slice's Diagnostics script (the specification's DiagnosticsSlice document): open, the OS card, the CPU card, 20 s,
-    /// the observer's evidence, then the application's stop.
-    /// </summary>
-    internal const string Script = """
-        language: denice-script/1
-        run:
-        - call:
-            action: diagnostics.open
-        - call:
-            action: diagnostics.show
-            with:
-              card: os
-        - call:
-            action: diagnostics.show
-            with:
-              card: cpu
-        - call:
-            action: pause
-            with:
-              seconds: 20
-        - call:
-            action: fixture.wait
-            with:
-              name: card-observations
-              timeout: 30
-        - call:
-            action: application.stop
-        - end:
-        """;
 
     /// <summary>What Diagnostics shows, read from the page's own elements.</summary>
     private const string StateScript = "(() => { const d = document.querySelector('.dn-display'), v = document.querySelector('.dn-dg-view');"
@@ -143,7 +113,7 @@ internal static class DiagnosticsSlice
         var timeline = new ConcurrentQueue<string>();
         using var stop = new CancellationTokenSource();
         using var observer = new Observer(clock, stage, stop.Token);
-        using FixtureScript script = FixtureScript.Load(Script, new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = observer.Done }, clock);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.DiagnosticsSlice, new Dictionary<string, Task>(StringComparer.Ordinal) { ["card-observations"] = observer.Done }, clock);
         observer.Latest = () => script.Latest;
         _ = layer.Use<IMachineFacts>(new SampleMachine()).Wrap<IDiagnosticsDisplay>(display => new ObservedDisplay(display, observer));
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);

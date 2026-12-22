@@ -19,6 +19,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using Denice.Updates;
 using SkiaSharp;
 using Xilium.CefGlue;
@@ -44,99 +45,6 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>The skip reason of the audio fixtures until they run on real Mac hardware (#81).</summary>
     private const string NeedsRealMacHardware = "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)";
-
-    /// <summary>The basic recording's Diagnostics script (the specification's basic recording example): two seconds, then stop.</summary>
-    private const string BasicRecordingScript = """
-        language: denice-script/1
-        run:
-        - call:
-            action: pause
-            with:
-              seconds: 2
-        - call:
-            action: application.stop
-        - end:
-        """;
-
-    /// <summary>
-    /// The recovery recording's Diagnostics script with two tones (the specification's Mac recovery recording): once the
-    /// boot show and its sound are over, the measurement mark, a one-second 440 Hz tone, the web server's crash, the wait for
-    /// its observed recovery within 30 s, the tone again, then at least six seconds from the mark, then the application's stop.
-    /// </summary>
-    private const string RecoveryToneScript = """
-        language: denice-script/1
-        run:
-        - call:
-            action: fixture.wait
-            with:
-              name: boot-audio-ended
-              timeout: 45
-        - call:
-            action: diagnostics.mark
-            with:
-              name: recovery-measurement
-        - call:
-            action: diagnostics.audio.tone
-            with:
-              name: before
-              frequencyHz: 440
-              seconds: 1
-              level: 0.25
-              channel: both
-              timeout: 5
-        - call:
-            action: webserver.application.crash
-        - call:
-            action: webserver.application.wait
-            with:
-              timeout: 30
-        - call:
-            action: diagnostics.audio.tone
-            with:
-              name: after
-              frequencyHz: 440
-              seconds: 1
-              level: 0.25
-              channel: both
-              timeout: 5
-        - call:
-            action: diagnostics.wait
-            with:
-              since: recovery-measurement
-              seconds: 6
-        - call:
-            action: application.stop
-        - end:
-        """;
-
-    /// <summary>The recovery recording's Diagnostics script without tones (the specification's video-only variant).</summary>
-    private const string RecoveryScript = """
-        language: denice-script/1
-        run:
-        - call:
-            action: fixture.wait
-            with:
-              name: boot-audio-ended
-              timeout: 45
-        - call:
-            action: diagnostics.mark
-            with:
-              name: recovery-measurement
-        - call:
-            action: webserver.application.crash
-        - call:
-            action: webserver.application.wait
-            with:
-              timeout: 30
-        - call:
-            action: diagnostics.wait
-            with:
-              since: recovery-measurement
-              seconds: 6
-        - call:
-            action: application.stop
-        - end:
-        """;
 
     /// <summary>The recovery script's tone.</summary>
     private const double ToneHertz = 440;
@@ -203,7 +111,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// <summary>
     /// Records a tone, the silence of a real web-server outage, and a tone again on the recovered page, silently: the
     /// desktop's browser mixer is pulled by an output that reaches no device. Denice's normal UI runs the two-tone recovery
-    /// script (<see cref="RecoveryToneScript"/>): after the boot show and its sound, Diagnostics plays a 440 Hz tone in the
+    /// script (<see cref="ExampleScripts.MacRecoveryWithTones"/>): after the boot show and its sound, Diagnostics plays a 440 Hz tone in the
     /// page, crashes the web server's host, waits for its observed recovery and plays the tone again. The fixture then decodes
     /// the MP4 offline: one continuous audio track as long as the video, carrying the tone, silence at least as long as the
     /// observed outage, and the tone again.
@@ -343,7 +251,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
         _ = layer.Settings(s => s.Run(recording));
-        using FixtureScript script = FixtureScript.Load(BasicRecordingScript);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.MacBasicRecording);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);
@@ -374,7 +282,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>
     /// Records Denice's normal UI through a real failure of its web server and the recovery the supervisor makes, driven by
-    /// the recovery script (<see cref="RecoveryToneScript"/>, or <see cref="RecoveryScript"/> without tones): the window,
+    /// the recovery script (<see cref="ExampleScripts.MacRecoveryWithTones"/>, or <see cref="ExampleScripts.MacRecovery"/> without tones): the window,
     /// browser and recording must stay alive, the recording must keep one continuous 60 FPS timeline of at least the
     /// script's six measured seconds, and the run must end normally through the script's stop. The outage is the one the run
     /// observed: from the failed host's stop to the replacement's readiness, input check included, as the run's lines give
@@ -397,7 +305,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<long> bootAudioEnded = BootAudio.EndedAsync(showFinished.Task, clock);
-        using FixtureScript script = FixtureScript.Load(tone ? RecoveryToneScript : RecoveryScript, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
+        using FixtureScript script = FixtureScript.Load(tone ? ExampleScripts.MacRecoveryWithTones : ExampleScripts.MacRecovery, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         script.Show(application, FixtureChildProcess.Stage);

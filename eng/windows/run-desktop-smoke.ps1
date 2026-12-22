@@ -7,6 +7,8 @@ param(
     [Parameter(Mandatory = $true)][string]$PayloadDirectory,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [ValidateRange(1, 10)][double]$PauseSeconds = 2.5,
+    # The desktop smoke's Diagnostics script, eng/desktop-smoke.yaml (the Sandbox passes its copy).
+    [string]$SmokeScript = (Join-Path $PSScriptRoot '../desktop-smoke.yaml'),
     [ValidateRange(10, 600)][int]$TimeoutSeconds = 120,
     [switch]$HardwareFixtures,
     [string]$HardwareFilter = 'Category=GpuHardware',
@@ -134,11 +136,14 @@ $localAppData = Join-Path $userData 'LocalAppData'
 $appData = Join-Path $userData 'AppData'
 New-Item -ItemType Directory -Force -Path (Join-Path $localAppData 'Denice'), $appData | Out-Null
 [IO.File]::WriteAllText((Join-Path $localAppData 'Denice\settings.yaml'), "updates.enabled: false`n")
-# The run's Diagnostics script: from the boot thump it pauses for the selected interval, then asks for Denice's normal
-# shutdown, which finishes the recording. The external timeout stays: a script cannot stop a Denice that hangs.
+# The run's Diagnostics script, eng/desktop-smoke.yaml (the one the Linux smoke and the Rosetta probe run) with its pause
+# set to the selected interval: from the boot thump it pauses, then asks for Denice's normal shutdown, which finishes the
+# recording. The external timeout stays: a script cannot stop a Denice that hangs.
 $pause = $PauseSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+$smoke = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $SmokeScript).Path)
+if (-not $smoke.Contains('seconds: 2.5')) { throw "The smoke script $SmokeScript no longer pauses 2.5 seconds, the pause this run sets." }
 $script = Join-Path $userData 'smoke.yaml'
-[IO.File]::WriteAllText($script, "language: denice-script/1`nrun:`n- call:`n    action: pause`n    with:`n      seconds: $pause`n- call:`n    action: application.stop`n- end:`n")
+[IO.File]::WriteAllText($script, $smoke.Replace('seconds: 2.5', "seconds: $pause"))
 # Windows PowerShell 5.1's Start-Process has no -Environment: the child inherits this process's values, restored after.
 $previous = @{ LOCALAPPDATA = $env:LOCALAPPDATA; APPDATA = $env:APPDATA }
 $env:LOCALAPPDATA = $localAppData

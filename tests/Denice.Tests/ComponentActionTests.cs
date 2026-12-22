@@ -26,80 +26,6 @@ namespace Denice.Tests;
 /// </summary>
 public sealed class ComponentActionTests : IDisposable
 {
-    private const string RecoveryWithTones = """
-        language: denice-script/1
-        run:
-        - call:
-            action: fixture.wait
-            with:
-              name: boot-audio-ended
-              timeout: 45
-        - call:
-            action: diagnostics.mark
-            with:
-              name: recovery-measurement
-        - call:
-            action: diagnostics.audio.tone
-            with:
-              name: before
-              frequencyHz: 440
-              seconds: 1
-              level: 0.25
-              channel: both
-              timeout: 5
-        - call:
-            action: webserver.application.crash
-        - call:
-            action: webserver.application.wait
-            with:
-              timeout: 30
-        - call:
-            action: diagnostics.audio.tone
-            with:
-              name: after
-              frequencyHz: 440
-              seconds: 1
-              level: 0.25
-              channel: both
-              timeout: 5
-        - call:
-            action: diagnostics.wait
-            with:
-              since: recovery-measurement
-              seconds: 6
-        - call:
-            action: application.stop
-        - end:
-        """;
-
-    private const string RecoveryWithoutTones = """
-        language: denice-script/1
-        run:
-        - call:
-            action: fixture.wait
-            with:
-              name: boot-audio-ended
-              timeout: 45
-        - call:
-            action: diagnostics.mark
-            with:
-              name: recovery-measurement
-        - call:
-            action: webserver.application.crash
-        - call:
-            action: webserver.application.wait
-            with:
-              timeout: 30
-        - call:
-            action: diagnostics.wait
-            with:
-              since: recovery-measurement
-              seconds: 6
-        - call:
-            action: application.stop
-        - end:
-        """;
-
     private readonly ScriptRunLog _log = new();
     private readonly FakeTimeProvider _time = new();
     private readonly RecordingConsole _console = new();
@@ -117,6 +43,9 @@ public sealed class ComponentActionTests : IDisposable
     }
 
     public static TheoryData<string> Parts() => new() { IStatus.WebEngineGraphics, IStatus.WebServerApplication };
+
+    // The specification's Mac recovery recordings, the files the native fixture runs.
+    public static TheoryData<string> RecoveryExamples() => new() { ExampleScripts.MacRecoveryWithTones, ExampleScripts.MacRecovery };
 
     public static TheoryData<string, string> Refusals() => new()
     {
@@ -255,8 +184,7 @@ public sealed class ComponentActionTests : IDisposable
     }
 
     [Theory]
-    [InlineData(RecoveryWithTones)]
-    [InlineData(RecoveryWithoutTones)]
+    [MemberData(nameof(RecoveryExamples))]
     public void TheSpecificationsWebServerRecoveryExamples_LoadWithTheFixturesOwnWait(string script)
     {
         using TestLayer t = Layer();
