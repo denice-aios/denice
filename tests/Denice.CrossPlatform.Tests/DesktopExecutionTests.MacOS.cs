@@ -21,6 +21,10 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using Denice.Engine;
+using Denice.Engine.Diagnostics;
+using Denice.Engine.Messages;
+using Denice.Scripting;
+using Denice.Scripting.Run;
 using Denice.TestHelpers;
 using Denice.Updates;
 using SkiaSharp;
@@ -57,6 +61,19 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>The skip reason of the audio fixtures until they run on real Mac hardware (#81).</summary>
     private const string NeedsRealMacHardware = "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)";
+
+    /// <summary>The basic recording's Diagnostics script (the specification's basic recording example): two seconds, then stop.</summary>
+    private const string BasicRecordingScript = """
+        language: denice-script/1
+        run:
+        - call:
+            action: pause
+            with:
+              seconds: 2
+        - call:
+            action: application.stop
+        - end:
+        """;
 
     /// <summary>The local debugging port the recovery-audio driver uses to call play() with a user gesture.</summary>
     private const int RecoveryAudioDebugPort = 9224;
@@ -254,21 +271,51 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// The basic recording: Denice's normal UI, served by the real application supervisor with the screen channel attached,
+    /// recorded, while a Diagnostics script run from the boot show's thump, as a launch with <c>--run.diagnosticsScript</c>
+    /// runs it, pauses two seconds and asks for the application's normal shutdown, which finishes the recording. The
+    /// script's steps are drawn by the runner as the launch draws them; Diagnostics stays closed, since the script never
+    /// opens it. Checks the script passed, then the desktop's exit, the recorder's error and the MP4's size.
+    /// </summary>
     private static void AssertDesktop(TestLayer layer, string directory)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string recording = Path.Combine(directory, "desktop-" + NewId() + ".mp4");
-        const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
-        _ = layer.Settings(s => s.Run(recording, 2));
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock)));
+        _ = layer.Settings(s => s.Run(recording));
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
+        using var release = application as IDisposable;
+        ScreenChannel channel = ScreenChannel.Create(NewId(), line => FixtureChildProcess.Stage("screen channel: " + line));
+        using IDisposable attached = application.Attach(channel.Endpoint());
+        var screen = DiagnosticsScreen.Create(channel);
+        screen.AttachDisplay();
+        ScriptProgram program = ScriptEngine.Create().Load(BasicRecordingScript);
+        using var stop = new CancellationTokenSource();
+        var thumped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IStartupTimeline startup = new StartupTimeline(clock.GetTimestamp(), _ => { }, () => { }, () => thumped.TrySetResult());
+        Task<RunSnapshot> script = thumped.Task.ContinueWith(
+            _ => program.Run(snapshot => screen.ShowRun(Drawn(snapshot)), stop.Token),
+            stop.Token,
+            TaskContinuationOptions.LongRunning | TaskContinuationOptions.OnlyOnRanToCompletion,
+            TaskScheduler.Default);
+        int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
+        stop.Cancel();
+        Assert.True(thumped.Task.IsCompleted, "The boot show never reached its thump, so the script never started.");
+        RunSnapshot end = script.WaitAsync(TimeSpan.FromSeconds(10), clock).GetAwaiter().GetResult();
+        Assert.True(end.State == StepState.Passed, $"The script did not pass: {end.State} {end.Stage} {end.Reason}");
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
     }
+
+    /// <summary>A script run's snapshot as the runner draws it.</summary>
+    private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(
+        new RunStatus(snapshot.State, snapshot.Stage),
+        [.. snapshot.Steps.Select(step => new RunStep(step.Line, step.Command, step.State, step.Stage, step.Reason))]);
 
     /// <summary>
     /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
