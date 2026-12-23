@@ -5,8 +5,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.Settings;
 using Denice.TestHelpers;
+using Denice.Updates;
 using FluentAssertions;
 using Xunit;
 
@@ -111,41 +111,85 @@ public sealed class DesktopCliTests
     {
         var console = new RecordingConsole();
         string? read = null;
-        IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) => read = ServiceLookup.Get<ISettings>().Read(RunSettings.Record));
+        IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) => read = ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath));
         using TestLayer t = BeginWithOwnCommandLine(console, desktop);
 
-        int exit = await new Program(["gui", "--run.record", "capture.mp4"]).Run();
+        int exit = await new Program(["gui", "--recording.outputPath", "capture.mp4"]).Run();
 
         exit.Should().Be(0, console.Error);
         read.Should().Be("capture.mp4");
-        ServiceLookup.Get<ISettings>().Describe(RunSettings.Record).From.Should().Be(new SettingsProviderId("command-line"));
+        ServiceLookup.Get<ISettingsManager>().Describe(RunSettings.RecordingOutputPath).From.Should().Be(new SettingsProviderId("command-line"));
     }
 
     [Fact]
     public async Task TheDesktopsCommandLineSettings_ReachTheRunThroughISettings()
     {
         var console = new RecordingConsole();
-        string? gpuProcess = null;
+        string? debugPort = null;
         string? size = null;
+        bool? updates = null;
         IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) =>
         {
-            gpuProcess = ServiceLookup.Get<ISettings>().Describe(Registered("webengine.gpuProcess")).Text;
-            size = ServiceLookup.Get<ISettings>().Describe(Registered("recording.size")).Text;
+            debugPort = Shown("browser.debugPort");
+            size = Shown("recording.size");
+            updates = ServiceLookup.Get<ISettings>().Read(UpdateSettings.Enabled);
         });
         using TestLayer t = BeginWithOwnCommandLine(console, desktop);
 
-        int exit = await new Program(["gui", "--webengine.gpuProcess", "in-process", "--recording.size", "1280x720"]).Run();
+        int exit = await new Program(["gui", "--browser.debugPort", "9222", "--recording.size", "1280x720", "--updates.enabled", "false"]).Run();
 
         exit.Should().Be(0, console.Error);
-        gpuProcess.Should().Be("in-process");
+        debugPort.Should().Be("9222");
         size.Should().Be("1280x720");
-        ServiceLookup.Get<ISettings>().Describe(Registered("webengine.gpuProcess")).From.Should().Be(new SettingsProviderId("command-line"));
-        ServiceLookup.Get<ISettings>().Describe(Registered("recording.size")).From.Should().Be(new SettingsProviderId("command-line"));
+        updates.Should().BeFalse();
+        ServiceLookup.Get<ISettingsManager>().Describe(Registered("browser.debugPort")).From.Should().Be(new SettingsProviderId("command-line"));
+        ServiceLookup.Get<ISettingsManager>().Describe(Registered("recording.size")).From.Should().Be(new SettingsProviderId("command-line"));
+    }
+
+    [Fact]
+    public async Task SettingsNull_OnTheCommandLine_GivesASettingThatAllowsIt_AnExplicitNull()
+    {
+        var console = new RecordingConsole();
+        using TestLayer t = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null));
+        t.Settings(s => s.PassThrough(RunSettings.RecordingOutputPath));
+
+        int exit = await new Program(["gui", "--settings-null", "recording.size"]).Run();
+
+        exit.Should().Be(0, console.Error);
+        ServiceLookup.Get<ISettingsManager>().Describe(Registered("recording.size")).Should().Be(
+            new SettingValue(Registered("recording.size"), null, new SettingsProviderId("command-line"), new SettingsProviderId("test"), null));
     }
 
     [Theory]
-    [InlineData("--webengine.gpuProcess", "elsewhere", "in-process or own-process")]
+    [InlineData("browser.debugPort", "--settings-null browser.debugPort: browser.debugPort cannot be null.")]
+    [InlineData("updates.channel", "--settings-null updates.channel: updates.channel cannot be null.")]
+    public async Task SettingsNull_OfASettingThatHasNoNull_StopsTheLaunch(string name, string refusal)
+    {
+        var console = new RecordingConsole();
+        bool opened = false;
+        using TestLayer t = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null, during: (_, _) => opened = true));
+
+        int exit = await new Program(["gui", "--settings-null", name]).Run();
+
+        exit.Should().Be(1);
+        console.Error.Should().Contain(refusal);
+        opened.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheRetiredRunRecordOption_DoesNotParse()
+    {
+        var console = new RecordingConsole();
+        using TestLayer t = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null));
+
+        (await new Program(["gui", "--run.record", "capture.mp4"]).Run()).Should().Be(1);
+        (await new Program(["gui", "--webengine.gpuProcess", "in-process"]).Run()).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("--browser.debugPort", "80", "0 to disable, or a port from 1024 to 65535")]
     [InlineData("--recording.size", "1281x720", "window, or <width>x<height> in even pixels from 320x240 to 3840x2160")]
+    [InlineData("--updates.channel", "nightly", "pre-release, internal or stable")]
     public async Task ARefusedDesktopSettingOnTheCommandLine_StopsTheLaunch_NamingTheSettingAndWhy(string option, string text, string allowed)
     {
         var console = new RecordingConsole();
@@ -165,19 +209,26 @@ public sealed class DesktopCliTests
         var console = new RecordingConsole();
         using (TestLayer first = BeginWithOwnCommandLine(console, FakeDesktop.Create(0, null)))
         {
-            (await new Program(["gui", "--run.record", "capture.mp4"]).Run()).Should().Be(0, console.Error);
-            ServiceLookup.Get<ISettings>().Read(RunSettings.Record).Should().Be("capture.mp4");
+            (await new Program(["gui", "--recording.outputPath", "capture.mp4"]).Run()).Should().Be(0, console.Error);
+            ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath).Should().Be("capture.mp4");
         }
 
         using TestLayer later = TestLookup.Begin(Unfaked.Production);
 
-        ServiceLookup.Get<ISettings>().Read(RunSettings.Record).Should().BeNull("the earlier test's command line was its own");
+        ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath).Should().BeNull("the earlier test's command line was its own");
     }
 
     private static Setting Registered(string name) =>
-        ServiceLookup.Get<ISettingsCatalog>().Find(name) ?? throw new InvalidOperationException($"{name} is not registered.");
+        ServiceLookup.Get<ISettings>().Find(name) ?? throw new InvalidOperationException($"{name} is not declared.");
 
-    // A layer over production with its own command line (command-line-values), an in-memory home, and the fake desktop.
+    // A declared setting's value as text, as the command line gives it.
+    private static string? Shown(string name)
+    {
+        Setting setting = Registered(name);
+        return setting.Format(ServiceLookup.Get<ISettingsManager>().Describe(setting).Value);
+    }
+
+    // A layer over production with its own settings manager (so its own command line), an in-memory home, and the fake desktop.
     private static TestLayer BeginWithOwnCommandLine(RecordingConsole console, IPlatformDesktop desktop)
     {
         TestLayer t = TestLookup.Begin(Unfaked.Production);
@@ -188,7 +239,6 @@ public sealed class DesktopCliTests
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
         t.Use(desktop);
-        t.Use<ICommandLineSettings>(new CommandLineValues());
         return t;
     }
 
@@ -202,7 +252,7 @@ public sealed class DesktopCliTests
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
         t.Use(desktop);
-        t.Settings(s => s.Override(RunSettings.Record, record ? "capture.mp4" : null));
+        t.Settings(s => s.Override(RunSettings.RecordingOutputPath, record ? "capture.mp4" : null));
 
         return await new Program(["gui"]).Run().ConfigureAwait(false);
     }

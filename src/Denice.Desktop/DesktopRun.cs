@@ -248,11 +248,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// The fixed composition of a run recorded (setting run.record) at a fixed size (setting recording.size); any other run
+    /// The fixed composition of a run recorded (setting recording.outputPath) at a fixed size (setting recording.size); any other run
     /// follows the window.
     /// </summary>
     private static SKSizeI? Composition() =>
-        ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not null && ServiceLookup.Get<ISettings>().Read(RecordingSettings.Size) is { } size
+        ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath) is not null && ServiceLookup.Get<ISettings>().Read(RecordingSettings.Size) is { } size
             ? new SKSizeI(size.Width, size.Height)
             : null;
 
@@ -303,7 +303,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         IFrameRunner frameThread = ServiceLookup.Get<IFrameRunner>();
         frameThread.Open(frames);
         frameThread.Every(_drainRecordingAudio);
-        if (ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not { } recordingPath)
+        if (ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath) is not { } recordingPath)
         {
             frameThread.StartFrames(null);
             return frameThread;

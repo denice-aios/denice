@@ -3,19 +3,18 @@
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// A setting as <see cref="ISettings.Describe"/> tells it: the value code reads, which provider it came from, where a
-/// change would be saved, whether a higher provider wins over that, and a restart value waiting for the next start.
+/// A setting as <see cref="ISettingsManager.Describe"/> tells it: the value <see cref="ISettings.Read{T}"/> returns, the
+/// provider it came from, where a change would be saved, and a higher provider supplying the value instead of that one.
 /// </summary>
 /// <param name="Setting">The setting.</param>
-/// <param name="Text">The value code reads, as text, for display; code reads the typed value with <see cref="ISettings.Read{T}"/>.</param>
+/// <param name="Value">The value the read returns, of the setting's declared type; null when null is assigned.</param>
 /// <param name="From">The provider the value came from.</param>
-/// <param name="WritesTo">Where <see cref="ISettings.Change"/> saves; <see langword="null"/> when nothing can.</param>
-/// <param name="OverriddenBy">A higher provider that wins over <paramref name="WritesTo"/>, or <see langword="null"/>.</param>
-/// <param name="PendingText">A <see cref="SettingTakesEffect.NextStart"/> value saved but not yet in effect, or <see langword="null"/>.</param>
+/// <param name="WritesTo">The provider a change or reset would modify; <see langword="null"/> when none can.</param>
+/// <param name="OverriddenBy">A higher provider supplying the value instead of <paramref name="WritesTo"/>, or
+/// <see langword="null"/>.</param>
 public sealed record SettingValue(
     Setting Setting,
-    string Text,
+    object? Value,
     SettingsProviderId From,
     SettingsProviderId? WritesTo,
-    SettingsProviderId? OverriddenBy,
-    string? PendingText);
+    SettingsProviderId? OverriddenBy);

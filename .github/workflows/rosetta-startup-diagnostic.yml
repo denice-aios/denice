@@ -35,7 +35,7 @@ jobs:
       - name: Build the osx-x64 install layout (loader + versioned entry + Denice Runtime)
         run: eng/build-install-layout.sh osx-x64 "$RUNNER_TEMP/layout" "pr-${{ github.event.pull_request.number }}"
       # The loader in a temporary install folder, its versions under a temporary HOME's "Application Support" (the macOS
-      # install layout), with the background update check switched off through Denice's own Settings, as
+      # install layout), with the background update check switched off by Denice's Setting updates.enabled on the command line, as
       # eng/loader-e2e-test.sh does: the runs never reach the network or the runner's own settings.
       - name: Install the layout under a temporary home
         run: |
@@ -44,7 +44,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/install" "$data/versions"
           cp -R "$RUNNER_TEMP/layout/Denice.app" "$RUNNER_TEMP/install/"
           cp -R "$RUNNER_TEMP/layout/versions/." "$data/versions/"
-          printf 'updates.enabled: false\n' > "$data/settings.yaml"
       - name: Record host and binary identity
         run: |
           set -euo pipefail
@@ -88,7 +87,7 @@ jobs:
             local name=$1 bound=$2; shift 2
             local dir="$PWD/diagnostic/$name"; mkdir -p "$dir"
             local started; started=$(date +%s)
-            HOME="$RUNNER_TEMP/home" arch -x86_64 "$loader" gui --run.diagnosticsScript "$script" > "$dir/stdout.txt" 2> "$dir/stderr.txt" & local pid=$!
+            HOME="$RUNNER_TEMP/home" arch -x86_64 "$loader" gui --run.diagnosticsScript "$script" --updates.enabled false > "$dir/stdout.txt" 2> "$dir/stderr.txt" & local pid=$!
             local marks=("$@") next=0
             while kill -0 "$pid" 2>/dev/null; do
               local elapsed=$(( $(date +%s) - started ))

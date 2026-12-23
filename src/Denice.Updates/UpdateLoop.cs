@@ -12,14 +12,15 @@ namespace Denice.Updates;
 /// The update checks of a long-running Denice session. Tim: "Check at every start in the background (never delaying the
 /// start) and every 6 hours while running, with the interval and an off switch also in Settings (rule 7). A ready newer
 /// version triggers the decided restart." The start check is <see cref="UpdateRequest.AtStart"/>, run at every launch;
-/// this loop does the checks while running: it waits <c>updates.checkIntervalHours</c> (read again before every wait;
-/// a change to it or to <c>updates.enabled</c> restarts the wait under way, through <see cref="UpdateSettingsListener"/>)
-/// on the lookup's clock, checks once
-/// (<see cref="UpdateRequest.WhileRunning"/>, which honours the off switch), and repeats until a newer version is
-/// installed. A one-shot command never runs it: it finishes once, and a newer version is used from the next launch.
+/// this loop does the checks while running: it waits the fixed <see cref="CheckInterval"/> on the lookup's clock, checks
+/// once (<see cref="UpdateRequest.WhileRunning"/>, which honours <c>updates.enabled</c> for this execution), and repeats
+/// until a newer version is installed. A one-shot command never runs it: it finishes once, and a newer version is used from the next launch.
 /// </summary>
 public sealed class UpdateLoop
 {
+    /// <summary>How long a running session waits between checks: six hours, fixed in code.</summary>
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
+
     private readonly UpdateService _updates;
     private readonly Action<TimeSpan>? _waiting;
 
@@ -44,7 +45,7 @@ public sealed class UpdateLoop
     }
 
     /// <summary>
-    /// Checks every <c>updates.checkIntervalHours</c> until a check installs a newer version. A failed check is reported
+    /// Checks every <see cref="CheckInterval"/> until a check installs a newer version. A failed check is reported
     /// on standard error with its reason and retried at the next interval; while updates are switched off nothing is
     /// checked.
     /// </summary>
@@ -54,7 +55,7 @@ public sealed class UpdateLoop
     public Task<NewerVersionReady?> RunUntilNewerVersionAsync(CancellationToken ct) => RunUntilNewerVersionAsync(null, ct);
 
     /// <summary>
-    /// Waits for the check at this start first, then checks every <c>updates.checkIntervalHours</c>, until a check installs
+    /// Waits for the check at this start first, then checks every <see cref="CheckInterval"/>, until a check installs
     /// (or finds installed) a newer version. The start check's outcome counts like any other: a newer version it installed
     /// ends the loop as soon as it finishes, and a failure is reported and the interval checks go on. A failed check is
     /// reported on standard error with its reason and retried at the next interval; while updates are switched off nothing
@@ -76,11 +77,7 @@ public sealed class UpdateLoop
 
             while (true)
             {
-                if (!await WaitAsync(ct).ConfigureAwait(false))
-                {
-                    continue;
-                }
-
+                await WaitAsync(ct).ConfigureAwait(false);
                 UpdateOutcome outcome = await _updates.CheckAndInstallAsync(UpdateRequest.WhileRunning, null, ct).ConfigureAwait(false);
                 if (Ready(outcome) is { } ready)
                 {
@@ -125,24 +122,11 @@ public sealed class UpdateLoop
         return null;
     }
 
-    // One wait of updates.checkIntervalHours on the lookup's clock: true when it ran its course, false when a change to the
-    // update settings restarted it. The restart signal is taken before the interval is read, so no change is missed.
-    private async Task<bool> WaitAsync(CancellationToken ct)
+    // One wait of the fixed interval on the lookup's clock.
+    private async Task WaitAsync(CancellationToken ct)
     {
-        Task restarted = ServiceLookup.Get<UpdateWaits>().Restarted;
-        TimeSpan interval = ServiceLookup.Get<ISettings>().Read(UpdateSettings.CheckInterval);
-        using var waitEnd = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Task wait = Task.Delay(interval, ServiceLookup.Get<TimeProvider>(), waitEnd.Token);
-        _waiting?.Invoke(interval);
-        if (await Task.WhenAny(wait, restarted).ConfigureAwait(false) == wait)
-        {
-            await wait.ConfigureAwait(false);
-            return true;
-        }
-
-        // Restarted: the wait under way is dropped from the clock.
-        await waitEnd.CancelAsync().ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        return false;
+        Task wait = Task.Delay(CheckInterval, ServiceLookup.Get<TimeProvider>(), ct);
+        _waiting?.Invoke(CheckInterval);
+        await wait.ConfigureAwait(false);
     }
 }

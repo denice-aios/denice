@@ -1,15 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
-using System.Globalization;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.Updates;
 
 /// <summary>
-/// The update settings, declared by Updates and registered in its <see cref="Registration"/>. Each takes effect at once,
-/// may be saved in <c>settings.yaml</c>, and is not accepted on the command line. Code reads them through
-/// <see cref="ISettings"/> at the moment it needs the value.
+/// The update settings, declared by Updates as a plain list (<see cref="Declarations"/>) that Runtime declares. Neither is
+/// saved locally: <c>updates.enabled</c> has no storage and <c>updates.channel</c> is reserved for Server storage; both
+/// may be given on the command line, by a diagnostics script or by a test, for this execution. Code reads them through
+/// <see cref="ISettings"/> at the moment it needs the value. The interval between checks is fixed in code
+/// (<see cref="UpdateLoop.CheckInterval"/>).
 /// </summary>
 public static class UpdateSettings
 {
@@ -28,76 +29,57 @@ public static class UpdateSettings
     /// <summary>The values <c>updates.channel</c> accepts, for messages.</summary>
     internal const string ChannelAllowed = PreReleaseChannel + ", " + InternalChannel + " or " + StableChannel;
 
-    /// <summary>
-    /// The most hours <c>updates.checkIntervalHours</c> accepts: 720 hours is 30 days. A longer wait is in practice
-    /// "never check", which <c>updates.enabled: false</c> already says plainly, and a bound keeps the value far from any
-    /// overflow when it becomes a <see cref="TimeSpan"/>.
-    /// </summary>
-    internal const int MaxCheckIntervalHours = 720;
-
     private const string EnabledName = "updates.enabled";
     private const string ChannelName = "updates.channel";
-    private const string CheckIntervalName = "updates.checkIntervalHours";
     private const string True = "true";
     private const string False = "false";
 
-    /// <summary>Gets whether Denice checks for updates at all (<c>updates.enabled</c>, default <c>true</c>).</summary>
+    /// <summary>
+    /// Gets whether Denice checks for updates automatically, at start and while running (<c>updates.enabled</c>, default
+    /// <c>true</c>); an explicit <c>denice update</c> checks whatever it says.
+    /// </summary>
     public static Setting<bool> Enabled { get; } = new(
-        EnabledName,
-        "Whether Denice checks for updates.",
-        true,
-        text => text switch
+        name: EnabledName,
+        description: "Whether Denice checks for updates automatically during this execution.",
+        defaultValue: true,
+        parseNonNull: text => text switch
         {
             True => new Ok<bool>(true),
             False => new Ok<bool>(false),
             _ => Setting.Refuse<bool>(EnabledName, text, EnabledAllowed),
         },
-        value => value ? True : False,
-        SettingTakesEffect.Immediately,
-        saved: true,
-        commandLine: false);
+        formatNonNull: value => value ? True : False,
+        validate: _ => null,
+        allowsNull: false,
+        storage: SettingStorage.None,
+        allowCLI: true,
+        timing: SettingTiming.Immediate);
 
     /// <summary>Gets the release channel checked (<c>updates.channel</c>, default <c>stable</c>).</summary>
     public static Setting<UpdateChannel> Channel { get; } = new(
-        ChannelName,
-        "The release channel Denice checks for updates.",
-        UpdateChannel.Stable,
-        text => text switch
+        name: ChannelName,
+        description: "The release channel Denice checks for updates.",
+        defaultValue: UpdateChannel.Stable,
+        parseNonNull: text => text switch
         {
             StableChannel => new Ok<UpdateChannel>(UpdateChannel.Stable),
             PreReleaseChannel => new Ok<UpdateChannel>(UpdateChannel.PreRelease),
             InternalChannel => new Ok<UpdateChannel>(UpdateChannel.Internal),
             _ => Setting.Refuse<UpdateChannel>(ChannelName, text, ChannelAllowed),
         },
-        value => value switch
+        formatNonNull: value => value switch
         {
             UpdateChannel.Stable => StableChannel,
             UpdateChannel.PreRelease => PreReleaseChannel,
             UpdateChannel.Internal => InternalChannel,
             _ => throw new ArgumentOutOfRangeException(nameof(value), value, "Not an update channel."),
         },
-        SettingTakesEffect.Immediately,
-        saved: true,
-        commandLine: false);
+        validate: value => Enum.IsDefined(value) ? null : $"{value} is not an update channel; use {ChannelAllowed}",
+        allowsNull: false,
+        storage: SettingStorage.Server,
+        allowCLI: true,
+        timing: SettingTiming.Immediate);
 
-    /// <summary>
-    /// Gets how long a running session waits between checks (<c>updates.checkIntervalHours</c>, default 6 hours). It is
-    /// written as a whole number in plain decimal digits with no sign and no leading zero (so every YAML reader reads the
-    /// same integer: YAML 1.1 reads a leading-zero number as octal), from 1 to <see cref="MaxCheckIntervalHours"/>.
-    /// </summary>
-    public static Setting<TimeSpan> CheckInterval { get; } = new(
-        CheckIntervalName,
-        "Hours a running Denice waits between update checks.",
-        TimeSpan.FromHours(6),
-        text => Setting.TryParseWhole(text, out int hours) && hours is >= 1 and <= MaxCheckIntervalHours
-            ? new Ok<TimeSpan>(TimeSpan.FromHours(hours))
-            : Setting.Refuse<TimeSpan>(CheckIntervalName, text, CheckIntervalAllowed),
-        value => Setting.FormatWhole((int)value.TotalHours),
-        SettingTakesEffect.Immediately,
-        saved: true,
-        commandLine: false);
-
-    /// <summary>Gets the values <c>updates.checkIntervalHours</c> accepts, for messages.</summary>
-    internal static string CheckIntervalAllowed =>
-        string.Create(CultureInfo.InvariantCulture, $"a whole number of hours from 1 to {MaxCheckIntervalHours}");
+    /// <summary>Gets Updates' declarations, in order.</summary>
+    public static IReadOnlyList<Setting> Declarations { get; } = [Enabled, Channel];
 }

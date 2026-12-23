@@ -12,71 +12,73 @@ using Xunit;
 namespace Denice.Runtime.Tests;
 
 /// <summary>
-/// The settings commands end to end through <c>Program.Run</c>, all through <see cref="ISettings"/>, against a temporary
-/// home that stands in for the user's (never the real user folder): <c>denice settings</c> (every setting, the run settings
-/// included, as <c>name: value (default: x; from: provider)</c>), <c>denice settings sources</c>, <c>denice settings set
-/// &lt;name&gt; &lt;value&gt;</c>, <c>denice settings reset &lt;name&gt;</c>, <c>denice settings history</c>, and <c>denice
-/// settings restore &lt;number&gt;</c>, and a broken file restored to the last known good (pkg-d4e90c3ce176
-/// broken-settings). The saved settings changed here are the test's own (<see cref="CliSampleSettings"/>).
+/// The settings commands end to end through <c>Program.Run</c>, each run a new production settings manager as a new Denice
+/// process has, against a temporary home that stands in for the user's (never the real user folder): <c>denice settings</c>
+/// (every setting as <c>name: value (default: x; from: provider)</c>, with the provider that overrides the saved value),
+/// <c>denice settings sources</c>, <c>denice settings set &lt;name&gt; &lt;value&gt;</c>, <c>denice settings null
+/// &lt;name&gt;</c> and <c>denice settings reset &lt;name&gt;</c>, a settings file with retired names migrated, and a broken
+/// file restored to the last known good (pkg-d4e90c3ce176 broken-settings). The saved settings changed here are the
+/// test's own (<see cref="CliSampleSettings"/>).
 /// </summary>
 public sealed class SettingsCliTests : IDisposable
 {
-    // The settings file and two saved copies of it, as earlier starts left them: settings.yaml is loaded once per start, so
-    // a test that needs history puts it in the user data folder before the command runs.
     private const string FileName = "settings.yaml";
     private const string Copy1 = "settings-history/000001-20261116T093000Z.yaml";
-    private const string Copy2 = "settings-history/000002-20261116T093100Z.yaml";
 
     private string? home;
 
     [Fact]
-    public void Settings_ListsEverySetting_TheRunSettingsIncluded_WithItsDefaultAndSource()
+    public void Settings_ListsEverySetting_WithItsDefaultAndSource()
     {
         using TestLayer t = Begin();
-        CliResult result = CliRunner.RunInHome(home!, "settings");
+        CliResult result = Run("settings");
 
         result.ExitCode.Should().Be(0, result.StandardError);
-        result.StandardOutput.Should().MatchRegex(@"(?m)^run\.record: none \(default: none; from: shipped\)\r?$")
-            .And.MatchRegex(@"(?m)^run\.diagnosticsScript: none \(default: none; from: shipped\)\r?$")
-            .And.NotContain("run.duration", "run.duration is retired; a run's script decides when it ends")
+        result.StandardOutput.Should().MatchRegex(@"(?m)^recording\.outputPath: null \(default: null; from: shipped\)\r?$")
+            .And.MatchRegex(@"(?m)^run\.diagnosticsScript: null \(default: null; from: shipped\)\r?$")
+            .And.MatchRegex(@"(?m)^updates\.enabled: true \(default: true; from: shipped\)\r?$")
+            .And.MatchRegex(@"(?m)^updates\.channel: stable \(default: stable; from: shipped\)\r?$")
+            .And.NotContain("run.duration").And.NotContain("run.record").And.NotContain("updates.checkIntervalHours")
+            .And.NotContain("webengine.gpuProcess").And.NotContain("browser.profile").And.NotContain("browser.gpuCopyTimeoutSeconds")
             .And.Contain("cli-sample.colour: red (default: red; from: shipped)")
             .And.Contain("cli-sample.mode: a (default: a; from: shipped)");
     }
 
     [Fact]
-    public void Settings_NamesTheProviderThatOverridesASavedValue()
+    public void Settings_NamesTheCommandLineAsTheProviderThatOverridesASavedValue()
     {
         using TestLayer t = Begin();
-        CliRunner.RunInHome(home!, "settings", "set", "cli-sample.colour", "green");
-        t.Settings(s => s.Override(CliSampleSettings.Colour, "blue"));
+        Run("settings", "set", "browser.debugPort", "9222").ExitCode.Should().Be(0);
 
-        CliResult list = CliRunner.RunInHome(home!, "settings");
+        CliResult list = Run("settings", "--updates.channel", "internal", "--updates.enabled", "false");
 
-        list.StandardOutput.Should().Contain("cli-sample.colour: blue (default: red; from: test 2; overridden by: test 2)");
+        list.ExitCode.Should().Be(0, list.StandardError);
+        list.StandardOutput.Should().Contain("updates.channel: internal (default: stable; from: command-line)")
+            .And.Contain("updates.enabled: false (default: true; from: command-line)")
+            .And.Contain("browser.debugPort: 9222 (default: 0; from: settings.yaml)");
     }
 
     [Fact]
-    public void SettingsSources_ListsTheProvidersInOrder_LowestFirst()
+    public void SettingsSources_ListsTheProvidersInOrder_HighestFirst()
     {
         using TestLayer t = Begin();
-        CliResult result = CliRunner.RunInHome(home!, "settings", "sources");
+        CliResult result = Run("settings", "sources");
 
         result.ExitCode.Should().Be(0, result.StandardError);
         result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r')).Should().Equal(
-            "Settings sources, lowest first (a later source wins):",
-            "shipped",
-            "settings.yaml (writable; keeps history)",
+            "Settings sources, highest first (an earlier source wins):",
             "command-line",
-            "test 2",
-            "test 3");
+            "diagnostics",
+            "settings.yaml (writable)",
+            "shipped");
     }
 
     [Fact]
-    public void SettingsSet_ChangesTheValueTheListShows()
+    public void SettingsSet_ChangesTheValueTheNextRunShows()
     {
         using TestLayer t = Begin();
-        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "cli-sample.colour", "green");
-        CliResult list = CliRunner.RunInHome(home!, "settings");
+        CliResult set = Run("settings", "set", "cli-sample.colour", "green");
+        CliResult list = Run("settings");
 
         set.ExitCode.Should().Be(0, set.StandardError);
         set.StandardOutput.TrimEnd().Should().Be("cli-sample.colour: green (default: red; from: settings.yaml)");
@@ -84,111 +86,120 @@ public sealed class SettingsCliTests : IDisposable
     }
 
     [Fact]
-    public void SettingsSet_OfARestartSetting_ShowsItPendingUntilRestart()
+    public void SettingsSet_OfAnAtStartupSetting_ShowsTheNewCurrentValue()
     {
         using TestLayer t = Begin();
-        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "cli-sample.mode", "b");
+        CliResult set = Run("settings", "set", "cli-sample.mode", "b");
 
         set.ExitCode.Should().Be(0, set.StandardError);
-        set.StandardOutput.Should().Contain("cli-sample.mode: ").And.Contain("pending until restart: b)");
+        set.StandardOutput.TrimEnd().Should().Be("cli-sample.mode: b (default: a; from: settings.yaml)");
     }
 
     [Fact]
-    public void SettingsSet_OfAnInvalidValue_FailsWithTheReason()
+    public void SettingsSet_OfAnInvalidValue_FailsWithTheReason_AndWritesNothing()
     {
         using TestLayer t = Begin();
-        CliResult result = CliRunner.RunInHome(home!, "settings", "set", "cli-sample.colour", "pink");
+        CliResult result = Run("settings", "set", "cli-sample.colour", "pink");
 
         result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("'pink' is not a valid value for cli-sample.colour; use red or green or blue");
+        result.StandardError.Should().Contain("'pink' is not a valid value for cli-sample.colour; use red or green or blue.");
+        Run("settings").StandardOutput.Should().Contain("cli-sample.colour: red (default: red; from: shipped)");
     }
 
-    [Fact]
-    public void SettingsSet_FixesTheRecordingSize_AndRefusesAnOddOne()
+    [Theory]
+    [InlineData("recording.outputPath", "out.mp4", "recording.outputPath cannot be saved: it has no persistent storage.")]
+    [InlineData("recording.size", "1920x1080", "recording.size cannot be saved: it has no persistent storage.")]
+    [InlineData("updates.enabled", "false", "updates.enabled cannot be saved: it has no persistent storage.")]
+    [InlineData("updates.channel", "internal", "updates.channel cannot be saved: its Server storage is not available.")]
+    public void SettingsSet_OfASettingWithNoLocalStorage_IsRefused(string name, string value, string refusal)
     {
         using TestLayer t = Begin();
-        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "recording.size", "1920x1080");
-        CliResult odd = CliRunner.RunInHome(home!, "settings", "set", "recording.size", "1921x1080");
-
-        set.ExitCode.Should().Be(0, set.StandardError);
-        set.StandardOutput.Should().Contain("recording.size: ").And.Contain("pending until restart: 1920x1080)");
-        odd.ExitCode.Should().Be(1);
-        odd.StandardError.Should().Contain("'1921x1080' is not a valid value for recording.size; use window, or <width>x<height> in even pixels from 320x240 to 3840x2160");
-    }
-
-    [Fact]
-    public void SettingsSet_PutsTheWebEnginesGraphicsInTheirOwnProcess_AsTheDiagnosticsRunDoes()
-    {
-        using TestLayer t = Begin();
-        CliResult before = CliRunner.RunInHome(home!, "settings");
-        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "webengine.gpuProcess", "own-process");
-        CliResult wrong = CliRunner.RunInHome(home!, "settings", "set", "webengine.gpuProcess", "out");
-
-        before.StandardOutput.Should().Contain("webengine.gpuProcess: own-process");
-        set.ExitCode.Should().Be(0, set.StandardError);
-        set.StandardOutput.Should().Contain("webengine.gpuProcess: own-process");
-        wrong.ExitCode.Should().Be(1);
-        wrong.StandardError.Should().Contain("'out' is not a valid value for webengine.gpuProcess; use in-process or own-process");
-    }
-
-    [Fact]
-    public void SettingsSet_OfARunSetting_IsRefused_ForItIsNeverSaved()
-    {
-        using TestLayer t = Begin();
-        CliResult result = CliRunner.RunInHome(home!, "settings", "set", "run.record", "out.mp4");
+        CliResult result = Run("settings", "set", name, value);
 
         result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("run.record cannot be saved: no writable settings provider holds it.");
+        result.StandardError.Should().Contain(refusal);
     }
 
     [Fact]
-    public void SettingsReset_ReturnsTheSettingToItsDefault()
+    public void SettingsNull_SavesAnExplicitNull_AndRefusesASettingThatHasNone()
     {
         using TestLayer t = Begin();
-        CliRunner.RunInHome(home!, "settings", "set", "cli-sample.colour", "blue");
+        CliResult set = Run("settings", "null", "cli-sample.note");
+        CliResult list = Run("settings");
+        CliResult refused = Run("settings", "null", "cli-sample.colour");
 
-        CliResult reset = CliRunner.RunInHome(home!, "settings", "reset", "cli-sample.colour");
-        CliResult list = CliRunner.RunInHome(home!, "settings");
+        set.ExitCode.Should().Be(0, set.StandardError);
+        set.StandardOutput.TrimEnd().Should().Be("cli-sample.note: null (default: none yet; from: settings.yaml)");
+        list.StandardOutput.Should().Contain("cli-sample.note: null (default: none yet; from: settings.yaml)");
+        refused.ExitCode.Should().Be(1);
+        refused.StandardError.Should().Contain("cli-sample.colour cannot be null.");
+    }
+
+    [Fact]
+    public void SettingsSet_OfEmptyText_IsNotNull()
+    {
+        using TestLayer t = Begin();
+        CliResult set = Run("settings", "set", "cli-sample.note", string.Empty);
+
+        set.ExitCode.Should().Be(0, set.StandardError);
+        set.StandardOutput.TrimEnd().Should().Be("cli-sample.note: \"\" (default: none yet; from: settings.yaml)");
+    }
+
+    [Fact]
+    public void SettingsReset_RemovesTheSavedValue_SoTheDefaultAnswers()
+    {
+        using TestLayer t = Begin();
+        Run("settings", "set", "cli-sample.colour", "blue");
+
+        CliResult reset = Run("settings", "reset", "cli-sample.colour");
+        CliResult list = Run("settings");
 
         reset.ExitCode.Should().Be(0, reset.StandardError);
         reset.StandardOutput.Should().Contain("cli-sample.colour: red (default: red; from: shipped)");
         list.StandardOutput.Should().Contain("cli-sample.colour: red (default: red; from: shipped)");
     }
 
-    [Fact]
-    public void TheRetiredRunDuration_IsNotASetting()
+    [Theory]
+    [InlineData("run.duration")]
+    [InlineData("history")]
+    [InlineData("restore")]
+    public void RetiredNamesAndCommands_AreGone(string name)
     {
         using TestLayer t = Begin();
-        CliResult result = CliRunner.RunInHome(home!, "settings", "reset", "run.duration");
+        CliResult result = Run("settings", "reset", name);
 
         result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("'run.duration' is not a setting; the settings are ");
+        result.StandardError.Should().Contain($"'{name}' is not a setting; the settings are ");
+        Run("settings", name).ExitCode.Should().NotBe(0);
     }
 
     [Fact]
     public void SettingsReset_OfAnUnknownName_FailsNamingTheSettings()
     {
         using TestLayer t = Begin();
-        CliResult result = CliRunner.RunInHome(home!, "settings", "reset", "cli-sample.size");
+        CliResult result = Run("settings", "reset", "cli-sample.size");
 
         result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("'cli-sample.size' is not a setting; the settings are ")
-            .And.Contain("run.record").And.Contain("run.diagnosticsScript").And.NotContain("run.duration")
-            .And.Contain("cli-sample.colour, cli-sample.mode");
+        result.StandardError.Should().Contain("'cli-sample.size' is not a setting; the settings are cli-sample.colour, cli-sample.mode, cli-sample.note, ")
+            .And.Contain("recording.outputPath").And.Contain("run.diagnosticsScript").And.Contain("updates.channel").And.NotContain("run.duration");
     }
 
     [Fact]
-    public void SettingsRestore0_ReturnsEverySettingToItsDefault()
+    public void Settings_WithRetiredNamesInTheFile_BacksItUp_SavesItWithoutThem_AndKeepsTheRest()
     {
         using TestLayer t = Begin();
-        CliRunner.RunInHome(home!, "settings", "set", "cli-sample.colour", "green");
+        const string Original = "updates.enabled: false\nupdates.channel: internal\nwebengine.gpuProcess: in-process\ncli-sample.colour: green\n";
+        Seed(FileName, Original);
+        string file = SettingsFilePath();
 
-        CliResult restore = CliRunner.RunInHome(home!, "settings", "restore", "0");
-        CliResult list = CliRunner.RunInHome(home!, "settings");
+        CliResult result = Run("settings");
 
-        restore.ExitCode.Should().Be(0, restore.StandardError);
-        restore.StandardOutput.Should().StartWith("Restored settings version 0 (the original; every default).");
-        list.StandardOutput.Should().Contain("cli-sample.colour: red (default: red; from: shipped)");
+        result.ExitCode.Should().Be(0, result.StandardError);
+        result.StandardError.Should().StartWith($"Denice removed settings it no longer keeps in {file}: updates.enabled, updates.channel, webengine.gpuProcess. The original file is kept at {file}.backup-");
+        result.StandardOutput.Should().Contain("cli-sample.colour: green (default: red; from: settings.yaml)")
+            .And.Contain("updates.enabled: true (default: true; from: shipped)");
+        ServiceLookup.Get<IFileReader>().ReadAllText(file).Should().EndWith("\ncli-sample.colour: green\n").And.NotContain("updates.");
+        Run("settings").StandardError.Should().BeEmpty("the file was saved without them at once");
     }
 
     [Fact]
@@ -199,7 +210,7 @@ public sealed class SettingsCliTests : IDisposable
         Seed(FileName, "cli-sample.colour: green\ncli-sample.mode: [b]\n");
         string file = SettingsFilePath();
 
-        CliResult result = CliRunner.RunInHome(home!, "settings");
+        CliResult result = Run("settings");
 
         result.ExitCode.Should().Be(0, result.StandardError);
         result.StandardError.Should().StartWith($"The settings file was broken: {file}, line 2: flow style")
@@ -208,50 +219,6 @@ public sealed class SettingsCliTests : IDisposable
         result.StandardError.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().ContainSingle();
         result.StandardOutput.Should().Contain("cli-sample.colour: green (default: red; from: settings.yaml)");
         ServiceLookup.Get<IFileReader>().ReadAllText(file + ".broken").Should().Contain("[b]");
-    }
-
-    [Fact]
-    public void SettingsHistory_ListsTheSavedVersionsNewestFirst_ThenVersion0()
-    {
-        using TestLayer t = Begin();
-        Seed(Copy1, "cli-sample.colour: green\n");
-        Seed(Copy2, "cli-sample.colour: green\ncli-sample.mode: b\n");
-
-        CliResult result = CliRunner.RunInHome(home!, "settings", "history");
-
-        result.ExitCode.Should().Be(0, result.StandardError);
-        result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.TrimEnd('\r')).Should().Equal(
-            "Settings history, newest first (restore one with: denice settings restore <number>):",
-            "version 1 (saved 2026-11-16 09:31:00 UTC; cli-sample.colour: green, cli-sample.mode: b)",
-            "version 2 (saved 2026-11-16 09:30:00 UTC; cli-sample.colour: green)",
-            "version 0 (the original; every default)");
-    }
-
-    [Fact]
-    public void SettingsRestore_OfASavedVersion_MakesItCurrent()
-    {
-        using TestLayer t = Begin();
-        Seed(Copy1, "cli-sample.colour: blue\n");
-        Seed(Copy2, "cli-sample.colour: green\n");
-
-        CliResult restore = CliRunner.RunInHome(home!, "settings", "restore", "2");
-        CliResult list = CliRunner.RunInHome(home!, "settings");
-
-        restore.ExitCode.Should().Be(0, restore.StandardError);
-        restore.StandardOutput.TrimEnd().Should().Be("Restored settings version 2 (saved 2026-11-16 09:30:00 UTC; cli-sample.colour: blue).");
-        list.StandardOutput.Should().Contain("cli-sample.colour: blue (default: red; from: settings.yaml)");
-    }
-
-    [Fact]
-    public void SettingsRestore_OfAVersionThatDoesNotExist_FailsNamingTheVersions()
-    {
-        using TestLayer t = Begin();
-        Seed(Copy1, "cli-sample.colour: green\n");
-
-        CliResult result = CliRunner.RunInHome(home!, "settings", "restore", "5");
-
-        result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("There is no settings version 5; the versions are 0 to 1 (see 'denice settings history').");
     }
 
     public void Dispose()
@@ -267,12 +234,13 @@ public sealed class SettingsCliTests : IDisposable
     private static void Seed(string relativePath, string text) =>
         ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically(relativePath, text);
 
-    // The test's layer over the real services, with the sample settings and a fresh temporary home the CLI runs in.
+    // Runs the CLI as a new Denice process in the test's home, with the sample settings declared.
+    private CliResult Run(params string[] args) => CliRunner.RunAsNewProcess(home!, CliSampleSettings.All, args);
+
+    // The test's layer over the real services, with a fresh temporary home the CLI runs in.
     private TestLayer Begin()
     {
         TestLayer t = TestLookup.Begin(Unfaked.Production);
-        t.Add<ISettingDeclarations>(new TestSettingDeclarations(CliSampleSettings.All));
-
         home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-settings-cli-");
         t.Use(CliRunner.HomeEnvironment(home));
         return t;

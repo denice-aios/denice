@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using Denice.Abstractions.Contracts;
@@ -9,7 +10,7 @@ using Denice.Composition;
 namespace Denice.TestHelpers;
 
 /// <summary>
-/// The one way a test changes what the code under test gets from the service lookup: <see cref="Begin"/> puts a test
+/// The one way a test changes what the code under test gets from the service lookup: <see cref="Begin(Unfaked)"/> puts a test
 /// layer on top of production for the test's flow of work, the test fakes services on it (<see cref="TestLayer.Use{T}"/>,
 /// <see cref="TestLayer.Shared{T}"/>, <see cref="TestLayer.Wrap{T}"/>), and disposing it puts everything back. Code under
 /// test calls <c>ServiceLookup.Get</c> at the point of use, so it sees the fakes on its next call (Tim: "never store a
@@ -41,9 +42,36 @@ public static class TestLookup
     }
 
     /// <summary>
+    /// Begins a test layer for this test's flow of work, on top of production, whose settings manager is a standalone one
+    /// the test made (a test of declaring settings, or of saving through the real Local provider over the test's own
+    /// storage), handed out as both <see cref="ISettings"/> and <see cref="ISettingsManager"/>. The layer has no Test
+    /// provider, so <see cref="TestLayer.Settings"/> is not available on it; every other service is production's.
+    /// </summary>
+    /// <param name="settings">The standalone settings manager, which the test keeps owning.</param>
+    /// <returns>The test layer; dispose it when the test ends.</returns>
+    public static TestLayer Begin(ISettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        StartProduction();
+        return new TestLayer(ServiceLookup.Process.Begin(fallsThrough: true)).WithSettings(settings);
+    }
+
+    /// <summary>
+    /// Declares test-only settings on production's settings manager, the base manager every test layer reads through to,
+    /// before the test's layer makes its own manager from the base manager's declarations. Declaring the same objects
+    /// again changes nothing.
+    /// </summary>
+    /// <param name="declarations">The settings.</param>
+    public static void DeclareSettings(IReadOnlyList<Setting> declarations)
+    {
+        StartProduction();
+        ServiceLookup.Process.Production<ISettingsManager>().DeclareSettings(declarations);
+    }
+
+    /// <summary>
     /// Begins a test layer for the whole test process: what it fakes is seen by every flow of work in no test layer of its
     /// own, including threads the operating system starts (a native audio or render callback), which a
-    /// <see cref="Begin"/> layer cannot reach. One at a time, so only a process that runs one scenario uses it (a fixture
+    /// <see cref="Begin(Unfaked)"/> layer cannot reach. One at a time, so only a process that runs one scenario uses it (a fixture
     /// child process). Like <see cref="BeginReal"/> it sits directly on production (a fixture runs the real platform and
     /// hands real paths to native code), and its per-user data folder is in the test run's home (<see cref="RunHome"/>).
     /// </summary>
@@ -110,12 +138,16 @@ public static class TestLookup
 
     /// <summary>
     /// Starts production for this test process, once, as <see cref="StartProduction"/> does, without making the test run's
-    /// home: for a fixture child process, whose home is its fixture output folder, and for reading the real host.
+    /// home: for a fixture child process, whose home is its fixture output folder, and for reading the real host. The
+    /// features' settings are declared on production's settings manager, as the app declares them before its command runs.
     /// </summary>
-    internal static void StartLookup() =>
+    internal static void StartLookup()
+    {
         ServiceLookup.Process.StartForTests(
             Denice.Runtime.Registration.Register,
             layer => new TestLayer(layer).SimulateFileSystem().SimulateUserDataFolder(new UserDataFolder(null, UserDataFolderName)));
+        Denice.Runtime.RuntimeSettings.DeclareSettings(ServiceLookup.Process.Production<ISettingsManager>());
+    }
 
     /// <summary>
     /// Points this real layer's per-user data folder into the test process's home: the home folder and the one variable the

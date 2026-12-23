@@ -15,7 +15,7 @@
 # lets the test-only fake cosign (eng/install/fake-cosign/cosign) "sign" and check it; the real signature check is the
 # --release mode.
 # With --release=<tag> instead of a layout, it installs a PUBLISHED release the way a user does (rust/REQUIREMENTS.md I5
-# I6): `curl -fsSL <release>/install.sh | sh -s -- --version <tag>`, which downloads the release's zip from GitHub and
+# I6): `curl -fsSL <release>/install.sh | sh -s -- --version <tag> --no-run`, which downloads the release's zip from GitHub and
 # checks its .zip.sha256, its SHA256SUMS and their real cosign signature by Denice's release workflow (I11; with the
 # cosign on PATH when it is 3.0.4 or newer, else with Sigstore's cosign downloaded into a temporary folder); Denice then
 # runs `denice update` against GitHub Releases, and the release's own install.sh uninstalls. Then two altered copies of
@@ -38,10 +38,10 @@ case "$SOURCE" in
     INSTALL_URL="https://github.com/denice-aios/denice/releases/download/$TAG/install.sh"
     if [ -n "$OWN_SCRIPT" ]; then
       cp "$OWN_SCRIPT" "$SCRIPT"
-      install_denice() { sh -s -- --version "$TAG" < "$SCRIPT"; }
+      install_denice() { sh -s -- --version "$TAG" --no-run < "$SCRIPT"; }
     else
       curl -fsSL -o "$SCRIPT" "$INSTALL_URL" || fail "could not download $INSTALL_URL"
-      install_denice() { curl -fsSL "$INSTALL_URL" | sh -s -- --version "$TAG"; }
+      install_denice() { curl -fsSL "$INSTALL_URL" | sh -s -- --version "$TAG" --no-run; }
     fi
     ;;
   *)
@@ -60,7 +60,7 @@ case "$SOURCE" in
     # The layout must be on a release channel (-internal, -pre-release or stable), as install.sh installs nothing else;
     # CI builds an -internal copy for pull-request and working runs ("Build the install-test layout" in ci.yml).
     case "$VERSION" in *-internal+*|*-pre-release+*) ;; *-*) fail "$VERSION is not on a release channel; install.sh refuses it" ;; esac
-    install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" sh "$SCRIPT" --from "$ZIP"; }
+    install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" sh "$SCRIPT" --from "$ZIP" --no-run; }
     ;;
 esac
 
@@ -70,12 +70,16 @@ case "$RID" in
   osx-*) SETTINGS="$HOME/Library/Application Support/Denice" ;;
   *)     SETTINGS="$HOME/.config/denice" ;;
 esac
+# The background update check is switched off for every run the proof starts, and a published release is run on its own
+# users' update channel (eng/install/release-channel.sh): internal for fast, pre-release for dev, the default for main.
+# Both go on the command line of a version that takes the update controls there, and through settings.yaml for an older
+# published version, which reads them only there (without_background_updates).
+# shellcheck source=eng/install/release-channel.sh
+. "$REPO_ROOT/eng/install/release-channel.sh"
 mkdir -p "$SETTINGS" && printf 'updates.enabled: false\n' > "$SETTINGS/settings.yaml"
-# A published release is run on its own users' update channel (eng/install/release-channel.sh): internal for fast,
-# pre-release for dev, the default for main.
+DENICE_CONTROLS_FILE="$WORK/denice-controls"
+CHANNEL=""
 if [ -n "$TAG" ]; then
-  # shellcheck source=eng/install/release-channel.sh
-  . "$REPO_ROOT/eng/install/release-channel.sh"
   CHANNEL="$(update_channel_of "$TAG")" || fail "$TAG is on no release channel"
   [ -z "$CHANNEL" ] || printf 'updates.channel: %s\n' "$CHANNEL" >> "$SETTINGS/settings.yaml"
 fi
@@ -89,17 +93,19 @@ if [ -z "$TAG" ]; then
   esac
 fi
 
+# install.sh installs with --no-run: its own `denice version` could not carry the update controls, so the proof runs the
+# installed Denice itself, with them, right after.
 install_denice 2>&1 | tee "$WORK/install.log" || fail "the install failed"
 grep -qF "signature verified: signed by Denice's release workflow" "$WORK/install.log" \
   || fail "the install did not report a verified release signature"
 if [ -n "$TAG" ]; then echo "real-install: ok: install.sh verified SHA256SUMS and its real cosign signature before installing"
 else echo "real-install: ok: install.sh checked SHA256SUMS and the (test-only fake) signature of the unsigned local layout"; fi
-out="$("$HOME/.local/bin/denice" version)" || fail "the installed Denice did not run"
+out="$(without_background_updates "$HOME/.local/bin/denice" version)" || fail "the installed Denice did not run"
 case "$out" in *"SemVer: $VERSION"*) ;; *) fail "expected $VERSION, got: $out" ;; esac
 echo "real-install: ok: installed $VERSION and ran it through ~/.local/bin/denice"
 if [ -n "$TAG" ]; then
   # The manual update checks GitHub Releases now, whatever the off switch says (pkg-79dc8dd1e15d).
-  out="$("$HOME/.local/bin/denice" update)" || fail "denice update failed: $out"
+  out="$(without_background_updates "$HOME/.local/bin/denice" update)" || fail "denice update failed: $out"
   case "$out" in *"is the newest version on your update channel"*|*"is installed. It starts the next time"*) ;;
     *) fail "unexpected denice update answer: $out" ;; esac
   echo "real-install: ok: denice update checked GitHub Releases: $out"
@@ -132,7 +138,7 @@ case "$RID" in
     fi
     exec_program="$(sed -n 's/^Exec="\(.*\)"$/\1/p' "$DESK")"
     [ "$exec_program" = "$HOME/.local/share/denice/denice" ] || fail "the menu entry runs '$exec_program', not the loader"
-    out="$("$exec_program" version)" || fail "the menu entry's program did not run"
+    out="$(without_background_updates "$exec_program" version)" || fail "the menu entry's program did not run"
     case "$out" in *"SemVer: $VERSION"*) ;; *) fail "the menu entry's program printed: $out" ;; esac
     echo "real-install: ok: the menu entry is where GNOME and KDE read it, and its program runs" ;;
 esac
@@ -140,7 +146,7 @@ esac
 # A new login shell, given only HOME and a minimal PATH, finds denice through the profile and runs it.
 for login in sh bash zsh; do
   command -v "$login" >/dev/null || { echo "real-install: skip $login -l: not installed"; continue; }
-  out="$(env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$login" -l -c 'command -v denice && denice version' < /dev/null)" \
+  out="$(env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$login" -l -c "command -v denice && denice version $(cat "$DENICE_CONTROLS_FILE")" < /dev/null)" \
     || fail "a new '$login -l' shell did not find and run denice: $out"
   case "$out" in "$HOME/.local/bin/denice"*"SemVer: $VERSION"*) ;; *) fail "'$login -l' found the wrong denice: $out" ;; esac
   echo "real-install: ok: a new '$login -l' shell runs denice from PATH"

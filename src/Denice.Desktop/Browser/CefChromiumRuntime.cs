@@ -157,7 +157,8 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         // The web page (renderer) processes and the web engine's graphics (GPU) process run outside DENICE, started and
         // managed by CEF from the browser helper (Initialize), so a crash of either cannot bring DENICE down (Tim,
         // 2026-12-08: "THE PUROSE OF ALL OF TH*IS FUCKNG WORK IS TO TAKE GRAPHICS OUT OF DENICE SO THIS GOD DMAN CRASH
-        // WILL STOP FUCKING B$RINGING US DOWN"). The setting webengine.gpuProcess: in-process keeps the graphics inside.
+        // WILL STOP FUCKING B$RINGING US DOWN"). The graphics process always runs as its own process; the explicit in-process switch
+        // generation is kept for its direct tests.
         // Sound and network stay inside: the audio service in this process (Chromium's default is out of process on
         // Windows, macOS and Linux) and the network service in this process. Web page notifications are off, so the
         // macOS Alerts helper is never used ("THEIR presence is not an authorization of their use").

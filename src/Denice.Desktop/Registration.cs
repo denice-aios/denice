@@ -16,8 +16,8 @@ namespace Denice.Desktop;
 /// graphics process (the OS's exit signal, IProcessExits, is the OS's own), the one reader of the OS's Reduce Motion
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
 /// the CEF library loader, the hold that keeps what a run whose browser did not close still retains undisposed at
-/// shutdown, the page speech of a desktop with none, the redirection's trace probe, and the desktop's
-/// settings (browser.profile, browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, recording.size, and the run settings run.record, run.diagnosticsScript). Each per-OS
+/// shutdown, the page speech of a desktop with none, and the redirection's trace probe. The desktop's settings are a plain
+/// list (<see cref="DesktopSettings.Declarations"/>) that Runtime declares; they are not registered. Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), frames thread priority
 /// (IDisplayThreadPriority), encoder (IVideoEncoder), mixer output
 /// (IMixerOutput), CEF host (IChromiumHost), audio redirection
@@ -58,7 +58,6 @@ public static class Registration
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());
         r.Shared<MotionPreference>(_ => new MotionPreference());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
-        r.Add<ISettingDeclarations>(new DesktopSettingDeclarations());
         r.Add<IShutdownHold>(new DesktopShutdownHold());
     }
 }

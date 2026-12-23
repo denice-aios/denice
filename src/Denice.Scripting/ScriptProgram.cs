@@ -10,8 +10,8 @@ using Denice.Scripting.Run;
 namespace Denice.Scripting;
 
 /// <summary>
-/// A script that passed the four gates and was built into its expression tree, ready to run. Read once and built
-/// before it runs, so later edits to its file have no effect.
+/// A script that passed the four gates and was built into its expression tree, ready to run, with the settings its
+/// optional <c>settings</c> mapping gives. Read once and built before it runs, so later edits to its file have no effect.
 /// </summary>
 public sealed class ScriptProgram
 {
@@ -21,11 +21,16 @@ public sealed class ScriptProgram
     /// <summary>Initializes a new instance of the <see cref="ScriptProgram"/> class.</summary>
     /// <param name="body">The compiled tree.</param>
     /// <param name="plans">The run's steps.</param>
-    internal ScriptProgram(Action<ScriptRun> body, IReadOnlyList<StepPlan> plans)
+    /// <param name="settings">The settings the script gives, in order.</param>
+    internal ScriptProgram(Action<ScriptRun> body, IReadOnlyList<StepPlan> plans, IReadOnlyList<ScriptSetting> settings)
     {
         _body = body;
         _plans = plans;
+        Settings = settings;
     }
+
+    /// <summary>Gets the settings the script's <c>settings</c> mapping gives, in order; empty when it has none.</summary>
+    public IReadOnlyList<ScriptSetting> Settings { get; }
 
     /// <summary>Gets the compiled tree, for the check that it runs interpreted.</summary>
     internal Delegate Compiled => _body;

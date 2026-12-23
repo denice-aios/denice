@@ -12,33 +12,36 @@ using Xunit;
 namespace Denice.Tests;
 
 /// <summary>
-/// The update settings Updates declares (<see cref="UpdateSettings"/>): registered by production, each taking effect at
-/// once, saved and not on the command line, with its default, the values it accepts, and the reason it gives for one it
-/// refuses.
+/// The update settings Updates declares (<see cref="UpdateSettings"/>): updates.enabled, kept for this execution only
+/// (no storage, default true), and updates.channel, kept by the future Server provider (default stable); both read at
+/// every use and both accepted on the command line, with the values they accept and the reason for one they refuse. The
+/// check interval is a fixed six hours, not a setting.
 /// </summary>
 public sealed class UpdateSettingsTests
 {
     [Fact]
-    public void Production_RegistersTheUpdateSettings_WithTheirFacts()
+    public void Production_DeclaresTheUpdateSettings_WithTheirFacts()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        ISettingsCatalog catalog = ServiceLookup.Get<ISettingsCatalog>();
+        ISettings settings = ServiceLookup.Get<ISettings>();
 
-        Setting[] updates = [UpdateSettings.Enabled, UpdateSettings.Channel, UpdateSettings.CheckInterval];
-        updates.Select(setting => catalog.Find(setting.Name)).Should().Equal(updates);
-        updates.Select(setting => setting.Name).Should().Equal("updates.enabled", "updates.channel", "updates.checkIntervalHours");
-        updates.Should().OnlyContain(setting => setting.TakesEffect == SettingTakesEffect.Immediately && setting.Saved && !setting.CommandLine);
-        updates.Should().OnlyContain(setting => setting.Description.Length > 0);
+        UpdateSettings.Declarations.Should().Equal(UpdateSettings.Enabled, UpdateSettings.Channel);
+        UpdateSettings.Declarations.Select(setting => settings.Find(setting.Name)).Should().Equal(UpdateSettings.Declarations);
+        UpdateSettings.Declarations.Select(setting => setting.Name).Should().Equal("updates.enabled", "updates.channel");
+        UpdateSettings.Enabled.Storage.Should().Be(SettingStorage.None);
+        UpdateSettings.Channel.Storage.Should().Be(SettingStorage.Server);
+        UpdateSettings.Declarations.Should().OnlyContain(setting =>
+            setting.Timing == SettingTiming.Immediate && setting.AllowCLI && !setting.AllowsNull && setting.Description.Length > 0);
+        settings.Find("updates.checkIntervalHours").Should().BeNull();
     }
 
     [Fact]
-    public void TheDefaults_AreOnStableEverySixHours()
+    public void TheDefaults_AreOnAndStable_AndTheIntervalIsAFixedSixHours()
     {
-        UpdateSettings.Enabled.Default.Should().BeTrue();
-        UpdateSettings.Channel.Default.Should().Be(UpdateChannel.Stable);
-        UpdateSettings.CheckInterval.Default.Should().Be(TimeSpan.FromHours(6));
-        new[] { UpdateSettings.Enabled.DefaultText, UpdateSettings.Channel.DefaultText, UpdateSettings.CheckInterval.DefaultText }
-            .Should().Equal("true", "stable", "6");
+        UpdateSettings.Enabled.DefaultValue.Should().Be(true);
+        UpdateSettings.Channel.DefaultValue.Should().Be(UpdateChannel.Stable);
+        new[] { UpdateSettings.Enabled.Format(true), UpdateSettings.Channel.Format(UpdateChannel.Stable) }.Should().Equal("true", "stable");
+        UpdateLoop.CheckInterval.Should().Be(TimeSpan.FromHours(6));
     }
 
     [Theory]
@@ -47,7 +50,7 @@ public sealed class UpdateSettingsTests
     [InlineData("internal", UpdateChannel.Internal)]
     public void EveryChannel_ReadsAndWritesAsItsWord(string text, UpdateChannel channel)
     {
-        UpdateSettings.Channel.Parse(text).Should().Be(new Ok<UpdateChannel>(channel));
+        UpdateSettings.Channel.Parse(text).Should().Be(new Ok<object?>(channel));
         UpdateSettings.Channel.Format(channel).Should().Be(text);
     }
 
@@ -56,35 +59,26 @@ public sealed class UpdateSettingsTests
     [InlineData("false", false)]
     public void TheSwitch_ReadsAndWritesAsTrueOrFalse(string text, bool enabled)
     {
-        UpdateSettings.Enabled.Parse(text).Should().Be(new Ok<bool>(enabled));
+        UpdateSettings.Enabled.Parse(text).Should().Be(new Ok<object?>(enabled));
         UpdateSettings.Enabled.Format(enabled).Should().Be(text);
-    }
-
-    [Theory]
-    [InlineData("1", 1)]
-    [InlineData("24", 24)]
-    [InlineData("720", 720)]
-    public void TheInterval_ReadsAndWritesAsWholeHours(string text, int hours)
-    {
-        UpdateSettings.CheckInterval.Parse(text).Should().Be(new Ok<TimeSpan>(TimeSpan.FromHours(hours)));
-        UpdateSettings.CheckInterval.Format(TimeSpan.FromHours(hours)).Should().Be(text);
     }
 
     [Theory]
     [InlineData("updates.enabled", "on", "true or false")]
     [InlineData("updates.enabled", "True", "true or false")]
+    [InlineData("updates.enabled", "", "true or false")]
     [InlineData("updates.channel", "nightly", "pre-release, internal or stable")]
     [InlineData("updates.channel", "Stable", "pre-release, internal or stable")]
-    [InlineData("updates.checkIntervalHours", "0", "a whole number of hours from 1 to 720")]
-    [InlineData("updates.checkIntervalHours", "06", "a whole number of hours from 1 to 720")]
-    [InlineData("updates.checkIntervalHours", "721", "a whole number of hours from 1 to 720")]
-    [InlineData("updates.checkIntervalHours", "+6", "a whole number of hours from 1 to 720")]
-    [InlineData("updates.checkIntervalHours", "", "a whole number of hours from 1 to 720")]
     public void AValueASettingDoesNotAccept_IsRefusedNamingWhatItAccepts(string name, string text, string allowed)
     {
-        Setting setting = new Setting[] { UpdateSettings.Enabled, UpdateSettings.Channel, UpdateSettings.CheckInterval }
-            .Single(each => string.Equals(each.Name, name, StringComparison.Ordinal));
+        Setting setting = UpdateSettings.Declarations.Single(each => string.Equals(each.Name, name, StringComparison.Ordinal));
 
-        setting.Problem(text).Should().Be($"'{text}' is not a valid value for {name}; use {allowed}");
+        setting.Parse(text).Should().Be(new Refused<object?>($"'{text}' is not a valid value for {name}; use {allowed}"));
+    }
+
+    [Fact]
+    public void NeitherSettingTakesNull()
+    {
+        UpdateSettings.Declarations.Should().OnlyContain(setting => setting.Parse(null) is Refused<object?>);
     }
 }

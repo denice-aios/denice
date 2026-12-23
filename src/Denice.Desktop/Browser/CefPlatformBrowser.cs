@@ -97,7 +97,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
 
         // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio stream.
         _audio.Install();
-        runtime.Initialize(ServiceLookup.Get<ISettings>().Read(WebEngineSettings.GpuProcess) == GpuProcess.OwnProcess ? ServiceLookup.Get<GraphicsAnnouncements>().Open() : null);
+        runtime.Initialize(ServiceLookup.Get<GraphicsAnnouncements>().Open());
         _initialized = true;
         try
         {

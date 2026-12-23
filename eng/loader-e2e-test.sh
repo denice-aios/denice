@@ -141,11 +141,9 @@ TEST_HOME="$WORK/home"
 TEST_LOCALAPPDATA="$WORK/localappdata"
 case "$RID" in osx-*) VROOT="$TEST_HOME/Library/Application Support/Denice" ;; *) VROOT="$INSTALL" ;; esac
 # Denice runs with the temporary home (and Windows' per-user data folder), with its background update check switched off
-# through its own Settings, so the test never reaches the network.
-for settings in "$TEST_HOME/Library/Application Support/Denice" "$TEST_HOME/.config/denice" "$TEST_LOCALAPPDATA/Denice"; do
-  mkdir -p "$settings" && printf 'updates.enabled: false\n' > "$settings/settings.yaml"
-done
-run_denice() { HOME="$TEST_HOME" LOCALAPPDATA="$TEST_LOCALAPPDATA" "$INSTALL/$PROGRAM" "$@"; }
+# for each run by its Setting updates.enabled on the command line (kept for that run only), so the test never reaches the
+# network.
+run_denice() { HOME="$TEST_HOME" LOCALAPPDATA="$TEST_LOCALAPPDATA" "$INSTALL/$PROGRAM" "$@" --updates.enabled false; }
 install_from() { # install_from <layout>: the loader into INSTALL, its versions into VROOT
   mkdir -p "$INSTALL" "$VROOT/versions"
   cp -R "$1/$LOADER" "$INSTALL/"

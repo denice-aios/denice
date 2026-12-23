@@ -3,9 +3,9 @@
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// The name a settings provider declares for itself (<c>shipped</c>, <c>settings.yaml</c>, <c>command-line</c>,
-/// <c>test</c>): a type of its own, so a plain string is never taken for one. <see cref="SettingValue"/> holds these instead
-/// of the providers, and <see cref="ISettings.Provider"/> turns one back into what a caller shows.
+/// The name a settings provider declares for itself (<c>test</c>, <c>command-line</c>, <c>diagnostics</c>,
+/// <c>settings.yaml</c>, <c>shipped</c>): a type of its own, so a plain string is never taken for one.
+/// <see cref="SettingValue"/> holds these instead of the providers, and <see cref="ISettingsManager.Sources"/> lists them.
 /// </summary>
 /// <param name="Value">The provider's name.</param>
 public readonly record struct SettingsProviderId(string Value)

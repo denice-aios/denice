@@ -12,8 +12,8 @@ namespace Denice.Tests.Settings;
 /// <summary>
 /// A real layer (<see cref="TestLookup.BeginReal"/>) sits directly on production with the real file system, and its
 /// per-user data folder is in the test run's home on disk (<see cref="TestLookup.RunHome"/>), whose settings.yaml holds
-/// comments only. The settings providers work there exactly as in production, on the test run's files, never the
-/// developer's.
+/// comments only. Its manager reads through to production's, whose Local provider reads the test run's files, never the
+/// developer's; a change goes to the layer's Test provider and leaves that file as it was.
 /// </summary>
 public sealed class BeginRealTests
 {
@@ -38,35 +38,29 @@ public sealed class BeginRealTests
     }
 
     [Fact]
-    public void OnARealLayer_EverySettingReadsItsShippedDefault_FromTheTestRunsSettings()
+    public void OnARealLayer_EverySettingReadsItsShippedDefault_ThroughTheTestRunsSettings()
     {
+        TestLookup.DeclareSettings([SampleSettings.Channel]);
         using TestLayer real = TestLookup.BeginReal();
-        real.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Channel));
 
         ServiceLookup.Get<ISettings>().Read(SampleSettings.Channel).Should().Be("stable");
-        ServiceLookup.Get<ISettings>().Describe(SampleSettings.Channel).Should().Be(
-            new SettingValue(SampleSettings.Channel, "stable", new SettingsProviderId("shipped"), File, null, null));
+        ServiceLookup.Process.Production<ISettingsManager>().Describe(SampleSettings.Channel).Should().Be(
+            new SettingValue(SampleSettings.Channel, "stable", new SettingsProviderId("shipped"), File, null));
     }
 
     [Fact]
-    public void OnARealLayer_AChange_IsWrittenIntoTheTestRunsHome()
+    public void OnARealLayer_AChange_GoesToTheTestProvider_AndLeavesTheTestRunsFileAsItWas()
     {
+        TestLookup.DeclareSettings([SampleSettings.Interval]);
         using TestLayer real = TestLookup.BeginReal();
-        real.Add<ISettingDeclarations>(new TestSettingDeclarations(SampleSettings.Interval));
         string file = Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "settings.yaml");
+        string before = ServiceLookup.Get<IFileReader>().ReadAllText(file);
 
-        try
-        {
-            ServiceLookup.Get<ISettings>().Change(SampleSettings.Interval, "12").Should().BeOfType<Ok<SettingValue>>();
+        ServiceLookup.Get<ISettingsManager>().Change(SampleSettings.Interval, "12").Should().BeOfType<Ok<SettingValue>>()
+            .Which.Value.WritesTo.Should().Be(new SettingsProviderId("test"));
 
-            file.Should().Be(Path.Combine(RunFolder, "settings.yaml"));
-            ServiceLookup.Get<IFileReader>().ReadAllText(file).Should().EndWith("\nsample.checkIntervalHours: 12\n");
-            ServiceLookup.Get<ISettings>().Read(SampleSettings.Interval).Should().Be(System.TimeSpan.FromHours(12));
-        }
-        finally
-        {
-            // The test run's settings are shared by every real layer in this process: put the shipped value back.
-            ServiceLookup.Get<ISettings>().Reset(SampleSettings.Interval);
-        }
+        file.Should().Be(Path.Combine(RunFolder, "settings.yaml"));
+        ServiceLookup.Get<ISettings>().Read(SampleSettings.Interval).Should().Be(System.TimeSpan.FromHours(12));
+        ServiceLookup.Get<IFileReader>().ReadAllText(file).Should().Be(before);
     }
 }

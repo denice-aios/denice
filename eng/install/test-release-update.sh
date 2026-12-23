@@ -51,31 +51,33 @@ case "$RID" in
   *)     DATA="$HOME/.config/denice"; VERSIONS="$HOME/.local/share/denice/versions"
          LOADER="$HOME/.local/share/denice/denice"; PROGRAM="$LOADER"; CARRIED="denice" ;;
 esac
-# The background check at every start is switched off through Denice's own Settings, so only `denice update` downloads.
+# The background check at every start is switched off, so only `denice update` downloads, and every run is on the
+# release's channel: on the command line for a version that takes the update controls there, and through settings.yaml
+# for an older published version, which reads them only there (without_background_updates, release-channel.sh).
 mkdir -p "$DATA" && printf 'updates.enabled: false\n' > "$DATA/settings.yaml"
 [ -z "$CHANNEL" ] || printf 'updates.channel: %s\n' "$CHANNEL" >> "$DATA/settings.yaml"
 INSTALL_URL="https://github.com/$REPO/releases/download/$B/install.sh"
 
 curl -fsSL "$INSTALL_URL" | sh -s -- --version "$A" --no-run --no-modify-path
-out="$("$PROGRAM" version)" || fail "A did not run: $out"
+out="$(without_background_updates "$PROGRAM" version)" || fail "A did not run: $out"
 A_VERSION="$(semver_of "$out")"
 case "$A_VERSION" in "$A"*) ;; *) fail "expected A ($A), got: $out" ;; esac
 pass "1: installed A ($A_VERSION) from its release with the install script, and it runs"
 
-out="$("$PROGRAM" update)" || fail "denice update failed: $out"
+out="$(without_background_updates "$PROGRAM" update)" || fail "denice update failed: $out"
 echo "$out"
 B_VERSION="$(sed -n 's/^Denice \(.*\) is installed\. It starts the next time you run Denice\.$/\1/p' <<< "$out" | tr -d '\r')"
 case "$B_VERSION" in "$B"*) ;; *) fail "denice update did not install B ($B): $out" ;; esac
 [ -d "$VERSIONS/$B_VERSION" ] && [ ! -e "$VERSIONS/$B_VERSION.partial" ] || fail "B is not in $VERSIONS"
 pass "2: denice update downloaded B ($B_VERSION) from GitHub Releases, checked it and installed it beside A"
 
-out="$("$PROGRAM" version)" || fail "the run after the update failed: $out"
+out="$(without_background_updates "$PROGRAM" version)" || fail "the run after the update failed: $out"
 [ "$(semver_of "$out")" = "$B_VERSION" ] || fail "expected the loader to start B ($B_VERSION), got: $out"
 [ "$(hash_of "$PROGRAM")" = "$(hash_of "$VERSIONS/$B_VERSION/$CARRIED")" ] || fail "B did not replace the loader"
 [ ! -e "$LOADER.ver" ] || fail "$LOADER.ver was left behind"
 pass "3: the loader started B, B replaced the loader with the one it carries, and the new loader ran B"
 
-out="$("$PROGRAM" version)" || fail "the second run on B failed: $out"
+out="$(without_background_updates "$PROGRAM" version)" || fail "the second run on B failed: $out"
 [ "$(semver_of "$out")" = "$B_VERSION" ] || fail "expected B again, got: $out"
 [ ! -e "$VERSIONS/$A_VERSION" ] || fail "A was not removed after B started"
 [ ! -e "$LOADER.old" ] || fail "$LOADER.old was not deleted"
@@ -87,11 +89,11 @@ C="${B_VERSION%%+*}"; C="${C%%-*}"; C="${C%.*}.$(( ${C##*.} + 1 ))-pre-release+0
 cp -R "$VERSIONS/$B_VERSION" "$VERSIONS/$C"
 rm -f "$VERSIONS/$C/.started" "$VERSIONS/$C/Denice.Runtime.dll"
 mv "$VERSIONS/$C/denice-v$B_VERSION-$RID" "$VERSIONS/$C/denice-v$C-$RID"
-out="$("$PROGRAM" version 2> "$WORK/fallback.err")" || fail "the fallback run failed: $out"
+out="$(without_background_updates "$PROGRAM" version 2> "$WORK/fallback.err")" || fail "the fallback run failed: $out"
 [ "$(semver_of "$out")" = "$B_VERSION" ] || fail "expected the fallback to B ($B_VERSION), got: $out"
 [ -f "$VERSIONS/$C/.bad" ] || fail "C was not marked bad"
 grep -q "failed to start" "$WORK/fallback.err" || fail "the fallback was not reported"
-out="$("$PROGRAM" version 2> "$WORK/again.err")" || fail "the run after the fallback failed: $out"
+out="$(without_background_updates "$PROGRAM" version 2> "$WORK/again.err")" || fail "the run after the fallback failed: $out"
 [ "$(semver_of "$out")" = "$B_VERSION" ] || fail "expected B again, got: $out"
 ! grep -q "failed to start" "$WORK/again.err" || fail "C was tried again"
 pass "5: a broken C ($C) failed to start, was marked bad, the loader fell back to B and never chose C again"

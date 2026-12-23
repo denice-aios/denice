@@ -41,7 +41,7 @@ public sealed class ScriptValidatorTests
         { TestScripts.Lines("language: [ denice-script/1 ]", "run:", "  - end:"), "Line 1: language is denice-script/1, not a list." },
         { "- end:", "Line 1: A script is a mapping that starts with language: denice-script/1." },
         { TestScripts.Language, "Line 1: A script needs run." },
-        { TestScripts.Lines(TestScripts.Language, "run:", "  - end:", "name: x"), "Line 4: A script takes language and run, not name." },
+        { TestScripts.Lines(TestScripts.Language, "run:", "  - end:", "name: x"), "Line 4: A script takes language, run and settings, not name." },
         { TestScripts.Lines(TestScripts.Language, "run: 5"), "Line 2: run is a list of steps, each on its own '- ' line." },
         { TestScripts.Script("- jump:"), "Line 3: jump is not a command. A command is call, end, if, switch, for-each or while." },
         { TestScripts.Script("- end"), "Line 3: A step is one command on its own '- ' line: call, end, if, switch, for-each or while." },

@@ -37,11 +37,15 @@ internal static class ValueShape
             return new LiteralExpression(scalar.Line, ScriptValue.Text(text));
         }
 
+        if (scalar.Value is null)
+        {
+            throw ScriptFields.Shape(scalar.Line, $"A script has no empty value; write \"{text}\" in quotes to mean the text.");
+        }
+
         ScriptValue value = text switch
         {
             "true" => ScriptValue.Truth(true),
             "false" => ScriptValue.Truth(false),
-            "null" or "~" => throw ScriptFields.Shape(scalar.Line, $"A script has no empty value; write \"{text}\" in quotes to mean the text."),
             _ when IsNumber(text) => ScriptValue.Number(decimal.Parse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)),
             _ => ScriptValue.Text(text),
         };

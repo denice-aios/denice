@@ -86,7 +86,6 @@ layout() {
   mkdir -p "$dir/Denice.app/Contents/MacOS" "$dir/versions/0"
   cat > "$dir/Denice.app/Contents/MacOS/denice" <<EOF
 #!/bin/bash
-[ "\$1" = settings ] && exit 0
 /bin/bash -c 'echo "DENICE interface: fake"; echo "diagnostics run state=Passed stage=\"Run ended\""; exec ${4:-dotnet "$child"} $2' &
 ${5:+echo \$! > "$work/$1/held"}
 ${3:+sleep $3; exit 0}

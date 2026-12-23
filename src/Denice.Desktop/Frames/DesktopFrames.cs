@@ -576,11 +576,12 @@ internal sealed class DesktopFrames
     }
 
     private static BrowserFrameException PictureTimeout(BrowserLayer layer, long frame, TimeSpan timeout) =>
-        new(string.Create(CultureInfo.InvariantCulture, $"No {layer} picture came free: the GPU did not finish frame {frame} within {timeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds)."));
+        new(string.Create(CultureInfo.InvariantCulture, $"No {layer} picture came free: the GPU did not finish frame {frame} within {timeout.TotalSeconds:0.###} s (the browser GPU copy timeout)."));
 
     /// <summary>
     /// Takes a free picture of the layer, waiting without the lock for the GPU to free one when none is, at most as long as
-    /// browser.gpuCopyTimeoutSeconds (the bound on every browser frame's GPU wait), read at each wait.
+    /// the browser GPU copy timeout (<see cref="BrowserSettings.GpuCopyTimeout"/>, the bound on every browser frame's GPU
+    /// wait).
     /// </summary>
     private int TakeFreePicture(BrowserLayer layer, LayerPictures pictures, TimeProvider clock)
     {
@@ -601,7 +602,7 @@ internal sealed class DesktopFrames
 
             // The GPU is at least two frames behind: wait for the oldest retiring picture's frame, holding nothing.
             long frame = awaited ?? throw new InvalidOperationException("Every picture of the layer is in use, and none is retiring.");
-            TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
+            TimeSpan timeout = BrowserSettings.GpuCopyTimeout;
             while (ServiceLookup.Get<IWindowFrames>().CompletedFrames <= frame)
             {
                 if (clock.GetElapsedTime(started) > timeout)

@@ -54,7 +54,7 @@ internal sealed class ScriptCompiler
     {
         var compiler = new ScriptCompiler(calls);
         CompiledSteps run = compiler.Steps(script.Run);
-        return new ScriptProgram(compiler.Lambda(run.Body).Compile(preferInterpretation: true), run.Plans);
+        return new ScriptProgram(compiler.Lambda(run.Body).Compile(preferInterpretation: true), run.Plans, script.Settings);
     }
 
     private static MethodInfo Method(Type type, string name) =>

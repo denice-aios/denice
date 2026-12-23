@@ -8,6 +8,10 @@ namespace Denice.Yaml;
 /// <param name="IsQuoted">Whether it was quoted, which makes it text whatever it reads as.</param>
 public sealed record YamlScalar(int Line, string Text, bool IsQuoted) : YamlNode(Line)
 {
+    /// <summary>Gets the scalar's value: its text, or <see langword="null"/> for a plain <c>null</c> or <c>~</c>
+    /// (<see cref="YamlScalars.Decode"/>).</summary>
+    public string? Value => YamlScalars.Decode(Text, IsQuoted);
+
     /// <inheritdoc />
     public override int LastLine => Line;
 }

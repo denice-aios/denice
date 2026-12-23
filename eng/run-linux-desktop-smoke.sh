@@ -493,17 +493,16 @@ version_dir=$(dirname "${entries[0]}")
 if [[ ! -f $version_dir/Denice.Runtime.dll ]]; then echo 'Packaged Runtime is missing beside Rust entry.' >&2; exit 2; fi
 if [[ -e $version_dir/.started ]]; then echo 'The install layout must be fresh: its version already records a start.' >&2; exit 2; fi
 command -v timeout >/dev/null
-# Denice runs with a temporary home, with its background update check switched off through its own Settings, so the run
-# never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
+# Denice runs with a temporary home, with its background update check switched off by its Setting updates.enabled on the
+# command line, so the run never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
-mkdir -p "$home/.config/denice" && printf 'updates.enabled: false\n' > "$home/.config/denice/settings.yaml"
 # The run's Diagnostics script (eng/desktop-smoke.yaml, the one the Windows smoke and the Rosetta probe run): from the boot
 # thump it pauses 2.5 seconds, then asks for Denice's normal shutdown, which finishes the recording. The external timeout
 # stays: a script cannot stop a Denice that hangs.
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/desktop-smoke.yaml"
 HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" \
-  timeout --kill-after=5s 120s "$loader" gui --run.diagnosticsScript "$script" --run.record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
+  timeout --kill-after=5s 120s "$loader" gui --run.diagnosticsScript "$script" --recording.outputPath "$video" --updates.enabled false > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
 if [[ ! -s "$video" ]]; then echo 'DENICE did not produce a nonempty MP4.' >&2; exit 1; fi
 # Denice Runtime writes .started only when the loader handshake reached it, so its presence proves the loader path.
 if [[ ! -f $version_dir/.started ]]; then echo 'Denice Runtime did not record a start through the loader (no .started marker).' >&2; exit 1; fi

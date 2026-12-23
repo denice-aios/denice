@@ -153,7 +153,7 @@ public sealed class DesktopBehaviorTests
     [InlineData(unchecked((int)0x80070057), 0, 0, (int)WindowsSharedFrame.CompletionStep.QueryFailed)]
     public void GpuCopyCompletionFollowsTheApprovedPolicy(int queryStatus, int removedReason, int elapsedSeconds, int expected)
     {
-        // Deadline browser.gpuCopyTimeoutSeconds = 10 s: done returns, pending waits until the deadline then ends the process,
+        // Deadline: the fixed browser GPU copy timeout, 10 s: done returns, pending waits until the deadline then ends the process,
         // a removed or reset device is an ordinary error, and an unexplained failure on a live device ends the process.
         Assert.Equal((WindowsSharedFrame.CompletionStep)expected, WindowsSharedFrame.Classify(queryStatus, removedReason, TimeSpan.FromSeconds(elapsedSeconds), TimeSpan.FromSeconds(10)));
     }
