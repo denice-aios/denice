@@ -1420,8 +1420,14 @@ class GitHubReads(unittest.TestCase):
                 else:
                     self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
 
-    FIELDS = {"data": {"repository": {"owner": {"issueFields": {"pageInfo": {"hasNextPage": False},
-                                                                "nodes": [{"name": "Priority"}, {}, {"name": "Work approval"}]}}}}}
+    @staticmethod
+    def fields_answer(names, sees=True, more=False):
+        """GitHub's answer to the repository's issue-field query; a field of another type is an empty node."""
+        return {"data": {"repository": {"viewerCanSeeIssueFields": sees,
+                                        "issueFields": {"pageInfo": {"hasNextPage": more},
+                                                        "nodes": [{"name": n} if n else {} for n in names]}}}}
+
+    FIELDS = fields_answer.__func__(["Priority", None, "Work approval"])
 
     def graphql_answers(self, issue_body, fields=None):
         """GitHub's answers to the field query and the issue query, told apart by the query text."""
@@ -1434,14 +1440,20 @@ class GitHubReads(unittest.TestCase):
     def test_a_token_that_cannot_see_the_field_cannot_read_any_approval(self):
         raw = node(410, "Feature", TABS, children=[(411, "Task")])
         issue = json.dumps({"data": {"repository": {"issue": raw}}})
-        hidden = {"data": {"repository": {"owner": {"issueFields": {"pageInfo": {"hasNextPage": False},
-                                                                    "nodes": [{"name": "Priority"}]}}}}}
-        with self.graphql_answers(issue, hidden):
-            with self.assertRaisesRegex(validate.Unreadable, "this token cannot see the Work approval issue field"):
-                validate.GitHub().issue(410)
-        with self.graphql_answers(issue, {"data": {"repository": {"owner": {}}}}):
-            with self.assertRaisesRegex(validate.Unreadable, "could not read the organization's issue fields"):
-                validate.GitHub().issue(410)
+        for answer, refusal in (
+                (self.fields_answer(["Priority"]), "this token cannot see the Work approval issue field, so"),
+                (self.fields_answer(["Priority"], more=True), r"Work approval issue field \(the list continues"),
+                (self.fields_answer(["Work approval"], sees=False), "viewerCanSeeIssueFields is False"),
+                (self.fields_answer(["Work approval"], sees=None), "viewerCanSeeIssueFields is None"),
+                ({"data": {"repository": {"viewerCanSeeIssueFields": True}}}, "could not read the repository's issue fields"),
+                ({"data": {"repository": {"viewerCanSeeIssueFields": True, "issueFields": None}}},
+                 "could not read the repository's issue fields"),
+                ({"data": {"repository": None}}, "could not read the repository's issue fields")):
+            with self.subTest(refusal), self.graphql_answers(issue, answer):
+                validate.GitHub.sees_work_approval.cache_clear()
+                with self.assertRaisesRegex(validate.Unreadable, refusal):
+                    validate.GitHub().issue(410)
+        validate.GitHub.sees_work_approval.cache_clear()
         with self.graphql_answers(issue):
             self.assertIsNone(validate.GitHub().issue(410).work_approval, "visible and unset reads as unset")
 

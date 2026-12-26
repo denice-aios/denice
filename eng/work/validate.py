@@ -99,10 +99,13 @@ fragment FieldName on IssueFields {
 }"""
 # The issue fields the caller can see on the repository's owner: GitHub hides a Restricted field from callers that are
 # neither organization members nor collaborators, so a field missing here makes every value of it unknowable.
+# The repository's own view of its issue fields: a token limited to this repository can read it, where the
+# organization's list answers "Resource not accessible by integration".
 FIELDS_QUERY = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
-    owner { ... on Organization { issueFields(first: 25) { pageInfo { hasNextPage } nodes { ... on IssueFieldSingleSelect { name } } } } }
+    viewerCanSeeIssueFields
+    issueFields(first: 25) { pageInfo { hasNextPage } nodes { ... on IssueFieldSingleSelect { name } } }
   }
 }"""
 ALL_QUERY = """
@@ -203,18 +206,24 @@ class GitHub:
     @functools.lru_cache(maxsize=None)
     def sees_work_approval(self):
         """Refuses, as Unreadable, a caller that cannot see the Work approval field itself: without it an issue's empty
-        field values could mean unset or hidden, and only a visible field's empty value is unset."""
+        field values could mean unset or hidden, and only a visible field's empty value is unset. The caller must see
+        the repository's issue fields at all (viewerCanSeeIssueFields) and find Work approval among its single-select
+        fields; a list that continues on another page without it is not read as missing."""
         try:
-            fields = self.graphql(FIELDS_QUERY)["repository"]["owner"]["issueFields"]
+            repository = self.graphql(FIELDS_QUERY)["repository"]
+            sees, fields = repository["viewerCanSeeIssueFields"], repository["issueFields"]
+            nodes = fields["nodes"]
         except (Unreadable, KeyError, TypeError) as error:
-            raise Unreadable(f"could not read the organization's issue fields, so {workitem.WORK_APPROVAL_FIELD} is "
+            raise Unreadable(f"could not read the repository's issue fields, so {workitem.WORK_APPROVAL_FIELD} is "
                              f"unknown: {error}") from error
-        names = {(node or {}).get("name") for node in fields.get("nodes") or []}
+        if sees is not True:
+            raise Unreadable(f"this token cannot see {self.owner}/{self.name}'s issue fields (viewerCanSeeIssueFields "
+                             f"is {sees!r}), so no issue's {workitem.WORK_APPROVAL_FIELD} can be read")
+        names = {(node or {}).get("name") for node in nodes or []}
         if workitem.WORK_APPROVAL_FIELD not in names:
             more = " (the list continues on another page)" if (fields.get("pageInfo") or {}).get("hasNextPage") else ""
             raise Unreadable(f"this token cannot see the {workitem.WORK_APPROVAL_FIELD} issue field{more}, so no issue's "
-                             "approval can be read; it needs organization membership or collaborator access, or the "
-                             "field must be Public")
+                             "approval can be read")
         return True
 
     def issue(self, number):
