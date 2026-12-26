@@ -80,7 +80,7 @@
   version: true
   artifacts:
     - {name: coverage-win-arm64, for: coverage/win-arm64, origin: true}
-    - {name: evidence-win-arm64, for: none, origin: true}
+    - {name: evidence-win-arm64, for: release, origin: true}
 - id: target-tests/linux-x64
   job: target-tests
   matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
@@ -88,7 +88,7 @@
   version: true
   artifacts:
     - {name: coverage-linux-x64, for: coverage/linux-x64, origin: true}
-    - {name: evidence-linux-x64, for: none, origin: true}
+    - {name: evidence-linux-x64, for: release, origin: true}
 # Each coverage leg's record (coverage-<rid>.json) goes with a release, restored from the proof when the leg is reused.
 - {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64],
    artifacts: [{name: coverage-json-osx-arm64, for: release, origin: true}]}

@@ -268,20 +268,20 @@ PY
 # win-arm64, CI 46339799816: Denice.Tests passed 349 tests and produced no report) fails here by name, instead of
 # showing up as a misleading low percentage.
 EXPECTED_PROJECTS="$(cd "$REPO_ROOT" && ls tests/*/*.Tests.csproj | xargs -n1 basename | sed 's/\.csproj$//' | sort | tr '\n' ' ')"
-"$PYTHON" - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" "$EXPECTED_PROJECTS" <<'PY'
+PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" -B - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" "$EXPECTED_PROJECTS" <<'PY'
 import os, sys
+from coverage_record import attachment_copy, newest
 
 report_dir, target, out_path, expected_projects = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
 TARGETS = {"osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"}
-newest = {}   # TestResults/RID/PROJECT directory: (mtime, path) of its latest report
-stale, refused = [], []
+candidates, refused = [], []
 for root, _dirs, files in os.walk(report_dir):
     if "coverage.cobertura.xml" not in files:
         continue
     path = os.path.join(root, "coverage.cobertura.xml")
     parts = os.path.normpath(path).split(os.sep)
     # The vstest TRX logger copies each attachment to RESULTS/DEPLOYMENT/In/HOST/; the GUID/ report is the original.
-    if len(parts) >= 3 and parts[-3] == "In":
+    if attachment_copy(path):
         sys.stderr.write("coverage-gate: skipping TRX attachment copy %s\n" % path)
         continue
     tag = None
@@ -294,30 +294,23 @@ for root, _dirs, files in os.walk(report_dir):
     if tag != target:
         refused.append("report %s is tagged %s, not %s (no cross-target pooling)" % (path, tag, target))
         continue
-    # .../TestResults/RID/PROJECT/GUID/coverage.cobertura.xml: group on the project's results directory, so each
-    # test project contributes exactly its latest run and re-runs of one project never double-count.
-    group = os.path.dirname(os.path.dirname(path))
-    mtime = os.path.getmtime(path)
-    if group not in newest:
-        newest[group] = (mtime, path)
-    elif mtime > newest[group][0]:
-        stale.append(newest[group][1])
-        newest[group] = (mtime, path)
-    else:
-        stale.append(path)
+    candidates.append(path)
+# .../TestResults/RID/PROJECT/GUID/coverage.cobertura.xml: group on the project's results directory, so each test
+# project contributes exactly its latest run and re-runs of one project never double-count.
+latest, stale = newest(candidates, lambda path: os.path.dirname(os.path.dirname(path)))
 
 if refused:
     for r in refused:
         sys.stderr.write("::error::coverage-gate %s: refused %s.\n" % (target, r))
     sys.exit(1)
-present = {os.path.basename(group) for group in newest}
+present = {os.path.basename(group) for group in latest}
 missing = [p for p in expected_projects if p not in present]
 if missing:
     for p in missing:
         sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured. The test job's evidence artifact holds that run's VSTest diagnostic logs (TestResults/%s/%s/diag/) and its console log the collector's error.\n" % (target, p, target, p))
         print("FAIL per-target %s: report missing for %s" % (target, p))
     sys.exit(1)
-selected = sorted(p for _m, p in newest.values())
+selected = sorted(latest.values())
 for p in sorted(stale):
     sys.stderr.write("coverage-gate: skipping stale report %s\n" % p)
 sys.stderr.write("coverage-gate: merging %d current %s cobertura report(s):\n" % (len(selected), target))
@@ -574,7 +567,7 @@ PY
 if [ -n "$JSON_OUT" ] && [ -f "$WORK/modules.json" ]; then
   PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" -B - "$WORK" "$JSON_OUT" "$TARGET" "$TREE" "${HARDWARE_DIR:+$HARDWARE_DIR/binding.json}" "$REPO_ROOT/eng/obj/binary-categories.yaml" <<'PY'
 import json, os, re, sys
-from coverage_record import number, run_block, write
+from coverage_record import number, project_origin, run_block, write
 
 work, out_path, target, tree, binding_path, categories_path = sys.argv[1:7]
 counted = json.load(open(os.path.join(work, 'modules.json')))
@@ -607,17 +600,6 @@ def project_dir(report):
     """A merged report's test project results directory: TestResults/RID/PROJECT/GUID/coverage.cobertura.xml."""
     return os.path.dirname(os.path.dirname(report))
 
-def origin(report):
-    """Where a test project's results were produced, as written; None when this run's test job produced them. A project
-    reused by its test job carries origin.json beside its results (TestResults/RID/PROJECT/origin.json, ci-test-reuse);
-    a coverage artifact restored whole from an earlier run carries one at its root, three levels up (ci-proof-restore),
-    which covers each project without its own."""
-    for path in (os.path.join(project_dir(report), "origin.json"),
-                 os.path.join(project_dir(report), os.pardir, os.pardir, os.pardir, "origin.json")):
-        if os.path.isfile(path):
-            return json.load(open(path))
-    return None
-
 reports = [line for line in open(os.path.join(work, 'reports.txt')).read().splitlines() if line]
 document = {
     "target": target,
@@ -629,7 +611,7 @@ document = {
     "not-instrumented": not_instrumented(),
     "hardware": hardware(),
     "run": run_block(),
-    "reports": {os.path.basename(project_dir(r)): origin(r) for r in reports},
+    "reports": {os.path.basename(project_dir(r)): project_origin(project_dir(r)) for r in reports},
 }
 write(out_path, document)
 sys.stderr.write("coverage-gate: wrote the coverage record %s.\n" % out_path)

@@ -77,17 +77,33 @@ def field_of(document, name, path):
     return document[name]
 
 
+@dataclass
+class Targets:
+    """Each target's artifacts the release reads, from the CI units: the .NET coverage record's artifact, the test
+    results' artifact (the evidence of the unit that ran the target's tests, the coverage unit's upstream) and the Rust
+    gate's artifact, each {rid: artifact name}."""
+    coverage: dict
+    tests: dict
+    rust: dict
+
+
 def release_targets(catalog=CATALOG):
-    """({rid: artifact} for the six .NET coverage legs, {rid: artifact} for the Rust gate legs): each leg's target and
-    the artifact it hands to the release, from the CI units."""
+    """The release's Targets, from the CI units."""
     units = workitem.yaml_tool.read_yaml(Path(catalog).read_text(encoding="utf-8"), str(catalog), validate.Unreadable)
-    found = {"coverage": {}, "rust-gate": {}}
+    by_id = {unit["id"]: unit for unit in units}
+
+    def handed(unit, prefix):
+        return next(a["name"] for a in unit.get("artifacts") or [] if a.get("for") == "release" and a["name"].startswith(prefix))
+
+    found = Targets({}, {}, {})
     for unit in units:
-        if unit.get("job") not in found:
-            continue
-        rid = unit["matrix"]["target" if unit["job"] == "coverage" else "rid"]
-        found[unit["job"]][rid] = next(a["name"] for a in unit.get("artifacts") or [] if a.get("for") == "release")
-    return found["coverage"], found["rust-gate"]
+        if unit.get("job") == "coverage":
+            rid = unit["matrix"]["target"]
+            found.coverage[rid] = handed(unit, "coverage-json-")
+            found.tests[rid] = handed(by_id[unit["upstream"][0]], "evidence-")
+        elif unit.get("job") == "rust-gate":
+            found.rust[unit["matrix"]["rid"]] = handed(unit, "evidence-rust-")
+    return found
 
 
 def previous_release(branch, tag, commit, findings):
@@ -284,12 +300,38 @@ def recordings(dist, findings):
     return found
 
 
-def tests_unavailable(rids):
-    """The test results, one per target. The six-target result files (tests-<rid>.json) are not produced yet, so each
-    target records no verdict rather than an invented one."""
-    return {rid: {"file": None, "result": "unavailable",
-                  "reason": f"No tests-{rid}.json is produced yet, so this release records no test result for {rid}."}
-            for rid in rids}
+def test_entries(folder, artifacts, this_run, dist, findings):
+    """{rid: {file, sha256, origin, counts}} from each target's test results (tests-<rid>.json, eng/test-results.py) in
+    the evidence artifact of the unit that ran its tests, each copied into the dist folder for the release to publish.
+    Every target is required, and a release never carries a failed test: the gate stops that build before it gets
+    here, so one here means the results are not this build's."""
+    entries = {}
+    for rid, artifact in sorted(artifacts.items()):
+        root = Path(folder) / artifact
+        found = sorted(root.glob(f"**/tests-{rid}.json")) if root.is_dir() else []
+        if len(found) != 1:
+            findings.problems.append(f"{artifact} holds {len(found)} tests-{rid}.json files, not one, so the release would "
+                                     f"have no test result for {rid}. Never publish an incomplete release.")
+            continue
+        document = read_json(found[0])
+        if field_of(document, "target", found[0]) != rid:
+            findings.problems.append(f"{found[0]} records target {document['target']}, not {rid}.")
+            continue
+        counts = {}
+        for test in field_of(document, "tests", found[0]):
+            counts[test["outcome"]] = counts.get(test["outcome"], 0) + 1
+        if not counts:
+            findings.problems.append(f"{found[0]} holds no test result, so there is no verdict for {rid}.")
+            continue
+        if counts.get("failed"):
+            findings.problems.append(f"{found[0]} records {counts['failed']} failed test methods on {rid}; a release "
+                                     "carries only passing results.")
+            continue
+        copy = Path(dist) / found[0].name
+        shutil.copyfile(found[0], copy)
+        entries[rid] = {"file": copy.name, "sha256": file_sha256(copy), "origin": origin(root, this_run),
+                        "counts": dict(sorted(counts.items()))}
+    return entries
 
 
 def record(args, github, out):
@@ -311,18 +353,18 @@ def record(args, github, out):
         people = workitem.read_people(validate.read_rule_file("people.yaml", previous[1], out))
         entries = read_work(github, validate.brought_pulls(github, previous[1], commit, branch), enforcement, findings)
         delivered, history = work_items(github, entries, people, findings, previous[1], commit)
-    dotnet, rust = release_targets()
+    found = release_targets()
     targets = {rid: asset(args.dist, f"denice-v{args.version}-{rid}.zip", findings, f"the {rid} install zip")
-               for rid in sorted(dotnet)}
+               for rid in sorted(found.coverage)}
     document = {
         "schema": 1, "version": version, "channel": CHANNELS[branch], "tag": tag,
         "build": {"commit": commit, "run": args.run, "attempt": args.attempt, "tree": tree},
         "targets": targets,
         "delivered": delivered,
         "history": history,
-        "tests": tests_unavailable(sorted(dotnet)),
-        "coverage": coverage_entries(args.coverage, dotnet, "coverage-{rid}.json", this_run, args.dist, findings),
-        "rust_coverage": coverage_entries(args.evidence, rust, "rust-coverage-{rid}.json", this_run, args.dist, findings),
+        "tests": test_entries(args.evidence, found.tests, this_run, args.dist, findings),
+        "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", this_run, args.dist, findings),
+        "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", this_run, args.dist, findings),
         "recordings": recordings(args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),
     }

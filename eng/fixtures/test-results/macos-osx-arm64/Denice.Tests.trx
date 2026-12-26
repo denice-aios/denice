@@ -1,0 +1,109 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010" id="952a135d-8a38-493a-8395-9ed827c227db" name="@iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A 2026-12-22 21:36:16">
+  <Times creation="2026-12-22T21:36:16.1877990+00:00" queuing="2026-12-22T21:36:16.1877990+00:00" start="2026-12-22T21:36:13.9017650+00:00" finish="2026-12-22T21:36:20.5696090+00:00" />
+  <TestSettings name="default" id="e020c87d-8f7d-473c-a83c-c86ed9acbcce">
+    <Deployment runDeploymentRoot="_iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A_2026-12-22_21_36_16" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="ca249a8c-ea1f-4ae6-a0fd-26846586fb73" testId="23b8cf55-afb2-768c-b19f-dd46a1ed0f1a" testName="Denice.Tests.ScreenChannelTests.TheWelcomeComesFirstWithTheProtocolAndEverySchema" computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" duration="00:00:00.0109609" startTime="2026-12-22T21:36:19.3288410+00:00" endTime="2026-12-22T21:36:19.3288410+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ca249a8c-ea1f-4ae6-a0fd-26846586fb73" />
+    <UnitTestResult executionId="badba3bb-ae96-43c3-811a-21ff21211f81" testId="3892878f-110a-e70e-a40d-088aca8b0017" testName="Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed" computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" duration="00:00:00.0048615" startTime="2026-12-22T21:36:18.4332750+00:00" endTime="2026-12-22T21:36:18.4332750+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="badba3bb-ae96-43c3-811a-21ff21211f81">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.True() Failure
+Expected: True
+Actual:   False
+the wait overran: the runner was descheduled</Message>
+          <StackTrace>   at Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed() in /Users/runner/work/denice/denice/tests/Denice.Tests/ScriptExecutionTests.cs:line 88
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="4f80479a-e07e-49d1-a352-91a0146b30b8" testId="8582f2cf-4992-3a9c-e4c6-9fa886c66f31" testName="Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing" computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" duration="00:00:00.0091194" startTime="2026-12-22T21:36:17.2853750+00:00" endTime="2026-12-22T21:36:17.2853750+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4f80479a-e07e-49d1-a352-91a0146b30b8">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.True() Failure
+Expected: True
+Actual:   False
+the wait overran: the runner was descheduled</Message>
+          <StackTrace>   at Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing() in /Users/runner/work/denice/denice/tests/Denice.Tests/UpdateServiceTests.cs:line 141
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="e1b1da60-2458-46ee-bdba-0388c90fdf3e" testId="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258" testName="Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents(first: [ 1 ], second: [ 1 ], same: True)" computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" duration="00:00:00.0004513" startTime="2026-12-22T21:36:18.7540090+00:00" endTime="2026-12-22T21:36:18.7540090+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e1b1da60-2458-46ee-bdba-0388c90fdf3e" />
+    <UnitTestResult executionId="2a058ebf-04be-488f-91ff-1fe2d108602d" testId="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258" testName="Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents(first: a, second: a, same: True)" computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" duration="00:00:00.0003621" startTime="2026-12-22T21:36:18.7520150+00:00" endTime="2026-12-22T21:36:18.7520150+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="2a058ebf-04be-488f-91ff-1fe2d108602d" />
+    <UnitTestResult executionId="bf7083ba-9dfe-498f-b69b-d012885f5ba1" testId="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258" testName="Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents(first: true, second: true, same: True)" computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" duration="00:00:00.0000025" startTime="2026-12-22T21:36:18.7535230+00:00" endTime="2026-12-22T21:36:18.7535230+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bf7083ba-9dfe-498f-b69b-d012885f5ba1">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.True() Failure
+Expected: True
+Actual:   False
+the wait overran: the runner was descheduled</Message>
+          <StackTrace>   at Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents() in /Users/runner/work/denice/denice/tests/Denice.Tests/ScriptValueTests.cs:line 57
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Denice.Tests.ScreenChannelTests.TheWelcomeComesFirstWithTheProtocolAndEverySchema" storage="/users/runner/work/denice/denice/tests/denice.tests/bin/release/net10.0/denice.tests.dll" id="23b8cf55-afb2-768c-b19f-dd46a1ed0f1a">
+      <Execution id="ca249a8c-ea1f-4ae6-a0fd-26846586fb73" />
+      <TestMethod codeBase="/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Denice.Tests.ScreenChannelTests" name="TheWelcomeComesFirstWithTheProtocolAndEverySchema" />
+    </UnitTest>
+    <UnitTest name="Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed" storage="/users/runner/work/denice/denice/tests/denice.tests/bin/release/net10.0/denice.tests.dll" id="3892878f-110a-e70e-a40d-088aca8b0017">
+      <Execution id="badba3bb-ae96-43c3-811a-21ff21211f81" />
+      <TestMethod codeBase="/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Denice.Tests.ScriptExecutionTests" name="Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed" />
+    </UnitTest>
+    <UnitTest name="Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing" storage="/users/runner/work/denice/denice/tests/denice.tests/bin/release/net10.0/denice.tests.dll" id="8582f2cf-4992-3a9c-e4c6-9fa886c66f31">
+      <Execution id="4f80479a-e07e-49d1-a352-91a0146b30b8" />
+      <TestMethod codeBase="/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Denice.Tests.UpdateServiceTests" name="AnHttpErrorFromTheDownload_FailsAndRecordsNothing" />
+    </UnitTest>
+    <UnitTest name="Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents" storage="/users/runner/work/denice/denice/tests/denice.tests/bin/release/net10.0/denice.tests.dll" id="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258">
+      <Execution id="2a058ebf-04be-488f-91ff-1fe2d108602d" />
+      <TestMethod codeBase="/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Denice.Tests.ScriptValueTests" name="Same_IsTheSameKindWithTheSameContents" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="23b8cf55-afb2-768c-b19f-dd46a1ed0f1a" executionId="ca249a8c-ea1f-4ae6-a0fd-26846586fb73" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3892878f-110a-e70e-a40d-088aca8b0017" executionId="badba3bb-ae96-43c3-811a-21ff21211f81" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8582f2cf-4992-3a9c-e4c6-9fa886c66f31" executionId="4f80479a-e07e-49d1-a352-91a0146b30b8" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258" executionId="e1b1da60-2458-46ee-bdba-0388c90fdf3e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258" executionId="2a058ebf-04be-488f-91ff-1fe2d108602d" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="a14ff9ac-825e-d8b3-9ee1-62fa2fd6f258" executionId="bf7083ba-9dfe-498f-b69b-d012885f5ba1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="6" executed="6" passed="3" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.5.7+8f2703126a (64-bit .NET 10.0.16)
+[xUnit.net 00:00:00.09]   Discovering: Denice.Tests
+[xUnit.net 00:00:00.24]   Discovered:  Denice.Tests
+[xUnit.net 00:00:00.25]   Starting:    Denice.Tests
+[xUnit.net 00:00:04.30]   Finished:    Denice.Tests
+</StdOut>
+    </Output>
+    <CollectorDataEntries>
+      <Collector agentName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" uri="datacollector://microsoft/CoverletCodeCoverage/1.0" collectorDisplayName="XPlat code coverage">
+        <UriAttachments>
+          <UriAttachment>
+            <A href="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A/coverage.cobertura.xml" />
+          </UriAttachment>
+        </UriAttachments>
+      </Collector>
+    </CollectorDataEntries>
+    <RunInfos>
+      <RunInfo computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" outcome="Error" timestamp="2026-12-22T21:36:20.1000000+00:00">
+        <Text>[xUnit.net 00:00:07.12]     Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" outcome="Error" timestamp="2026-12-22T21:36:20.1000000+00:00">
+        <Text>[xUnit.net 00:00:07.12]     Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="iad20-fj921-aae19b7f-59e7-4491-b6bd-ce5eb2a0bc97-12A0EB999B7A" outcome="Error" timestamp="2026-12-22T21:36:20.1000000+00:00">
+        <Text>[xUnit.net 00:00:07.12]     Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents(first: true, second: true, same: True) [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

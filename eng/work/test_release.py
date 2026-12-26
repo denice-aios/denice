@@ -74,17 +74,20 @@ def approval_of(raw):
 
 class Evidence:
     """The release job's folders for one version: dist with the six install zips, evidence.zip and the macOS recording
-    with its sidecar; one folder per coverage-json-<rid> artifact; one per evidence-rust-<OS> artifact."""
+    with its sidecar; one folder per coverage-json-<rid> artifact; one per evidence artifact holding a target's test
+    results; one per evidence-rust-<OS> artifact."""
 
     def __init__(self, version):
         self.root = Path(tempfile.mkdtemp())
         self.dist, self.coverage, self.evidence = (self.root / name for name in ("dist", "coverage", "evidence"))
         self.dist.mkdir()
-        dotnet, rust = release.release_targets()
-        for rid, artifact in dotnet.items():
+        found = release.release_targets()
+        for rid, artifact in found.coverage.items():
             (self.dist / f"denice-v{version}-{rid}.zip").write_bytes(f"install layout for {rid}".encode())
             self.coverage_record(self.coverage / artifact / f"coverage-{rid}.json", rid)
-        for rid, artifact in rust.items():
+        for rid, artifact in found.tests.items():
+            self.test_results(self.evidence / artifact / "evidence" / f"tests-{rid}.json", rid)
+        for rid, artifact in found.rust.items():
             (self.evidence / artifact).mkdir(parents=True)
             (self.evidence / artifact / "rust-coverage-Linux.lcov").write_text("TN:\n")
             self.coverage_record(self.evidence / artifact / f"rust-coverage-{rid}.json", rid)
@@ -101,6 +104,14 @@ class Evidence:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"target": rid, "tree": "e" * 40, "covered": 11597, "testable": 12056,
                                     "run": {"id": RUN, "attempt": ATTEMPT, "job": "coverage"}}))
+
+    @staticmethod
+    def test_results(path, rid, outcomes=("passed", "passed-on-retry", "skipped")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"schema": 1, "target": rid, "run": {"id": RUN, "attempt": ATTEMPT, "job": "tests"},
+                                    "tests": [{"project": "Denice.Tests", "method": f"Denice.Tests.T.M{i}", "pass": "p",
+                                               "outcome": outcome, "attempts": [], "cases": [], "monikers": [],
+                                               "origin": None} for i, outcome in enumerate(outcomes)]}))
 
     def args(self, commit):
         return ["--dist", str(self.dist), "--coverage", str(self.coverage), "--evidence", str(self.evidence),
@@ -139,6 +150,7 @@ class Record(unittest.TestCase):
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
             commit, tree = history.tip("fast"), history.git("rev-parse", "fast^{tree}")
+            tests_sha = release.file_sha256(evidence.dist / "tests-linux-x64.json") if code == 0 else None
         self.assertEqual(code, 0, out)
         self.assertIn("Previous alpha release: 0.2.100-internal", out)
         self.assertEqual(document["delivered"], [{
@@ -156,8 +168,9 @@ class Record(unittest.TestCase):
         self.assertEqual(document["targets"]["win-x64"]["asset"], "denice-v0.2.104-internal+abc1234-win-x64.zip")
         self.assertEqual(sorted(document["tests"]), sorted(document["targets"]))
         self.assertEqual(document["tests"]["linux-x64"], {
-            "file": None, "result": "unavailable",
-            "reason": "No tests-linux-x64.json is produced yet, so this release records no test result for linux-x64."})
+            "file": "tests-linux-x64.json", "sha256": tests_sha,
+            "origin": {"run": RUN, "attempt": ATTEMPT, "sha": commit},
+            "counts": {"passed": 1, "passed-on-retry": 1, "skipped": 1}})
         self.assertEqual(document["recordings"], [{
             "os": "macos", "asset": "diagnostics-macos.mp4", "sha256": document["recordings"][0]["sha256"],
             "features": [410], "source": {"run": RUN - 1, "attempt": 1, "head": "c" * 40}}])
@@ -278,6 +291,32 @@ class Record(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(document["delivered"], [])
         self.assertIn({"issue": 410, "type": "Feature"}, document["history"])
+
+    def test_missing_or_failed_test_results_fail(self):
+        found = release.release_targets()
+        for name, change, message in (
+                ("missing", lambda root: shutil.rmtree(root / found.tests["win-arm64"]),
+                 "PROBLEM evidence-win-arm64 holds 0 tests-win-arm64.json files, not one, so the release would have no "
+                 "test result for win-arm64. Never publish an incomplete release."),
+                ("failed", lambda root: Evidence.test_results(root / found.tests["osx-x64"] / "evidence" / "tests-osx-x64.json",
+                                                             "osx-x64", ("passed", "failed")),
+                 "records 1 failed test methods on osx-x64; a release carries only passing results.")):
+            with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                change(evidence.evidence)
+                code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+                self.assertEqual(code, 1)
+                self.assertIn(message, out)
+                self.assertIsNone(document, "no record is written")
+
+    def test_reused_test_results_keep_their_origin(self):
+        found = release.release_targets()
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            (evidence.evidence / found.tests["win-x64"] / "origin.json").write_text(
+                json.dumps({"run": 51100000000, "attempt": 2, "sha": "f" * 40}))
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["tests"]["win-x64"]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
+        self.assertEqual(document["tests"]["linux-arm64"]["origin"]["run"], RUN)
 
     def test_a_missing_coverage_target_fails(self):
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:

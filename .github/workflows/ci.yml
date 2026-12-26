@@ -444,6 +444,15 @@ jobs:
           # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
           python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }}.real-time --trx-name macos-${{ matrix.rid }}.real-time.trx -- \
             eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed"
+      - name: Write ${{ matrix.rid }}'s test results (evidence/tests-${{ matrix.rid }}.json)
+        # Every test method's outcome on this target, from its TRX reports, the retry reports and each project's origin
+        # (eng/test-results.py; docs/feature-release-tracking-spec.html "Which test checked which promise?"). It runs
+        # whether the tests passed or failed, once the reuse step has run, so a failure is recorded; with no TRX report
+        # it writes no file and fails the job, since a missing result gives no verdict.
+        if: (always()) && env.TESTS_PROVEN != 'true' && steps.tests.outcome != 'skipped'
+        run: |
+          python3 -IB eng/test-results.py "${{ matrix.rid }}" "TestResults/${{ matrix.rid }}" "evidence/tests-${{ matrix.rid }}.json" \
+            --reruns evidence/unstable-reruns
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -539,6 +548,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # Every test method's outcome on this target (eng/test-results.py).
+            evidence/tests-*.json
             # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
             evidence/loader-e2e/**
             evidence/*.binlog
@@ -919,6 +930,14 @@ jobs:
         # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
         # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
         run: python -IB eng/rerun-unstable-tests.py dotnet-test --label win-x64 --trx-name windows.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
+      - name: Write win-x64's test results (evidence/tests-win-x64.json)
+        # Every test method's outcome on this target, from its TRX reports, the retry reports and each project's origin
+        # (eng/test-results.py; docs/feature-release-tracking-spec.html "Which test checked which promise?"). It runs
+        # whether the tests passed or failed, once the reuse step has run, so a failure is recorded; with no TRX report
+        # it writes no file and fails the job, since a missing result gives no verdict.
+        if: (always()) && env.TESTS_PROVEN != 'true' && steps.tests.outcome != 'skipped'
+        shell: bash
+        run: python -IB eng/test-results.py win-x64 TestResults/win-x64 evidence/tests-win-x64.json --reruns evidence/unstable-reruns
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1154,6 +1173,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # Every test method's outcome on this target (eng/test-results.py).
+            evidence/tests-*.json
             # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
             evidence/loader-e2e/**
             evidence/*.binlog
@@ -1468,6 +1489,13 @@ jobs:
         # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
         # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
         run: python3 -IB eng/rerun-unstable-tests.py dotnet-test --label linux-arm64 --trx-name linux.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
+      - name: Write linux-arm64's test results (evidence/tests-linux-arm64.json)
+        # Every test method's outcome on this target, from its TRX reports, the retry reports and each project's origin
+        # (eng/test-results.py; docs/feature-release-tracking-spec.html "Which test checked which promise?"). It runs
+        # whether the tests passed or failed, once the reuse step has run, so a failure is recorded; with no TRX report
+        # it writes no file and fails the job, since a missing result gives no verdict.
+        if: (always()) && env.TESTS_PROVEN != 'true' && steps.tests.outcome != 'skipped'
+        run: python3 -IB eng/test-results.py linux-arm64 TestResults/linux-arm64 evidence/tests-linux-arm64.json --reruns evidence/unstable-reruns
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1531,6 +1559,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # Every test method's outcome on this target (eng/test-results.py).
+            evidence/tests-*.json
             # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
             evidence/loader-e2e/**
             evidence/*.binlog
@@ -1660,6 +1690,18 @@ jobs:
         run: |
           "$PYTHON" -IB eng/rerun-unstable-tests.py dotnet-test --label ${{ matrix.rid }} --trx-name ${{ matrix.rid }}.trx -- \
             dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
+      - name: Write ${{ matrix.rid }}'s test results (evidence/tests-${{ matrix.rid }}.json)
+        # Every test method's outcome on this target, from its TRX reports, the retry reports and each project's origin
+        # (eng/test-results.py; docs/feature-release-tracking-spec.html "Which test checked which promise?"). It runs
+        # whether the tests passed or failed, once the reuse step has run, so a failure is recorded; with no TRX report
+        # it writes no file and fails the job, since a missing result gives no verdict.
+        if: always() && steps.tests.outcome != 'skipped'
+        shell: bash
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: |
+          "$PYTHON" -IB eng/test-results.py "${{ matrix.rid }}" "TestResults/${{ matrix.rid }}" "evidence/tests-${{ matrix.rid }}.json" \
+            --reruns evidence/unstable-reruns
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1691,6 +1733,8 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
+            # Every test method's outcome on this target (eng/test-results.py).
+            evidence/tests-*.json
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             # A reused test project's results carry the run, attempt and commit that produced them (ci-test-reuse).
             TestResults/${{ matrix.rid }}/**/origin.json
@@ -2458,7 +2502,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: eng/test-devsetup.sh
-      - name: CI planning, probe launcher, rerun command, unstable-test rerun, work-item rule, coverage record and recording identity fixture tests (OS-independent, Linux only)
+      - name: CI planning, probe launcher, rerun command, unstable-test rerun, work-item rule, coverage record, test results and recording identity fixture tests (OS-independent, Linux only)
         if: runner.os == 'Linux'
         run: |
           bash eng/devsetup.sh install probe
@@ -2468,6 +2512,7 @@ jobs:
           python3 -IB eng/work/test_validate.py
           bash eng/test-coverage-gate.sh
           bash eng/test-rust-coverage-record.sh
+          python3 -IB eng/test-test-results.py
           python3 -IB eng/test-check-recording.py
           python3 -IB eng/test-diagnostics-sidecar.py
           python3 -IB eng/test-ci-record.py
@@ -2720,10 +2765,10 @@ jobs:
           eng/list-releases.sh "${{ github.repository }}" > "$RUNNER_TEMP/published.json"
           eng/release-check/check.sh "$RUNNER_TEMP/published.json" "$TAG" "$DENICE_ASSET_VERSION" dist
       # docs/feature-release-tracking-spec.html 11.1: the release record names this push's build, the work delivered
-      # since the previous release in this channel, and every file the release publishes by its hash; it also copies
-      # each coverage record into dist. It is signed with this workflow's identity and checked before anything is
-      # published: the signature against this exact push, the build against this run and attempt, every listed file
-      # against dist. Any failure stops the release.
+      # since the previous release in this channel, and by hash the six install zips, evidence.zip, the recordings and
+      # each target's test results and coverage records, which it copies into dist. A missing or failed target's file
+      # stops it. It is signed with this workflow's identity and checked before anything is published: the signature
+      # against this exact push, the build against this run and attempt, every listed file against dist.
       - name: Write and sign the release record
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2805,6 +2850,7 @@ jobs:
             release-record.json.cosign.bundle \
             coverage-*.json \
             rust-coverage-*.json \
+            tests-*.json \
             ${CERTS[@]+"${CERTS[@]}"} \
             ${TRUST[@]+"${TRUST[@]}"}
 

@@ -113,7 +113,7 @@ Write the cancellation reason in `cancellation:` in clean prose and get it appro
 
 ### 9. Report what a release delivered (`release-contents`, `availability`, `channel-independence`)
 
-Qualifying pushes to fast, dev and main publish Alpha, Beta and Stable. After a release publishes, read its signed `release-record.json` and post the release-report comment on each issue it lists under `delivered`. Verify it first with `python3 eng/work/release.py verify` against the downloaded release files, as the release job does. Its per-target test results read "unavailable" until the six-target test result files exist; say so in the report and never fill them in from elsewhere.
+Qualifying pushes to fast, dev and main publish Alpha, Beta and Stable. After a release publishes, read its signed `release-record.json` and post the release-report comment on each issue it lists under `delivered`. Verify it first with `python3 eng/work/release.py verify` against the downloaded release files, as the release job does. Each target's test results are the published `tests-<rid>.json` the record names by hash, with the run that produced them; never fill a result in from elsewhere.
 
 - **What a release delivered** (`release-contents`): the completed Features and fixes in its `delivered` list. Tasks and other partial work appear only under `history` and never mark a Feature as delivered.
 - **Where a Feature is available** (`availability`): in a channel only from the first published version in that channel whose record lists it. Before that, it is planned there, not installable.
