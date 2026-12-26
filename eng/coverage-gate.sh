@@ -99,7 +99,8 @@
 # and its result; the total of the counted modules; the .runsettings Exclude filters; the production .NET assemblies
 # (eng/obj/binary-categories.yaml, written by the build) that the .runsettings Include does not instrument, or null when
 # that file is absent; the hardware binding when hardware coverage was merged; the GitHub run, attempt and job that
-# wrote it; and, per test project, the origin.json a reused result carries (null: produced in its own test job).
+# wrote it; and, per test project, the origin.json a reused result or a restored artifact carries (null: produced in its
+# own test job).
 #
 # Exit codes: 0 every check passed; 1 a check failed, an input was refused or the coverage record could not be written;
 # 2 usage.
@@ -607,9 +608,15 @@ def project_dir(report):
     return os.path.dirname(os.path.dirname(report))
 
 def origin(report):
-    """The origin.json beside a restored test project's results (TestResults/RID/PROJECT/origin.json), as written."""
-    path = os.path.join(project_dir(report), "origin.json")
-    return json.load(open(path)) if os.path.isfile(path) else None
+    """Where a test project's results were produced, as written; None when this run's test job produced them. A project
+    reused by its test job carries origin.json beside its results (TestResults/RID/PROJECT/origin.json, ci-test-reuse);
+    a coverage artifact restored whole from an earlier run carries one at its root, three levels up (ci-proof-restore),
+    which covers each project without its own."""
+    for path in (os.path.join(project_dir(report), "origin.json"),
+                 os.path.join(project_dir(report), os.pardir, os.pardir, os.pardir, "origin.json")):
+        if os.path.isfile(path):
+            return json.load(open(path))
+    return None
 
 reports = [line for line in open(os.path.join(work, 'reports.txt')).read().splitlines() if line]
 document = {

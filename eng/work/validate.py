@@ -12,8 +12,9 @@
                                                               check the pull requests a push or merge-queue group brings
                                                               to <branch>, with the work each promotion or back-merge
                                                               carries (--queue rechecks each direct one in full)
-  validate.py pulls --commit <sha> --branch <name>            print the pull requests that brought a pushed commit to its
-                                                              branch, as JSON numbers (the version job's ci-source.json)
+  validate.py pulls --base-sha <sha> --head-sha <sha> --branch <name>
+                                                              print the pull requests a push brought, as JSON numbers
+                                                              (the version job's ci-source.json; work-check's reading)
   validate.py complete --base-sha <sha> --head-sha <sha> --base <ref> --branch <branch> --run <id> --attempt <n> [--post]
                                                               after the required checks pass on working or main, print
                                                               (and with --post, write) the completion records the push
@@ -400,11 +401,6 @@ def parent_row(line):
     return tuple((line.split() + [None, None])[:3])
 
 
-def commit_row(commit):
-    """The commit as (commit, first parent, second parent)."""
-    return parent_row(git("rev-list", "--parents", "-n", "1", commit, what=f"read the parents of {commit}"))
-
-
 def mainline(base_sha, head_sha, exclude=()):
     """Each commit on the first-parent line from base to head, newest first, as (commit, first parent, second parent):
     the second parent is the head a pull request brought, None when the commit is not a merge. Commits the `exclude`
@@ -603,10 +599,10 @@ def main(argv=None, github=None, out=sys.stdout):
     span.add_argument("--branch", required=True, choices=PROTECTED_BRANCHES, help="the branch the commits are on")
     span.add_argument("--queue", action="store_true", help="recheck each pull request in full (merge queue)")
     span.add_argument("--record", help="write the work the commits bring, as JSON, for the run record")
-    pulls = commands.add_parser("pulls", help="print, as JSON, the numbers of the pull requests that brought a pushed commit "
-                                              "to its branch")
-    pulls.add_argument("--commit", required=True)
-    pulls.add_argument("--branch", required=True, help="the branch the commit was pushed to")
+    pulls = commands.add_parser("pulls", help="print, as JSON, the numbers of the pull requests a push brought to its branch")
+    pulls.add_argument("--base-sha", required=True, help="the branch's commit before the push")
+    pulls.add_argument("--head-sha", required=True, help="the pushed commit")
+    pulls.add_argument("--branch", required=True, help="the branch pushed to")
     complete = commands.add_parser("complete", help="write the completion records a push to working earns")
     complete.add_argument("--base-sha", required=True)
     complete.add_argument("--head-sha", required=True)
@@ -619,9 +615,8 @@ def main(argv=None, github=None, out=sys.stdout):
     github = github or GitHub()
     try:
         if args.command == "pulls":
-            commit, _, second = commit_row(args.commit)
-            print(json.dumps([pr["number"] for pr in merging_pulls(github, commit, second, args.branch, queue=False)]),
-                  file=out)
+            brought = brought_pulls(github, args.base_sha, args.head_sha, args.branch)
+            print(json.dumps([pr["number"] for pr in brought.pulls]), file=out)
             return 0
         vocabulary = workitem.Vocabulary.read(read_rule_file("vocabulary.yaml", args.base, out))
         people = workitem.read_people(read_rule_file("people.yaml", args.base, out))

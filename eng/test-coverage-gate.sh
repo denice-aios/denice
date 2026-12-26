@@ -168,7 +168,23 @@ diff "$fixtures/linux-arm64/gate.out" "$work/uncategorized.out" || fail "uncateg
 check uncategorized "$work/records/uncategorized.json" null || fail "uncategorized: the record disagrees with the gate"
 ok "without the build's categories file: not-instrumented is null"
 
-# 4. No --json.
+# 4. A coverage artifact restored whole from an earlier run: its root origin.json covers each project without its own.
+cp -R "$work/reports-linux-arm64" "$work/reports-restored"
+printf '{"run": 51080000000, "attempt": 1, "sha": "%s"}\n' "$(printf 'b%.0s' {1..40})" > "$work/reports-restored/origin.json"
+if PATH="$work/bin:$PATH" SUMMARIES="$fixtures/linux-arm64" GITHUB_RUN_ID=51090000123 GITHUB_RUN_ATTEMPT=3 GITHUB_JOB=coverage \
+     bash "$work/repo/eng/coverage-gate.sh" --target linux-arm64 --json "$work/records/restored.json" "$work/reports-restored" \
+     > "$work/restored.out" 2> "$work/restored.err"; then fail "restored: expected the linux-arm64 gate's exit 1"; fi
+python3 -I - "$work/records/restored.json" <<'PY' || fail "restored: the record does not name each project's origin"
+import json, sys
+reports = json.load(open(sys.argv[1]))["reports"]
+want = {"Denice.CrossPlatform.Tests": {"run": 51080000000, "attempt": 1, "sha": "b" * 40},
+        "Denice.Tests": {"run": 51090000000, "attempt": 2, "sha": "a" * 40}}
+if reports != want:
+    sys.exit(f"reports {reports}")
+PY
+ok "a restored coverage artifact: each project without its own origin.json takes the artifact's"
+
+# 5. No --json.
 records_before="$(ls "$work/records")"
 gate plain "$work/repo" linux-arm64 1
 diff "$fixtures/linux-arm64/gate.out" "$work/plain.out" || fail "without --json: the gate's lines changed"

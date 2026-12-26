@@ -203,16 +203,20 @@ class MergingPulls(unittest.TestCase):
 
 
 class PullsCommand(unittest.TestCase):
-    def test_prints_the_pull_requests_that_brought_a_pushed_commit(self):
+    def test_prints_every_pull_request_a_push_brought(self):
+        # A merge-queue push lands several merges at once; an open pull request whose head is the pushed commit is not
+        # one of them.
         with History() as history:
-            head = history.head(history.tip("working"), "change")
-            history.merge("working", head, merged(482, GOOD_BODY))
+            before = history.tip("working")
+            working_with(history, merged(482, GOOD_BODY), merged(483, GOOD_BODY))
             github = history.github()
             pushed = history.tip("working")
             github.commits[pushed] += [merged(600, GOOD_BODY, merged_at=None) | {"head_sha": pushed}]
             with history.published():
-                self.assertEqual(run(github, "pulls", "--commit", pushed, "--branch", "working"), (0, "[482]\n"))
-                self.assertEqual(run(github, "pulls", "--commit", pushed, "--branch", "fast"), (0, "[]\n"))
+                self.assertEqual(run(github, "pulls", "--base-sha", before, "--head-sha", pushed, "--branch", "working"),
+                                 (0, "[482, 483]\n"))
+                self.assertEqual(run(github, "pulls", "--base-sha", before, "--head-sha", pushed, "--branch", "fast"),
+                                 (0, "[]\n"))
 
 
 class RequestCommand(unittest.TestCase):
@@ -765,7 +769,7 @@ class Promotions(unittest.TestCase):
             github = history.github(*feature_and_task())
             github.commits[pushed] = [{**merged(600, GOOD_BODY, merged_at=None), "head_sha": pushed}]
             with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
-                code, out = run(github, "complete", "--base-sha", before, "--head-sha", pushed, "--base", "origin/working",
+                code, out = run(github, "complete", "--base-sha", before, "--head-sha", pushed, "--base", before,
                                 "--branch", "working", "--run", "1", "--attempt", "1")
         self.assertEqual(code, 0, out)
         self.assertNotIn("/denice", out, "an open pull request delivered nothing")
