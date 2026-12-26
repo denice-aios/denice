@@ -130,7 +130,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.result["targets"], ["osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"])
         self.assertEqual(len(self.result["jobs"]), 46)
         self.assertEqual((self.result["tests"], self.result["coverage"], self.result["recordings"], self.result["ledger"]),
-                         ({}, {}, [], None))
+                         ({}, {}, {}, None))
 
     def test_jobs_carry_names_results_and_times_only(self):
         for entry in self.result["jobs"]:
@@ -272,8 +272,27 @@ class ResultFiles(unittest.TestCase):
         self.assertEqual(result["coverage"], {
             "linux-x64": {"covered": 11597, "testable": 12056, "file": "coverage-linux-x64.json"},
             "win-x64": {"covered": UNAVAILABLE, "testable": UNAVAILABLE, "file": "coverage-win-x64.json"}})
-        self.assertEqual(result["recordings"], ["diagnostics-macos.json"])
+        self.assertEqual(result["recordings"], {"macos": "diagnostics-macos.json"})
         self.assertEqual(result["ledger"], "test-ledger.json")
+
+    def test_coverage_records_and_recordings_come_from_this_runs_artifacts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "coverage-json-linux-x64").mkdir()
+            Path(folder, "coverage-json-linux-x64", "coverage-linux-x64.json").write_text(json.dumps({"covered": 5, "testable": 8}))
+            Path(folder, "diagnostics-linux").mkdir()
+            Path(folder, "diagnostics-linux", "diagnostics-linux.json").write_text("{}")
+            # coverage-json-win-x64 and diagnostics-macos are in the run but cannot be downloaded.
+            github = FakeGitHub(ALL | {"coverage-json-linux-x64", "coverage-json-win-x64", "diagnostics-linux",
+                                       "diagnostics-macos"}, folder=folder)
+            result = build(github)
+        self.assertEqual(result["coverage"], {
+            "linux-x64": {"covered": 5, "testable": 8, "file": "coverage-linux-x64.json"},
+            "win-x64": {"covered": UNAVAILABLE, "testable": UNAVAILABLE, "file": "coverage-win-x64.json"}})
+        self.assertEqual(result["recordings"], {"linux": "diagnostics-linux.json", "macos": UNAVAILABLE})
+
+    def test_unlisted_artifacts_make_coverage_and_recordings_unavailable(self):
+        result = build(FakeGitHub(None))
+        self.assertEqual((result["coverage"], result["recordings"]), (UNAVAILABLE, UNAVAILABLE))
 
 
 if __name__ == "__main__":

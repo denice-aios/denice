@@ -39,8 +39,12 @@ PENDING = {"queued": "queued", "waiting": "queued", "pending": "queued", "reques
 # (eng/coverage-gate.sh), a system's recording sidecar (eng/run-diagnostics.sh) and the test ledger.
 TESTS = re.compile(r"tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 COVERAGE = re.compile(r"coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
-RECORDING = re.compile(r"diagnostics-(?:macos|linux|windows)\.json")
+RECORDING = re.compile(r"diagnostics-(?P<os>macos|linux|windows)\.json")
 LEDGER = "test-ledger.json"
+# This run's artifacts that carry them: each target's coverage record (the coverage job) and each system's recording
+# with its sidecar (eng/run-diagnostics.sh).
+COVERAGE_ARTIFACT = re.compile(r"coverage-json-(?P<rid>[a-z0-9]+-[a-z0-9]+)")
+RECORDING_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|linux|windows)")
 
 
 class GitHub:
@@ -249,22 +253,40 @@ def units_part(plan, gate, outcome, jobs, workflow, needs):
     return units
 
 
-def results_part(folder):
-    """The result files present in the results folder, by file name. A target without a file has no entry (its job has
-    not written one); a coverage file that cannot be read keeps its name with its totals unavailable."""
-    parts = {"tests": {}, "coverage": {}, "recordings": [], "ledger": None}
+def coverage_entry(summary, file):
+    """A coverage record's totals by file name; totals unavailable when the file cannot be read."""
+    totals = {key: summary.get(key, UNAVAILABLE) if isinstance(summary, dict) else UNAVAILABLE
+              for key in ("covered", "testable")}
+    return {**totals, "file": file}
+
+
+def results_part(folder, github=None, run_id=None, names=None):
+    """The result files of this run, by file name: the coverage records and recording sidecars from this run's
+    artifacts, and any result file in the results folder. A target or system without a file has no entry (its job has
+    not written one). An artifact the run holds that cannot be downloaded or read is listed as unavailable, never left
+    out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable."""
+    parts = {"tests": {}, "coverage": {}, "recordings": {}, "ledger": None}
+    if github is not None:
+        if names is None:
+            parts["coverage"] = parts["recordings"] = UNAVAILABLE
+        else:
+            for name in sorted(names):
+                if coverage := COVERAGE_ARTIFACT.fullmatch(name):
+                    file = f"coverage-{coverage['rid']}.json"
+                    parts["coverage"][coverage["rid"]] = coverage_entry(read_json(github.download(run_id, name), file), file)
+                elif recording := RECORDING_ARTIFACT.fullmatch(name):
+                    file = f"{name}.json"
+                    readable = available(read_json(github.download(run_id, name), file))
+                    parts["recordings"][recording["os"]] = file if readable else UNAVAILABLE
     if folder is None:
         return parts
     for path in sorted(Path(folder).rglob("*.json")):
         if tests := TESTS.fullmatch(path.name):
             parts["tests"][tests["rid"]] = path.name
-        elif coverage := COVERAGE.fullmatch(path.name):
-            summary = read_json(path.parent, path.name)
-            totals = {key: summary.get(key, UNAVAILABLE) if isinstance(summary, dict) else UNAVAILABLE
-                      for key in ("covered", "testable")}
-            parts["coverage"][coverage["rid"]] = {**totals, "file": path.name}
-        elif RECORDING.fullmatch(path.name):
-            parts["recordings"].append(path.name)
+        elif (coverage := COVERAGE.fullmatch(path.name)) and isinstance(parts["coverage"], dict):
+            parts["coverage"][coverage["rid"]] = coverage_entry(read_json(path.parent, path.name), path.name)
+        elif (recording := RECORDING.fullmatch(path.name)) and isinstance(parts["recordings"], dict):
+            parts["recordings"][recording["os"]] = path.name
         elif path.name == LEDGER:
             parts["ledger"] = LEDGER
     return parts
@@ -292,7 +314,7 @@ def build_record(env, github, workflow, needs, results=None):
         "targets": targets_part(plan),
         "jobs": jobs_part(jobs, workflow),
         "units": units_part(plan, gate, outcome, jobs, workflow, needs),
-        **results_part(results),
+        **results_part(results, github, run_id, names),
     }
 
 

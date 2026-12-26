@@ -41,11 +41,22 @@ class FakeGitHub:
         self.nodes = {n["number"]: n for n in nodes}
         self.pulls = pulls or {}
         self.commits = {}
+        self.foreign_runs = set()   # runs that are not CI push runs on working
+        self.unreadable = set()     # issue numbers GitHub fails to return
+        self.unchecked = set()      # pull request heads without a passing work-check
 
     def issue(self, number):
+        if number in self.unreadable:
+            raise validate.Unreadable(f"could not read #{number} from GitHub: HTTP 502")
         if number not in self.nodes:
-            raise validate.Unreadable(f"could not read #{number} from GitHub: no such issue")
+            raise validate.NoSuchIssue(f"#{number} is not an issue in denice-aios/denice")
         return validate.issue_from_graphql(self.nodes[number])
+
+    def ci_push_run(self, run):
+        return run not in self.foreign_runs
+
+    def work_check_passed(self, sha):
+        return sha not in self.unchecked
 
     def all_issues(self):
         return [validate.issue_from_graphql(n) for n in self.nodes.values()]
@@ -127,9 +138,16 @@ class IssueCommand(unittest.TestCase):
         self.assertIn("the public text changed after it was approved", out)
 
     def test_unreadable_github_never_passes(self):
-        code, out = run(FakeGitHub(), "issue", "999")
+        github = FakeGitHub()
+        github.unreadable.add(999)
+        code, out = run(github, "issue", "999")
         self.assertEqual(code, 2)
         self.assertIn("could not read #999 from GitHub", out)
+
+    def test_an_issue_that_does_not_exist_is_named(self):
+        code, out = run(FakeGitHub(), "issue", "999")
+        self.assertEqual(code, 2)
+        self.assertIn("#999 is not an issue in denice-aios/denice", out)
 
     def test_missing_block(self):
         raw = node(410, "Feature", TABS)
@@ -202,6 +220,13 @@ def feature_and_task(task_state="OPEN", task_reason=None, approve_task=True):
     return feature, (approved(task) if approve_task else task)
 
 
+def ci_record(raw, text, run=51234567890, edited=False):
+    """Adds a completion record posted as github-actions, naming `run`."""
+    raw["comments"]["nodes"].append({"databaseId": 77, "author": {"login": "github-actions"},
+                                     "body": text.replace("run 51234567890", f"run {run}"),
+                                     "createdAt": "2026-12-24T10:00:00Z", "lastEditedAt": "2026-12-24T11:00:00Z" if edited else None})
+
+
 def task_pr_comments(raw, approved_at, request_for=None, approve_id=None):
     """Adds a separate-Task-PR request (for issue `request_for`, default the Task itself) and the developer's approval."""
     item = validate.issue_from_graphql(raw)
@@ -216,11 +241,11 @@ def task_pr_comments(raw, approved_at, request_for=None, approve_id=None):
     return raw
 
 
-def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}):
-    github.pulls[number] = {"number": number, "body": body, "createdAt": OPENED, "baseRefName": "x"}
+def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}, base="origin/x"):
+    github.pulls[number] = {"number": number, "body": body, "createdAt": OPENED, "baseRefName": base.split("/", 1)[1]}
     with patch.object(validate, "read_enforcement", return_value=enforcement), \
             patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-        return run(github, "pr", "--number", str(number), "--base", "origin/x")
+        return run(github, "pr", "--number", str(number), "--base", base)
 
 
 class Enforcement(unittest.TestCase):
@@ -276,7 +301,7 @@ class PullRequestCommand(unittest.TestCase):
         code, out = pr(FakeGitHub(feature, task), GOOD_BODY)
         self.assertEqual(code, 1)
         self.assertIn("#411 (Task) has no parent Feature.", out)
-        self.assertIn("#411: the Task has no public summary.", out)
+        self.assertIn("#411 has no public summary. Add \"summary:\" to its denice-work block and approve it.", out)
 
     def test_unapproved_issue(self):
         feature, task = feature_and_task(approve_task=False)
@@ -314,7 +339,35 @@ class PullRequestCommand(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("#410: this pull request completes the Feature, but its Task #411 is neither completed by this "
                       "pull request nor already completed on working.", out)
-        self.assertEqual(pr(FakeGitHub(*feature_and_task("CLOSED", "COMPLETED")), body_)[0], 0)
+        # A manual close proves nothing; CI's completion record from a CI push run on working does.
+        self.assertEqual(pr(FakeGitHub(*feature_and_task("CLOSED", "COMPLETED")), body_)[0], 1)
+        feature, task = feature_and_task()
+        ci_record(task, "/denice completed #411\ncommit abc1234  run 51234567890  attempt 1")
+        self.assertEqual(pr(FakeGitHub(feature, task), body_)[0], 0)
+        foreign = FakeGitHub(feature, task)
+        foreign.foreign_runs.add(51234567890)
+        self.assertEqual(pr(foreign, body_)[0], 1, "a record naming another workflow's run proves nothing")
+        feature, task = feature_and_task()
+        ci_record(task, "/denice completed #411\ncommit abc1234  run 51234567890  attempt 1", edited=True)
+        self.assertEqual(pr(FakeGitHub(feature, task), body_)[0], 1, "an edited record proves nothing")
+        # A cancelled Task is not required.
+        self.assertEqual(pr(FakeGitHub(*feature_and_task("CLOSED", "NOT_PLANNED")), body_)[0], 0)
+
+    def test_an_issue_github_cannot_return_stops_the_check(self):
+        github = FakeGitHub(*feature_and_task())
+        github.unreadable.add(411)
+        code, out = pr(github, GOOD_BODY)
+        self.assertEqual(code, 2)
+        self.assertIn("could not read #411 from GitHub", out)
+
+    def test_a_fix_into_main_must_name_a_bug_or_feature(self):
+        feature, task = feature_and_task()
+        only_task = GOOD_BODY.replace("- #410 completes  tabs-r1 tabs-r3\n", "")
+        task_pr_comments(task, "2026-12-22T08:00:00Z")
+        code, out = pr(FakeGitHub(feature, task), only_task, base="origin/main")
+        self.assertEqual(code, 1)
+        self.assertIn("A fix straight into main must name a Bug or a Feature in its Work: block.", out)
+        self.assertEqual(pr(FakeGitHub(*feature_and_task()), GOOD_BODY, base="origin/main")[0], 0)
 
     def test_impact_and_verification_are_required(self):
         code, out = pr(FakeGitHub(*feature_and_task()), GOOD_BODY.replace("Impact:", "Effect:"))
@@ -322,8 +375,14 @@ class PullRequestCommand(unittest.TestCase):
         self.assertIn('needs an "Impact:" line', out)
 
 
-def merged(number, body_, merged_at="2026-12-23T09:00:00Z"):
-    return {"number": number, "body": body_, "createdAt": "2026-12-22T09:00:00Z", "mergedAt": merged_at, "state": "closed"}
+def merged(number, body_, merged_at="2026-12-23T09:00:00Z", head="x", base="working"):
+    return {"number": number, "body": body_, "createdAt": "2026-12-22T09:00:00Z", "mergedAt": merged_at, "state": "closed",
+            "head": head, "base": base, "head_sha": f"head-{number}"}
+
+
+def line(*commits):
+    """A first-parent line of merges, newest first, whose second parents are the given commits."""
+    return [(f"m-{commit}", f"p-{commit}", commit) for commit in commits]
 
 
 class Promotions(unittest.TestCase):
@@ -334,7 +393,7 @@ class Promotions(unittest.TestCase):
         github.pulls[500] = {"number": 500, "body": body_, "createdAt": OPENED, "baseRefName": "fast", "headRefName": "working",
                              "baseRefOid": "b" * 40, "headRefOid": "h" * 40}
         with patch.object(validate, "read_enforcement", return_value=enforcement), \
-                patch.object(validate, "mainline", return_value=["c2", "c1"]), \
+                patch.object(validate, "mainline", return_value=line("c2", "c1")), \
                 patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
             return run(github, "pr", "--number", "500", "--base", "origin/fast")
 
@@ -343,6 +402,14 @@ class Promotions(unittest.TestCase):
         github.commits = {"c1": [merged(482, GOOD_BODY)], "c2": [merged(266, "an exempt pull request")]}
         code, out = self.promotion(github)
         self.assertEqual(code, 0, out)
+
+    def test_promotion_bringing_a_pull_request_merged_without_a_passing_work_check_fails(self):
+        github = FakeGitHub()
+        github.commits = {"c1": [merged(482, GOOD_BODY)]}
+        github.unchecked.add("head-482")
+        code, out = self.promotion(github)
+        self.assertEqual(code, 1)
+        self.assertIn("PR #482: it merged without a passing work-check.", out)
 
     def test_promotion_bringing_an_unlinked_pull_request_fails(self):
         github = FakeGitHub()
@@ -367,11 +434,43 @@ class Promotions(unittest.TestCase):
         github = FakeGitHub(*feature_and_task(approve_task=False))
         github.commits = {"c1": [merged(482, GOOD_BODY, merged_at=None)]}
         with patch.object(validate, "read_enforcement", return_value={"start": "2026-12-01T00:00:00Z", "exempt-prs": []}), \
-                patch.object(validate, "mainline", return_value=["c1"]), \
+                patch.object(validate, "mainline", return_value=line("c1")), \
                 patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
             code, out = run(github, "range", "--base-sha", "b" * 40, "--head-sha", "h" * 40, "--base", "origin/working", "--queue")
         self.assertEqual(code, 1)
         self.assertIn("PR #482: #411: the public text has no approval.", out)
+
+
+    def promoted(self, *extra_args):
+        """fast gains one merge, the promotion #500 from working, which brought #100 (merged before enforcement started),
+        #482 (linked) and #483 (merged after the start with no Work: block)."""
+        github = FakeGitHub(*feature_and_task(approve_task=False))
+        promotion = merged(500, "Promote working to fast", head="working", base="fast")
+        github.commits = {"w": [merged(483, "no block"), promotion], "c100": [merged(100, "old", merged_at="2026-11-01T00:00:00Z")],
+                          "c482": [merged(482, GOOD_BODY)], "c483": [merged(483, "no block")]}
+        lines = {("b" * 40, "h" * 40): [("m500", "f", "w")], ("f", "w"): line("c483", "c482", "c100")}
+        with patch.object(validate, "read_enforcement", return_value={"start": "2026-12-01T00:00:00Z", "exempt-prs": []}), \
+                patch.object(validate, "mainline", side_effect=lambda base, head: lines[(base, head)]), \
+                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+            return run(github, "range", "--base-sha", "b" * 40, "--head-sha", "h" * 40, "--base", "origin/fast", *extra_args)
+
+    def test_a_merged_promotion_brings_every_pull_request_it_carried(self):
+        code, out = self.promoted()
+        self.assertEqual(code, 1)
+        self.assertIn("carried: PR #482 completes #410", out)
+        self.assertIn("PR #483: The description has no \"Work:\" block", out)
+        self.assertNotIn("PR #500:", out, "the promotion itself needs a block only for a change made during the move")
+        self.assertNotIn("PR #100:", out, "merged before enforcement started")
+        self.assertIn("the 4 pull request(s)", out)
+
+    def test_a_promotion_in_the_merge_queue_checks_its_carried_work_as_carried(self):
+        code, out = self.promoted("--queue")
+        self.assertEqual(code, 1)
+        self.assertIn("PR #483: The description has no \"Work:\" block", out)
+        self.assertNotIn("PR #500:", out, "the promotion itself needs a block only for a change made during the move")
+        # #482 passed when it merged into working; the queue does not recheck its Task approval in full.
+        self.assertNotIn("PR #482: #411: the public text has no approval.", out)
+        self.assertNotIn("PR #100:", out)
 
 
 class CompleteCommand(unittest.TestCase):
@@ -379,7 +478,7 @@ class CompleteCommand(unittest.TestCase):
 
     def complete(self, github, *pulls):
         github.commits = {f"c{i}": [pr] for i, pr in enumerate(pulls)}
-        with patch.object(validate, "mainline", return_value=[f"c{i}" for i in reversed(range(len(pulls)))]), \
+        with patch.object(validate, "mainline", return_value=line(*[f"c{i}" for i in reversed(range(len(pulls)))])), \
                 patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
             code, out = run(github, "complete", "--base-sha", "b" * 40, "--head-sha", "abc1234", "--base", "origin/working",
                             "--run", "51234567890", "--attempt", "1")
@@ -435,7 +534,8 @@ class Mainline(unittest.TestCase):
             git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "direct")
             direct = git("rev-parse", "HEAD")
             with patch.object(validate.workitem, "ROOT", Path(repo)):
-                self.assertEqual(validate.mainline(base, direct), [direct, head])
+                merge = git("rev-parse", "HEAD^")
+                self.assertEqual(validate.mainline(base, direct), [(direct, merge, None), (merge, base, head)])
 
 
 if __name__ == "__main__":

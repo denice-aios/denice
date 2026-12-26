@@ -134,8 +134,15 @@ def _text(value):
     return isinstance(value, str) and value.strip() != ""
 
 
-def _requirement_ids(entries):
+def requirement_ids(entries):
     return [entry.get("id") for entry in entries if isinstance(entry, dict)]
+
+
+def owned_requirements(issue, block):
+    """The requirement names an issue's work covers: a Feature's (or Bug's) own requirement ids, or the names a Task
+    lists from its parent."""
+    entries = block.get("requirements") or []
+    return set(entries) if issue.type == "Task" else set(requirement_ids(entries))
 
 
 def check_block(issue, block, vocabulary, parent_block=None):
@@ -153,7 +160,7 @@ def check_block(issue, block, vocabulary, parent_block=None):
         add(f"{n}: the issue has no work type. Set its GitHub issue type to Feature, Task or Bug.")
         return problems
     if not _text(block.get("summary")):
-        add(f"{n}: the {issue.type} has no public summary. Add \"summary:\" to its denice-work block.")
+        add(f"{n} has no public summary. Add \"summary:\" to its denice-work block and approve it.")
     if not _text(issue.title):
         add(f"{n}: the {issue.type} has no public title.")
 
@@ -215,7 +222,8 @@ def check_block(issue, block, vocabulary, parent_block=None):
 
     if issue.type == "Task":
         if issue.parent is None:
-            add(f"{n} (Task) has no parent Feature. Add it as a sub-issue of its Feature.")
+            add(f"{n} (Task) has no parent Feature. Add it as a sub-issue of its Feature: gh api -X POST "
+                f"repos/denice-aios/denice/issues/<Feature number>/sub_issues -f sub_issue_id=<id of {n}>")
         elif issue.parent.type != "Feature":
             add(f"{n} (Task) has parent #{issue.parent.number}, which is a {issue.parent.type or 'issue without a type'}. A Task's parent is a Feature.")
         for child in issue.children:
@@ -225,7 +233,7 @@ def check_block(issue, block, vocabulary, parent_block=None):
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             add(f"{n}: a Task's \"requirements:\" lists its parent's requirement names, such as \"[tabs-r1]\".")
         elif parent_block is not None:
-            owned = set(_requirement_ids(parent_block.get("requirements") or []))
+            owned = set(requirement_ids(parent_block.get("requirements") or []))
             for name in names:
                 if name not in owned:
                     add(f"{n}: {name} is not a requirement of #{issue.parent.number}. A Task works within its parent's "
@@ -342,8 +350,8 @@ def check_approval(issue, block, people):
     state.current = state.approved_hash == state.current_hash
     if state.approved is not None:
         approved = json.loads(state.approved)
-        kept = set(_requirement_ids(block.get("requirements") or [])) | set(_requirement_ids(block.get("retired") or []))
-        for name in _requirement_ids(approved.get("requirements") or []) + _requirement_ids(approved.get("retired") or []):
+        kept = set(requirement_ids(block.get("requirements") or [])) | set(requirement_ids(block.get("retired") or []))
+        for name in requirement_ids(approved.get("requirements") or []) + requirement_ids(approved.get("retired") or []):
             if name and name not in kept:
                 state.problems.append(f"{n}: {name} was in the approved text and is now missing. Move it to "
                                       "\"retired:\" instead of deleting it.")
@@ -351,7 +359,8 @@ def check_approval(issue, block, people):
     for comment in sorted(issue.comments, key=lambda c: c.created):
         body = comment.body.strip()
         match = CHALLENGE.match(body)
-        if match:
+        if match and comment.author in people and not comment.edited:
+            # The repository is public: only a listed developer's challenge holds the work (requirement acceptance).
             challenged[match.group(1)] = comment.created
             continue
         match = RESOLVE.match(body)
@@ -403,30 +412,42 @@ def completion_record(issue, block, commit, run, attempt):
     return f"/denice development #{issue.number}\n{head}\nlocked {locked}"
 
 
-def records(issue):
-    """The issue's completion records posted by CI: (kind, {name: hash} locked by a Development record)."""
+def records(issue, trusted=lambda run: True):
+    """The issue's completion records posted by CI: (kind, {name: hash} locked by a Development record). `trusted` is
+    asked whether the run a record names is a push run of CI on working; any other workflow run could post a comment as
+    github-actions, so a record from it proves nothing."""
     found = []
     for comment in issue.comments:
-        if comment.author != CI_AUTHOR:
+        if comment.author != CI_AUTHOR or comment.edited:
             continue
         body = comment.body.strip()
-        match = DEVELOPMENT.match(body)
-        if match and int(match.group(1)) == issue.number:
+        match = DEVELOPMENT.match(body) or COMPLETED.match(body)
+        if not match or int(match.group(1)) != issue.number or not trusted(int(match.group(3))):
+            continue
+        if match.re is DEVELOPMENT:
             pairs = match.group(5).split()
             found.append(("development", {pairs[i]: pairs[i + 1][len("sha256:"):] for i in range(0, len(pairs), 2)}))
-            continue
-        match = COMPLETED.match(body)
-        if match and int(match.group(1)) == issue.number:
+        else:
             found.append(("completed", {}))
     return found
 
 
-def check_locked(issue, block):
+def cancelled(issue):
+    return issue.state == "CLOSED" and issue.state_reason == "NOT_PLANNED"
+
+
+def work_done(issue, completing=(), trusted=lambda run: True):
+    """Whether an issue's work is complete on working: a pull request in hand completes it, or CI has recorded it. A
+    manual close proves nothing (requirement feature-completion)."""
+    return issue.number in completing or bool(records(issue, trusted))
+
+
+def check_locked(issue, block, trusted=lambda run: True):
     """A requirement locked by the Development record cannot change, move to retired or disappear (requirement
     lock-at-development); a later change needs a new Feature that corrects this one (requirement revert-work)."""
     problems = []
     current = {e.get("id"): e for e in block.get("requirements") or [] if isinstance(e, dict)}
-    for kind, locked in records(issue):
+    for kind, locked in records(issue, trusted):
         for name, digest in locked.items():
             entry = current.get(name)
             if entry is None or requirement_hash(entry) != digest:

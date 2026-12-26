@@ -23,7 +23,7 @@ The agent never does these, even though it works under the same GitHub account t
 - Approving public wording, by posting `/denice approve public sha256:<hash>`. The one exception is a Task description inside its parent Feature's approved requirements (step 11).
 - Accepting a demonstration exception (step 7).
 - Resolving a challenge, by posting `/denice resolve <moniker>` (step 12).
-- Approving a new benefit element in `eng/work/vocabulary.yaml`; that takes a repository administrator (step 5).
+- Approving a new benefit element in `eng/work/vocabulary.yaml`; that takes a Denice administrator's code-owner review (step 5).
 
 CI can check which account posted a reply and the exact text it approved. It cannot check who typed it. The developer has accepted that limitation (`publication-approval`); the agent's part is never to post these replies.
 
@@ -86,7 +86,7 @@ Before editing the requirements of an existing Feature, look for a CI comment st
 ### 5. Set the systems and keep to the vocabulary (`feature-platforms`, `validate-work`)
 
 - `systems:` lists the operating systems the team intends to support, from macOS, Windows and Linux (`feature-platforms`).
-- Use only names in `eng/work/vocabulary.yaml`. CI reads that file from the pull request's base branch, so a change that adds a name and uses it cannot approve itself. Adding a benefit element needs a repository administrator's approval; ask for it and wait (`validate-work`).
+- Use only names in `eng/work/vocabulary.yaml`. CI reads that file from the pull request's base branch, so a change that adds a name and uses it cannot approve itself. Adding a benefit element needs a Denice administrator's sign-off: the administrator owns `vocabulary.yaml` in `.github/CODEOWNERS`, so the pull request that adds the element waits for that code-owner review. Ask for it and wait (`validate-work`).
 
 ### 6. Fill the denice-work block (`validate-work`)
 

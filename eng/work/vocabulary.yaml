@@ -1,6 +1,8 @@
 # The names a denice-work block may use. CI reads this file from the base branch of a pull request, never from the
 # pull request's own head, so a change that adds a name here and uses it in an issue cannot approve itself: the name
-# counts only after a change to this file has merged with a repository administrator's approval.
+# counts only after the change to this file has merged. A Denice administrator signs off each addition: .github/CODEOWNERS
+# names the administrator as this file's owner, and the protected branches' "Require review from Code Owners" rule
+# makes that review required before the change merges.
 version: 1
 
 # The six AIOS guarantees (requirement guarantee-scope; The Adaptive AI Enterprise, chapter 8).

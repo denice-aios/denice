@@ -571,16 +571,13 @@ PY
 
 # The coverage record (--json), once the gate has counted every module (see the header).
 if [ -n "$JSON_OUT" ] && [ -f "$WORK/modules.json" ]; then
-  "$PYTHON" - "$WORK" "$JSON_OUT" "$TARGET" "$TREE" "${HARDWARE_DIR:+$HARDWARE_DIR/binding.json}" "$REPO_ROOT/eng/obj/binary-categories.yaml" <<'PY'
+  PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" - "$WORK" "$JSON_OUT" "$TARGET" "$TREE" "${HARDWARE_DIR:+$HARDWARE_DIR/binding.json}" "$REPO_ROOT/eng/obj/binary-categories.yaml" <<'PY'
 import json, os, re, sys
+from coverage_record import number, run_block, write
 
 work, out_path, target, tree, binding_path, categories_path = sys.argv[1:7]
 counted = json.load(open(os.path.join(work, 'modules.json')))
 filters = json.load(open(os.path.join(work, 'runsettings.json')))
-
-def number(value):
-    """A GitHub run id or attempt as a number; None where it is not set (a local run)."""
-    return int(value) if value else None
 
 def not_instrumented():
     """The production .NET assemblies the build lists that the .runsettings Include does not instrument; None (unknown,
@@ -624,13 +621,10 @@ document = {
     "excluded": filters["exclude"],
     "not-instrumented": not_instrumented(),
     "hardware": hardware(),
-    "run": {"id": number(os.environ.get("GITHUB_RUN_ID")), "attempt": number(os.environ.get("GITHUB_RUN_ATTEMPT")),
-            "job": os.environ.get("GITHUB_JOB") or None},
+    "run": run_block(),
     "reports": {os.path.basename(project_dir(r)): origin(r) for r in reports},
 }
-with open(out_path, "w") as out:
-    json.dump(document, out, indent=2)
-    out.write("\n")
+write(out_path, document)
 sys.stderr.write("coverage-gate: wrote the coverage record %s.\n" % out_path)
 PY
 fi

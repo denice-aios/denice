@@ -112,7 +112,7 @@
 # rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
 - id: rust-gate/macOS
   job: rust-gate
-  matrix: {os: macOS, runner: macos-latest}
+  matrix: {os: macOS, runner: macos-latest, rid: osx-arm64}
   gate: true
   stages: [fast, dev, main]
   source: rust
@@ -121,7 +121,7 @@
     - {name: evidence-rust-macOS, for: release}
 - id: rust-gate/Windows
   job: rust-gate
-  matrix: {os: Windows, runner: windows-latest}
+  matrix: {os: Windows, runner: windows-latest, rid: win-x64}
   gate: true
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
@@ -129,7 +129,7 @@
     - {name: evidence-rust-Windows, for: release}
 - id: rust-gate/Linux
   job: rust-gate
-  matrix: {os: Linux, runner: ubuntu-24.04-arm}
+  matrix: {os: Linux, runner: ubuntu-24.04-arm, rid: linux-arm64}
   gate: true
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]

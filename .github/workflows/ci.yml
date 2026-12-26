@@ -484,19 +484,9 @@ jobs:
             | tee "evidence/startup-times-${{ matrix.rid }}.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/retain-coverage
         with:
-          name: coverage-${{ matrix.rid }}
-          # The build's binary categories travel with the reports so the gate's coverage record can name the production
-          # assemblies that are not instrumented, and each reused project's origin.json names the run that produced it.
-          path: |
-            TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
-            TestResults/${{ matrix.rid }}/**/origin.json
-            eng/obj/binary-categories.yaml
-            !TestResults/${{ matrix.rid }}/**/In/**
-          if-no-files-found: error
-          overwrite: ${{ env.CI_PROBE == 'true' }}
-          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          rid: ${{ matrix.rid }}
       - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
         # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
@@ -550,6 +540,8 @@ jobs:
             evidence/gpu-tests-discovered-*.txt
             evidence/startup-times-*.txt
             **/TestResults/**/coverage.cobertura.xml
+            # A reused test project's results carry the run, attempt and commit that produced them (ci-test-reuse).
+            **/TestResults/**/origin.json
             !**/TestResults/**/In/**
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
@@ -935,15 +927,9 @@ jobs:
           save: ${{ steps.tests.outputs.save }}
       - name: Retain win-x64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/retain-coverage
         with:
-          name: coverage-win-x64
-          path: |
-            TestResults/win-x64/**/coverage.cobertura.xml
-            !TestResults/win-x64/**/In/**
-          if-no-files-found: error
-          overwrite: ${{ env.CI_PROBE == 'true' }}
-          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          rid: win-x64
       - name: End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1166,6 +1152,8 @@ jobs:
             evidence/*.binlog
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
+            # A reused test project's results carry the run, attempt and commit that produced them (ci-test-reuse).
+            **/TestResults/**/origin.json
             !**/TestResults/**/In/**
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
@@ -1488,15 +1476,9 @@ jobs:
           save: ${{ steps.tests.outputs.save }}
       - name: Retain linux-arm64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/retain-coverage
         with:
-          name: coverage-linux-arm64
-          path: |
-            TestResults/linux-arm64/**/coverage.cobertura.xml
-            !TestResults/linux-arm64/**/In/**
-          if-no-files-found: error
-          overwrite: ${{ env.CI_PROBE == 'true' }}
-          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          rid: linux-arm64
       - name: End-to-end loader test on linux-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
         # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
@@ -1549,6 +1531,8 @@ jobs:
             evidence/*.txt
             evidence/*.log
             **/TestResults/**/coverage.cobertura.xml
+            # A reused test project's results carry the run, attempt and commit that produced them (ci-test-reuse).
+            **/TestResults/**/origin.json
             !**/TestResults/**/In/**
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
@@ -1684,19 +1668,9 @@ jobs:
           save: ${{ steps.tests.outputs.save }}
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         if: env.PROBE_FILTERED != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: ./.github/actions/retain-coverage
         with:
-          name: coverage-${{ matrix.rid }}
-          # The build's binary categories travel with the reports so the gate's coverage record can name the production
-          # assemblies that are not instrumented, and each reused project's origin.json names the run that produced it.
-          path: |
-            TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
-            TestResults/${{ matrix.rid }}/**/origin.json
-            eng/obj/binary-categories.yaml
-            !TestResults/${{ matrix.rid }}/**/In/**
-          if-no-files-found: error
-          overwrite: ${{ env.CI_PROBE == 'true' }}
-          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          rid: ${{ matrix.rid }}
       - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1711,6 +1685,8 @@ jobs:
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
+            # A reused test project's results carry the run, attempt and commit that produced them (ci-test-reuse).
+            TestResults/${{ matrix.rid }}/**/origin.json
             !**/TestResults/**/In/**
             TestResults/${{ matrix.rid }}/**/*.trx
             TestResults/${{ matrix.rid }}/**/diag/*
@@ -1752,6 +1728,8 @@ jobs:
           checks: 'true'
       - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
         shell: bash
+        env:
+          DENICE_EXPECT_RID: ${{ matrix.rid }}  # names the per-crate coverage record, rust-coverage-<rid>.json
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Upload the Rust gate evidence (coverage, and the per-crate record rust-coverage-<rid>.json where the target is set)
         if: always()
@@ -2012,6 +1990,8 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      actions: read   # a completion record counts only when it names a CI push run on working
+      checks: read    # a carried pull request's work-check result on its head
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2051,6 +2031,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
+      actions: read   # a completion record counts only when it names a CI push run on working
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2573,8 +2554,9 @@ jobs:
         # macOS runs on every releasing stage (fast, dev, main); Linux and Windows on the stages whose plan holds their GPU unit (run here or restored
         # from its proof). Each one expected must be present, and is taken by its sidecar (docs/feature-release-tracking-spec.html:
         # "The release job takes recordings only by their sidecar"; "Verify the published file against the recorded hash"):
-        # eng/check-recording.py requires the sidecar's result to be PASS and the .mp4 to be the recording it names by its
-        # SHA-256. The sidecar is published beside the .mp4 and .txt.
+        # eng/check-recording.py requires the sidecar's result to be PASS, the .mp4 to be the recording it names by its
+        # SHA-256, and the recorded build to have this release's source tree, so a recording restored from other source
+        # is never published. The sidecar is published beside the .mp4 and .txt.
         env:
           UNITS: ${{ needs.plan.outputs.units }}
         run: |
@@ -2587,7 +2569,7 @@ jobs:
             for file in "diagnostics-$os.json" "diagnostics-$os.mp4" "diagnostics-$os.txt"; do
               [ -s "$from/$file" ] || { echo "::error::Missing $file from diagnostics-$os — refusing to publish."; exit 1; }
             done
-            if ! problems="$(python3 -IB eng/check-recording.py "$from/diagnostics-$os.json" --recording "$from/diagnostics-$os.mp4")"; then
+            if ! problems="$(python3 -IB eng/check-recording.py "$from/diagnostics-$os.json" --recording "$from/diagnostics-$os.mp4" --source "$GITHUB_SHA")"; then
               echo "::error::diagnostics-$os is not a passing recording named by its sidecar — refusing to publish: ${problems//$'\n'/; }"
               exit 1
             fi
@@ -2920,34 +2902,6 @@ jobs:
           sparse-checkout: |
             .github
             eng
-      # The result files the record lists: each target's coverage record and each system's recording identity. A file
-      # that is absent (the leg was reused without a release, or never ran) leaves that entry out; it is not a failure.
-      - name: Obtain this run's coverage records
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: coverage-json-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/results
-      - name: Obtain this run's macOS recording
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {name: diagnostics-macos, path: "${{ runner.temp }}/diagnostics/macos"}
-      - name: Obtain this run's Linux recording
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {name: diagnostics-linux, path: "${{ runner.temp }}/diagnostics/linux"}
-      - name: Obtain this run's Windows recording
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {name: diagnostics-windows, path: "${{ runner.temp }}/diagnostics/windows"}
-      - name: Keep each recording's identity for the record
-        run: |
-          mkdir -p "$RUNNER_TEMP/results"
-          # A system whose recording is not in this run has no folder.
-          if [ -d "$RUNNER_TEMP/diagnostics" ]; then
-            find "$RUNNER_TEMP/diagnostics" -maxdepth 2 -name 'diagnostics-*.json' -exec cp {} "$RUNNER_TEMP/results/" \;
-          fi
       - name: Write ci-record.json
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2956,7 +2910,7 @@ jobs:
           # The pull request's Work: block (eng/work/pullrequest.py). Passed as an environment value only, never written
           # into a script.
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 -IB eng/ci-record.py --output "$RUNNER_TEMP/ci-record/ci-record.json" --results "$RUNNER_TEMP/results"
+        run: python3 -IB eng/ci-record.py --output "$RUNNER_TEMP/ci-record/ci-record.json"
       - name: Retain ci-record.json
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

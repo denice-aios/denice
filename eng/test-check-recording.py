@@ -43,6 +43,9 @@ class CheckRecordingTests(unittest.TestCase):
         cls.later = commit("a later commit on the head")
         git(cls.repository, "checkout", "--quiet", "-b", "side", cls.base)
         cls.side = commit("a side commit without the head")
+        Path(cls.repository, "changed.txt").write_text("other source")
+        git(cls.repository, "add", "changed.txt")
+        cls.other_source = commit("a commit that changes the source")
         cls.recording = Path(cls.work.name, "diagnostics-linux.mp4")
         cls.recording.write_bytes(b"recording" * 200)
 
@@ -77,6 +80,21 @@ class CheckRecordingTests(unittest.TestCase):
 
     def test_a_recording_of_a_descendant_of_the_head_passes(self):
         self.assertEqual(self.feature(self.sidecar(head_sha=self.later))[:2], (0, []))
+
+    def test_a_recording_of_this_builds_source_passes_the_release_check(self):
+        # The pull request's head and the later commit hold the same source tree (both commits are empty).
+        self.assertEqual(self.check(self.sidecar(), "--source", self.later)[:2], (0, []))
+
+    def test_a_recording_made_from_other_source_fails_the_release_check(self):
+        code, lines, _ = self.check(self.sidecar(), "--source", self.other_source)
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [f"the recording was made from {self.head}, whose source differs from this build's "
+                                 f"({self.other_source})"])
+
+    def test_a_source_git_does_not_know_cannot_be_checked(self):
+        code, _, error = self.check(self.sidecar(), "--source", "f" * 40)
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read the source tree", error)
 
     def test_a_recording_made_before_the_change_fails(self):
         self.assertEqual(self.feature(self.sidecar(head_sha=self.base))[:2], (1, [NOT_CONTAINED]))

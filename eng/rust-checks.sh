@@ -38,8 +38,9 @@ write_crate_coverage() {
   summary="$(mktemp)"
   record="$(dirname "$LCOV")/rust-coverage-$DENICE_EXPECT_RID.json"
   "$CARGO" llvm-cov report --ignore-filename-regex "$IGNORE" --json --summary-only --output-path "$summary"
-  "$python" - "$summary" "$record" "$DENICE_EXPECT_RID" "$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}')" <<'PY'
-import json, os, re, sys
+  PYTHONPATH="$REPO_ROOT/eng" "$python" - "$summary" "$record" "$DENICE_EXPECT_RID" "$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}')" <<'PY'
+import json, re, sys
+from coverage_record import run_block, write
 
 summary_path, record_path, target, tree = sys.argv[1:5]
 export = json.load(open(summary_path))["data"][0]
@@ -54,22 +55,15 @@ for entry in export["files"]:
     lines["testable"] += entry["summary"]["lines"]["count"]
 total = export["totals"]["lines"]
 
-def number(value):
-    """A GitHub run id or attempt as a number; None where it is not set (a local run)."""
-    return int(value) if value else None
-
 record = {
     "target": target,
     "tree": tree,
     "covered": total["covered"],
     "testable": total["count"],
     "crates": dict(sorted(crates.items())),
-    "run": {"id": number(os.environ.get("GITHUB_RUN_ID")), "attempt": number(os.environ.get("GITHUB_RUN_ATTEMPT")),
-            "job": os.environ.get("GITHUB_JOB") or None},
+    "run": run_block(),
 }
-with open(record_path, "w") as out:
-    json.dump(record, out, indent=2)
-    out.write("\n")
+write(record_path, record)
 print("rust-checks: wrote the per-crate coverage record %s (%d/%d lines)" % (record_path, total["covered"], total["count"]))
 PY
   rm -f "$summary"

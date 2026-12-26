@@ -159,7 +159,8 @@ class TypeRules(unittest.TestCase):
 
     def test_task(self):
         parent_block = workitem.read_block(issue(410, "Feature", TABS))
-        self.expect(issue(412, "Task", TASK), "#412 (Task) has no parent Feature. Add it as a sub-issue of its Feature.")
+        self.expect(issue(412, "Task", TASK), "#412 (Task) has no parent Feature. Add it as a sub-issue of its Feature: gh api -X POST "
+                    "repos/denice-aios/denice/issues/<Feature number>/sub_issues -f sub_issue_id=<id of #412>")
         self.expect(issue(412, "Task", TASK, parent=Relative(450, "Bug")),
                     "#412 (Task) has parent #450, which is a Bug. A Task's parent is a Feature.")
         self.expect(issue(412, "Task", TASK + "classification: Platform\n", parent=Relative(410, "Feature")),
@@ -181,7 +182,7 @@ class TypeRules(unittest.TestCase):
     def test_every_type(self):
         self.expect(issue(460, None, BUG), "#460: the issue has no work type. Set its GitHub issue type to Feature, Task or Bug.")
         self.expect(issue(450, "Bug", edit(BUG, "summary: The Windows ARM64 installer starts again.\n", "")),
-                    "#450: the Bug has no public summary. Add \"summary:\" to its denice-work block.")
+                    "#450 has no public summary. Add \"summary:\" to its denice-work block and approve it.")
         self.expect(issue(450, "Bug", BUG + "colour: red\n"), "#450: \"colour\" is not a denice-work field. Remove it or correct its name.")
         self.expect(issue(450, "Bug", edit(BUG, "schema: 1", "schema: 2")), "#450: the denice-work block needs \"schema: 1\".")
         self.expect(issue(410, "Feature", edit(TABS, "[macOS, Windows, Linux]", "[macOS, BeOS]")),
@@ -330,7 +331,10 @@ class Approvals(unittest.TestCase):
 
     def test_challenge_blocks_until_resolved_or_reapproved(self):
         item = self.approved_tabs()
-        item.comments.append(Comment(3, "reviewer", "/denice challenge tabs-r3: two tabs could be one tab reopened twice", "2026-12-21T09:00:00Z"))
+        # The repository is public: a challenge from anyone outside people.yaml does not hold the work.
+        item.comments.append(Comment(2, "passer-by", "/denice challenge tabs-r3: no", "2026-12-21T08:00:00Z"))
+        self.assertEqual(self.state(item).problems, [])
+        item.comments.append(Comment(3, DEVELOPER, "/denice challenge tabs-r3: two tabs could be one tab reopened twice", "2026-12-21T09:00:00Z"))
         self.assertTrue(any("tabs-r3 is challenged" in p for p in self.state(item).problems))
         resolved = item.comments + [Comment(4, DEVELOPER, "/denice resolve tabs-r3", "2026-12-21T10:00:00Z")]
         item.comments = resolved

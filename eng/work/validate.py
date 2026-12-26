@@ -21,6 +21,7 @@ Exit 0 when nothing is wrong, 1 when the issue breaks a rule, 2 when GitHub or g
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -76,11 +77,22 @@ class Unreadable(RuntimeError):
     """GitHub or git could not be read; the check never passes by default."""
 
 
+class NoSuchIssue(Unreadable):
+    """GitHub answered, and the repository has no issue with that number."""
+
+
 class GitHub:
     """Reads issues with the GitHub CLI's GraphQL access (GITHUB_TOKEN in CI, the signed-in account locally)."""
 
     def __init__(self, owner=REPOSITORY[0], name=REPOSITORY[1]):
         self.owner, self.name = owner, name
+        self._runs = {}
+
+    def rest(self, path, what):
+        result = subprocess.run(["gh", "api", f"repos/{self.owner}/{self.name}/{path}"], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise Unreadable(f"could not read {what} from GitHub: {result.stderr.strip()}")
+        return json.loads(result.stdout)
 
     def graphql(self, query, **variables):
         args = ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={self.owner}", "-f", f"name={self.name}"]
@@ -103,7 +115,7 @@ class GitHub:
             except (Unreadable, KeyError, TypeError) as error:
                 raise Unreadable(f"could not read #{number} from GitHub: {error}") from error
             if page is None:
-                raise Unreadable(f"could not read #{number} from GitHub: no such issue in {self.owner}/{self.name}")
+                raise NoSuchIssue(f"#{number} is not an issue in {self.owner}/{self.name}")
             if raw is None:
                 raw = page
             else:
@@ -123,13 +135,26 @@ class GitHub:
         return pr
 
     def pulls_for_commit(self, sha):
-        """The pull requests GitHub associates with a commit (REST commits/{sha}/pulls)."""
-        result = subprocess.run(["gh", "api", f"repos/{self.owner}/{self.name}/commits/{sha}/pulls"],
-                                capture_output=True, text=True)
-        if result.returncode != 0:
-            raise Unreadable(f"could not read the pull requests of commit {sha} from GitHub: {result.stderr.strip()}")
+        """The pull requests GitHub associates with a commit (REST commits/{sha}/pulls): the merged pull request that
+        brought it, and any open pull request whose head contains it."""
         return [{"number": p["number"], "body": p.get("body") or "", "createdAt": p["created_at"],
-                 "mergedAt": p.get("merged_at"), "state": p["state"]} for p in json.loads(result.stdout)]
+                 "mergedAt": p.get("merged_at"), "state": p["state"], "head": p["head"]["ref"], "base": p["base"]["ref"],
+                 "head_sha": p["head"]["sha"]}
+                for p in self.rest(f"commits/{sha}/pulls", f"the pull requests of commit {sha}")]
+
+    def work_check_passed(self, sha):
+        """Whether a work-check check run on the commit succeeded."""
+        found = self.rest(f"commits/{sha}/check-runs?check_name=work-check&filter=all", f"the check runs of commit {sha}")
+        return any(run.get("conclusion") == "success" for run in found.get("check_runs", []))
+
+    def ci_push_run(self, run):
+        """Whether a run is CI (.github/workflows/ci.yml) run for a push to working: the only run whose completion records
+        count. Any other workflow run can post a comment as github-actions."""
+        if run not in self._runs:
+            found = self.rest(f"actions/runs/{run}", f"run {run}")
+            self._runs[run] = (found.get("path", "").split("@")[0] == ".github/workflows/ci.yml"
+                               and found.get("event") == "push" and found.get("head_branch") == "working")
+        return self._runs[run]
 
     def post_comment(self, number, body):
         result = subprocess.run(["gh", "api", "-X", "POST", f"repos/{self.owner}/{self.name}/issues/{number}/comments",
@@ -216,7 +241,7 @@ def check_issue(github, number, vocabulary, people, require_approval=False):
     others = blocks_by_number(i for i in github.all_issues() if i.number != number)
     others[number] = block
     problems += [p for p in workitem.check_names(others) if p.startswith(f"#{number}:")]
-    problems += workitem.check_locked(issue, block)
+    problems += workitem.check_locked(issue, block, github.ci_push_run)
     approval = workitem.check_approval(issue, block, people)
     problems += approval.problems
     notes = list(approval.notes)
@@ -255,26 +280,27 @@ def ref_exists(ref):
                           capture_output=True).returncode == 0
 
 
-def check_pull_request(github, body, opened_at, vocabulary, people):
-    """Every problem with a pull request, in the specification's validation order (section 5), all reported together."""
+def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=None):
+    """Every problem with a pull request, in the specification's validation order (section 5), all reported together.
+    An urgent fix into main must name a Bug or a Feature (section 4.3, agent-links)."""
     work = pullrequest.read_work_block(body)
     problems = list(work.problems)
     completed = {entry.issue for entry in work.entries if entry.role == "completes"}
+    types = set()
     for entry in work.entries:
         try:
             issue = github.issue(entry.issue)
-        except Unreadable:
+        except NoSuchIssue:
             problems.append(f"Work: line \"#{entry.issue} {entry.role}\" names an issue that does not exist. Correct the number.")
             continue
+        types.add(issue.type)
         issue_problems, _ = check_issue(github, entry.issue, vocabulary, people, require_approval=True)
         problems += issue_problems
         try:
             block = workitem.read_block(issue)
         except WorkError:
             continue
-        owned = {e.get("id") for e in block.get("requirements") or [] if isinstance(e, dict)}
-        if issue.type == "Task":
-            owned = set(block.get("requirements") or [])
+        owned = workitem.owned_requirements(issue, block)
         for name in entry.requirements:
             if name not in owned:
                 problems.append(f"Work: line for #{entry.issue} names {name}, which is not one of #{entry.issue}'s requirements.")
@@ -282,46 +308,67 @@ def check_pull_request(github, body, opened_at, vocabulary, people):
             problems += pullrequest.task_pr_approval(issue, people, opened_at)
         if issue.type == "Feature" and entry.role == "completes":
             for child in issue.children:
-                if child.number in completed:
-                    continue
                 task = github.issue(child.number)
-                if not (task.state == "CLOSED" and task.state_reason == "COMPLETED"):
+                if not workitem.cancelled(task) and not workitem.work_done(task, completed, github.ci_push_run):
                     problems.append(f"#{entry.issue}: this pull request completes the Feature, but its Task #{child.number} "
                                     "is neither completed by this pull request nor already completed on working.")
+    if base_branch == "main" and work.entries and not types & {"Bug", "Feature"}:
+        problems.append("A fix straight into main must name a Bug or a Feature in its Work: block.")
     return problems
 
 
 def mainline(base_sha, head_sha):
-    """For each commit on the first-parent line from base to head, the commit a pull request brought: a merge's second
-    parent, or the commit itself when it is not a merge."""
+    """Each commit on the first-parent line from base to head, newest first, as (commit, first parent, second parent):
+    the second parent is the head a pull request brought, None when the commit is not a merge."""
     result = subprocess.run(["git", "-C", str(workitem.ROOT), "rev-list", "--first-parent", "--parents",
                              f"{base_sha}..{head_sha}"], capture_output=True, text=True)
     if result.returncode != 0:
         raise Unreadable(f"could not list the commits between {base_sha} and {head_sha}: {result.stderr.strip()}")
-    return [(line.split() + [None, None])[2] or line.split()[0] for line in result.stdout.splitlines()]
+    return [tuple((line.split() + [None, None])[:3]) for line in result.stdout.splitlines()]
 
 
-def brought_pulls(github, base_sha, head_sha):
-    """The pull requests the commits between two points carry, oldest first, each once."""
+def has_work_block(body):
+    return any(line.strip() == "Work:" for line in (body or "").splitlines())
+
+
+def is_promotion(pr):
+    return pr.get("head") in PROTECTED_BRANCHES and pr.get("base") in PROTECTED_BRANCHES
+
+
+def brought_pulls(github, base_sha, head_sha, carried=False):
+    """The pull requests the commits between two points bring, oldest first, each once. A merged promotion brings the
+    pull requests it carried, found on its own first-parent line; each is marked carried (it passed work-check when it
+    merged into the branch it came from), unlike the pull requests merged here directly."""
     found = {}
-    for sha in reversed(mainline(base_sha, head_sha)):
-        for pr in github.pulls_for_commit(sha):
-            found.setdefault(pr["number"], pr)
+    for commit, first, second in reversed(mainline(base_sha, head_sha)):
+        pulls = github.pulls_for_commit(second or commit)
+        if second and any(is_promotion(pr) for pr in pulls):
+            for pr in brought_pulls(github, first, second, carried=True):
+                found.setdefault(pr["number"], pr)
+        for pr in pulls:
+            if not is_promotion(pr) or second:
+                found.setdefault(pr["number"], {**pr, "carried": carried or is_promotion(pr)})
     return list(found.values())
 
 
-def check_carried(pulls, enforcement):
-    """A promotion or push carries the work of pull requests that already passed work-check when they merged: each one
-    merged after enforcement started needs its Work: block, unless it is exempt (requirement reuse-links)."""
+def check_carried(github, pulls, enforcement):
+    """A promotion or push carries the work of pull requests that were valid when they merged: each one merged after
+    enforcement started needs its Work: block and a passing work-check on its head, unless it is exempt (requirement
+    reuse-links; a merge by an administrator can bypass the required check, so the check run itself is read)."""
     problems, entries = [], []
     start = (enforcement or {}).get("start")
     exempt = set((enforcement or {}).get("exempt-prs", []))
     for pr in pulls:
+        if is_promotion(pr) and not has_work_block(pr["body"]):
+            continue  # a promotion's own block is needed only for a change made during the move
         work = pullrequest.read_work_block(pr["body"])
         entries += [(pr["number"], entry) for entry in work.entries]
         if pr["number"] in exempt or start is None or (pr.get("mergedAt") or pr["createdAt"]) < start:
             continue
         problems += [f"PR #{pr['number']}: {problem}" for problem in work.problems]
+        if not work.problems and pr.get("mergedAt") and not github.work_check_passed(pr["head_sha"]):
+            problems.append(f"PR #{pr['number']}: it merged without a passing work-check. Bring its work again in a pull "
+                            "request that passes, or add it to exempt-prs in eng/work/enforcement.json.")
     return problems, entries
 
 
@@ -331,7 +378,8 @@ def completion_records(github, pulls, commit, run, attempt):
     completes = {entry.issue for pr in pulls for entry in pullrequest.read_work_block(pr["body"]).entries
                  if entry.role == "completes"}
     issues = {number: github.issue(number) for number in sorted(completes)}
-    done = {n for n, issue in issues.items() if workitem.records(issue)}
+    trusted = github.ci_push_run
+    done = {n for n, issue in issues.items() if workitem.records(issue, trusted)}
     pending = []
     parents = set()
     for number, issue in issues.items():
@@ -344,13 +392,13 @@ def completion_records(github, pulls, commit, run, attempt):
             parents.add(number)
     for number in sorted(parents):
         feature = issues.get(number) or github.issue(number)
-        if feature.type != "Feature" or workitem.records(feature):
+        if feature.type != "Feature" or workitem.records(feature, trusted):
             continue
         required = []
         for child in feature.children:
             task = issues.get(child.number) or github.issue(child.number)
-            if not (task.state == "CLOSED" and task.state_reason == "NOT_PLANNED"):
-                required.append(child.number in done or bool(workitem.records(task)))
+            if not workitem.cancelled(task):
+                required.append(workitem.work_done(task, done, trusted))
         # Development needs all required work merged: the Feature's own completing pull request, or every Task it
         # still requires (cancelled Tasks are not required).
         if number in completes and all(required) or (required and all(required)):
@@ -449,14 +497,15 @@ def report_pull_request(github, args, vocabulary, people, out):
     if enforcement is not None and args.number in enforcement.get("exempt-prs", []):
         print(f"work-check: {label} is exempt (eng/work/enforcement.json lists it); steps 2 to 9 were skipped.", file=out)
         return 0
+    base_branch = args.base.split("/", 1)[-1]
     if promotion is None:
-        problems = check_pull_request(github, body, opened_at, vocabulary, people)
+        problems = check_pull_request(github, body, opened_at, vocabulary, people, base_branch)
     else:
         # Step 9: the promotion carries the work of the pull requests it brings; its own Work: block is needed only
         # for a change made during the move.
-        problems, _ = check_carried(brought_pulls(github, *promotion), enforcement)
-        if any(line.strip() == "Work:" for line in body.splitlines()):
-            problems += check_pull_request(github, body, opened_at, vocabulary, people)
+        problems, _ = check_carried(github, brought_pulls(github, *promotion), enforcement)
+        if has_work_block(body):
+            problems += check_pull_request(github, body, opened_at, vocabulary, people, base_branch)
     return finish(label, problems, enforcement, out)
 
 
@@ -465,14 +514,18 @@ def report_range(github, args, vocabulary, people, out):
     pulls = brought_pulls(github, args.base_sha, args.head_sha)
     label = f"the {len(pulls)} pull request(s) between {args.base_sha[:12]} and {args.head_sha[:12]}"
     if args.queue:
+        # Each pull request the group merges here is checked again in full; the work a promotion in the group carries
+        # passed when it merged into the branch it came from, and is checked as carried work.
         exempt = set((enforcement or {}).get("exempt-prs", []))
-        problems = []
+        base_branch = args.base.split("/", 1)[-1]
+        problems, _ = check_carried(github, [pr for pr in pulls if pr["carried"]], enforcement)
         for pr in pulls:
-            if pr["number"] in exempt:
+            if pr["carried"] or pr["number"] in exempt:
                 continue
-            problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(github, pr["body"], pr["createdAt"], vocabulary, people)]
+            problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(github, pr["body"], pr["createdAt"],
+                                                                                 vocabulary, people, base_branch)]
     else:
-        problems, entries = check_carried(pulls, enforcement)
+        problems, entries = check_carried(github, pulls, enforcement)
         for number, entry in entries:
             print(f"carried: PR #{number} {entry.role} #{entry.issue}", file=out)
     return finish(label, problems, enforcement, out)
@@ -485,6 +538,11 @@ def finish(label, problems, enforcement, out):
     print(f"work-check FAILED for {label}", file=out)
     for line in problems:
         print(f"- {line}", file=out)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # The job's error annotations (section 5); a notice while enforcement has not started.
+        level = "notice" if enforcement is None else "error"
+        for line in problems:
+            print(f"::{level}::{line}", file=sys.stderr)
     if enforcement is None:
         print("REPORT ONLY: enforcement has not started (eng/work/enforcement.json is absent at the base branch), so "
               "these problems do not block the merge yet.", file=out)

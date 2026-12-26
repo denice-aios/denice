@@ -44,7 +44,7 @@ chmod +x "$work/bin/dotnet"
 make_repo() {
   local repo="$1" project
   mkdir -p "$repo/eng"
-  cp "$here/coverage-gate.sh" "$repo/eng/"
+  cp "$here/coverage-gate.sh" "$here/coverage_record.py" "$repo/eng/"
   cp "$here/../.runsettings" "$repo/"
   for project in Denice.Tests Denice.CrossPlatform.Tests; do
     mkdir -p "$repo/tests/$project" && : > "$repo/tests/$project/$project.csproj"
