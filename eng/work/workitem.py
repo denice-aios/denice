@@ -26,6 +26,10 @@ REQUEST = re.compile(r"\A/denice approval-request public[ \t]*\r?\n+```json[ \t]
 APPROVE = re.compile(rf"\A/denice approve public {SHA256}[ \t]*\Z")
 CHALLENGE = re.compile(r"\A/denice challenge ([^\s:]+):[ \t]*(\S.*)\Z", re.DOTALL)
 RESOLVE = re.compile(r"\A/denice resolve ([^\s:]+)[ \t]*\Z")
+# A reviewer's UAT decision on a Feature's recording, posted by Denice.ai under the reviewer's own GitHub account
+# (section 10, "The human decision"). It counts only from an account with Maintain or Admin access; a rejection gives
+# its reason.
+DECISION = re.compile(rf"\A/denice demonstration (approved|rejected) {SHA256}(?::[ \t]*(\S.*))?\Z", re.DOTALL)
 # Completion records, posted only by CI after the required checks pass on working (requirements feature-completion,
 # lock-at-development). A record from any other author proves nothing, and neither does a manual close.
 CI_AUTHOR = "github-actions"
@@ -397,6 +401,62 @@ def check_ready(issue, approval, parent=None, parent_approval=None):
         if parent.work_approval != WORK_APPROVED or not parent_approval.current:
             problems.append(f"{n}: its parent Feature #{parent.number} is not approved. A Task is approved only inside an "
                             "approved Feature.")
+    return problems
+
+
+def demonstration_decisions(issue, may_decide):
+    """({recording sha256: (decision, reason)}, notes): the newest valid UAT decision on the issue for each recording. A
+    decision counts when `may_decide` says its author has Maintain or Admin access now, it was never edited and, for a
+    rejection, it gives a reason."""
+    n = f"#{issue.number}"
+    decisions, notes = {}, []
+    for comment in sorted(issue.comments, key=lambda c: c.created):
+        match = DECISION.match(comment.body.strip())
+        if not match:
+            continue
+        decision, digest, reason = match.group(1), match.group(2), (match.group(3) or "").strip()
+        if comment.edited:
+            notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}…, which was edited "
+                         "after it was posted.")
+        elif decision == "rejected" and not reason:
+            notes.append(f"{n}: ignored the rejection of recording sha256:{digest[:12]}…, which gives no reason.")
+        elif not may_decide(comment.author):
+            notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}… by {comment.author}, "
+                         "who does not have Maintain or Admin access.")
+        else:
+            decisions[digest] = (decision, reason)
+    return decisions, notes
+
+
+def uat_problems(issue, block, recordings, decisions, where):
+    """The problems that keep the merge that finishes a Feature from passing UAT (section 10): its exact recording,
+    made from the change under review, approved by a maintainer or administrator; or, when the developer accepted an
+    exception during requirements review, that exception. `recordings` are the passing recordings of this change that
+    name the Feature, each a sidecar (eng/write-diagnostics-sidecar.sh); `where` names the change for the messages."""
+    n = f"#{issue.number}"
+    plan = block.get("demonstration")
+    if not isinstance(plan, dict) or plan.get("kind") not in ("script", "exception"):
+        return [f"{n}: the Feature has no demonstration plan, so it cannot pass UAT. Agree one in the requirements "
+                "review (kind: script, or an approved exception)."]
+    if plan["kind"] == "exception":
+        return []  # the exception is part of the approved public text, which the approval check already requires
+    if not recordings:
+        return [f"{n}: UAT needs a recording of this change. Run {plan.get('script') or 'the agreed Diagnostics script'} "
+                f"in {where} or a probe on its head, then ask a maintainer or administrator to approve it on Denice.ai."]
+    for recording in recordings:
+        if decisions.get(recording["recording_sha256"], (None,))[0] == "approved":
+            return []
+    problems = []
+    for recording in recordings:
+        digest = recording["recording_sha256"]
+        decision, reason = decisions.get(digest, (None, ""))
+        place = f"run {recording.get('run_id')}, {recording.get('os')}"
+        if decision == "rejected":
+            problems.append(f"{n}: UAT rejected recording sha256:{digest[:12]}… ({place}): {reason}. Fix the Feature, "
+                            "record it again and get the new recording approved.")
+        else:
+            problems.append(f"{n}: UAT is waiting for a maintainer or administrator to approve recording "
+                            f"sha256:{digest[:12]}… ({place}) on Denice.ai. Then run work-check again.")
     return problems
 
 

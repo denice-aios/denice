@@ -30,17 +30,24 @@ import argparse
 from dataclasses import dataclass, field
 import functools
 import importlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 # Python started with -I does not search the script's folder; the work rules sit beside this file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 pullrequest = importlib.import_module("pullrequest")
 workitem = importlib.import_module("workitem")
 Comment, Issue, Relative, WorkError = workitem.Comment, workitem.Issue, workitem.Relative, workitem.WorkError
+# The recording check (eng/check-recording.py) decides whether a recording names the Feature and contains the change.
+_spec = importlib.util.spec_from_file_location("check_recording", workitem.ROOT / "eng" / "check-recording.py")
+check_recording = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check_recording)
 
 REPOSITORY = ("denice-aios", "denice")
 # Work moves between these branches by promotion (working to fast, fast to dev, dev to main) and back-merge; a move's work
@@ -49,6 +56,10 @@ PROTECTED_BRANCHES = ("working", "fast", "dev", "main")
 # Work is complete once it merges into its destination and the required checks pass there: working, or main for an
 # urgent fix (sections 4.3 and 6). Promotions to fast and dev carry work already recorded.
 COMPLETING_BRANCHES = ("working", "main")
+# The artifacts CI uploads a recording and its identity sidecar in (diagnostics-<os>/diagnostics-<os>.json).
+RECORDING_ARTIFACTS = ("diagnostics-macos", "diagnostics-windows", "diagnostics-linux")
+CI_WORKFLOW = ".github/workflows/ci.yml"
+DECIDING_ROLES = ("maintain", "admin")
 ISSUE_QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -185,20 +196,68 @@ class GitHub:
         found = self.rest(f"commits/{sha}/check-runs?check_name=work-check&filter=all", f"the check runs of commit {sha}")
         return any(run.get("conclusion") == "success" for run in found.get("check_runs", []))
 
+    @functools.lru_cache(maxsize=None)
+    def workflow_run(self, run):
+        """A workflow run as GitHub's REST API gives it."""
+        return self.rest(f"actions/runs/{run}", f"run {run}")
+
     def ci_push_run(self, run, commit, attempt):
         """Whether a completion record's run is CI (.github/workflows/ci.yml) for a push to working or main, of the
         record's commit, whose gate job passed in the record's attempt: the only record that counts. Any other workflow
         run can post a comment as github-actions."""
         key = (run, commit, attempt)
         if key not in self._runs:
-            found = self.rest(f"actions/runs/{run}", f"run {run}")
-            ours = (found.get("path", "").split("@")[0] == ".github/workflows/ci.yml" and found.get("event") == "push"
+            found = self.workflow_run(run)
+            ours = (found.get("path", "").split("@")[0] == CI_WORKFLOW and found.get("event") == "push"
                     and found.get("head_branch") in COMPLETING_BRANCHES and found.get("head_sha", "").startswith(commit))
             if ours:
                 jobs = self.rest(f"actions/runs/{run}/attempts/{attempt}/jobs?per_page=100", f"the jobs of run {run}")
                 ours = any(job["name"] == "gate" and job.get("conclusion") == "success" for job in jobs.get("jobs", []))
             self._runs[key] = ours
         return self._runs[key]
+
+    @functools.lru_cache(maxsize=None)
+    def recordings(self, head, since):
+        """The identity sidecars of the recordings CI made for the commit `head`: its pull request runs and the probes on
+        it (each run's head is that commit). Artifacts are listed newest first and read back to `since`, the commit's
+        date, before which no build of it exists; an expired artifact is gone. Each sidecar gains the run it came from."""
+        found = []
+        for name in RECORDING_ARTIFACTS:
+            page = 1
+            while True:
+                listed = self.rest(f"actions/artifacts?name={name}&per_page=100&page={page}",
+                                   f"the {name} artifacts").get("artifacts", [])
+                for artifact in listed:
+                    run = artifact.get("workflow_run") or {}
+                    if artifact.get("expired") or run.get("head_sha") != head:
+                        continue
+                    if self.workflow_run(run["id"]).get("path", "").split("@")[0] != CI_WORKFLOW:
+                        continue
+                    sidecar = self.artifact_file(artifact["id"], f"{name}.json")
+                    if sidecar is not None:
+                        found.append({**json.loads(sidecar), "run_id": run["id"]})
+                if len(listed) < 100 or any((a.get("created_at") or "") < since for a in listed):
+                    break
+                page += 1
+        return found
+
+    def artifact_file(self, artifact, member):
+        """One file from an artifact's zip, or None when the artifact does not hold it."""
+        result = subprocess.run(["gh", "api", f"repos/{self.owner}/{self.name}/actions/artifacts/{artifact}/zip"],
+                                capture_output=True)
+        if result.returncode != 0:
+            raise Unreadable(f"could not download artifact {artifact}: {result.stderr.decode(errors='replace').strip()}")
+        try:
+            with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
+                return archive.read(member).decode("utf-8") if member in archive.namelist() else None
+        except zipfile.BadZipFile as error:
+            raise Unreadable(f"artifact {artifact} is not a readable zip: {error}") from error
+
+    @functools.lru_cache(maxsize=None)
+    def may_decide(self, login):
+        """Whether the account has Maintain or Admin access to the repository now, as GitHub answers."""
+        found = self.rest(f"collaborators/{login}/permission", f"{login}'s access")
+        return found.get("role_name") in DECIDING_ROLES or found.get("permission") == "admin"
 
     def post_comment(self, number, body):
         result = subprocess.run(["gh", "api", "-X", "POST", f"repos/{self.owner}/{self.name}/issues/{number}/comments",
@@ -351,12 +410,15 @@ def ref_exists(ref):
     return True
 
 
-def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=None):
+def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=None, head=None, number=None, move=False):
     """Every problem with a pull request, in the specification's validation order (section 5), all reported together.
-    An urgent fix into main must name a Bug or a Feature (section 4.3, agent-links)."""
+    An urgent fix into main must name a Bug or a Feature (section 4.3, agent-links). A merge into working or main that
+    finishes a Feature needs that Feature's UAT (section 10); `head` is the change under review. A promotion or
+    back-merge (`move`) carries the accepted evidence forward and needs no new UAT."""
     work = pullrequest.read_work_block(body)
     problems = list(work.problems)
     completed = {entry.issue for entry in work.entries if entry.role == "completes"}
+    finishing = {}
     types = set()
     for entry in work.entries:
         try:
@@ -383,9 +445,43 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
                 if not workitem.cancelled(task, people) and not workitem.work_done(task, completed, github.ci_push_run):
                     problems.append(f"#{entry.issue}: this pull request completes the Feature, but its Task #{child.number} "
                                     "is neither completed by this pull request nor already completed on working.")
+            finishing[issue.number] = (issue, block)
+        if issue.type == "Task" and entry.role == "completes" and issue.parent is not None:
+            parent = github.issue(issue.parent.number)
+            if feature_finished(github, parent, completed, completed, people):
+                try:
+                    finishing.setdefault(parent.number, (parent, workitem.read_block(parent)))
+                except WorkError:
+                    pass  # the Task's check already reports a parent without a readable block
     if base_branch == "main" and work.entries and not types & {"Bug", "Feature"}:
         problems.append("A fix straight into main must name a Bug or a Feature in its Work: block.")
+    if base_branch in COMPLETING_BRANCHES and not move:
+        for feature, block in finishing.values():
+            if not workitem.records(feature, github.ci_push_run):
+                problems += check_uat(github, feature, block, head, number)
     return problems
+
+
+def check_uat(github, feature, block, head, number):
+    """The UAT problems of the merge that finishes `feature` (section 10): the passing recordings CI made of the change
+    under review (`head`, from this pull request's runs or a probe on it) that name the Feature and contain the change,
+    and the decisions maintainers and administrators recorded on the Feature issue. CI reads both from GitHub and never
+    from Denice.ai."""
+    where = f"pull request #{number}'s runs" if number else "this branch's pull request runs"
+    if head is None:
+        return [f"#{feature.number}: UAT cannot be checked without the change's head commit."]
+    since = git("show", "-s", "--format=%cI", head, what=f"read the date of {head}").strip()
+    recordings = []
+    for sidecar in github.recordings(head, since):
+        try:
+            found = check_recording.problems(check_recording.read_sidecar_fields(sidecar), feature=feature.number,
+                                             pull_request=number or 0, head=head, repository=workitem.ROOT)
+        except check_recording.CheckError as error:
+            raise Unreadable(f"could not check a recording of {head}: {error}") from error
+        if not found:
+            recordings.append(sidecar)
+    decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
+    return workitem.uat_problems(feature, block, recordings, decisions, where)
 
 
 def first_parent_rows(head, *exclude):
@@ -671,17 +767,20 @@ def report_pull_request(github, args, vocabulary, people, out):
     if args.number is not None:
         pr = github.pull_request(args.number)
         body, opened_at, label, branch = pr.get("body") or "", pr["createdAt"], f"PR #{args.number}", pr["baseRefName"]
-        moved = moved_from(pr["headRefOid"], branch, pr["baseRefOid"])
+        head = pr["headRefOid"]
+        moved = moved_from(head, branch, pr["baseRefOid"])
     else:
         body = Path(args.body_file).read_text(encoding="utf-8")
         opened_at, label, branch = "9999-12-31T23:59:59Z", "this pull request (not opened yet)", args.base.split("/", 1)[-1]
+        # Checked before the pull request opens, the change under review is the branch's own head.
+        head = git("rev-parse", "HEAD", what="read the branch's head").strip()
     enforcement = read_enforcement(args.base)
     if args.number in exempt_prs(enforcement):
         print(f"work-check: {label} is exempt (eng/work/enforcement.json lists it); steps 2 to 9 were skipped.", file=out)
         return finish(label, [], enforcement, out, args.record, [args.number], [])
     entries = [(args.number, entry) for entry in pullrequest.read_work_block(body).entries]
     if moved is None:
-        problems = check_pull_request(github, body, opened_at, vocabulary, people, branch)
+        problems = check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number)
     else:
         # Step 9: a promotion or back-merge carries the work of the pull requests it brings; its own Work: block is
         # needed only for a change made during the move.
@@ -690,7 +789,8 @@ def report_pull_request(github, args, vocabulary, people, out):
         problems += unlinked_problems(brought.unlinked)
         entries += carried
         if move_names_its_own_work(moved[3], body):
-            problems += check_pull_request(github, body, opened_at, vocabulary, people, branch)
+            problems += check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number,
+                                           move=True)
     return finish(label, problems, enforcement, out, args.record, [args.number] if args.number else [], entries)
 
 
@@ -707,8 +807,9 @@ def report_range(github, args, vocabulary, people, out):
     for pr in direct:
         entries += [(pr["number"], entry) for entry in pullrequest.read_work_block(pr["body"]).entries]
         if pr["number"] not in exempt_prs(enforcement):
-            problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(github, pr["body"], pr["createdAt"],
-                                                                                 vocabulary, people, args.branch)]
+            problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(
+                github, pr["body"], pr["createdAt"], vocabulary, people, args.branch, pr["head_sha"], pr["number"],
+                move=pr["move"])]
     for number, entry in entries:
         print(f"brought: PR #{number} {entry.role} #{entry.issue}", file=out)
     return finish(label, problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries)

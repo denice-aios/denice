@@ -53,6 +53,14 @@ class FakeGitHub:
         self.unreadable = set()     # issue numbers GitHub fails to return
         self.unchecked = set()      # pull request heads without a passing work-check
         self.queue = {}             # branch -> the pull requests in its merge queue
+        self.recorded = {}          # head commit -> the sidecars of the recordings CI made of it
+        self.maintainers = {DEVELOPER}  # the accounts with Maintain or Admin access
+
+    def recordings(self, head, since):
+        return self.recorded.get(head, [])
+
+    def may_decide(self, login):
+        return login in self.maintainers
 
     def issue(self, number):
         if number in self.unreadable:
@@ -75,6 +83,25 @@ class FakeGitHub:
 
     def pull_request(self, number):
         return self.pulls[number]
+
+    def record(self, head, feature=410, result="PASS", digest="d" * 64, os_name="linux", run=51200000001):
+        """A recording CI made of `head` naming `feature`; returns its sha256."""
+        self.recorded.setdefault(head, []).append({"os": os_name, "features": [feature], "head_sha": head, "result": result,
+                                                   "recording_sha256": digest, "run_id": run})
+        return digest
+
+    def decide(self, feature, digest, decision="approved", author=None, reason="", edited=False):
+        """A UAT decision Denice.ai posted on the Feature under the reviewer's account."""
+        text = f"/denice demonstration {decision} sha256:{digest}" + (f": {reason}" if reason else "")
+        self.nodes[feature]["comments"]["nodes"].append({
+            "databaseId": 900 + len(self.nodes[feature]["comments"]["nodes"]), "author": {"login": author or DEVELOPER},
+            "body": text, "createdAt": f"2026-12-25T1{len(self.nodes[feature]['comments']['nodes']) % 10}:00:00Z",
+            "lastEditedAt": "2026-12-25T23:00:00Z" if edited else None})
+
+    def accept(self, head, feature=410):
+        """The Feature's recording of `head`, approved by a maintainer: UAT passes."""
+        if feature in self.nodes:
+            self.decide(feature, self.record(head, feature))
 
     def pulls_for_commit(self, sha):
         return self.commits.get(sha, [])
@@ -327,11 +354,18 @@ def task_pr_comments(raw, approved_at, request_for=None, approve_id=None):
     return raw
 
 
-def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}, base="origin/working"):
-    """Checks pull request #number, opened from a feature branch (named x) on the base branch's tip."""
+def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}, base="origin/working",
+       uat=True, setup=None):
+    """Checks pull request #number, opened from a feature branch (named x) on the base branch's tip. With `uat`, Feature
+    #410's recording of the change is approved, so tests about other rules pass UAT; `setup(github, history, head)`
+    arranges anything else before the check."""
     branch = base.split("/", 1)[1]
     with History() as history:
         head = history.head(history.tip(branch), "the change")
+        if uat:
+            github.accept(head)
+        if setup:
+            setup(github, history, head)
         github.pulls[number] = {"number": number, "body": body, "createdAt": OPENED, "baseRefName": branch,
                                 "headRefName": "x", "baseRefOid": history.tip(branch), "headRefOid": head}
         with history.published(), patch.object(validate, "read_enforcement", return_value=enforcement), \
@@ -942,6 +976,154 @@ class Mainline(unittest.TestCase):
             with patch.object(validate.workitem, "ROOT", Path(repo)):
                 merge = git("rev-parse", "HEAD^")
                 self.assertEqual(validate.mainline(base, direct), [(direct, merge, None), (merge, base, head)])
+
+
+TASK_ONLY_BODY = GOOD_BODY.replace("- #410 completes  tabs-r1 tabs-r3\n", "")
+EXCEPTION = TABS[:TABS.index("demonstration:")] + """demonstration:
+  kind: exception
+  limitation: No visible behavior changes.
+  evidence: The release record's per-target Rust coverage table.
+""" + TABS[TABS.index("release-needed:"):]
+
+
+class Uat(unittest.TestCase):
+    """Section 10: the merge that finishes a Feature on working needs a maintainer's or administrator's approval of the
+    exact recording of the change, read from GitHub; an approved exception stands in for it."""
+
+    def check(self, setup, github=None, body=GOOD_BODY, **options):
+        return pr(github or FakeGitHub(*feature_and_task()), body, uat=False, setup=setup, **options)
+
+    def test_approving_the_recording_of_the_change_passes(self):
+        code, out = self.check(lambda github, history, head: github.decide(410, github.record(head)))
+        self.assertEqual(code, 0, out)
+
+    def test_no_recording_blocks(self):
+        code, out = self.check(None)
+        self.assertEqual(code, 1)
+        self.assertIn("#410: UAT needs a recording of this change. Run diagnostics/restore-tabs.yaml in pull request "
+                      "#482's runs or a probe on its head", out)
+
+    def test_a_pending_recording_blocks(self):
+        code, out = self.check(lambda github, history, head: github.record(head))
+        self.assertEqual(code, 1)
+        self.assertIn(f"#410: UAT is waiting for a maintainer or administrator to approve recording sha256:{'d' * 12}… "
+                      "(run 51200000001, linux) on Denice.ai.", out)
+
+    def test_a_rejected_recording_blocks_with_its_reason(self):
+        code, out = self.check(lambda github, history, head: github.decide(
+            410, github.record(head), "rejected", reason="the duplicate tab did not reopen"))
+        self.assertEqual(code, 1)
+        self.assertIn("UAT rejected recording sha256:dddddddddddd… (run 51200000001, linux): the duplicate tab did not "
+                      "reopen.", out)
+
+    def test_a_rejection_overrides_an_earlier_approval_of_the_same_recording(self):
+        def setup(github, history, head):
+            digest = github.record(head)
+            github.decide(410, digest)
+            github.decide(410, digest, "rejected", reason="seen again: the order is wrong")
+        self.assertEqual(self.check(setup)[0], 1)
+
+    def test_a_replacement_recording_needs_its_own_approval(self):
+        def setup(github, history, head):
+            github.decide(410, "a" * 64)               # the approved recording was of an earlier head
+            github.record(head, digest="b" * 64)       # this change's recording is a different file
+        code, out = self.check(setup)
+        self.assertEqual(code, 1)
+        self.assertIn("approve recording sha256:bbbbbbbbbbbb…", out)
+
+    def test_a_recording_that_does_not_show_this_change_does_not_count(self):
+        def setup(github, history, head):
+            base = history.tip("working")
+            github.decide(410, github.record(head, result="FAIL"))
+            github.recorded[head].append({"os": "macos", "features": [410], "head_sha": base, "result": "PASS",
+                                          "recording_sha256": "e" * 64, "run_id": 51200000002})
+            github.decide(410, "e" * 64)
+            github.decide(410, github.record(head, feature=999, digest="f" * 64))
+        code, out = self.check(setup)
+        self.assertEqual(code, 1)
+        self.assertIn("#410: UAT needs a recording of this change.", out)
+
+    def test_only_valid_decisions_by_maintainers_and_administrators_count(self):
+        for decide in (lambda github, digest: github.decide(410, digest, author="writer"),
+                       lambda github, digest: github.decide(410, digest, edited=True),
+                       lambda github, digest: github.decide(410, digest, "rejected")):
+            with self.subTest(decide=decide):
+                def setup(github, history, head, decide=decide):
+                    github.decide(410, github.record(head))
+                    github.nodes[410]["comments"]["nodes"].pop()
+                    decide(github, "d" * 64)
+                    if github.nodes[410]["comments"]["nodes"][-1]["author"]["login"] == "writer":
+                        return
+                self.assertEqual(self.check(setup)[0], 1)
+        # A rejection without a reason is ignored, so an earlier approval stands.
+        def setup(github, history, head):
+            digest = github.record(head)
+            github.decide(410, digest)
+            github.decide(410, digest, "rejected")
+        self.assertEqual(self.check(setup)[0], 0)
+
+    def test_an_approved_exception_stands_in_for_the_recording(self):
+        feature = approved(node(410, "Feature", EXCEPTION, children=[(411, "Task")], work_approval="Approved"))
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        code, out = self.check(None, FakeGitHub(feature, task))
+        self.assertEqual(code, 0, out)
+
+    def test_the_task_that_finishes_its_feature_needs_the_feature_s_uat(self):
+        feature, task = feature_and_task()
+        github = FakeGitHub(feature, task_pr_comments(task, "2026-12-21T09:00:00Z"))
+        code, out = self.check(None, github, TASK_ONLY_BODY)
+        self.assertEqual(code, 1)
+        self.assertIn("#410: UAT needs a recording of this change.", out)
+
+    def test_a_task_that_leaves_its_feature_unfinished_needs_no_uat(self):
+        feature = approved(node(410, "Feature", TABS, children=[(411, "Task"), (412, "Task")], work_approval="Approved"))
+        task = node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved")
+        other = approved(node(412, "Task", TASK.replace("tabs-r1", "tabs-r3"), parent=(410, "Feature"), work_approval="Approved"))
+        code, out = self.check(None, FakeGitHub(feature, task_pr_comments(approved(task), "2026-12-21T09:00:00Z"), other),
+                               TASK_ONLY_BODY)
+        self.assertEqual(code, 0, out)
+
+    def test_a_feature_already_in_development_needs_no_new_uat(self):
+        feature, task = feature_and_task()
+        item = validate.issue_from_graphql(feature)
+        ci_record(feature, workitem.completion_record(item, workitem.read_block(item), "a" * 40, 51234567890, 1))
+        code, out = self.check(None, FakeGitHub(feature, task), GOOD_BODY.replace("- #410 completes  tabs-r1 tabs-r3\n",
+                                                                                 "- #410 contributes\n"))
+        self.assertNotIn("UAT", out)
+
+    def test_a_fix_into_main_that_finishes_a_feature_needs_its_uat(self):
+        code, out = self.check(None, base="origin/main")
+        self.assertEqual(code, 1)
+        self.assertIn("#410: UAT needs a recording of this change.", out)
+
+    def test_a_promotion_carries_the_accepted_evidence_and_needs_no_new_uat(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            fix = history.head(history.tip("working"), "a fix made during the promotion")
+            github = history.github(*feature_and_task())
+            github.pulls[500] = {"number": 500, "body": GOOD_BODY, "createdAt": OPENED, "baseRefName": "main",
+                                 "headRefName": "x", "baseRefOid": history.tip("main"), "headRefOid": fix}
+            with history.published(), rules()[0], rules()[1]:
+                code, out = run(github, "pr", "--number", "500", "--base", "origin/main")
+        self.assertNotIn("UAT", out)
+
+    def test_the_merge_queue_rechecks_uat(self):
+        with History() as history:
+            head = history.head(history.tip("working"), "change")
+            github = history.github(*feature_and_task())
+            github.queue["working"] = [{**merged(482, GOOD_BODY, merged_at=None), "head_sha": head}]
+            before = history.tip("working")
+            history.git("checkout", "-q", "working")
+            history.git("merge", "-q", "--no-ff", "-m", "Merge pull request #482 (queue)", head)
+            group = history.git("rev-parse", "HEAD")
+            history.git("reset", "-q", "--hard", "HEAD^")
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "range", "--base-sha", before, "--head-sha", group, "--base", "origin/working",
+                                "--branch", "working", "--queue")
+                self.assertIn("PR #482: #410: UAT needs a recording of this change.", out)
+                github.accept(head)
+                self.assertEqual(run(github, "range", "--base-sha", before, "--head-sha", group, "--base",
+                                     "origin/working", "--branch", "working", "--queue")[0], 0)
 
 
 if __name__ == "__main__":

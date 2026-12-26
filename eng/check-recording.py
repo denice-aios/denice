@@ -38,12 +38,18 @@ def read_sidecar(path):
         sidecar = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise CheckError(f"cannot read the sidecar {path}: {error}") from error
+    return read_sidecar_fields(sidecar, path)
+
+
+def read_sidecar_fields(sidecar, where="the sidecar"):
+    """The sidecar, once each field the checks read is present with its type (a sidecar already parsed, such as one
+    read from an artifact)."""
     shapes = {"result": str, "features": list, "head_sha": str, "recording_sha256": (str, type(None))}
     if not isinstance(sidecar, dict):
-        raise CheckError(f"the sidecar {path} is not a JSON object")
+        raise CheckError(f"{where} is not a JSON object")
     for field, shape in shapes.items():
         if field not in sidecar or not isinstance(sidecar[field], shape):
-            raise CheckError(f"the sidecar {path} has no valid {field}")
+            raise CheckError(f"{where} has no valid {field}")
     return sidecar
 
 
