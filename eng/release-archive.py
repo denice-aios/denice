@@ -22,6 +22,7 @@ Layout (provisional), in one container:
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
                                        test ledger, coverage and recording sidecars the release record lists
   <repository>/preflight/<name>        an empty blob: the preflight's proof that this identity can write
+The identity may create and read blobs; nothing here deletes, overwrites or re-tiers one.
 Only those JSON names and the cosign bundles are ever uploaded: never a binary, video, log or install layout. Nothing is
 overwritten: a blob already there that is the same file is kept, and one that differs stops the write before anything
 is uploaded. After each write the folder is listed back, and every name, size, Content-MD5 and tier must match.
@@ -51,8 +52,24 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
   release --tag <tag> --dist <folder> --list <folder>
                                archives a published version from the release job's dist folder and the published signed
                                list
-run and release retry a failed az call from the original files (--tries, --retry-delay) and, when the copy still cannot
-be made, print the attempt or version that is missing from the archive.
+  ledgers --head <sha> --to <folder> --out <file> [--git <checkout>]
+                               reads, never writes, the test ledgers archived for this repository's earlier attempts,
+                               <repository>/runs/<run>/<attempt>/test-ledger.json, for eng/test-ledger.py to recover a
+                               gap in its history: each attempt holding a ledger, newest first, with its attempt.json
+                               (GitHub's own answer for the attempt, archived beside it), each downloaded into --to and
+                               checked against its Content-MD5. Only push runs' ledgers are candidates (a pull request
+                               run's ledger is of its merge checkout and its own code). Each is a candidate with the
+                               run, attempt and commit (head_sha) of attempt.json, never the ledger's word: "ledger"
+                               when it reads and has the ledger's shape, "lost" when it does not match its Content-MD5
+                               or has no ledger's shape. It stops after the first readable ledger whose commit is an
+                               ancestor of --head (git merge-base --is-ancestor in --git). The candidates file it writes
+                               (--out) says "source": "archive" and "archived": how many push runs' ledgers it read, so
+                               0 means the archive holds none. Only --repository, --account and --container are needed;
+                               a setting missing, az failing after the tries, or an archived attempt.json that is
+                               missing, damaged or names another attempt is UNRECOVERABLE: no file is written, never an
+                               empty answer that would read as "no history".
+run, release and ledgers retry a failed az call from the original files (--tries, --retry-delay); when run or release
+still cannot make the copy, they print the attempt or version that is missing from the archive.
 Exit 0 when done and verified, 1 when a file or setting is missing or wrong, a blob would be overwritten or the listing
 does not match, 2 when a file cannot be read or az still fails.
 """
@@ -117,9 +134,10 @@ class Settings:
     tier: str
     az: str = "az"
 
-    def problems(self):
-        found = [f"--{name} is not set." for name in ("repository", "account", "container", "tier")
-                 if not getattr(self, name)]
+    def problems(self, writing=True):
+        """What is missing or wrong; the tier only matters to a command that writes."""
+        needed = ("repository", "account", "container") + (("tier",) if writing else ())
+        found = [f"--{name} is not set." for name in needed if not getattr(self, name)]
         if self.repository and not REPOSITORY.fullmatch(self.repository):
             found.append(f"--repository {self.repository!r} is not <owner>/<name>.")
         if self.tier and self.tier not in TIERS:
@@ -425,23 +443,94 @@ def write(selection, settings, folder, out):
           f"Content-MD5 and the {settings.tier} tier match.", file=out)
 
 
-def with_retries(make, settings, folder, missing, tries, delay, out):
-    """Selects from the original files and writes, again after a failed az call, up to `tries` times; a failure that
-    remains names what is missing from the archive."""
+def retrying(action, tries, delay, out):
+    """The action's result, run again after a failed az call (an ArchiveError with code 2) up to `tries` times."""
     for attempt in range(1, tries + 1):
         try:
-            selection = make()
-            for line in selection.notes:
-                print(f"NOTE {line}", file=out)
-            for name, reason in selection.refused:
-                print(f"REFUSED {name}: {reason}", file=out)
-            return write(selection, settings, folder, out)
+            return action()
         except ArchiveError as error:
             if error.code != 2 or attempt == tries:
-                error.problems.append(f"MISSING {missing} is not in the archive {settings.account}/{settings.container}/{folder}.")
                 raise
             print(f"RETRY {attempt} of {tries - 1}: {error.problems[0]}", file=out)
             time.sleep(delay)
+
+
+def with_retries(make, settings, folder, missing, tries, delay, out):
+    """Selects from the original files and writes, again after a failed az call, up to `tries` times; a failure that
+    remains names what is missing from the archive."""
+    def action():
+        selection = make()
+        for line in selection.notes:
+            print(f"NOTE {line}", file=out)
+        for name, reason in selection.refused:
+            print(f"REFUSED {name}: {reason}", file=out)
+        return write(selection, settings, folder, out)
+    try:
+        return retrying(action, tries, delay, out)
+    except ArchiveError as error:
+        error.problems.append(f"MISSING {missing} is not in the archive {settings.account}/{settings.container}/{folder}.")
+        raise
+
+
+def download(settings, name, path):
+    """Downloads one blob to the path; an ArchiveError (code 2) when az fails."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    az(settings, "storage", "blob", "download", "--auth-mode", "login", "--account-name", settings.account,
+       "--container-name", settings.container, "--name", name, "--file", str(path), "--no-progress", "--only-show-errors",
+       "--output", "none")
+
+
+def archived_attempt(settings, folder, files, run, attempt, work):
+    """GitHub's archived answer for one attempt, downloaded and checked: it must match its Content-MD5 and be the
+    answer for that run and attempt, with the commit it ran on."""
+    if ATTEMPT_INFO not in files:
+        raise ArchiveError([f"{folder}{ATTEMPT_INFO} is not in the archive beside the attempt's ledger."], code=2)
+    path = Path(work) / str(run) / str(attempt) / ATTEMPT_INFO
+    download(settings, folder + ATTEMPT_INFO, path)
+    if content_md5(path) != files[ATTEMPT_INFO]:
+        raise ArchiveError([f"{folder}{ATTEMPT_INFO} does not match its Content-MD5 {files[ATTEMPT_INFO]}."], code=2)
+    info = read_json(path)
+    if (not isinstance(info, dict) or (info.get("id"), info.get("run_attempt")) != (run, attempt)
+            or not isinstance(info.get("head_sha"), str) or not release.test_ledger.COMMIT.fullmatch(info["head_sha"])):
+        raise ArchiveError([f"{folder}{ATTEMPT_INFO} is not GitHub's answer for run {run} attempt {attempt} with its "
+                            "commit."], code=2)
+    return info
+
+
+def archived_ledgers(settings, head, git, work):
+    """The archive's candidates file for eng/test-ledger.py: each archived attempt's ledger, newest first, until the
+    first readable one whose commit is an ancestor of HEAD."""
+    test_ledger = release.test_ledger
+    prefix = f"{settings.repository}/runs/"
+    attempts = {}
+    for name, (_size, md5, _tier) in stored(settings, prefix).items():
+        parts = name.split("/")
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2] in (test_ledger.LEDGER, ATTEMPT_INFO):
+            attempts.setdefault((int(parts[0]), int(parts[1])), {})[parts[2]] = md5
+    is_ancestor = test_ledger.ancestry(git)
+    runs, archived = [], 0
+    for (run, attempt), files in sorted(attempts.items(), reverse=True):
+        if test_ledger.LEDGER not in files:
+            continue  # an attempt that never wrote a ledger leaves no gap
+        folder = f"{prefix}{run}/{attempt}/"
+        info = archived_attempt(settings, folder, files, run, attempt, work)
+        if not test_ledger.trusted_run(info):
+            continue
+        archived += 1
+        path = Path(work) / str(run) / str(attempt) / test_ledger.LEDGER
+        download(settings, folder + test_ledger.LEDGER, path)
+        if content_md5(path) != files[test_ledger.LEDGER]:
+            runs.append(test_ledger.candidate(info, test_ledger.LOST, reason=f"the archived ledger does not match its "
+                                              f"Content-MD5 {files[test_ledger.LEDGER]}", attempt=attempt))
+            continue
+        problems = shape_problems(path, test_ledger.LEDGER)
+        if problems:
+            runs.append(test_ledger.candidate(info, test_ledger.LOST, reason=" ".join(problems), attempt=attempt))
+            continue
+        runs.append(test_ledger.candidate(info, test_ledger.READABLE, path.resolve(), attempt=attempt))
+        if is_ancestor(info["head_sha"], head) is True:
+            break
+    return {"archived": archived, "head": head, "runs": runs, "schema": test_ledger.SCHEMA, "source": test_ledger.ARCHIVE}
 
 
 def preflight(settings, probe, out):
@@ -457,6 +546,27 @@ def preflight(settings, probe, out):
             empty = Path(work) / "probe"
             empty.write_bytes(b"")
             write(Selection(files={"probe": empty}), settings, f"{settings.repository}/preflight/{probe}/", out)
+
+
+def unrecoverable(settings):
+    return (f"UNRECOVERABLE the archive {settings.account or '(no account)'}/{settings.container or '(no container)'} "
+            f"could not be read for {settings.repository or '(no repository)'}'s test ledgers, so a gap in the test "
+            "history cannot be recovered; this is not an answer of no history.")
+
+
+def read_ledgers(settings, args, out):
+    """The ledgers command: the archive's candidates file, or UNRECOVERABLE and no file."""
+    try:
+        document = retrying(lambda: archived_ledgers(settings, args.head, args.git, args.to), args.tries, args.retry_delay,
+                            out)
+    except ArchiveError as error:
+        error.problems.append(unrecoverable(settings))
+        raise
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(document, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    print(f"{args.out}: {len(document['runs'])} candidates from the archive; {document['archived']} push runs' ledgers "
+          "read.", file=out)
+    return 0
 
 
 def main(argv=None, out=sys.stdout):
@@ -482,7 +592,13 @@ def main(argv=None, out=sys.stdout):
     version.add_argument("--tag", required=True)
     version.add_argument("--dist", required=True)
     version.add_argument("--list", required=True)
-    for command in (attempt, version):
+    ledgers = commands.add_parser("ledgers")
+    ledgers.add_argument("--head", required=True, help="this build's commit")
+    ledgers.add_argument("--to", required=True, help="where the archived ledgers are downloaded")
+    ledgers.add_argument("--out", required=True, help="the candidates file to write")
+    ledgers.add_argument("--git", default=str(Path(__file__).resolve().parents[1]),
+                         help="the checkout whose history decides ancestry")
+    for command in (attempt, version, ledgers):
         command.add_argument("--tries", type=int, default=3)
         command.add_argument("--retry-delay", type=float, default=30)
     args = parser.parse_args(argv)
@@ -492,12 +608,15 @@ def main(argv=None, out=sys.stdout):
     try:
         if args.command == "gather":
             return gather(args.source, args.target, out) or 0
-        problems = settings.problems()
+        problems = settings.problems(writing=args.command != "ledgers")
         if args.command == "release" and not TAG.fullmatch(args.tag):
             problems.append(f"--tag {args.tag!r} is not a release tag.")
         if problems:
             raise ArchiveError([*problems, "Every archive setting is required; none has a default.",
-                                *([f"MISSING {missing} is not in the archive."] if missing else [])])
+                                *([f"MISSING {missing} is not in the archive."] if missing else []),
+                                *([unrecoverable(settings)] if args.command == "ledgers" else [])])
+        if args.command == "ledgers":
+            return read_ledgers(settings, args, out)
         if args.command == "preflight":
             preflight(settings, args.probe, out)
         elif args.command == "run":

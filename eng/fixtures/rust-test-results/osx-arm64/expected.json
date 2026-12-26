@@ -35,7 +35,9 @@
       ],
       "cases": [],
       "method": "platform::tests::entry_name_matches_the_release_naming_convention",
-      "monikers": [],
+      "monikers": [
+        "release-naming-r1"
+      ],
       "origin": null,
       "outcome": "failed",
       "pass": "coverage",
@@ -51,7 +53,9 @@
       ],
       "cases": [],
       "method": "platform::tests::this_platform_is_one_of_the_six_released",
-      "monikers": [],
+      "monikers": [
+        "platforms-r2"
+      ],
       "origin": null,
       "outcome": "passed",
       "pass": "coverage",
@@ -103,7 +107,9 @@
       ],
       "cases": [],
       "method": "hosting::tests::missing_runtime_is_reported_before_loading_anything",
-      "monikers": [],
+      "monikers": [
+        "hosting-r1"
+      ],
       "origin": null,
       "outcome": "failed",
       "pass": "coverage",
@@ -119,7 +125,10 @@
       ],
       "cases": [],
       "method": "hosting::tests::nul_in_an_argument_is_refused",
-      "monikers": [],
+      "monikers": [
+        "hosting-r1",
+        "hosting-r2"
+      ],
       "origin": null,
       "outcome": "passed",
       "pass": "coverage",

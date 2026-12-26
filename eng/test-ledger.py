@@ -19,12 +19,13 @@ Commands:
       the first readable ledger whose commit is an ancestor of --head. The commit of each run is GitHub's head_sha for
       it, never the artifact's word. Writes the candidates file that `build` reads.
 
-  build --ci-record <file> --candidates <file> --out <test-ledger.json> [--catalog <rid> <file>]...
+  build --ci-record <file> --candidates <file> [--candidates <file>]... --out <test-ledger.json> [--catalog <rid> <file>]...
         [--rust-list <rid> <file>]... [--rust-monikers <file>] [--results <file>]... [--recovered] [--git <checkout>]
       Writes test-ledger.json for this build from its catalogs (each C# test assembly's `test-catalog` JSON per target,
       tests/Denice.TestHelpers/TestCatalog.cs; each target's `cargo nextest list --message-format json`; the Checks doc
       lines eng/rust-test-monikers.py reads), its results (tests-<rid>.json, eng/test-results.py; rust-tests-<rid>.json,
-      eng/rust-test-results.py), the candidates, and the source facts of its ci-record.json (eng/ci-record.py): commit
+      eng/rust-test-results.py), the candidates (GitHub's, and after a gap the archive's, from eng/release-archive.py
+      ledgers), and the source facts of its ci-record.json (eng/ci-record.py): commit
       (source.checkout), date (run.created), run (run.id), attempt (run.attempt), pr (source.pr) and work (source.work).
 
 The ancestor. A candidate is verified when its ledger can be read, names the run, attempt and commit the candidate
@@ -37,17 +38,22 @@ The gap. The history has a gap when a ledger that was written cannot be read (it
 downloaded, or names a ledger that is missing or wrong) on a commit between the nearest ancestor and this build, when
 there is no nearest though such a lost ledger exists, when two verified ancestors leave no nearest, or when a shallow
 clone cannot say whether a candidate is an ancestor. Without --recovered, a gap writes no file and exits 3 with each
-missing piece on its own GAP line: CI recovers it once (fetches the history the clone lacks, adds the archived ledgers
-of the lost attempts to the candidates) and runs build again with --recovered. With --recovered, a gap that remains
+missing piece on its own GAP line: CI recovers it once (fetches the history the clone lacks, and adds the archive's
+candidates, eng/release-archive.py ledgers, which hold every archived attempt's ledger with its run, attempt and commit
+from GitHub's archived answer) and runs build again with --recovered. An archived copy of a lost attempt's ledger that
+verifies closes that piece of the gap. With --recovered, a gap that remains
 assigns no date: each method new since the nearest ancestor (every method, with none) gets introduced null with
 introduced-unknown "history-gap", and the file is written so the results can be read, with exit 1.
 
-existing-working-history. With no verified ancestor and no lost ledger on the branch, the build is the first to keep a
-ledger: the history of the work already merged is left as it is, so every method gets introduced null with
-introduced-unknown "existing-working-history" and no first-run, never this build's date.
+existing-working-history. The build is the first to keep a ledger only when there is no verified ancestor, no lost
+ledger, and the archive answered that it holds no ledger of any push run of this repository ("archived": 0 in its
+candidates file). Then the history of the work already merged is left as it is: every method gets introduced null with
+introduced-unknown "existing-working-history" and no first-run, never this build's date. With no ancestor and no lost
+ledger but no answer from the archive, that cannot be told from every ledger artifact having expired, so it is a gap
+to recover (read the archive); with ledgers in the archive and none of them an ancestor, it is a gap.
 
 Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
-no former test or more than one, a project whose catalog is missing); 2 when an input cannot be read (no file); 3 when
+no former test or more than one, a project whose catalog is missing, a Rust test whose monikers are unavailable); 2 when an input cannot be read (no file); 3 when
 the history has a gap to recover first (no file).
 """
 import argparse
@@ -95,6 +101,9 @@ GAP = "history-gap"
 UNRESOLVED = "rename-unresolved"
 # A candidate's status (the candidates file).
 READABLE, NO_LEDGER, NO_RECORD, LOST = "ledger", "no-ledger", "no-record", "lost"
+# Where a candidates file comes from: GitHub's artifacts (`candidates`) or the Azure archive (eng/release-archive.py
+# ledgers), which also says how many ledgers of push runs it holds ("archived").
+GITHUB, ARCHIVE = "github", "archive"
 
 # The ledger's format, schema 1. PROVISIONAL where the spec does not fix it: the spec fixes introduced's and first-run's
 # fields and the words removed and RenamedFrom; the outer shape, "schema", "tests", "project" and "method" follow
@@ -170,19 +179,15 @@ def read_catalog(path):
 
 
 def read_monikers(path):
-    """{(binary id, test path): [monikers]} from eng/rust-test-monikers.py's output; empty with no file."""
-    if path is None:
-        return {}
-    found = read_json(path, "the Rust test monikers")
-    try:
-        return {(binary, test): list(monikers) for binary, tests in found["tests"].items()
-                for test, monikers in tests.items()}
-    except (KeyError, TypeError, AttributeError) as error:
-        raise Refused(f"{path} is not eng/rust-test-monikers.py's output: {error!r}") from error
+    """The Rust tests' monikers, read as the Rust results read them (eng/rust-test-results.py read_monikers): a lookup
+    giving a test's monikers, [] for a test the report does not name, or "unavailable"; with no report, [] for all."""
+    return (lambda binary, name: []) if path is None else rust_test_results.read_monikers(path)
 
 
-def methods(catalogs, rust_lists, monikers):
-    """Every method this build's catalogs list: {(project, method): entry}, each with the targets that list it."""
+def methods(catalogs, rust_lists, monikers, problems):
+    """Every method this build's catalogs list: {(project, method): entry}, each with the targets that list it. A Rust
+    test whose monikers the report cannot vouch for (a malformed Checks line, an unread module) is a problem: its
+    valid monikers alone are never passed off as all of them."""
     found = {}
 
     def add(project, method, rid, language, kind, names, renamed):
@@ -198,9 +203,16 @@ def methods(catalogs, rust_lists, monikers):
         assembly, tests = read_catalog(path)
         for test in tests:
             add(assembly, test["method"], rid, "csharp", test["kind"], test["monikers"], test["renamed-from"])
+    unvouched = set()
     for rid, path in rust_lists:
         for binary, name in rust_test_results.read_list(path):
-            add(binary, name, rid, "rust", "test", monikers.get((binary, name), []), None)
+            names = monikers(binary, name)
+            if names == UNAVAILABLE:
+                unvouched.add((binary, name))
+                names = []
+            add(binary, name, rid, "rust", "test", names, None)
+    problems += [f"the monikers of {binary} {name} are unavailable: the monikers report has a malformed Checks line for "
+                 "it or could not read its module" for binary, name in sorted(unvouched)]
     return found
 
 
@@ -500,18 +512,44 @@ def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, gi
     return document, problems
 
 
+def read_candidates(paths):
+    """(every candidate of the files, the archive's count of push-run ledgers or None when no file is the archive's)."""
+    runs, archived = [], None
+    for path in paths:
+        document = read_json(path, "the candidate ledgers")
+        try:
+            runs += list(document["runs"])
+            if document.get("source") == ARCHIVE:
+                archived = (archived or 0) + int(document["archived"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise Refused(f"{path} is not a candidates file: {error!r}") from error
+    return runs, archived
+
+
+def history_gaps(nearest, gaps, archived):
+    """The gaps, with the one the archive decides: with no ancestor and no lost ledger, the build is the first to keep a
+    ledger only when the archive answered that it holds no ledger of this repository's push runs. Without the archive's
+    answer that cannot be told from every ledger artifact having expired; with ledgers in the archive and none an
+    ancestor, the history is missing."""
+    if nearest is not None or gaps or archived == 0:
+        return gaps
+    if archived is None:
+        return ["no ancestor ledger was found, and the archive has not said whether this repository holds earlier "
+                "ledgers: read it (eng/release-archive.py ledgers)"]
+    return [f"the archive holds {archived} ledgers of this repository's push runs and none of them is an ancestor"]
+
+
 def build(args):
     facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
-    candidates = read_json(args.candidates, "the candidate ledgers")
-    try:
-        runs = list(candidates["runs"])
-    except (KeyError, TypeError) as error:
-        raise Refused(f"{args.candidates} is not a candidates file: {error!r}") from error
-    present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list], read_monikers(args.rust_monikers))
+    runs, archived = read_candidates(args.candidates)
+    problems = []
+    present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list],
+                      read_monikers(args.rust_monikers), problems)
     outcomes = results(args.results)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git))
-    return ledger(facts_, present, outcomes, nearest, gaps, refused,
-                  {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered)
+    document, found = ledger(facts_, present, outcomes, nearest, history_gaps(nearest, gaps, archived), refused,
+                             {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered)
+    return document, problems + found
 
 
 # --- the candidates -----------------------------------------------------------------------------------------------------
@@ -530,10 +568,24 @@ class GitHub(ci_record.GitHub):
         return None if pages is None else [a for page in pages for a in page["artifacts"]]
 
 
+def candidate(run, status, ledger_path=None, reason=None, attempt=None):
+    """One candidate: an attempt of a run as GitHub describes it (its id, head_sha and created_at; the attempt is the
+    run's run_attempt unless given), with what became of its ledger."""
+    return {"attempt": int(attempt or run["run_attempt"]), "commit": run["head_sha"], "created": run.get("created_at"),
+            "ledger": None if ledger_path is None else str(ledger_path), "reason": reason, "run": run["id"],
+            "status": status}
+
+
+def trusted_run(run):
+    """Whether a run's ledger may be a candidate: a push run, whose commit is a commit of its branch and whose code is
+    the branch's own. A pull request run's ledger is of its merge checkout, never an ancestor, and its code is the pull
+    request's."""
+    return run.get("event") == "push"
+
+
 def attempt_candidate(github, run, attempt, entries):
     """One attempt's candidate from its ci-record-<attempt> artifact."""
-    base = {"attempt": attempt, "commit": run["head_sha"], "created": run.get("created_at"), "ledger": None,
-            "reason": None, "run": run["id"]}
+    base = candidate(run, None, attempt=attempt)
     name = f"ci-record-{attempt}"
     found = [entry for entry in entries if entry.get("name") == name]
     if not found:
@@ -552,7 +604,7 @@ def attempt_candidate(github, run, attempt, entries):
     path = Path(folder) / "results" / LEDGER
     if record.get("ledger") != LEDGER or not path.is_file():
         return dict(base, status=LOST, reason=f"its record lists {record.get('ledger')!r}, which {name} does not hold")
-    return dict(base, status=READABLE, ledger=str(path))
+    return candidate(run, READABLE, path, attempt=attempt)
 
 
 def list_candidates(github, branch, head, current, is_ancestor):
@@ -563,12 +615,11 @@ def list_candidates(github, branch, head, current, is_ancestor):
         raise Refused(f"GitHub did not list the push runs of {branch}")
     found = []
     for run in sorted(runs, key=lambda r: r["id"], reverse=True):
-        if run.get("event") != "push" or run.get("head_branch") != branch:
+        if not trusted_run(run) or run.get("head_branch") != branch:
             continue
         entries = github.artifact_entries(run["id"])
         if entries is None:
-            found += [{"attempt": n, "commit": run["head_sha"], "created": run.get("created_at"), "ledger": None,
-                       "reason": "GitHub did not list the run's artifacts", "run": run["id"], "status": LOST}
+            found += [candidate(run, LOST, reason="GitHub did not list the run's artifacts", attempt=n)
                       for n in range(int(run.get("run_attempt") or 1), 0, -1)]
             continue
         stop = False
@@ -580,7 +631,7 @@ def list_candidates(github, branch, head, current, is_ancestor):
             stop = stop or (candidate["status"] == READABLE and is_ancestor(candidate["commit"], head) is True)
         if stop:
             break
-    return {"branch": branch, "head": head, "runs": found, "schema": SCHEMA}
+    return {"branch": branch, "head": head, "runs": found, "schema": SCHEMA, "source": GITHUB}
 
 
 # --- the command line ---------------------------------------------------------------------------------------------------
@@ -597,7 +648,8 @@ def main(argv=None, github=None):
     listing.add_argument("--work", help="where the ci-record artifacts are downloaded (default: a new folder)")
     writing = commands.add_parser("build", help="write test-ledger.json for this build")
     writing.add_argument("--ci-record", required=True, help="this build's ci-record.json (its run and source parts)")
-    writing.add_argument("--candidates", required=True, help="the candidates file")
+    writing.add_argument("--candidates", required=True, action="append",
+                         help="a candidates file: GitHub's (candidates) or the archive's (eng/release-archive.py ledgers)")
     writing.add_argument("--catalog", nargs=2, action="append", default=[], metavar=("RID", "FILE"),
                          help="a C# test assembly's catalog on a target")
     writing.add_argument("--rust-list", nargs=2, action="append", default=[], metavar=("RID", "FILE"),

@@ -55,6 +55,8 @@ CORE, ENTRY = "denice-core", "denice-entry::bin/denice-entry"
 HH, RO, DEEP = ("version::tests::higher_height_wins", "version::tests::release_outranks_its_own_pre_release",
                 "version::tests::nested::deep")
 NUL = "hosting::tests::nul_in_an_argument_is_refused"
+# The archive's answer when it holds no ledger of this repository's push runs (eng/release-archive.py ledgers).
+NO_ARCHIVED_LEDGER = {"archived": 0, "runs": [], "schema": 1, "source": "archive"}
 
 
 class History:
@@ -107,14 +109,20 @@ class History:
                 "reason": reason, "run": RUNS[name], "status": status}
 
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
-              out=None, monikers=True):
+              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER):
         """Runs `build` for one of the story's builds; (exit code, ledger or None, error output)."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
         listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1}))
         out = out or self.work / f"ledger-{name}-{attempt}.json"
+        if out.exists():
+            out.unlink()  # a build that writes nothing must not show an earlier build's file
         arguments = ["build", "--ci-record", str(record or self.record(name, attempt)), "--candidates", str(listing),
                      "--out", str(out), "--git", str(self.git_dir)]
+        if archive is not None:
+            answer = self.work / f"archive-{name}-{attempt}.json"
+            answer.write_text(json.dumps(archive))
+            arguments += ["--candidates", str(answer)]
         for rid, path in catalogs if catalogs is not None else [(rid, files / f"catalog-{P}-{rid}.json") for rid in TARGETS
                                                                 if (files / f"catalog-{P}-{rid}.json").is_file()]:
             arguments += ["--catalog", rid, str(path)]
@@ -131,10 +139,10 @@ class History:
             code = ledger.main(arguments)
         return code, json.loads(out.read_text()) if out.exists() else None, error.getvalue()
 
-    def monikers(self):
+    def monikers(self, report=None):
         path = self.work / "rust-monikers.json"
-        if not path.exists():
-            path.write_text(json.dumps(rust_test_monikers.read(FIXTURE / "rust")))
+        if report is not None or not path.exists():
+            path.write_text(json.dumps(report or rust_test_monikers.read(FIXTURE / "rust")))
         return path
 
     def chain(self, upto):
@@ -166,6 +174,31 @@ def test(document, project, method):
 
 
 class FirstLedger(unittest.TestCase):
+    def test_no_history_without_the_archives_answer_is_a_gap(self):
+        """GitHub lists no ledger: that may be every artifact expired, so only the archive can say it is the first."""
+        with History() as history:
+            code, document, err = history.build("A", archive=None)
+            self.assertEqual((code, document), (3, None), err)
+            self.assertIn("GAP no ancestor ledger was found, and the archive has not said whether this repository holds "
+                          "earlier ledgers", err)
+            code, document, err = history.build("A", archive=None, recovered=True)
+        self.assertEqual(code, 1, err)
+        self.assertEqual({entry["introduced-unknown"] for entry in document["tests"]}, {ledger.GAP})
+
+    def test_ledgers_in_the_archive_with_none_an_ancestor_are_a_gap_not_a_first_ledger(self):
+        with History() as history:
+            history.build("X", [], archive=NO_ARCHIVED_LEDGER)
+            archived = dict(NO_ARCHIVED_LEDGER, archived=1, runs=[history.candidate("X")])
+            code, document, err = history.build("B", archive=archived)
+            self.assertEqual((code, document), (3, None), err)
+            self.assertIn("GAP the archive holds 1 ledgers of this repository's push runs and none of them is an ancestor",
+                          err)
+            code, document, err = history.build("B", archive=archived, recovered=True)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(document["history"], ledger.GAP)
+        self.assertEqual(document["refused"][0]["run"], 999)
+
+
     def test_the_first_ledger_leaves_the_history_already_merged_as_it_is(self):
         """existing-working-history: no ancestor and no lost ledger, so no method is dated to this build."""
         with History() as history:
@@ -465,6 +498,17 @@ class Gaps(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_a_rust_test_whose_monikers_are_unavailable_is_a_problem(self):
+        with History() as history:
+            report = rust_test_monikers.read(FIXTURE / "rust")
+            report["malformed"] = [{"binary": CORE, "file": "version_tests.rs", "line": 9, "test": RO, "text": "Version_R1"}]
+            history.monikers(report)
+            code, document, err = history.build("B")
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"the monikers of {CORE} {RO} are unavailable", err)
+        self.assertEqual(test(document, CORE, RO)["monikers"], [])
+
+
     def test_a_record_with_no_commit_cannot_give_a_ledger(self):
         with History() as history:
             record = history.record("B", checkout="unavailable")
@@ -486,7 +530,7 @@ class Inputs(unittest.TestCase):
     def test_the_command_runs_as_ci_runs_it(self):
         with History() as history:
             listing = history.work / "candidates.json"
-            listing.write_text(json.dumps({"runs": []}))
+            listing.write_text(json.dumps(NO_ARCHIVED_LEDGER))
             out = history.work / "out" / "test-ledger.json"
             result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "build", "--ci-record", str(history.record("A")),
                                      "--candidates", str(listing), "--catalog", "linux-x64",

@@ -17,7 +17,11 @@ the fixture's own: no Rust test is marked #[ignore] today). Each test runs the s
      runs, is an error. Every other target runs the one pass, coverage.
   5. An origin.json beside a pass's test list gives that pass's entries its origin.
   6. A missing or damaged test list or JUnit report, a list whose count disagrees with its tests, and a report that
-     disagrees with its list: each is an error, and no file is written."""
+     disagrees with its list: each is an error, and no file is written.
+  7. Monikers: each test gets the monikers eng/rust-test-monikers.py's report names for it (eng/fixtures/rust-test-results/
+     monikers.json, whose monikers are the fixture's own: no Rust test has a Checks line today); a test the report does
+     not name keeps []; a malformed Checks line, or a module the report could not read, makes the monikers "unavailable"
+     and fails the run with the file written; a missing or damaged report is an error, and no file is written."""
 import copy
 import json
 import os
@@ -37,13 +41,14 @@ MAC, WINDOWS = FIXTURES / "osx-arm64", FIXTURES / "win-arm64"
 ORIGIN_FILE = HERE / "fixtures" / "test-results" / "win-arm64" / "origin.json"
 RESTORED_ORIGIN = {"run": 51094888603, "attempt": 2, "sha": "e7f7c0f0a1b2c3d4e5f60718293a4b5c6d7e8f90"}
 RUN = {"GITHUB_RUN_ID": "51200000001", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "rust-gate"}
+MONIKERS = FIXTURES / "monikers.json"
 
 
-def run(cwd, rid, output, passes, environ=None):
+def run(cwd, rid, output, passes, environ=None, monikers=MONIKERS):
     """Runs the script as eng/rust-checks.sh does; (exit code, stderr, the document it wrote or None)."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
     env.update(environ or {})
-    command = [sys.executable, "-IB", str(SCRIPT), rid, str(output)]
+    command = [sys.executable, "-IB", str(SCRIPT), rid, str(output), "--monikers", str(monikers)]
     for name, listing, junit in passes:
         command += ["--pass", name, str(listing), str(junit)]
     process = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, check=False)
@@ -141,14 +146,13 @@ class MacPassTests(TempDir):
                          {"denice-core", "denice-entry::bin/denice-entry", "denice-loader::loader_rules",
                           "denice-loader::real_processes"})
 
-    def test_no_runner_output_message_or_moniker_is_written(self):
+    def test_no_runner_output_or_message_is_written(self):
         text = (self.root / "evidence/rust-tests-osx-arm64.json").read_text()
         for leaked in ("panicked", "assertion", "denice-v0.1.100", "platform_tests.rs", "running 1 test", "filtered out",
                        "leaked handles", "not captured", "exit code 101", "/Users/runner", "llvm-cov-target",
                        "path+file", "2026-12-24T18"):
             self.assertNotIn(leaked, text)
-        self.assertTrue(all(test["monikers"] == [] and test["cases"] == [] and test["origin"] is None
-                            for test in self.document["tests"]))
+        self.assertTrue(all(test["cases"] == [] and test["origin"] is None for test in self.document["tests"]))
 
 
 class SpecExampleTests(TempDir):
@@ -373,6 +377,80 @@ class RefusalTests(TempDir):
     def test_a_result_under_another_binarys_classname_is_an_error(self):
         self.junit_text = self.junit_text.replace('classname="denice-loader::loader_rules"', 'classname="denice-core"')
         self.refused("another binary's classname")
+
+
+class MonikerTests(TempDir):
+    """Case 7."""
+
+    def mac(self, report):
+        path = self.root / "monikers.json"
+        path.write_text(json.dumps(report))
+        return run(self.root, "osx-arm64", "evidence/rust-tests-osx-arm64.json",
+                   [("coverage", MAC / "nextest-list.json", MAC / "junit.xml")], RUN, monikers=path)
+
+    def report(self):
+        return json.loads(MONIKERS.read_text())
+
+    def test_each_test_gets_the_monikers_its_checks_lines_name(self):
+        code, stderr, document = run(self.root, "osx-arm64", "evidence/rust-tests-osx-arm64.json",
+                                     [("coverage", MAC / "nextest-list.json", MAC / "junit.xml")], RUN)
+        self.assertEqual(code, 0, stderr)
+        tests = by_test(document)
+        self.assertEqual(tests[("denice-entry::bin/denice-entry", "hosting::tests::nul_in_an_argument_is_refused",
+                                "coverage")]["monikers"], ["hosting-r1", "hosting-r2"])
+        self.assertEqual(tests[("denice-core", "version::tests::higher_height_wins", "coverage")]["monikers"], [])
+        harness = [test for (project, _, _), test in tests.items() if project == "denice-loader::real_processes"]
+        self.assertEqual([test["monikers"] for test in harness], [[], []], "a binary the report does not name keeps []")
+
+    def test_both_windows_arm64_passes_carry_the_monikers(self):
+        lld = ("rust-lld", WINDOWS / "rust-lld.nextest-list.json", WINDOWS / "rust-lld.junit.xml")
+        msvc = ("msvc", WINDOWS / "msvc.nextest-list.json", WINDOWS / "msvc.junit.xml")
+        code, stderr, document = run(self.root, "win-arm64", "rust-tests-win-arm64.json", [lld, msvc], RUN)
+        self.assertEqual(code, 0, stderr)
+        tests = by_test(document)
+        for name in ("msvc", "rust-lld"):
+            self.assertEqual(tests[("denice-core", "platform::tests::this_platform_is_one_of_the_six_released", name)]
+                             ["monikers"], ["platforms-r2"])
+
+    def test_a_malformed_checks_line_makes_that_tests_monikers_unavailable(self):
+        report = self.report()
+        report["tests"]["denice-core"]["version::tests::higher_height_wins"] = ["version-r1"]
+        report["malformed"] = [{"binary": "denice-core", "file": "rust/crates/denice-core/src/version_tests.rs", "line": 12,
+                                "test": "version::tests::higher_height_wins", "text": "Version_R2"}]
+        code, stderr, document = self.mac(report)
+        self.assertEqual(code, 1, "the file is written and the run fails")
+        tests = by_test(document)
+        self.assertEqual(tests[("denice-core", "version::tests::higher_height_wins", "coverage")]["monikers"], "unavailable",
+                         "never its valid monikers alone: the malformed one is not dropped")
+        self.assertEqual(tests[("denice-entry::bin/denice-entry", "hosting::tests::nul_in_an_argument_is_refused",
+                                "coverage")]["monikers"], ["hosting-r1", "hosting-r2"])
+        self.assertIn("the monikers of 1 tests are unavailable", stderr)
+        self.assertIn("denice-core 'version::tests::higher_height_wins'", stderr)
+
+    def test_a_module_the_report_could_not_read_makes_every_unnamed_test_unavailable(self):
+        report = self.report()
+        report["problems"] = ["rust/crates/denice-loader/src/lib.rs: the module launcher is in none of ..."]
+        code, stderr, document = self.mac(report)
+        self.assertEqual(code, 1, stderr)
+        tests = by_test(document)
+        self.assertEqual({test["monikers"] for (project, _, _), test in tests.items()
+                          if project == "denice-loader::real_processes"}, {"unavailable"})
+        self.assertEqual(tests[("denice-core", "platform::tests::this_platform_is_one_of_the_six_released", "coverage")]
+                         ["monikers"], ["platforms-r2"])
+
+    def test_a_missing_or_damaged_report_is_an_error(self):
+        for name, text in (("missing", None), ("damaged", "{"), ("another schema", json.dumps({"schema": 2})),
+                           ("no tests", json.dumps({"schema": 1, "malformed": [], "problems": []}))):
+            with self.subTest(name):
+                path = self.root / f"{name}.json"
+                if text is not None:
+                    path.write_text(text)
+                code, stderr, document = run(self.root, "osx-arm64", f"{name}-out.json",
+                                             [("coverage", MAC / "nextest-list.json", MAC / "junit.xml")], RUN,
+                                             monikers=path)
+                self.assertEqual((code, document), (1, None), stderr)
+                self.assertIn("rust-test-monikers.py's report", stderr) if name != "another schema" else \
+                    self.assertIn("not the monikers report's schema 1", stderr)
 
 
 if __name__ == "__main__":

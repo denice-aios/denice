@@ -10,6 +10,7 @@ boundary sit.
 
 Usage: eng/test-release-archive.py
 """
+import base64
 import hashlib
 import importlib.util
 import json
@@ -38,11 +39,12 @@ ATTEMPT_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "d
 MEDIA = (".zip", ".exe", ".mp4", ".txt")
 
 # The fake az. storage blob list prints the blobs under --prefix as az does (name, contentLength, Content-MD5, tier), at
-# most --num-results of them; storage blob upload stores the blob and refuses one that exists unless --overwrite true.
+# most --num-results of them; storage blob upload stores the blob and its bytes and refuses one that exists unless
+# --overwrite true; storage blob download writes a blob's bytes to --file.
 # FAKE_AZ_DENY fails every call, as a missing role would; FAKE_AZ_FAIL fails that many calls first, as a passing outage
 # would; FAKE_AZ_CORRUPT names a blob stored one byte longer than its file, as a damaged upload would.
 FAKE_AZ = """\
-import json, os, sys
+import base64, json, os, sys
 arguments = sys.argv[1:]
 with open(os.environ["FAKE_AZ_LOG"], "a", encoding="utf-8") as log:
     log.write(json.dumps(arguments) + "\\n")
@@ -70,7 +72,13 @@ elif arguments[:3] == ["storage", "blob", "upload"]:
         sys.exit("ERROR: The specified blob already exists. ErrorCode:BlobAlreadyExists")
     size = os.path.getsize(option("--file")) + (1 if name == os.environ.get("FAKE_AZ_CORRUPT") else 0)
     blobs[name] = {"size": size, "md5": option("--content-md5"), "tier": option("--tier") or "Hot"}
+    state.setdefault("contents", {})[name] = base64.b64encode(open(option("--file"), "rb").read()).decode()
     save()
+elif arguments[:3] == ["storage", "blob", "download"]:
+    name = option("--name")
+    if name not in state.get("contents", {}):
+        sys.exit("ERROR: The specified blob does not exist. ErrorCode:BlobNotFound")
+    open(option("--file"), "wb").write(base64.b64decode(state["contents"][name]))
 else:
     sys.exit("fake az: unsupported command: " + " ".join(arguments))
 """
@@ -486,6 +494,153 @@ class GatherTests(ArchiveTests):
         code, output = self.archive("gather", "--from", str(downloads), "--to", str(self.root / "again"))
         self.assertEqual(code, 1, output)
         self.assertIn("differs from another tests-linux-x64.json already gathered", output)
+        self.assertEqual(self.calls(), [])
+
+
+def module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+class LedgerTests(ArchiveTests):
+    """The ledgers command recovering a gap in the test history (eng/test-ledger.py), against the story of
+    eng/test-test-ledger.py: builds A, B, C and D on working, X on a branch that left at A. Each archived attempt holds
+    attempt.json (GitHub's answer) and test-ledger.json, as `run` archives them."""
+
+    def setUp(self):
+        super().setUp()
+        self.story = module("test_test_ledger", ROOT / "eng" / "test-test-ledger.py")
+        self.ledger = self.story.ledger
+        self.history = self.story.History()
+        self.addCleanup(self.history.__exit__)
+        self.history.chain("C")
+        self.history.build("X", [self.history.candidate("A")])
+        self.downloads = self.root / "ledgers"
+
+    def archive_attempt(self, name, event="push", damage=None):
+        """Puts build `name`'s attempt into the fake archive: attempt.json and its ledger, each with its bytes."""
+        history, story = self.history, self.story
+        info = {"id": story.RUNS[name], "run_attempt": 1, "head_sha": history.commits[name], "event": event,
+                "head_branch": "side" if name == "X" else "working", "status": "completed", "conclusion": "success",
+                "created_at": story.DATES[name]}
+        files = {"attempt.json": (json.dumps(info) + "\n").encode(),
+                 "test-ledger.json": (history.work / f"ledger-{name}-1.json").read_bytes()}
+        state = json.loads(self.state.read_text()) if self.state.exists() else {"blobs": {}, "failed": 0, "contents": {}}
+        for file, data in files.items():
+            blob = f"{REPOSITORY}/runs/{story.RUNS[name]}/1/{file}"
+            md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+            if damage == file:
+                data = data + b" "
+            state["blobs"][blob] = {"size": len(data), "md5": md5, "tier": "Cold"}
+            state["contents"][blob] = base64.b64encode(data).decode()
+        write_json(self.state, state)
+
+    def ledgers(self, head="D", **environment):
+        out = self.root / f"archive-{head}.json"
+        if out.exists():
+            out.unlink()
+        code, output = self.archive("ledgers", "--head", self.history.commits[head], "--to", str(self.downloads), "--out",
+                                    str(out), "--git", str(self.history.git_dir), "--retry-delay", "0", **environment)
+        return code, output, json.loads(out.read_text()) if out.exists() else None
+
+    def lost_c(self):
+        return self.history.candidate("C", status=self.ledger.LOST, reason="ci-record-1 has expired")
+
+    def assert_read_only(self):
+        self.assertEqual({tuple(arguments[:3]) for arguments in self.calls()} - {("storage", "blob", "list"),
+                                                                                 ("storage", "blob", "download")}, set())
+        for arguments in self.calls():
+            self.assertEqual(arguments[arguments.index("--auth-mode") + 1], "login")
+
+    def test_recovery_from_the_archive_fills_the_gap_with_real_dates(self):
+        for name in ("B", "C"):
+            self.archive_attempt(name)
+        github = [self.lost_c(), self.history.candidate("B")]
+        code, _, _ = self.history.build("D", github, archive=None)
+        self.assertEqual(code, 3, "the gap stops the first try")
+        code, output, answer = self.ledgers()
+        self.assertEqual(code, 0, output)
+        self.assert_read_only()
+        self.assertEqual([(c["run"], c["status"], c["commit"]) for c in answer["runs"]],
+                         [(300, "ledger", self.history.commits["C"])], "it stops at the nearest ancestor's ledger")
+        self.assertEqual((answer["source"], answer["archived"]), ("archive", 1))
+        code, document, err = self.history.build("D", github, archive=answer, recovered=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((document["history"], document["ancestor"]["run"]), ("ancestor", 300))
+        story = self.story
+        self.assertEqual(story.test(document, story.P, story.SEL)["introduced"], self.history.facts("D"))
+        self.assertEqual(story.test(document, story.P, story.REUSED)["introduced"], self.history.facts("C"))
+
+    def test_recovery_that_finds_nothing_leaves_the_gap(self):
+        self.archive_attempt("B")
+        code, output, answer = self.ledgers()
+        self.assertEqual(code, 0, output)
+        self.assertEqual([c["run"] for c in answer["runs"]], [200])
+        code, document, err = self.history.build("D", [self.lost_c(), self.history.candidate("B")], archive=answer,
+                                                 recovered=True)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(document["history"], self.ledger.GAP)
+        self.assertEqual(self.story.test(document, self.story.P, self.story.SEL)["introduced-unknown"], self.ledger.GAP)
+
+    def test_an_archived_ledger_from_a_commit_that_is_not_an_ancestor_is_refused(self):
+        for name in ("C", "X"):
+            self.archive_attempt(name)
+        code, output, answer = self.ledgers()
+        self.assertEqual(code, 0, output)
+        self.assertEqual([c["run"] for c in answer["runs"]], [999, 300], "the newer side-branch ledger does not stop it")
+        code, document, err = self.history.build("D", [self.lost_c()], archive=answer, recovered=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["ancestor"]["run"], 300)
+        self.assertEqual([entry["run"] for entry in document["refused"]], [999])
+
+    def test_with_no_ledger_on_github_the_archive_decides_first_ledger_or_gap(self):
+        """Every ledger artifact gone from GitHub must not read as a first ledger: the archive answers."""
+        code, output, answer = self.ledgers(head="B")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((answer["archived"], answer["runs"]), (0, []))
+        code, document, err = self.history.build("B", [], archive=answer)
+        self.assertEqual((code, document["history"]), (0, self.ledger.EXISTING), err)
+        self.archive_attempt("X")
+        code, output, answer = self.ledgers(head="B")
+        self.assertEqual((code, answer["archived"]), (0, 1), output)
+        code, document, err = self.history.build("B", [], archive=answer)
+        self.assertEqual((code, document), (3, None), err)
+        self.assertIn("the archive holds 1 ledgers of this repository's push runs and none of them is an ancestor", err)
+
+    def test_pull_request_runs_are_no_candidates_and_damage_is_never_read_as_history(self):
+        self.archive_attempt("X", event="pull_request")
+        self.archive_attempt("C", damage="test-ledger.json")
+        code, output, answer = self.ledgers()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(answer["archived"], 1, "a pull request run's ledger is not counted")
+        self.assertEqual([(c["run"], c["status"]) for c in answer["runs"]], [(300, "lost")])
+        self.assertIn("does not match its Content-MD5", answer["runs"][0]["reason"])
+        self.archive_attempt("B", damage="attempt.json")
+        code, output, answer = self.ledgers()
+        self.assertEqual((code, answer), (2, None), output)
+        self.assertIn("PROBLEM UNRECOVERABLE", output)
+
+    def test_a_missing_setting_or_a_failing_az_is_unrecoverable_never_no_history(self):
+        self.archive_attempt("C")
+        code, output, answer = self.ledgers(FAKE_AZ_DENY="1")
+        self.assertEqual((code, answer), (2, None), output)
+        self.assertEqual(output.count("RETRY "), 2)
+        self.assertIn("PROBLEM UNRECOVERABLE the archive testaccount/testcontainer could not be read", output)
+        self.assertIn("this is not an answer of no history", output)
+        code, output, answer = self.ledgers(FAKE_AZ_FAIL="1")
+        self.assertEqual((code, [c["run"] for c in answer["runs"]]), (0, [300]), "a passing outage is retried")
+        self.log.unlink()
+        out = self.root / "unset.json"
+        result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "--repository", REPOSITORY, "--container", "c",
+                                 "ledgers", "--head", "a" * 40, "--to", str(self.downloads), "--out", str(out)],
+                                capture_output=True, text=True, env=self.environment)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("PROBLEM --account is not set.", result.stdout)
+        self.assertIn("PROBLEM UNRECOVERABLE", result.stdout)
+        self.assertNotIn("--tier is not set", result.stdout, "reading needs no tier")
+        self.assertFalse(out.exists())
         self.assertEqual(self.calls(), [])
 
 

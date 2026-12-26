@@ -4,7 +4,8 @@
 tests-<rid>.json (eng/test-results.py). eng/rust-checks.sh runs it after the target's test passes, whether the tests
 passed or failed.
 
-    python3 -IB eng/rust-test-results.py <rid> <rust-tests-rid.json> --pass <name> <nextest-list.json> <junit.xml> ...
+    python3 -IB eng/rust-test-results.py <rid> <rust-tests-rid.json> --monikers <rust-monikers.json> \
+        --pass <name> <nextest-list.json> <junit.xml> ...
 
 Passes. One --pass for each test run of the target, each with its own two files: the test list (cargo nextest list
 --message-format json, run with the same target, test selection and build configuration as that run) and the run's
@@ -27,7 +28,11 @@ test name and pass, each carrying:
 - skip-reason: for a skipped test, why the list says the run skips it (nextest's filter-match reason: ignored, string,
   expression, partition, rerun-already-passed, not-benchmark or default-filter); null otherwise;
 - cases: always empty: a Rust test is one result under its own name;
-- monikers: always empty: no Checks doc line is read yet, and a moniker is never guessed from a test's name;
+- monikers: the requirement ids the test's `/// Checks:` doc lines name, from eng/rust-test-monikers.py's report
+  (--monikers), joined by test binary and full test name. A test the report does not name keeps [] (a binary with no
+  entry, a custom harness's case). "unavailable" when the report cannot vouch for them: the test has a malformed
+  Checks line, or the report could not read a module, so a test it does not name may have lines it never saw. A
+  moniker is never guessed from a test's name, and a malformed one is never dropped silently;
 - method and project: the full test name and the test binary (nextest's binary id: the crate for its library's tests,
   crate::name for an integration test, crate::bin/name for a binary's);
 - pass: the pass's name;
@@ -35,11 +40,12 @@ test name and pass, each carrying:
   (eng/coverage_record.py project_origin); null when the run that writes this file produced them.
 No failure message, test output or other JUnit text is read or written: the spec allows no raw runner output.
 
-Failure. A test list or JUnit report that is missing or cannot be read, a list whose test count disagrees with its
+Failure. A monikers report that is missing or cannot be read, a test list or JUnit report that is missing or cannot be
+read, a list whose test count disagrees with its
 tests, a pass missing or extra for the target, and a JUnit report that disagrees with its list (a result for a test the
 list does not have, a run of a test the list says is skipped, a skip of a test the list says runs) are each an error:
-no file is written and it exits 1. A listed test with no result keeps the rest: the file is written, so the results
-that exist can be read, and it exits 1, because required evidence is missing.
+no file is written and it exits 1. A listed test with no result, or with monikers "unavailable", keeps the rest: the
+file is written, so the results that exist can be read, and it exits 1, because required evidence is missing.
 """
 import argparse
 import importlib
@@ -156,13 +162,31 @@ def read_junit(path):
     return results
 
 
-def entry(project, method, test_pass, origin, outcome, attempts, skip_reason):
+def read_monikers(path):
+    """eng/rust-test-monikers.py's report as a lookup: monikers(binary id, test name) gives the test's monikers, [] for a
+    test the report does not name, or UNAVAILABLE for a test with a malformed Checks line and, when the report could not
+    read a module, for every test it does not name."""
+    try:
+        with open(path, encoding="utf-8") as source:
+            report = json.load(source)
+        if report["schema"] != 1:
+            raise Refused(f"{path} is schema {report['schema']!r}, not the monikers report's schema 1")
+        found = {(binary, name): [str(moniker) for moniker in monikers]
+                 for binary, tests in report["tests"].items() for name, monikers in tests.items()}
+        for bad in report["malformed"]:
+            found[(bad["binary"], bad["test"])] = UNAVAILABLE
+        unread = bool(report["problems"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Refused(f"{path} cannot be read as eng/rust-test-monikers.py's report: {error!r}") from error
+    return lambda binary, name: found.get((binary, name), UNAVAILABLE if unread else [])
+
+
+def entry(project, method, test_pass, origin, outcome, attempts, skip_reason, monikers):
     return {
         "attempts": attempts,
         "cases": [],
         "method": method,
-        # The requirement ids the test checks: none until the Checks doc line is read; never guessed from names.
-        "monikers": [],
+        "monikers": monikers,
         "origin": origin,
         "outcome": outcome,
         "pass": test_pass,
@@ -171,8 +195,8 @@ def entry(project, method, test_pass, origin, outcome, attempts, skip_reason):
     }
 
 
-def join(test_pass, listing, junit):
-    """One pass's entries: each listed test with its JUnit result."""
+def join(test_pass, listing, junit, monikers):
+    """One pass's entries: each listed test with its JUnit result and its monikers."""
     listed, reported = read_list(listing), read_junit(junit)
     unlisted = sorted(set(reported) - set(listed))
     if unlisted:
@@ -190,16 +214,18 @@ def join(test_pass, listing, junit):
                 says = f"skipped ({skip})" if skip is not None else "run"
                 raise Refused(f"{junit} says {binary_id} {name!r} was {outcome}, but {listing} says it is {says}")
         entries.append(entry(binary_id, name, test_pass, origin, outcome, attempts,
-                             skip if outcome == "skipped" else None))
+                             skip if outcome == "skipped" else None, monikers(binary_id, name)))
     return entries
 
 
-def build(rid, passes, environ=os.environ):
-    """The rust-tests-<rid>.json document for one target from its passes: [(name, test list, JUnit report)]."""
+def build(rid, passes, monikers, environ=os.environ):
+    """The rust-tests-<rid>.json document for one target from its passes, [(name, test list, JUnit report)], and the
+    monikers report."""
     names, required = [name for name, _, _ in passes], PASSES.get(rid, ONE_PASS)
     if sorted(names) != sorted(required):
         raise Refused(f"{rid} runs the passes {', '.join(required)}; given {', '.join(names) or 'none'}")
-    tests = [test for name, listing, junit in passes for test in join(name, listing, junit)]
+    lookup = read_monikers(monikers)
+    tests = [test for name, listing, junit in passes for test in join(name, listing, junit, lookup)]
     tests.sort(key=lambda test: (test["project"], test["method"], test["pass"]))
     return {"run": coverage_record.run_block(environ), "schema": test_results.SCHEMA, "target": rid, "tests": tests}
 
@@ -208,11 +234,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("rid", help="the target the tests ran on")
     parser.add_argument("output", help="the file to write, rust-tests-<rid>.json")
+    parser.add_argument("--monikers", required=True, help="eng/rust-test-monikers.py's report of the Checks doc lines")
     parser.add_argument("--pass", dest="passes", nargs=3, action="append", default=[],
                         metavar=("NAME", "LIST", "JUNIT"), help="one test run: its name, test list and JUnit report")
     args = parser.parse_args(argv)
     try:
-        document = build(args.rid, [tuple(test_pass) for test_pass in args.passes])
+        document = build(args.rid, [tuple(test_pass) for test_pass in args.passes], args.monikers)
     except Refused as error:
         sys.exit(f"::error::rust-test-results {args.rid}: {error}")
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
@@ -223,8 +250,13 @@ def main(argv=None):
     if missing:
         print(f"::error::rust-test-results {args.rid}: {len(missing)} listed tests that the run was to run have no "
               f"result, so their result is unavailable: {'; '.join(missing[:10])}", file=sys.stderr)
-        return 1
-    return 0
+    unvouched = sorted({f"{test['project']} {test['method']!r}" for test in document["tests"]
+                        if test["monikers"] == UNAVAILABLE})
+    if unvouched:
+        print(f"::error::rust-test-results {args.rid}: the monikers of {len(unvouched)} tests are unavailable (a "
+              f"malformed Checks line, or a module the monikers report could not read): {'; '.join(unvouched[:10])}",
+              file=sys.stderr)
+    return 1 if missing or unvouched else 0
 
 
 if __name__ == "__main__":
