@@ -69,9 +69,10 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
       number title body state stateReason
       issueType { name }
       parent { number issueType { name } }
-      subIssues(first: 100) { nodes { number issueType { name } } }
-      blockedBy(first: 100) { nodes { number } }
+      subIssues(first: 100) { pageInfo { hasNextPage } nodes { number issueType { name } } }
+      blockedBy(first: 100) { pageInfo { hasNextPage } nodes { number } }
       issueFieldValues(first: 50) {
+        pageInfo { hasNextPage }
         nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } }
       }
       comments(first: 100, after: $after) {
@@ -171,6 +172,9 @@ class GitHub:
             info = page["comments"]["pageInfo"]
             if not info["hasNextPage"]:
                 readable_field_values(raw)
+                for name, what in (("subIssues", "sub-issues"), ("blockedBy", "blocking issues")):
+                    if ((raw.get(name) or {}).get("pageInfo") or {}).get("hasNextPage") is not False:
+                        raise Unreadable(f"#{raw['number']}'s {what} did not all arrive in one page")
                 return issue_from_graphql(raw)
             after = info["endCursor"]
 
@@ -325,10 +329,14 @@ def _type(node):
 def readable_field_values(raw):
     """Refuses an issue whose field values this token could not read, so an unreadable Work approval is never taken
     for an unset one: GitHub answers null for the connection, or a value without its field, when the field is hidden
-    from the caller, while an issue with no value set answers an empty list."""
+    from the caller, while an issue with no value set answers an empty list. A page that does not say it is the last
+    could hold the value beyond it, so it is refused too, never read as unset."""
     values = raw.get("issueFieldValues")
     if values is None or values.get("nodes") is None:
         raise Unreadable(f"could not read the issue fields of #{raw['number']} (the token cannot see them), so its "
+                         f"{workitem.WORK_APPROVAL_FIELD} is unknown")
+    if (values.get("pageInfo") or {}).get("hasNextPage") is not False:
+        raise Unreadable(f"#{raw['number']}'s issue field values did not all arrive in one page, so its "
                          f"{workitem.WORK_APPROVAL_FIELD} is unknown")
     for value in values["nodes"]:
         if value and value.get("name") is not None and not (value.get("field") or {}).get("name"):

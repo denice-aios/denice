@@ -36,9 +36,11 @@ def node(number, kind, block, title="A title", parent=None, children=(), comment
         "stateReason": extra.get("stateReason"),
         "issueType": {"name": kind} if kind else None,
         "parent": {"number": parent[0], "issueType": {"name": parent[1]}} if parent else None,
-        "subIssues": {"nodes": [{"number": n, "issueType": {"name": t}} for n, t in children]},
-        "blockedBy": {"nodes": []},
-        "issueFieldValues": {"nodes": ([{"name": work_approval, "field": {"name": "Work approval"}}] if work_approval else [])
+        "subIssues": {"pageInfo": {"hasNextPage": False},
+                      "nodes": [{"number": n, "issueType": {"name": t}} for n, t in children]},
+        "blockedBy": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+        "issueFieldValues": {"pageInfo": {"hasNextPage": False},
+                             "nodes": ([{"name": work_approval, "field": {"name": "Work approval"}}] if work_approval else [])
                              + [{}, {"name": "High", "field": {"name": "Priority"}}]},
         "comments": {"pageInfo": {"hasNextPage": False, "endCursor": None},
                      "nodes": [{"databaseId": i, "author": {"login": a}, "body": b, "createdAt": t, "lastEditedAt": None}
@@ -1397,9 +1399,13 @@ class GitHubReads(unittest.TestCase):
             raw["issueFieldValues"] = values
             raw["comments"]["pageInfo"] = {"hasNextPage": False, "endCursor": None}
             return json.dumps({"data": {"repository": {"issue": raw}}})
-        for values, readable in (({"nodes": []}, True), (None, False), ({"nodes": None}, False),
-                                 ({"nodes": [{"name": "Approved", "field": None}]}, False),
-                                 ({"nodes": [{}]}, True)):
+        last = {"hasNextPage": False}
+        for values, readable in (({"pageInfo": last, "nodes": []}, True), (None, False),
+                                 ({"pageInfo": last, "nodes": None}, False),
+                                 ({"pageInfo": last, "nodes": [{"name": "Approved", "field": None}]}, False),
+                                 ({"pageInfo": last, "nodes": [{}]}, True),
+                                 ({"pageInfo": {"hasNextPage": True}, "nodes": []}, False),
+                                 ({"nodes": []}, False)):
             answer = subprocess.CompletedProcess([], 0, issue_answer(values), "")
             with self.subTest(values=values), patch.object(validate.subprocess, "run", return_value=answer):
                 if readable:
@@ -1407,6 +1413,11 @@ class GitHubReads(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(validate.Unreadable, "Work approval is unknown"):
                         validate.GitHub().issue(410)
+        raw = json.loads(issue_answer({"pageInfo": last, "nodes": []}))
+        raw["data"]["repository"]["issue"]["subIssues"]["pageInfo"]["hasNextPage"] = True
+        with patch.object(validate.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(raw), "")):
+            with self.assertRaisesRegex(validate.Unreadable, "#410's sub-issues did not all arrive in one page"):
+                validate.GitHub().issue(410)
 
     def test_a_reviewer_may_decide_with_maintain_or_admin_access_only(self):
         for role, permission, allowed in (("admin", "admin", True), ("maintain", "write", True),
