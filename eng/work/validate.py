@@ -557,16 +557,23 @@ def completion_records(github, pulls, commit, run, attempt, people):
         feature = issues.get(number) or github.issue(number)
         if feature.type != "Feature" or workitem.records(feature, trusted):
             continue
-        required = []
-        for child in feature.children:
-            task = issues.get(child.number) or github.issue(child.number)
-            if not workitem.cancelled(task, people):
-                required.append(workitem.work_done(task, done, trusted))
-        # Development needs all required work merged: the Feature's own completing pull request, or every Task it
-        # still requires (cancelled Tasks are not required).
-        if number in completes and all(required) or (required and all(required)):
+        if feature_finished(github, feature, completes, done, people, issues):
             pending.append((number, workitem.completion_record(feature, workitem.read_block(feature), commit, run, attempt)))
     return pending
+
+
+def feature_finished(github, feature, completes, done, people, issues=None):
+    """Whether a Feature's work is all merged once `completes` (issue numbers merged work completes) and `done` (issues
+    whose work is complete, those included) are counted: its own completing pull request with every Task it still
+    requires done, or every Task it still requires done (cancelled Tasks are not required). The same rule decides the
+    Development record and the merge that needs UAT."""
+    issues = issues or {}
+    required = []
+    for child in feature.children:
+        task = issues.get(child.number) or github.issue(child.number)
+        if not workitem.cancelled(task, people):
+            required.append(workitem.work_done(task, done, github.ci_push_run))
+    return (feature.number in completes and all(required)) or (bool(required) and all(required))
 
 
 def main(argv=None, github=None, out=sys.stdout):
