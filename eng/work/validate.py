@@ -82,6 +82,14 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
     }
   }
 }"""
+# The issue fields the caller can see on the repository's owner: GitHub hides a Restricted field from callers that are
+# neither organization members nor collaborators, so a field missing here makes every value of it unknowable.
+FIELDS_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    owner { ... on Organization { issueFields(first: 25) { pageInfo { hasNextPage } nodes { ... on IssueFieldSingleSelect { name } } } } }
+  }
+}"""
 ALL_QUERY = """
 query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -156,6 +164,23 @@ class GitHub:
             raise Unreadable("; ".join(error.get("message", "") for error in data["errors"]))
         return data["data"]
 
+    @functools.lru_cache(maxsize=None)
+    def sees_work_approval(self):
+        """Refuses, as Unreadable, a caller that cannot see the Work approval field itself: without it an issue's empty
+        field values could mean unset or hidden, and only a visible field's empty value is unset."""
+        try:
+            fields = self.graphql(FIELDS_QUERY)["repository"]["owner"]["issueFields"]
+        except (Unreadable, KeyError, TypeError) as error:
+            raise Unreadable(f"could not read the organization's issue fields, so {workitem.WORK_APPROVAL_FIELD} is "
+                             f"unknown: {error}") from error
+        names = {(node or {}).get("name") for node in fields.get("nodes") or []}
+        if workitem.WORK_APPROVAL_FIELD not in names:
+            more = " (the list continues on another page)" if (fields.get("pageInfo") or {}).get("hasNextPage") else ""
+            raise Unreadable(f"this token cannot see the {workitem.WORK_APPROVAL_FIELD} issue field{more}, so no issue's "
+                             "approval can be read; it needs organization membership or collaborator access, or the "
+                             "field must be Public")
+        return True
+
     def issue(self, number):
         raw, after = None, None
         while True:
@@ -171,6 +196,7 @@ class GitHub:
                 raw["comments"]["nodes"] += page["comments"]["nodes"]
             info = page["comments"]["pageInfo"]
             if not info["hasNextPage"]:
+                self.sees_work_approval()
                 readable_field_values(raw)
                 for name, what in (("subIssues", "sub-issues"), ("blockedBy", "blocking issues")):
                     if ((raw.get(name) or {}).get("pageInfo") or {}).get("hasNextPage") is not False:

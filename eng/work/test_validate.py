@@ -1393,6 +1393,31 @@ class GitHubReads(unittest.TestCase):
                 else:
                     self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
 
+    FIELDS = {"data": {"repository": {"owner": {"issueFields": {"pageInfo": {"hasNextPage": False},
+                                                                "nodes": [{"name": "Priority"}, {}, {"name": "Work approval"}]}}}}}
+
+    def graphql_answers(self, issue_body, fields=None):
+        """GitHub's answers to the field query and the issue query, told apart by the query text."""
+        def fake(args, capture_output, text=False):
+            query = next(arg for arg in args if arg.startswith("query="))
+            body = json.dumps(fields or self.FIELDS) if "issueFields(first" in query else issue_body
+            return subprocess.CompletedProcess(args, 0, body, "")
+        return patch.object(validate.subprocess, "run", side_effect=fake)
+
+    def test_a_token_that_cannot_see_the_field_cannot_read_any_approval(self):
+        raw = node(410, "Feature", TABS, children=[(411, "Task")])
+        issue = json.dumps({"data": {"repository": {"issue": raw}}})
+        hidden = {"data": {"repository": {"owner": {"issueFields": {"pageInfo": {"hasNextPage": False},
+                                                                    "nodes": [{"name": "Priority"}]}}}}}
+        with self.graphql_answers(issue, hidden):
+            with self.assertRaisesRegex(validate.Unreadable, "this token cannot see the Work approval issue field"):
+                validate.GitHub().issue(410)
+        with self.graphql_answers(issue, {"data": {"repository": {"owner": {}}}}):
+            with self.assertRaisesRegex(validate.Unreadable, "could not read the organization's issue fields"):
+                validate.GitHub().issue(410)
+        with self.graphql_answers(issue):
+            self.assertIsNone(validate.GitHub().issue(410).work_approval, "visible and unset reads as unset")
+
     def test_an_unset_work_approval_reads_as_unset_and_a_hidden_one_cannot_be_read(self):
         def issue_answer(values):
             raw = node(410, "Feature", TABS, children=[(411, "Task")])
@@ -1406,8 +1431,7 @@ class GitHubReads(unittest.TestCase):
                                  ({"pageInfo": last, "nodes": [{}]}, True),
                                  ({"pageInfo": {"hasNextPage": True}, "nodes": []}, False),
                                  ({"nodes": []}, False)):
-            answer = subprocess.CompletedProcess([], 0, issue_answer(values), "")
-            with self.subTest(values=values), patch.object(validate.subprocess, "run", return_value=answer):
+            with self.subTest(values=values), self.graphql_answers(issue_answer(values)):
                 if readable:
                     self.assertIsNone(validate.GitHub().issue(410).work_approval)
                 else:
@@ -1415,7 +1439,7 @@ class GitHubReads(unittest.TestCase):
                         validate.GitHub().issue(410)
         raw = json.loads(issue_answer({"pageInfo": last, "nodes": []}))
         raw["data"]["repository"]["issue"]["subIssues"]["pageInfo"]["hasNextPage"] = True
-        with patch.object(validate.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(raw), "")):
+        with self.graphql_answers(json.dumps(raw)):
             with self.assertRaisesRegex(validate.Unreadable, "#410's sub-issues did not all arrive in one page"):
                 validate.GitHub().issue(410)
 
