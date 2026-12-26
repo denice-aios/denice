@@ -248,12 +248,27 @@ class ReleaseTests(ArchiveTests):
 
 
 class PreflightTests(ArchiveTests):
-    def test_the_preflight_lists_and_writes_a_probe(self):
-        code, output = self.archive("preflight", "--probe", f"{RUN}-{ATTEMPT}")
-        self.assertEqual(code, 0, output)
-        self.assertEqual(self.blobs(), {f"{REPOSITORY}/preflight/{RUN}-{ATTEMPT}":
-                                        {"size": 0, "md5": "1B2M2Y8AsgTpgAmY7PhCfg==", "tier": "Cold"}})
+    def test_every_preflight_creates_a_new_probe_blob(self):
+        for _ in range(2):
+            code, output = self.archive("preflight", "--probe", f"{RUN}-{ATTEMPT}")
+            self.assertEqual(code, 0, output)
+        blobs = self.blobs()
+        self.assertEqual(len(blobs), 2, "a second preflight of the same attempt creates its own blob")
+        for name, blob in blobs.items():
+            self.assertRegex(name, rf"^{REPOSITORY}/preflight/{RUN}-{ATTEMPT}-[0-9a-f]{{32}}/probe$")
+            self.assertEqual(blob, {"size": 0, "md5": "1B2M2Y8AsgTpgAmY7PhCfg==", "tier": "Cold"})
         self.assertEqual(self.calls("list")[0][self.calls("list")[0].index("--num-results") + 1], "1")
+
+    def test_writes_are_single_create_only_uploads(self):
+        """The identity may only create and read: each file is one upload that refuses an existing blob (Put Blob with
+        If-None-Match: *), with its tier set at creation, and nothing deletes, overwrites, copies or re-tiers a blob."""
+        self.archive("preflight", "--probe", f"{RUN}-{ATTEMPT}")
+        commands = {tuple(arguments[:3]) for arguments in self.calls()}
+        self.assertLessEqual(commands, {("storage", "blob", "upload"), ("storage", "blob", "list")}, commands)
+        for upload in self.calls("upload"):
+            self.assertEqual(upload[upload.index("--overwrite") + 1], "false")
+            self.assertEqual(upload[upload.index("--if-none-match") + 1], "*")
+            self.assertIn("--tier", upload)
 
     def test_the_preflight_fails_without_settings_or_permission(self):
         code, output = self.archive("preflight", tier="Frozen")

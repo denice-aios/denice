@@ -27,7 +27,7 @@ is uploaded. After each write the folder is listed back, and every name, size, C
 Commands (every one takes --repository <owner/name> --account <storage account> --container <container> --tier
 <Hot|Cool|Cold|Archive>, with no default tier, and signs in with `az --auth-mode login`, the job's azure/login session):
   preflight [--probe <name>]   the settings are all given and the identity can list the container; with --probe, it can
-                               also write (an empty blob at <repository>/preflight/<name>)
+                               also create a new empty blob, <repository>/preflight/<name>-<random>/probe, every time
   gather --from <folder> --to <folder>
                                copies the result files found anywhere under --from (downloaded artifacts) into --to, flat
   run --run <id> --attempt <n> --artifact <folder> --attempt-info <file>
@@ -57,6 +57,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import time
 
 # Python started with -I does not search the script's folder; the release record's own code sits in eng/work.
@@ -352,7 +353,7 @@ def write(selection, settings, folder, out):
             continue
         az(settings, "storage", "blob", "upload", "--auth-mode", "login", "--account-name", settings.account,
            "--container-name", settings.container, "--name", folder + name, "--file", str(path), "--tier", settings.tier,
-           "--content-md5", expected[name][1], "--validate-content", "--overwrite", "false",
+           "--content-md5", expected[name][1], "--validate-content", "--overwrite", "false", "--if-none-match", "*",
            "--no-progress", "--only-show-errors", "--output", "none")
         print(f"ARCHIVED {folder}{name} ({expected[name][0]} bytes)", file=out)
     problems = differences(expected, stored(settings, folder))
@@ -382,16 +383,18 @@ def with_retries(make, settings, folder, missing, tries, delay, out):
 
 
 def preflight(settings, probe, out):
-    """The identity can list the container and, with a probe name, write and read back an empty blob."""
+    """The identity can list the container and, with a probe name, create and read back a new empty blob: the name
+    gains a random suffix, so every preflight creates a blob that did not exist (the identity may only create)."""
     stored(settings, f"{settings.repository}/", limit="1")
     print(f"{settings.account}/{settings.container} lists for {settings.repository}.", file=out)
     if probe is not None:
         if not TAG.fullmatch(probe):
             raise ArchiveError([f"--probe {probe!r} is not a plain name."])
+        probe = f"{probe}-{uuid.uuid4().hex}"
         with tempfile.TemporaryDirectory() as work:
-            empty = Path(work) / probe
+            empty = Path(work) / "probe"
             empty.write_bytes(b"")
-            write(Selection(files={probe: empty}), settings, f"{settings.repository}/preflight/", out)
+            write(Selection(files={"probe": empty}), settings, f"{settings.repository}/preflight/{probe}/", out)
 
 
 def main(argv=None, out=sys.stdout):
