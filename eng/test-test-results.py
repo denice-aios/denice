@@ -74,12 +74,25 @@ def linux_leg():
     }
 
 
-def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=None):
-    """Runs the script as CI does; (exit code, stderr, the document it wrote or None)."""
+def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=None, passes=None, projects=None):
+    """Runs the script as CI does; (exit code, stderr, the document it wrote or None). The job's test runs (`passes`)
+    and the checkout's test projects (`projects`, laid out as tests/<name>/<name>.Tests.csproj in a stand-in checkout)
+    default to the ones the fixture's reports hold."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
     env.update(environ or {})
-    process = subprocess.run([sys.executable, "-IB", str(SCRIPT), rid, str(results), str(output), "--reruns", str(reruns)],
+    folder = Path(cwd) / results
+    # The always-run classes of a reused project report from <project>.always/, outside the job's test runs.
+    found = [path for path in folder.glob("*/*.trx") if not path.parent.name.endswith(".always")] if folder.is_dir() else []
+    passes = passes or sorted({path.stem for path in found}) or ["none"]
+    projects = sorted({path.parent.name for path in found if path.parent.name.endswith(".Tests")}) if projects is None else projects
+    checkout = Path(tempfile.mkdtemp())
+    for project in projects:
+        (checkout / "tests" / project).mkdir(parents=True)
+        (checkout / "tests" / project / f"{project}.csproj").write_text("<Project />")
+    process = subprocess.run([sys.executable, "-IB", str(SCRIPT), rid, str(results), str(output), "--reruns", str(reruns),
+                              "--repository", str(checkout), *[arg for name in passes for arg in ("--pass", name)]],
                              cwd=cwd, env=env, capture_output=True, text=True, check=False)
+    shutil.rmtree(checkout)
     path = Path(cwd) / output
     return process.returncode, process.stderr, json.loads(path.read_text()) if path.is_file() else None
 
@@ -166,6 +179,24 @@ class MacLegTests(TempDir):
         self.assertEqual(code, 0, stderr)
         methods = {method for project, method, _ in by_method(document) if project == "Denice.Tests"}
         self.assertEqual(methods, {"Denice.Tests.Composition.LookupTests.ATestThatFailsWhatItDidNotFake_NeedsNoProduction"})
+
+
+class CompletenessTests(TempDir):
+    """Every test project reports on every test run of the job, or there is no verdict."""
+
+    def test_a_project_or_a_test_run_without_its_report_writes_nothing(self):
+        lay_out(self.root, mac_leg())
+        for passes, projects, missing in (
+                (None, ["Denice.Tests", "Denice.CrossPlatform.Tests", "Denice.Engine.Tests"],
+                 "Denice.Engine.Tests (macos-osx-arm64), Denice.Engine.Tests (macos-osx-arm64.real-time)"),
+                (["macos-osx-arm64", "macos-osx-arm64.real-time", "macos-osx-arm64.third"], None,
+                 "Denice.CrossPlatform.Tests (macos-osx-arm64.third), Denice.Tests (macos-osx-arm64.third)")):
+            with self.subTest(missing=missing):
+                code, error, document = run(self.root, "osx-arm64", "TestResults/osx-arm64", "evidence/tests-osx-arm64.json",
+                                            passes=passes, projects=projects)
+                self.assertEqual((code, document), (1, None))
+                self.assertIn(f"no report under TestResults/osx-arm64 for {missing}: those test runs' results are unknown",
+                              error)
 
 
 class OriginTests(TempDir):

@@ -142,9 +142,11 @@ def read_work(github, brought, enforcement, findings):
 
 
 def holds(commit, ancestor):
-    """Whether `commit` holds `ancestor` (git merge-base --is-ancestor)."""
-    return validate.git_answer("merge-base", "--is-ancestor", ancestor, commit, answers=(0, 1),
-                               what=f"tell whether {commit} holds {ancestor}")[0] == 0
+    """Whether `commit` holds `ancestor`: eng/check-recording.py's containment check, which the recording check uses."""
+    try:
+        return validate.check_recording.contains(workitem.ROOT, ancestor, commit)
+    except validate.check_recording.CheckError as error:
+        raise validate.Unreadable(str(error)) from error
 
 
 def trusted_in(github, commit):

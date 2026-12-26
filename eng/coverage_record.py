@@ -4,6 +4,7 @@ TestResults/<rid>/ folder is read (which reports count, and where each test proj
 shell scripts run their Python with eng/ on PYTHONPATH; eng/test-results.py adds eng/ to its own path."""
 import json
 import os
+from pathlib import Path
 
 
 def number(value):
@@ -57,3 +58,8 @@ def project_origin(project_dir):
             with open(path) as source:
                 return json.load(source)
     return None
+
+
+def expected_test_projects(repository):
+    """The test projects every target's test run must report on: each tests/<name>/<name>.Tests.csproj, by name."""
+    return sorted(path.stem for path in Path(repository).glob("tests/*/*.Tests.csproj"))

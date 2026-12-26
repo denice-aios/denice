@@ -3,7 +3,7 @@
 "Which test checked which promise?", the Join). Each .NET test job runs it after its test run, whether the tests passed
 or failed.
 
-    python3 -IB eng/test-results.py <rid> <TestResults/rid> <tests-rid.json> [--reruns <folder>]
+    python3 -IB eng/test-results.py <rid> <TestResults/rid> <tests-rid.json> --pass <report name> ... [--reruns <folder>]
 
 Reports. Each test project writes its TRX reports into TestResults/<rid>/<project>/ (Directory.Build.props), one for
 each test run of the job: the macOS legs run two (macos-<rid>.trx, every test with coverage, and
@@ -35,8 +35,9 @@ each rerun's own results into the folder of the same name, numbered from 1 in th
 joined to its first-run result by that run's TRX report, the method and the name the runner reported. The rerun passed
 only when the retry report says so, and its own TRX must then hold that pass.
 
-Failure. With no TRX report, a report or retry report that cannot be read, or reports that hold no test result, it
-writes no file and exits 1: a missing result gives no verdict, never an empty pass.
+Failure. With no TRX report, a test project (tests/<name>/<name>.Tests.csproj) with no report for one of the job's
+test runs (--pass), a report or retry report that cannot be read, or reports that hold no test result, it writes no
+file and exits 1: a missing result gives no verdict, never an empty pass.
 """
 import argparse
 import hashlib
@@ -197,11 +198,24 @@ def entry(project, test_pass, method, origin, results):
     }
 
 
-def build(rid, results, reruns, environ=os.environ):
-    """The tests-<rid>.json document for one target."""
+def missing_reports(reports, projects, passes):
+    """Each (project, pass) of the target's test runs with no report: every test project (eng/coverage_record.py
+    expected_test_projects) writes one report per test run of the job, so a missing one is a run whose results are
+    unknown, never a project with nothing to say."""
+    present = {(project, Path(name).stem) for project, name in reports}
+    return [f"{project} ({test_pass})" for project in projects for test_pass in passes if (project, test_pass) not in present]
+
+
+def build(rid, results, reruns, passes, projects, environ=os.environ):
+    """The tests-<rid>.json document for one target, whose job ran the test runs `passes` (each run's report name
+    without .trx) over the test projects `projects`."""
     reports = select_reports(results) if Path(results).is_dir() else {}
     if not reports:
         raise Refused(f"no TRX report under {results}: the target's tests wrote no result, so there is no verdict")
+    missing = missing_reports(reports, projects, passes)
+    if missing:
+        raise Refused(f"no report under {results} for {', '.join(missing)}: those test runs' results are unknown, so "
+                      "the target has no complete verdict")
     retried = read_reruns(reruns, rid)
     methods = {}
     for (project, name), path in sorted(reports.items()):
@@ -224,9 +238,14 @@ def main(argv=None):
     parser.add_argument("output", help="the file to write, tests-<rid>.json")
     parser.add_argument("--reruns", default="evidence/unstable-reruns",
                         help="the folder of eng/rerun-unstable-tests.py's retry reports")
+    parser.add_argument("--pass", dest="passes", action="append", required=True,
+                        help="a test run of the job, by its report name without .trx; every test project needs its report")
+    parser.add_argument("--repository", default=str(HERE.parent),
+                        help="the checkout whose tests/<name>/<name>.Tests.csproj are the projects every run reports on")
     args = parser.parse_args(argv)
     try:
-        document = build(args.rid, args.results, args.reruns)
+        document = build(args.rid, args.results, args.reruns, args.passes,
+                         coverage_record.expected_test_projects(args.repository))
     except Refused as error:
         sys.exit(f"::error::test-results {args.rid}: {error}")
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)

@@ -267,12 +267,12 @@ PY
 # (tests/*/*.Tests.csproj) must have contributed one: a test run that passed but wrote no coverage report (seen on
 # win-arm64, CI 46339799816: Denice.Tests passed 349 tests and produced no report) fails here by name, instead of
 # showing up as a misleading low percentage.
-EXPECTED_PROJECTS="$(cd "$REPO_ROOT" && ls tests/*/*.Tests.csproj | xargs -n1 basename | sed 's/\.csproj$//' | sort | tr '\n' ' ')"
-PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" -B - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" "$EXPECTED_PROJECTS" <<'PY'
+PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" -B - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" "$REPO_ROOT" <<'PY'
 import os, sys
-from coverage_record import attachment_copy, newest
+from coverage_record import attachment_copy, expected_test_projects, newest
 
-report_dir, target, out_path, expected_projects = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
+report_dir, target, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+expected_projects = expected_test_projects(sys.argv[4])
 TARGETS = {"osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"}
 candidates, refused = [], []
 for root, _dirs, files in os.walk(report_dir):
