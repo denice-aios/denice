@@ -100,34 +100,58 @@
 - {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true,
    paths: [.github/actions/ci-proof-plan]}
 - {id: devsetup-checks/Windows, job: devsetup-checks, matrix: {os: Windows, runner: windows-latest}, gate: true}
-# The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
-# (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
-# rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
-- id: rust-gate/macOS
+# Separate Rust proofs per runtime identifier (RID). The proof key includes the matrix, the rust/ tree,
+# the inputs below and the files outside rust/ reported by Cargo. A test reads loader-protocol.json at runtime.
+- id: rust-gate/osx-arm64
   job: rust-gate
-  matrix: {os: macOS, runner: macos-latest}
+  matrix: {rid: osx-arm64, runner: macos-latest}
   gate: true
   stages: [fast, dev, main]
   source: rust
-  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  paths: &rust-inputs [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-macOS, for: release}
-- id: rust-gate/Windows
+    - {name: evidence-rust-osx-arm64, for: release}
+- id: rust-gate/osx-x64
   job: rust-gate
-  matrix: {os: Windows, runner: windows-latest}
+  matrix: {rid: osx-x64, runner: macos-15-intel}
+  gate: true
+  stages: [fast, dev, main]
+  source: rust
+  paths: *rust-inputs
+  artifacts:
+    - {name: evidence-rust-osx-x64, for: release}
+- id: rust-gate/win-x64
+  job: rust-gate
+  matrix: {rid: win-x64, runner: windows-latest}
   gate: true
   source: rust
-  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  paths: *rust-inputs
   artifacts:
-    - {name: evidence-rust-Windows, for: release}
-- id: rust-gate/Linux
+    - {name: evidence-rust-win-x64, for: release}
+- id: rust-gate/win-arm64
   job: rust-gate
-  matrix: {os: Linux, runner: ubuntu-24.04-arm}
+  matrix: {rid: win-arm64, runner: windows-11-arm}
   gate: true
   source: rust
-  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  paths: *rust-inputs
   artifacts:
-    - {name: evidence-rust-Linux, for: release}
+    - {name: evidence-rust-win-arm64, for: release}
+- id: rust-gate/linux-arm64
+  job: rust-gate
+  matrix: {rid: linux-arm64, runner: ubuntu-24.04-arm}
+  gate: true
+  source: rust
+  paths: *rust-inputs
+  artifacts:
+    - {name: evidence-rust-linux-arm64, for: release}
+- id: rust-gate/linux-x64
+  job: rust-gate
+  matrix: {rid: linux-x64, runner: ubuntu-24.04}
+  gate: true
+  source: rust
+  paths: *rust-inputs
+  artifacts:
+    - {name: evidence-rust-linux-x64, for: release}
 # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
 - id: gpu-linux
   job: gpu-linux

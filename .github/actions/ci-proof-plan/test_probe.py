@@ -16,7 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import outcome  # noqa: E402
 import plan  # noqa: E402
-from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
+from probe import (CATALOG, CHECK_RUNNERS, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
                    read_request, resolve, system_units)
 from proofs import Lookup, load_yaml  # noqa: E402
 
@@ -119,6 +119,18 @@ class Requests(unittest.TestCase):
         self.assertIn("(Category!=GpuHardware&Category!=Proof)&(", units["target-tests/linux-x64"]["scope"]["filter"])
         self.assertEqual(set(units["target-tests/linux-x64"]["scope"]["filter_files"]), {ARCHITECTURE, VERSION})
 
+    def test_rust_probes_keep_the_selected_processors_and_their_own_evidence(self):
+        for systems in [[rid] for rid in SYSTEMS] + [list(SYSTEMS)]:
+            with self.subTest(systems=systems):
+                result = self.resolve(f"run-type: selected\nsystems: [{', '.join(systems)}]\ndiagnostics: none\n"
+                                      "jobs: {overrides: {rust-gate: {selection: include}}}")
+                rust = [unit for unit in result["units"] if unit["job"] == "rust-gate"]
+                self.assertCountEqual([unit["id"] for unit in rust], [f"rust-gate/{rid}" for rid in systems])
+                for unit in rust:
+                    rid = unit["matrix"]["rid"]
+                    self.assertEqual(unit["id"], f"rust-gate/{rid}")
+                    self.assertEqual(unit["artifacts"], [f"evidence-rust-{rid}"])
+
     def test_unassigned_pr_number_uses_the_existing_pr_version_format(self):
         for mode in ("pr", "selected"):
             result = self.resolve(f"run-type: {mode}\nsystems: [{MAC}]\n"
@@ -203,7 +215,7 @@ class Planning(unittest.TestCase):
 
 class PullRequestLine(unittest.TestCase):
     """The stage defaults and a pull request description's `CI: +name ...` line."""
-    MAC_UNITS = {"macos/osx-arm64", "coverage/osx-arm64", "devsetup-checks/macOS", "rust-gate/macOS"}
+    MAC_UNITS = {"macos/osx-arm64", "coverage/osx-arm64", "devsetup-checks/macOS", "rust-gate/osx-arm64"}
 
     @classmethod
     def setUpClass(cls):
@@ -225,11 +237,11 @@ class PullRequestLine(unittest.TestCase):
     def test_systems_add_their_units_and_what_those_need(self):
         units = lambda *names: system_units(names, self.catalog)
         self.assertEqual(units("osx-arm64"), self.MAC_UNITS)
-        self.assertEqual(units("osx-x64"), {"macos/osx-x64", "coverage/osx-x64"})
+        self.assertEqual(units("osx-x64"), {"macos/osx-x64", "coverage/osx-x64", "rust-gate/osx-x64"})
         self.assertEqual(units("gpu-windows"), {"gpu-windows", "windows", "coverage/win-x64", "devsetup-checks/Windows",
-                                                "rust-gate/Windows"})
+                                                "rust-gate/win-x64"})
         self.assertEqual(units("gpu-linux"), {"gpu-linux", "linux-media/linux-x64", "linux-media/linux-arm64", "linux",
-                                              "target-tests/linux-x64", "coverage/linux-x64"})
+                                              "target-tests/linux-x64", "coverage/linux-x64", "rust-gate/linux-x64"})
         self.assertEqual(units(), set())
 
     @contextlib.contextmanager
@@ -274,6 +286,41 @@ class PullRequestLine(unittest.TestCase):
                 with self.subTest(stage=stage, event=event):
                     units = set(self.plan(**event)["units"])
                     self.assertTrue(self.MAC_UNITS | {"macos/osx-x64", "coverage/osx-x64", "gpu-windows", "gpu-linux"} <= units)
+
+    def test_rust_requires_a_separate_native_proof_for_every_target_in_the_stage(self):
+        runners = {rid: runner for choices in CHECK_RUNNERS.values() for rid, runner in choices}
+        for stage in ("working", "fast", "dev", "main"):
+            with self.subTest(stage=stage):
+                result = self.plan(BASE_REF=stage)
+                expected = {rid for rid in SYSTEMS if stage != "working" or not rid.startswith("osx-")}
+                matrix = result["matrices"]["rust-gate"]
+                self.assertCountEqual([leg["rid"] for leg in matrix], expected)
+                self.assertEqual({leg["rid"]: leg["runner"] for leg in matrix},
+                                 {rid: runners[rid] for rid in expected})
+                keys = set()
+                for rid in expected:
+                    uid = f"rust-gate/{rid}"
+                    self.assertTrue(result["units"][uid]["gate"])
+                    keys.add(result["keys"][uid])
+                self.assertEqual(len(keys), len(expected))
+
+    def test_release_restores_only_the_rust_targets_with_reusable_proofs(self):
+        reused = {"rust-gate/osx-arm64", "rust-gate/win-arm64", "rust-gate/linux-x64"}
+
+        def find(uid, key):
+            if uid in reused:
+                return {"run_id": "987", "result": "success"}, "matched"
+            return None, "no proof"
+
+        with self.planning(EVENT="push", GITHUB_REF="refs/heads/fast", BASE_REF="") as directory:
+            with patch.object(plan.Lookup, "find", side_effect=find):
+                plan.run_plan()
+            output = dict(line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())
+            matrix = json.loads(output["matrices"])["rust-gate"]
+            self.assertEqual({leg["rid"] for leg in matrix}, {"osx-x64", "win-x64", "linux-arm64"})
+            self.assertCountEqual(json.loads(output["restore"]), [
+                {"name": f"evidence-rust-{rid}", "run_id": "987"} for rid in ("osx-arm64", "win-arm64", "linux-x64")
+            ])
 
     def test_the_types_job_runs_on_every_stage_outside_the_gate(self):
         for stage in ("working", "fast", "dev", "main"):

@@ -26,7 +26,7 @@ SYSTEM_NAMES = (*SYSTEMS, *GPU_TARGETS)
 # A pull request's own additions to its run: one line `CI: +name +name ...` in its description (Tim, 2026-12-09: "I want
 # the PRs to specify this without A physical cange to the CI.yaml script becuase that needs to be conssitent all the time.").
 CI_LINE = re.compile(r"^[ \t]*CI:(.*)$", re.MULTILINE)
-# The check jobs' runner per OS, by system: a check leg (`matrix: {os, runner}`) on one of these runners belongs to it.
+# Per-OS checks can use any selected runner of their OS. Per-target checks keep their own RID and runner.
 CHECK_RUNNERS = {
     "macOS": (("osx-arm64", "macos-latest"), ("osx-x64", "macos-15-intel")),
     "Windows": (("win-x64", "windows-latest"), ("win-arm64", "windows-11-arm")),
@@ -388,7 +388,10 @@ def resolve(request, catalog, source):
                 continue
             matrix = unit.get("matrix")
             extra = {}
-            if matrix:
+            if matrix and "rid" in matrix:
+                if matrix["rid"] not in selected:
+                    continue
+            elif matrix:
                 runner = runners[matrix["os"]]
                 if not runner:
                     continue
@@ -452,7 +455,8 @@ def system_units(names, catalog):
         pending += [*SYSTEMS[rid][:2], f"coverage/{rid}"]
         for unit in catalog:
             matrix = unit.get("matrix") or {}
-            if unit["job"] in CHECKS and (rid, matrix.get("runner")) in CHECK_RUNNERS.get(matrix.get("os"), ()):
+            if unit["job"] in CHECKS and (matrix.get("rid") == rid or
+                                          (rid, matrix.get("runner")) in CHECK_RUNNERS.get(matrix.get("os"), ())):
                 pending.append(unit["id"])
     units = set()
     while pending:
