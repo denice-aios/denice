@@ -8,7 +8,7 @@
 #      as the .NET gate excludes *.Tests assemblies. The per-crate covered and testable lines go to
 #      rust-coverage-<rid>.json beside the LCOV (docs/feature-release-tracking-spec.html "How much code ran on each
 #      system?"), for the target DENICE_EXPECT_RID names; without it (a local run) no per-crate record is written;
-#   4. Denice's custom rules R1-R12 (rust/RULES.md; dylint per pkg-697310396f74): the rules' own tests, then the rules
+#   4. Denice's custom rules R1-R13 (rust/RULES.md; dylint per pkg-697310396f74): the rules' own tests, then the rules
 #      over every product and test target, failing on any finding (the counterpart of the C# analyzers in the build).
 # Usage: eng/rust-checks.sh [<lcov-output-path>]
 # Environment: CARGO (default: cargo); DENICE_EXPECT_RID (the target this run tests, for the per-crate record).
@@ -81,7 +81,7 @@ echo "rust-checks: tests with coverage (min 75% of product lines)"
   --fail-under-lines 75 --lcov --output-path "$LCOV"
 "$CARGO" llvm-cov report --ignore-filename-regex "$IGNORE" --summary-only
 write_crate_coverage
-echo "rust-checks: custom rules R1-R12 — their own tests, then the product code"
+echo "rust-checks: custom rules R1-R13 — their own tests, then the product code"
 ( cd lints/denice_rules && "$CARGO" test --locked )
 "$CARGO" dylint --path lints/denice_rules --all -- --all-targets --locked
 echo "rust-checks: PASS"
