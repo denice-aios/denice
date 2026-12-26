@@ -86,7 +86,7 @@ Before editing the requirements of an existing Feature, look for a CI comment st
 ### 5. Set the systems and keep to the vocabulary (`feature-platforms`, `validate-work`)
 
 - `systems:` lists the operating systems the team intends to support, from macOS, Windows and Linux (`feature-platforms`).
-- Use only names in `eng/work/vocabulary.yaml`. CI reads that file from the pull request's base branch, so a change that adds a name and uses it cannot approve itself. Adding a benefit element needs a Denice administrator's sign-off: the administrator owns `vocabulary.yaml` in `.github/CODEOWNERS`, so the pull request that adds the element waits for that code-owner review. Ask for it and wait (`validate-work`).
+- Use only names in `eng/work/vocabulary.yaml`. CI reads that file from the pull request's base branch, so a change that adds a name and uses it cannot approve itself. Adding a benefit element needs a Denice administrator's sign-off: the administrator owns `vocabulary.yaml` in `.github/CODEOWNERS`, so the pull request that adds the element asks for that code-owner review. Ask for the sign-off and do not merge the change until it is given (`validate-work`).
 
 ### 6. Fill the denice-work block (`validate-work`)
 

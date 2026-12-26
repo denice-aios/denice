@@ -10,6 +10,7 @@ it (the gate printed gpu-linux's as "gpu-linux failure")."""
 import copy
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -55,8 +56,6 @@ class FakeGitHub:
         folder = self.folder / name
         return folder if folder.is_dir() else None
 
-    def pull_body(self, number):
-        return self.pulls.get(number)
 
     def tree(self, commit):
         return self.commit_tree
@@ -64,8 +63,7 @@ class FakeGitHub:
 
 def environment(**changes):
     env = {"GITHUB_RUN_ID": "51094888603", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "pull_request",
-           "GITHUB_WORKFLOW_SHA": "e70729f2f4f900527a8cdbdd178b6b0c769f3216", "VERSION": "0.2.21-pr-308+e7f7c0f",
-           "PR_BODY": ""}
+           "GITHUB_WORKFLOW_SHA": "e70729f2f4f900527a8cdbdd178b6b0c769f3216", "VERSION": "0.2.21-pr-308+e7f7c0f"}
     env.update(changes)
     return env
 
@@ -125,7 +123,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.result["source"], {
             "pr": 308, "pull_requests": UNAVAILABLE, "head": "e7f7c0f0c46bcc84ea09c980ef19f05078e5b407",
             "base": "a8411c3ffcb4924e8c0f1fba9f58f39d8f921f9c", "checkout": "e70729f2f4f900527a8cdbdd178b6b0c769f3216",
-            "tree": TREE, "stage": "working", "probe": None, "work": []})
+            "tree": TREE, "stage": "working", "probe": None, "work": UNAVAILABLE})
         self.assertEqual(self.result["version"], "0.2.21-pr-308+e7f7c0f")
         self.assertEqual(self.result["targets"], ["osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"])
         self.assertEqual(len(self.result["jobs"]), 46)
@@ -231,30 +229,35 @@ class Plans(unittest.TestCase):
 
 
 class Work(unittest.TestCase):
-    BODY = "Restores tabs.\n\nWork:\n- #410 completes tabs-r1\n- #420 contributes\n\nImpact: tabs\nVerification: tests\n"
+    LINES = [{"pr": 482, "issue": 410, "role": "completes", "requirements": ["tabs-r1"]},
+             {"pr": 470, "issue": 420, "role": "contributes", "requirements": []}]
 
-    def test_a_pull_request_reads_its_work_block(self):
-        result = build(FakeGitHub(ALL), environment(PR_BODY=self.BODY))
-        self.assertEqual(result["source"]["work"], [{"issue": 410, "role": "completes"}, {"issue": 420, "role": "contributes"}])
-
-    def test_a_push_reads_the_blocks_of_its_pull_requests(self):
+    def with_work_check(self, event, attempts={1: [482, 470]}, attempt="1"):
+        """A run whose work-check kept its record in each attempt given."""
         with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "ci-source").mkdir()
-            source = load("artifacts/ci-source/source.json")
-            Path(folder, "ci-source", "source.json").write_text(json.dumps(dict(source, pr="0", pull_requests=[308, 309])))
-            push = environment(GITHUB_EVENT_NAME="push")
-            result = build(FakeGitHub({"ci-source"}, folder=folder, pulls={308: self.BODY, 309: "No block."}), push)
-            missing = build(FakeGitHub({"ci-source"}, folder=folder, pulls={308: self.BODY}), push)
-        self.assertEqual(result["source"]["pr"], None)
-        self.assertEqual(result["source"]["pull_requests"], [308, 309])
-        self.assertEqual(result["source"]["work"], [{"issue": 410, "role": "completes"}, {"issue": 420, "role": "contributes"}])
-        self.assertEqual(missing["source"]["work"], UNAVAILABLE)
+            shutil.copytree(FIXTURE / "artifacts", folder, dirs_exist_ok=True)
+            names = set(ALL)
+            for number, pulls in attempts.items():
+                Path(folder, f"work-check-{number}").mkdir()
+                Path(folder, f"work-check-{number}", "work.json").write_text(json.dumps(
+                    {"pull_requests": pulls, "work": self.LINES[:len(pulls)], "problems": [], "enforced": False}))
+                names.add(f"work-check-{number}")
+            return build(FakeGitHub(names, folder=folder), environment(GITHUB_EVENT_NAME=event, GITHUB_RUN_ATTEMPT=attempt))
 
-    def test_a_push_without_its_pull_requests_has_its_work_unavailable(self):
-        self.assertEqual(build(FakeGitHub(ALL), environment(GITHUB_EVENT_NAME="push"))["source"]["work"], UNAVAILABLE)
+    def test_the_work_comes_from_work_checks_record(self):
+        for event in ("pull_request", "push", "merge_group"):
+            with self.subTest(event=event):
+                result = self.with_work_check(event)
+                self.assertEqual(result["source"]["work"], self.LINES)
+                self.assertEqual(result["source"]["pull_requests"], [482, 470])
 
-    def test_other_events_have_no_work(self):
-        self.assertEqual(build(FakeGitHub(ALL), environment(GITHUB_EVENT_NAME="merge_group"))["source"]["work"], [])
+    def test_the_newest_attempts_record_up_to_this_one_is_read(self):
+        self.assertEqual(self.with_work_check("push", {1: [482], 2: [482, 470]}, "2")["source"]["pull_requests"], [482, 470])
+        self.assertEqual(self.with_work_check("push", {1: [482], 2: [482, 470]}, "1")["source"]["pull_requests"], [482])
+
+    def test_without_work_checks_record_the_work_is_unavailable(self):
+        result = build(FakeGitHub(ALL), environment(GITHUB_EVENT_NAME="push"))
+        self.assertEqual((result["source"]["work"], result["source"]["pull_requests"]), (UNAVAILABLE, UNAVAILABLE))
 
 
 class ResultFiles(unittest.TestCase):
@@ -281,18 +284,24 @@ class ResultFiles(unittest.TestCase):
             Path(folder, "coverage-json-linux-x64", "coverage-linux-x64.json").write_text(json.dumps({"covered": 5, "testable": 8}))
             Path(folder, "diagnostics-linux").mkdir()
             Path(folder, "diagnostics-linux", "diagnostics-linux.json").write_text("{}")
-            # coverage-json-win-x64 and diagnostics-macos are in the run but cannot be downloaded.
+            Path(folder, "evidence-rust-Linux").mkdir()
+            Path(folder, "evidence-rust-Linux", "rust-coverage-Linux.lcov").write_text("")
+            Path(folder, "evidence-rust-Linux", "rust-coverage-linux-arm64.json").write_text(json.dumps({"covered": 3, "testable": 4}))
+            # coverage-json-win-x64, diagnostics-macos and evidence-rust-Windows are in the run but cannot be downloaded.
             github = FakeGitHub(ALL | {"coverage-json-linux-x64", "coverage-json-win-x64", "diagnostics-linux",
-                                       "diagnostics-macos"}, folder=folder)
+                                       "diagnostics-macos", "evidence-rust-Linux", "evidence-rust-Windows"}, folder=folder)
             result = build(github)
         self.assertEqual(result["coverage"], {
             "linux-x64": {"covered": 5, "testable": 8, "file": "coverage-linux-x64.json"},
             "win-x64": {"covered": UNAVAILABLE, "testable": UNAVAILABLE, "file": "coverage-win-x64.json"}})
         self.assertEqual(result["recordings"], {"linux": "diagnostics-linux.json", "macos": UNAVAILABLE})
+        self.assertEqual(result["rust_coverage"], {
+            "linux-arm64": {"covered": 3, "testable": 4, "file": "rust-coverage-linux-arm64.json"},
+            "evidence-rust-Windows": UNAVAILABLE})
 
     def test_unlisted_artifacts_make_coverage_and_recordings_unavailable(self):
         result = build(FakeGitHub(None))
-        self.assertEqual((result["coverage"], result["recordings"]), (UNAVAILABLE, UNAVAILABLE))
+        self.assertEqual((result["coverage"], result["rust_coverage"], result["recordings"]), (UNAVAILABLE,) * 3)
 
 
 if __name__ == "__main__":

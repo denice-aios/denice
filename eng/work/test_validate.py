@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Tests for eng/work/validate.py with GitHub replaced by GraphQL-shaped issue nodes (the shape ISSUE_QUERY returns).
 Run: python3 -IB eng/work/test_validate.py (needs the pinned yq, eng/devsetup.sh install probe)."""
+import contextlib
+import importlib
 import io
+import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -10,11 +14,14 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
+# Python started with -I does not search the script's folder.
 sys.path.insert(0, str(HERE))
-import pullrequest  # noqa: E402
-import validate  # noqa: E402
-import workitem  # noqa: E402
-from test_workitem import DEVELOPER, OBVIOUS, TABS, TASK, body  # noqa: E402
+pullrequest = importlib.import_module("pullrequest")
+validate = importlib.import_module("validate")
+workitem = importlib.import_module("workitem")
+test_workitem = importlib.import_module("test_workitem")
+DEVELOPER, OBVIOUS, TABS, TASK, body = (test_workitem.DEVELOPER, test_workitem.OBVIOUS, test_workitem.TABS,
+                                         test_workitem.TASK, test_workitem.body)
 
 VOCABULARY_TEXT = (HERE / "vocabulary.yaml").read_text(encoding="utf-8")
 
@@ -44,6 +51,7 @@ class FakeGitHub:
         self.foreign_runs = set()   # runs that are not CI push runs on working
         self.unreadable = set()     # issue numbers GitHub fails to return
         self.unchecked = set()      # pull request heads without a passing work-check
+        self.queue = {}             # branch -> the pull requests in its merge queue
 
     def issue(self, number):
         if number in self.unreadable:
@@ -52,8 +60,11 @@ class FakeGitHub:
             raise validate.NoSuchIssue(f"#{number} is not an issue in denice-aios/denice")
         return validate.issue_from_graphql(self.nodes[number])
 
-    def ci_push_run(self, run):
+    def ci_push_run(self, run, commit, attempt):
         return run not in self.foreign_runs
+
+    def queued_pulls(self, branch):
+        return self.queue.get(branch, [])
 
     def work_check_passed(self, sha):
         return sha not in self.unchecked
@@ -199,7 +210,20 @@ class Vocabulary(unittest.TestCase):
     def test_unreadable_base(self):
         code, out = run(FakeGitHub(node(410, "Feature", TABS)), "issue", "410", "--base", "no-such-ref-xyz")
         self.assertEqual(code, 2)
-        self.assertIn("could not read eng/work/vocabulary.yaml at no-such-ref-xyz", out)
+        self.assertIn("could not read eng/work/enforcement.json at no-such-ref-xyz", out)
+
+    def test_a_base_without_the_rules_reads_them_from_the_change_before_enforcement(self):
+        # The change that adds eng/work, and each branch's first promotion after it: the base has no rule files and no
+        # eng/work/enforcement.json, so the rules are read from the change and nothing blocks.
+        with History() as history, history.published():
+            raw = node(410, "Feature", TABS)
+            with patch.object(validate.workitem, "ROOT", HERE.parents[1]), \
+                    patch.object(validate, "ref_exists", return_value=True), \
+                    patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(
+                        encoding="utf-8") if base is None else (_ for _ in ()).throw(validate.Unreadable(f"no {name}"))):
+                code, out = run(FakeGitHub(raw), "issue", "410", "--base", history.base)
+        self.assertEqual(code, 0, out)
+        self.assertIn("NOTE eng/work/vocabulary.yaml is not at", out)
 
 
 OPENED = "2026-12-22T09:00:00Z"
@@ -241,11 +265,16 @@ def task_pr_comments(raw, approved_at, request_for=None, approve_id=None):
     return raw
 
 
-def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}, base="origin/x"):
-    github.pulls[number] = {"number": number, "body": body, "createdAt": OPENED, "baseRefName": base.split("/", 1)[1]}
-    with patch.object(validate, "read_enforcement", return_value=enforcement), \
-            patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-        return run(github, "pr", "--number", str(number), "--base", base)
+def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}, base="origin/working"):
+    """Checks pull request #number, opened from a feature branch (named x) on the base branch's tip."""
+    branch = base.split("/", 1)[1]
+    with History() as history:
+        head = history.head(history.tip(branch), "the change")
+        github.pulls[number] = {"number": number, "body": body, "createdAt": OPENED, "baseRefName": branch,
+                                "headRefName": "x", "baseRefOid": history.tip(branch), "headRefOid": head}
+        with history.published(), patch.object(validate, "read_enforcement", return_value=enforcement), \
+                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+            return run(github, "pr", "--number", str(number), "--base", base)
 
 
 class Enforcement(unittest.TestCase):
@@ -351,7 +380,8 @@ class PullRequestCommand(unittest.TestCase):
         ci_record(task, "/denice completed #411\ncommit abc1234  run 51234567890  attempt 1", edited=True)
         self.assertEqual(pr(FakeGitHub(feature, task), body_)[0], 1, "an edited record proves nothing")
         # A cancelled Task is not required.
-        self.assertEqual(pr(FakeGitHub(*feature_and_task("CLOSED", "NOT_PLANNED")), body_)[0], 0)
+        self.assertEqual(pr(FakeGitHub(*feature_and_task("CLOSED", "NOT_PLANNED")), body_)[0], 1,
+                         "closed as not planned without an approved cancellation reason is still required")
 
     def test_an_issue_github_cannot_return_stops_the_check(self):
         github = FakeGitHub(*feature_and_task())
@@ -380,86 +410,176 @@ def merged(number, body_, merged_at="2026-12-23T09:00:00Z", head="x", base="work
             "head": head, "base": base, "head_sha": f"head-{number}"}
 
 
-def line(*commits):
-    """A first-parent line of merges, newest first, whose second parents are the given commits."""
-    return [(f"m-{commit}", f"p-{commit}", commit) for commit in commits]
+class History:
+    """A real repository with the protected branches as origin/<branch>, its merges made as GitHub's merge queue makes
+    them (the base first, the pull request's head second), and the pull requests GitHub's commits/{sha}/pulls returns
+    for each merge commit: the merged pull request whose merge commit it is, and nothing for a pull request's head
+    (GitHub does not return a promotion for the working commit it promotes). Branches are named x."""
+
+    def __init__(self):
+        self.root = tempfile.mkdtemp()
+        self.commits = {}
+        self.git("init", "-q", "-b", "working")
+        self.base = self.commit("base")
+        for branch in validate.PROTECTED_BRANCHES[1:]:
+            self.git("branch", branch)
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@example.com")
+        return subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def commit(self, message):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def head(self, start, message):
+        """A pull request's head: a new commit on top of `start`, on a branch named x."""
+        self.git("checkout", "-q", "--detach", start)
+        return self.commit(message)
+
+    def merge(self, branch, head, pr):
+        """Merges a pull request's head into the branch; returns the merge commit."""
+        self.git("checkout", "-q", branch)
+        self.git("merge", "-q", "--no-ff", "-m", f"Merge pull request #{pr['number']}", head)
+        merge = self.git("rev-parse", "HEAD")
+        self.commits[merge] = [{**pr, "head_sha": head, "base": branch}]
+        return merge
+
+    def tip(self, branch):
+        return self.git("rev-parse", branch)
+
+    def github(self, *nodes):
+        github = FakeGitHub(*nodes)
+        github.commits = self.commits
+        return github
+
+    @contextlib.contextmanager
+    def published(self):
+        """The branches as a CI checkout sees them (origin/<branch>), with the validator reading this repository."""
+        for branch in validate.PROTECTED_BRANCHES:
+            self.git("update-ref", f"refs/remotes/origin/{branch}", self.tip(branch))
+        validate.first_parent_line.cache_clear()
+        with patch.object(validate.workitem, "ROOT", Path(self.root)):
+            yield
+        validate.first_parent_line.cache_clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *failure):
+        shutil.rmtree(self.root)
+
+
+def rules(enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}):
+    """The rule files from this folder, with the given enforcement."""
+    return (patch.object(validate, "read_enforcement", return_value=enforcement),
+            patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")))
+
+
+def working_with(history, *pulls):
+    """Merges each pull request into working, each from its own head on working's tip; returns the heads."""
+    heads = []
+    for pr in pulls:
+        heads.append(history.head(history.tip("working"), f"change for #{pr['number']}"))
+        history.merge("working", heads[-1], pr)
+    return heads
 
 
 class Promotions(unittest.TestCase):
     """Step 9 and the merge queue: work is found through the commits a change brings, never through titles or branch
-    names of the brought pull requests."""
+    names. Promotions and back-merges are recognized by their commits."""
 
-    def promotion(self, github, body_="Promote working to fast", enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}):
-        github.pulls[500] = {"number": 500, "body": body_, "createdAt": OPENED, "baseRefName": "fast", "headRefName": "working",
-                             "baseRefOid": "b" * 40, "headRefOid": "h" * 40}
-        with patch.object(validate, "read_enforcement", return_value=enforcement), \
-                patch.object(validate, "mainline", return_value=line("c2", "c1")), \
-                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+    def promotion_pr(self, history, github, body_="Promote working to fast"):
+        """The open promotion pull request #500 from working's tip into fast (its branch is named x)."""
+        github.pulls[500] = {"number": 500, "body": body_, "createdAt": OPENED, "baseRefName": "fast", "headRefName": "x",
+                             "baseRefOid": history.tip("fast"), "headRefOid": history.tip("working")}
+        with rules()[0], rules()[1]:
             return run(github, "pr", "--number", "500", "--base", "origin/fast")
 
     def test_promotion_without_its_own_work_block_passes_when_the_brought_work_is_linked(self):
-        github = FakeGitHub()
-        github.commits = {"c1": [merged(482, GOOD_BODY)], "c2": [merged(266, "an exempt pull request")]}
-        code, out = self.promotion(github)
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY), merged(266, "an exempt pull request"))
+            github = history.github()
+            with history.published():
+                code, out = self.promotion_pr(history, github)
         self.assertEqual(code, 0, out)
 
     def test_promotion_bringing_a_pull_request_merged_without_a_passing_work_check_fails(self):
-        github = FakeGitHub()
-        github.commits = {"c1": [merged(482, GOOD_BODY)]}
-        github.unchecked.add("head-482")
-        code, out = self.promotion(github)
+        with History() as history:
+            heads = working_with(history, merged(482, GOOD_BODY))
+            github = history.github()
+            github.unchecked.add(heads[0])
+            with history.published():
+                code, out = self.promotion_pr(history, github)
         self.assertEqual(code, 1)
         self.assertIn("PR #482: it merged without a passing work-check.", out)
 
-    def test_promotion_bringing_an_unlinked_pull_request_fails(self):
-        github = FakeGitHub()
-        github.commits = {"c1": [merged(483, "no block")]}
-        code, out = self.promotion(github)
+    def test_promotion_bringing_an_unlinked_pull_request_fails_and_an_old_one_is_carried(self):
+        with History() as history:
+            working_with(history, merged(100, "old", merged_at="2026-11-01T00:00:00Z"), merged(483, "no block"))
+            with history.published():
+                code, out = self.promotion_pr(history, history.github())
         self.assertEqual(code, 1)
         self.assertIn('- PR #483: The description has no "Work:" block', out)
-
-    def test_pull_request_merged_before_enforcement_is_carried(self):
-        github = FakeGitHub()
-        github.commits = {"c1": [merged(100, "old", merged_at="2026-11-01T00:00:00Z")]}
-        self.assertEqual(self.promotion(github)[0], 0)
+        self.assertNotIn("PR #100:", out, "merged before enforcement started")
+        self.assertNotIn("PR #500:", out, "the promotion needs its own block only for a change made during the move")
 
     def test_change_made_during_the_promotion_is_checked_in_full(self):
-        github = FakeGitHub(*feature_and_task(approve_task=False))
-        github.commits = {"c1": [merged(482, GOOD_BODY)]}
-        code, out = self.promotion(github, body_=GOOD_BODY)
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            github = history.github(*feature_and_task(approve_task=False))
+            with history.published():
+                code, out = self.promotion_pr(history, github, body_=GOOD_BODY)
         self.assertEqual(code, 1)
         self.assertIn("#411: the public text has no approval.", out)
 
+    def test_a_feature_pull_request_is_never_taken_for_a_move(self):
+        with History() as history:
+            # The feature branch merged working into itself before its pull request merged.
+            history.head(history.tip("working"), "feature work")
+            history.git("merge", "-q", "--no-ff", "-m", "Merge working", history.tip("working"))
+            history.commit("more feature work")
+            head = history.git("rev-parse", "HEAD")
+            history.merge("working", head, merged(482, GOOD_BODY))
+            with history.published():
+                self.assertIsNone(validate.moved_from(head, "working", history.base))
+
     def test_merge_queue_rechecks_each_pull_request(self):
-        github = FakeGitHub(*feature_and_task(approve_task=False))
-        github.commits = {"c1": [merged(482, GOOD_BODY, merged_at=None)]}
-        with patch.object(validate, "read_enforcement", return_value={"start": "2026-12-01T00:00:00Z", "exempt-prs": []}), \
-                patch.object(validate, "mainline", return_value=line("c1")), \
-                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-            code, out = run(github, "range", "--base-sha", "b" * 40, "--head-sha", "h" * 40, "--base", "origin/working", "--queue")
+        with History() as history:
+            head = history.head(history.tip("working"), "change")
+            github = history.github(*feature_and_task(approve_task=False))
+            github.queue["working"] = [{**merged(482, GOOD_BODY, merged_at=None), "head_sha": head, "state": "open"}]
+            # The queue's group commit: working's tip and the pull request's head, which GitHub associates with nothing.
+            history.git("checkout", "-q", "working")
+            history.git("merge", "-q", "--no-ff", "-m", "Merge pull request #482 (queue)", head)
+            group = history.git("rev-parse", "HEAD")
+            history.git("reset", "-q", "--hard", "HEAD^")
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "range", "--base-sha", history.tip("working"), "--head-sha", group,
+                                "--base", "origin/working", "--branch", "working", "--queue")
         self.assertEqual(code, 1)
         self.assertIn("PR #482: #411: the public text has no approval.", out)
 
-
     def promoted(self, *extra_args):
-        """fast gains one merge, the promotion #500 from working, which brought #100 (merged before enforcement started),
-        #482 (linked) and #483 (merged after the start with no Work: block)."""
-        github = FakeGitHub(*feature_and_task(approve_task=False))
-        promotion = merged(500, "Promote working to fast", head="working", base="fast")
-        github.commits = {"w": [merged(483, "no block"), promotion], "c100": [merged(100, "old", merged_at="2026-11-01T00:00:00Z")],
-                          "c482": [merged(482, GOOD_BODY)], "c483": [merged(483, "no block")]}
-        lines = {("b" * 40, "h" * 40): [("m500", "f", "w")], ("f", "w"): line("c483", "c482", "c100")}
-        with patch.object(validate, "read_enforcement", return_value={"start": "2026-12-01T00:00:00Z", "exempt-prs": []}), \
-                patch.object(validate, "mainline", side_effect=lambda base, head: lines[(base, head)]), \
-                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-            return run(github, "range", "--base-sha", "b" * 40, "--head-sha", "h" * 40, "--base", "origin/fast", *extra_args)
+        """fast gains one merge, the promotion #500 from working (its branch is named x), which brought #100 (merged
+        before enforcement started), #482 (linked) and #483 (merged after the start with no Work: block)."""
+        with History() as history:
+            working_with(history, merged(100, "old", merged_at="2026-11-01T00:00:00Z"), merged(482, GOOD_BODY),
+                         merged(483, "no block"))
+            before = history.tip("fast")
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            github = history.github(*feature_and_task(approve_task=False))
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                return run(github, "range", "--base-sha", before, "--head-sha", history.tip("fast"), "--base", "origin/fast",
+                           "--branch", "fast", *extra_args)
 
     def test_a_merged_promotion_brings_every_pull_request_it_carried(self):
         code, out = self.promoted()
         self.assertEqual(code, 1)
-        self.assertIn("carried: PR #482 completes #410", out)
+        self.assertIn("brought: PR #482 completes #410", out)
         self.assertIn("PR #483: The description has no \"Work:\" block", out)
-        self.assertNotIn("PR #500:", out, "the promotion itself needs a block only for a change made during the move")
+        self.assertNotIn("PR #500:", out, "the promotion needs its own block only for a change made during the move")
         self.assertNotIn("PR #100:", out, "merged before enforcement started")
         self.assertIn("the 4 pull request(s)", out)
 
@@ -467,28 +587,52 @@ class Promotions(unittest.TestCase):
         code, out = self.promoted("--queue")
         self.assertEqual(code, 1)
         self.assertIn("PR #483: The description has no \"Work:\" block", out)
-        self.assertNotIn("PR #500:", out, "the promotion itself needs a block only for a change made during the move")
         # #482 passed when it merged into working; the queue does not recheck its Task approval in full.
         self.assertNotIn("PR #482: #411: the public text has no approval.", out)
         self.assertNotIn("PR #100:", out)
+
+    def test_a_back_merge_brings_the_urgent_fix_it_carries_down(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            fix = history.head(history.tip("fast"), "urgent fix")
+            history.merge("fast", fix, merged(600, "no block", base="fast"))
+            # eng/backmerge.sh: a merge commit of working's tip and fast's tip, merged into working through a pull request.
+            history.git("checkout", "-q", "--detach", history.tip("working"))
+            history.git("merge", "-q", "--no-ff", "-m", "Back-merge fast into working", history.tip("fast"))
+            back = history.git("rev-parse", "HEAD")
+            before = history.tip("working")
+            history.merge("working", back, merged(700, "Back-merge fast into working"))
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                self.assertEqual(validate.moved_from(back, "working", before)[0], "fast")
+                code, out = run(history.github(), "range", "--base-sha", before, "--head-sha", history.tip("working"),
+                                "--base", "origin/working", "--branch", "working")
+        self.assertEqual(code, 1)
+        self.assertIn("PR #600: The description has no \"Work:\" block", out)
+        self.assertNotIn("PR #700:", out, "the back-merge needs its own block only for a change made during the move")
+        self.assertNotIn("PR #482", out, "working already holds the work the promotion carried")
 
 
 class CompleteCommand(unittest.TestCase):
     """Section 6: records written after the required checks pass on working."""
 
     def complete(self, github, *pulls):
-        github.commits = {f"c{i}": [pr] for i, pr in enumerate(pulls)}
-        with patch.object(validate, "mainline", return_value=line(*[f"c{i}" for i in reversed(range(len(pulls)))])), \
-                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-            code, out = run(github, "complete", "--base-sha", "b" * 40, "--head-sha", "abc1234", "--base", "origin/working",
-                            "--run", "51234567890", "--attempt", "1")
+        """Merges the pull requests into working and runs the completion job for the push."""
+        with History() as history:
+            working_with(history, *pulls)
+            github.commits = history.commits
+            self.tip = history.tip("working")
+            with history.published(), \
+                    patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+                code, out = run(github, "complete", "--base-sha", history.base, "--head-sha", self.tip,
+                                "--base", "origin/working", "--branch", "working", "--run", "51234567890", "--attempt", "1")
         self.assertEqual(code, 0, out)
         return out
 
     def test_feature_pull_request_records_its_tasks_first_then_development(self):
         out = self.complete(FakeGitHub(*feature_and_task()), merged(482, GOOD_BODY))
         self.assertLess(out.index("/denice completed #411"), out.index("/denice development #410"))
-        self.assertIn("commit abc1234  run 51234567890  attempt 1", out)
+        self.assertIn(f"commit {self.tip}  run 51234567890  attempt 1", out)
 
     def test_running_again_adds_nothing(self):
         feature, task = feature_and_task()
@@ -513,7 +657,12 @@ class CompleteCommand(unittest.TestCase):
     def test_cancelled_task_is_not_required(self):
         feature = approved(node(410, "Feature", TABS, children=[(411, "Task"), (413, "Task")], work_approval="Approved"))
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
-        cancelled = node(413, "Task", TASK, parent=(410, "Feature"), state="CLOSED", stateReason="NOT_PLANNED")
+        # Closed as not planned without an approved cancellation reason: still required (a close alone proves nothing).
+        closed = node(413, "Task", TASK, parent=(410, "Feature"), state="CLOSED", stateReason="NOT_PLANNED")
+        out = self.complete(FakeGitHub(feature, task, closed), merged(482, GOOD_BODY))
+        self.assertNotIn("/denice development #410", out)
+        cancelled = approved(node(413, "Task", TASK + "cancellation: Session sync covers this need.\n",
+                                  parent=(410, "Feature"), state="CLOSED", stateReason="NOT_PLANNED"))
         out = self.complete(FakeGitHub(feature, task, cancelled), merged(482, GOOD_BODY))
         self.assertIn("/denice development #410", out)
 

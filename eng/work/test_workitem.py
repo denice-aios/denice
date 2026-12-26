@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Tests for eng/work/workitem.py: one fixture per rule in the specification's tables 1.2 and 1.4 and section 2.
 Run: python3 -IB eng/work/test_workitem.py (needs the pinned yq, eng/devsetup.sh install probe)."""
+import importlib
 import json
 from pathlib import Path
 import sys
 import unittest
 
 HERE = Path(__file__).resolve().parent
+# Python started with -I does not search the script's folder.
 sys.path.insert(0, str(HERE))
-import workitem  # noqa: E402
-from workitem import Comment, Issue, Relative, WorkError  # noqa: E402
+workitem = importlib.import_module("workitem")
+Comment, Issue, Relative, WorkError = workitem.Comment, workitem.Issue, workitem.Relative, workitem.WorkError
 
 VOCABULARY = workitem.Vocabulary.read((HERE / "vocabulary.yaml").read_text(encoding="utf-8"))
 PEOPLE = workitem.read_people((HERE / "people.yaml").read_text(encoding="utf-8"))

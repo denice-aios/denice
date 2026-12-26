@@ -177,7 +177,6 @@ jobs:
     permissions:
       contents: read
       actions: read              # version file lookup and download across runs
-      pull-requests: read        # a push's pull requests, for ci-source.json
     outputs:
       height: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).height || steps.id.outputs.height }}
       patch: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).patch || steps.id.outputs.patch }}
@@ -230,7 +229,6 @@ jobs:
           SOURCE_RUN_ID: ${{ github.run_id }}
           SOURCE_PR: ${{ github.event.pull_request.number || 0 }}
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           # The base is the one the checkout was made on, a commit of the pull request's base branch: the event's base.sha is
           # the base GitHub recorded for the pull request and is not updated when the branch moves, and the GPU jobs check
@@ -241,15 +239,8 @@ jobs:
             branch="origin/$GITHUB_BASE_REF"
           fi
           SOURCE_BASE="$(eng/checkout-base.sh "$SOURCE_HEAD" HEAD "$branch")"
-          # A push names no pull request in its event: the pull requests GitHub associates with the pushed commit (the
-          # merged one for a merge commit). Other events record none here; a pull request's own number is `pr`.
-          pulls='[]'
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            numbers="$(gh api --paginate "repos/$SOURCE_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100" --jq '.[].number')"
-            pulls="$(jq -cs . <<< "$numbers")"
-          fi
           mkdir -p "$RUNNER_TEMP/denice-media-source"
-          jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$SOURCE_PR" --argjson pulls "$pulls" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,run_attempt:$attempt,pr:$pr,pull_requests:$pulls,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
+          jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$SOURCE_PR" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,run_attempt:$attempt,pr:$pr,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
       - name: Retain immutable ordinary CI source provenance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1731,14 +1722,14 @@ jobs:
         env:
           DENICE_EXPECT_RID: ${{ matrix.rid }}  # names the per-crate coverage record, rust-coverage-<rid>.json
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
-      - name: Upload the Rust gate evidence (coverage, and the per-crate record rust-coverage-<rid>.json where the target is set)
+      - name: Upload the Rust gate evidence (coverage, and the per-crate record rust-coverage-<rid>.json, which a passing gate always writes)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-rust-${{ matrix.os }}
           path: |
             evidence/rust-coverage-${{ runner.os }}.lcov
-            evidence/rust-coverage-*.json
+            evidence/rust-coverage-${{ matrix.rid }}.json
           if-no-files-found: error
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
@@ -1990,7 +1981,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-      actions: read   # a completion record counts only when it names a CI push run on working
+      actions: read   # a completion record counts only when it names CI's push run on working or main, gate passed
       checks: read    # a carried pull request's work-check result on its head
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2009,29 +2000,43 @@ jobs:
           GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          RECORD: ${{ runner.temp }}/work-check/work.json
         run: |
           case "$EVENT" in
-            pull_request) python3 -IB eng/work/validate.py pr --number "$PR_NUMBER" --base "origin/$BASE_REF" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            pull_request) python3 -IB eng/work/validate.py pr --number "$PR_NUMBER" --base "origin/$BASE_REF" --record "$RECORD" \
+                            | tee -a "$GITHUB_STEP_SUMMARY" ;;
             merge_group) python3 -IB eng/work/validate.py range --queue --base-sha "$GROUP_BASE_SHA" --head-sha "$GROUP_HEAD_SHA" \
-                           --base "origin/${GROUP_BASE_REF#refs/heads/}" | tee -a "$GITHUB_STEP_SUMMARY" ;;
-            push) python3 -IB eng/work/validate.py range --base-sha "$BEFORE" --head-sha "$AFTER" --base "$BEFORE" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+                           --base "origin/${GROUP_BASE_REF#refs/heads/}" --branch "${GROUP_BASE_REF#refs/heads/}" --record "$RECORD" \
+                           | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            push) python3 -IB eng/work/validate.py range --base-sha "$BEFORE" --head-sha "$AFTER" --base "$BEFORE" --branch "$BRANCH" \
+                    --record "$RECORD" | tee -a "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::work-check has no rule for $EVENT"; exit 1 ;;
           esac
           exit "${PIPESTATUS[0]}"
+      # The work this change names, for the run record (eng/ci-record.py reads the newest attempt's).
+      - name: Retain the work this change names
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: work-check-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/work-check/work.json
+          if-no-files-found: error
+          retention-days: 90
 
-  # After the required checks pass on working, CI writes the completion record each merged Task, Bug and Feature earns
-  # (requirements feature-completion, lock-at-development; decision "completion", Dec 26, 2026: the jobs get the rights
-  # they need). A rerun for the same commit finds the records already written and adds none.
+  # After the required checks pass on working, or on main for an urgent fix, CI writes the completion record each merged
+  # Task, Bug and Feature earns (requirements feature-completion, lock-at-development; decision "completion", Dec 26,
+  # 2026: the jobs get the rights they need). A rerun for the same commit finds the records already written and adds none.
   work-complete:
     needs: [gate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/working' && needs.gate.result == 'success'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/working' || github.ref == 'refs/heads/main') && needs.gate.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       issues: write
       pull-requests: read
-      actions: read   # a completion record counts only when it names a CI push run on working
+      actions: read   # a completion record counts only when it names CI's push run on working or main, gate passed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2045,8 +2050,9 @@ jobs:
           AFTER: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          python3 -IB eng/work/validate.py complete --base-sha "$BEFORE" --head-sha "$AFTER" --base "$BEFORE" \
+          python3 -IB eng/work/validate.py complete --base-sha "$BEFORE" --head-sha "$AFTER" --base "$BEFORE" --branch "$BRANCH" \
             --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --post | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
 
@@ -2894,7 +2900,6 @@ jobs:
     permissions:
       contents: read
       actions: read              # this run's jobs and artifacts
-      pull-requests: read        # a push's pull requests' Work: blocks
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2907,9 +2912,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
           VERSION: ${{ needs.version.outputs.version }}
-          # The pull request's Work: block (eng/work/pullrequest.py). Passed as an environment value only, never written
-          # into a script.
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 -IB eng/ci-record.py --output "$RUNNER_TEMP/ci-record/ci-record.json"
       - name: Retain ci-record.json
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

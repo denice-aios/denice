@@ -58,6 +58,7 @@ class CheckRecordingTests(unittest.TestCase):
         sidecar = {"os": "linux", "rid": "linux-x64", "script": "diagnostics/restore-tabs.yaml", "script_blob": "0" * 40,
                    "features": [FEATURE], "version": "0.2.104+abc1234", "run_id": 1, "run_attempt": 1,
                    "event": "pull_request", "head_sha": self.head, "checkout_sha": self.head,
+                   "tree_sha": git(self.repository, "rev-parse", f"{self.head}^{{tree}}"),
                    "recording_sha256": hashlib.sha256(self.recording.read_bytes()).hexdigest(), "result": "PASS"}
         sidecar.update(fields)
         path = Path(self.work.name, f"sidecar-{self.id().rsplit('.', 1)[1]}.json")
@@ -88,8 +89,13 @@ class CheckRecordingTests(unittest.TestCase):
     def test_a_recording_made_from_other_source_fails_the_release_check(self):
         code, lines, _ = self.check(self.sidecar(), "--source", self.other_source)
         self.assertEqual(code, 1)
-        self.assertEqual(lines, [f"the recording was made from {self.head}, whose source differs from this build's "
-                                 f"({self.other_source})"])
+        tree = git(self.repository, "rev-parse", f"{self.head}^{{tree}}")
+        self.assertEqual(lines, [f"the recording's build checked out source tree {tree}, not {self.other_source}'s"])
+
+    def test_the_tree_that_was_built_counts_not_the_pull_requests_head(self):
+        # A pull request run builds GitHub's merge of the head and the base: its tree is what was recorded.
+        built = git(self.repository, "rev-parse", f"{self.other_source}^{{tree}}")
+        self.assertEqual(self.check(self.sidecar(tree_sha=built), "--source", self.other_source)[:2], (0, []))
 
     def test_a_source_git_does_not_know_cannot_be_checked(self):
         code, _, error = self.check(self.sidecar(), "--source", "f" * 40)

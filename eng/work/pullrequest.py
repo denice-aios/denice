@@ -27,6 +27,10 @@ class WorkBlock:
     problems: list = field(default_factory=list)
 
 
+def has_work_block(body):
+    return any(line.strip() == "Work:" for line in (body or "").splitlines())
+
+
 def read_work_block(body):
     """The `Work:` section of a pull request description: one `- #<n> completes|contributes [names...]` line per issue,
     then `Impact:` and `Verification:` lines. Closing keywords and titles are never read."""

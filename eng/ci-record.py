@@ -5,7 +5,9 @@ this build?", 7.1). The record job of .github/workflows/ci.yml runs it last, aft
 It joins what the run already keeps: GitHub's run and its jobs and steps for this attempt, the needs of each job
 (ci.yml; GitHub's API does not return them), ci-source.json (the version job), plan.json (the plan job: the units this
 run considered, ran, reused or left out) and gate.json (the gate's verdicts), and, for a probe, probe-outcome.json.
-The source's work items come from the pull request's Work: block (eng/work/pullrequest.py) or the probe request's work.
+The source's work items and pull requests come from work-check's record (eng/work/validate.py --record): the pull
+request's Work: block, or every pull request a push or merge-queue group brings with the work each promotion or
+back-merge carries; a probe's come from its request.
 
 A part it cannot read is recorded as "unavailable"; a missing file is never recorded as a failure. A unit is a failure
 only when its job reports one. It publishes job and step names, results and times only, never log text.
@@ -16,6 +18,7 @@ only when its job reports one. It publishes job and step names, results and time
 test-ledger.json files; each one present is listed in the record by file name.
 """
 import argparse
+import importlib
 import json
 import os
 from pathlib import Path
@@ -25,11 +28,12 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+# Python started with -I searches no script folder; the planning modules this record shares sit in ci-proof-plan.
 sys.path.insert(0, str(ROOT / ".github/actions/ci-proof-plan"))
-sys.path.insert(0, str(ROOT / "eng/work"))
-from probe import SYSTEMS, WORKFLOW  # noqa: E402
-from proofs import gh_api, load_yaml, origin  # noqa: E402
-from pullrequest import read_work_block  # noqa: E402
+probe = importlib.import_module("probe")
+proofs = importlib.import_module("proofs")
+SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
+gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
 
 SCHEMA = 1
 UNAVAILABLE = "unavailable"
@@ -45,6 +49,9 @@ LEDGER = "test-ledger.json"
 # with its sidecar (eng/run-diagnostics.sh).
 COVERAGE_ARTIFACT = re.compile(r"coverage-json-(?P<rid>[a-z0-9]+-[a-z0-9]+)")
 RECORDING_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|linux|windows)")
+# Each Rust gate leg's evidence holds its per-crate coverage record (eng/rust-checks.sh), rust-coverage-<rid>.json.
+RUST_ARTIFACT = re.compile(r"evidence-rust-(?:macOS|Windows|Linux)")
+RUST_COVERAGE = re.compile(r"rust-coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 
 
 class GitHub:
@@ -74,10 +81,6 @@ class GitHub:
         r = subprocess.run(["gh", "run", "download", str(run_id), "--repo", self.repo, "-n", name, "-D", str(destination)],
                            capture_output=True, text=True)
         return destination if r.returncode == 0 else None
-
-    def pull_body(self, number):
-        pull = self.one(f"pulls/{number}")
-        return None if pull is None else pull.get("body") or ""
 
     def tree(self, commit):
         found = self.one(f"git/commits/{commit}")
@@ -121,43 +124,31 @@ def run_part(env, attempt_info):
                 conclusion=attempt_info.get("conclusion"))
 
 
-def work_entries(body):
-    return [{"issue": entry.issue, "role": entry.role} for entry in read_work_block(body).entries]
-
-
-def work_part(event, plan, source, github, pr_body):
-    """The issues this run works on: a probe request's work, a pull request's Work: block, or for a push the Work:
-    blocks of the pull requests GitHub associates with the commit."""
+def work_part(event, plan, work_check):
+    """The issues this run works on: a probe request's work, or the issue lines work-check found."""
     if event == "workflow_dispatch":
         if not available(plan):
             return UNAVAILABLE
         return [plan["work"]] if plan.get("work") else []
-    if event == "pull_request":
-        return work_entries(pr_body)
-    if event == "push":
-        if not available(source) or "pull_requests" not in source:
-            return UNAVAILABLE
-        entries = []
-        for number in source.get("pull_requests", []):
-            body = github.pull_body(number)
-            if body is None:
-                return UNAVAILABLE
-            entries += [entry for entry in work_entries(body) if entry not in entries]
-        return entries
-    return []
+    if not available(work_check):
+        return UNAVAILABLE
+    return [{key: line[key] for key in ("pr", "issue", "role", "requirements")} for line in work_check["work"]]
 
 
-def source_part(env, source, plan, github, pr_body):
-    work = work_part(env["GITHUB_EVENT_NAME"], plan, source, github, pr_body)
+def source_part(env, source, plan, work_check, github):
+    work = work_part(env["GITHUB_EVENT_NAME"], plan, work_check)
+    pull_requests = None
+    if env["GITHUB_EVENT_NAME"] != "workflow_dispatch":
+        pull_requests = work_check["pull_requests"] if available(work_check) else UNAVAILABLE
     stage = plan["stage"] if available(plan) else UNAVAILABLE
     probe = None
     if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         probe = {"run_type": plan["mode"], "systems": plan["systems"]} if available(plan) else UNAVAILABLE
     if not available(source):
-        return {"pr": UNAVAILABLE, "pull_requests": UNAVAILABLE, "head": UNAVAILABLE, "base": UNAVAILABLE,
+        return {"pr": UNAVAILABLE, "pull_requests": pull_requests, "head": UNAVAILABLE, "base": UNAVAILABLE,
                 "checkout": UNAVAILABLE, "tree": UNAVAILABLE, "stage": stage, "probe": probe, "work": work}
     tree = github.tree(source["checkout_sha"])
-    return {"pr": int(source["pr"]) or None, "pull_requests": source.get("pull_requests", UNAVAILABLE),
+    return {"pr": int(source["pr"]) or None, "pull_requests": pull_requests,
             "head": source["head_sha"], "base": source["base_sha"], "checkout": source["checkout_sha"],
             "tree": UNAVAILABLE if tree is None else tree, "stage": stage, "probe": probe, "work": work}
 
@@ -265,10 +256,10 @@ def results_part(folder, github=None, run_id=None, names=None):
     artifacts, and any result file in the results folder. A target or system without a file has no entry (its job has
     not written one). An artifact the run holds that cannot be downloaded or read is listed as unavailable, never left
     out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable."""
-    parts = {"tests": {}, "coverage": {}, "recordings": {}, "ledger": None}
+    parts = {"tests": {}, "coverage": {}, "rust_coverage": {}, "recordings": {}, "ledger": None}
     if github is not None:
         if names is None:
-            parts["coverage"] = parts["recordings"] = UNAVAILABLE
+            parts["coverage"] = parts["rust_coverage"] = parts["recordings"] = UNAVAILABLE
         else:
             for name in sorted(names):
                 if coverage := COVERAGE_ARTIFACT.fullmatch(name):
@@ -278,6 +269,14 @@ def results_part(folder, github=None, run_id=None, names=None):
                     file = f"{name}.json"
                     readable = available(read_json(github.download(run_id, name), file))
                     parts["recordings"][recording["os"]] = file if readable else UNAVAILABLE
+                elif RUST_ARTIFACT.fullmatch(name):
+                    folder = github.download(run_id, name)
+                    if folder is None:
+                        parts["rust_coverage"][name] = UNAVAILABLE
+                        continue
+                    for path in sorted(Path(folder).glob("rust-coverage-*.json")):
+                        if rust := RUST_COVERAGE.fullmatch(path.name):
+                            parts["rust_coverage"][rust["rid"]] = coverage_entry(read_json(folder, path.name), path.name)
     if folder is None:
         return parts
     for path in sorted(Path(folder).rglob("*.json")):
@@ -301,6 +300,7 @@ def build_record(env, github, workflow, needs, results=None):
 
     plan_name = newest_attempt(names or (), "ci-plan", attempt)
     gate_name = newest_attempt(names or (), "gate", attempt)
+    work_name = newest_attempt(names or (), "work-check", attempt)
     plan = artifact_json(plan_name, "plan.json") if plan_name else UNAVAILABLE
     gate = artifact_json(gate_name, "gate.json") if gate_name else UNAVAILABLE
     source = artifact_json("ci-source", "source.json")
@@ -309,7 +309,7 @@ def build_record(env, github, workflow, needs, results=None):
     return {
         "schema": SCHEMA,
         "run": run_part(env, github.attempt(run_id, attempt)),
-        "source": source_part(env, source, plan, github, env.get("PR_BODY", "")),
+        "source": source_part(env, source, plan, artifact_json(work_name, "work.json") if work_name else UNAVAILABLE, github),
         "version": env.get("VERSION") or UNAVAILABLE,
         "targets": targets_part(plan),
         "jobs": jobs_part(jobs, workflow),

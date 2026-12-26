@@ -5,14 +5,16 @@ eng/work/validate.py reads the data from GitHub and reports what these functions
 """
 from dataclasses import dataclass, field
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+# The pinned yq reader is shared with the CI planner, which keeps it beside itself.
 sys.path.insert(0, str(ROOT / ".github/actions/ci-proof-plan"))
-import yaml_tool  # noqa: E402
+yaml_tool = importlib.import_module("yaml_tool")
 
 TYPES = ("Feature", "Task", "Bug")
 WORK_APPROVAL_FIELD = "Work approval"
@@ -412,17 +414,20 @@ def completion_record(issue, block, commit, run, attempt):
     return f"/denice development #{issue.number}\n{head}\nlocked {locked}"
 
 
-def records(issue, trusted=lambda run: True):
+def records(issue, trusted=lambda run, commit, attempt: True):
     """The issue's completion records posted by CI: (kind, {name: hash} locked by a Development record). `trusted` is
-    asked whether the run a record names is a push run of CI on working; any other workflow run could post a comment as
-    github-actions, so a record from it proves nothing."""
+    asked whether the run a record names is CI's push run on working or main for the record's commit, with its gate
+    passed in that attempt; any other workflow run could post a comment as github-actions, so a record from it proves
+    nothing."""
     found = []
     for comment in issue.comments:
         if comment.author != CI_AUTHOR or comment.edited:
             continue
         body = comment.body.strip()
         match = DEVELOPMENT.match(body) or COMPLETED.match(body)
-        if not match or int(match.group(1)) != issue.number or not trusted(int(match.group(3))):
+        if not match or int(match.group(1)) != issue.number:
+            continue
+        if not trusted(int(match.group(3)), match.group(2), int(match.group(4))):
             continue
         if match.re is DEVELOPMENT:
             pairs = match.group(5).split()
@@ -432,17 +437,25 @@ def records(issue, trusted=lambda run: True):
     return found
 
 
-def cancelled(issue):
-    return issue.state == "CLOSED" and issue.state_reason == "NOT_PLANNED"
+def cancelled(issue, people):
+    """Whether the work is cancelled: closed as not planned with a cancellation reason the developer approved as part of
+    the current public text (requirement cancelled-work). A close alone proves nothing."""
+    if issue.state != "CLOSED" or issue.state_reason != "NOT_PLANNED":
+        return False
+    try:
+        block = read_block(issue)
+    except WorkError:
+        return False
+    return _present(block.get("cancellation")) and check_approval(issue, block, people).current
 
 
-def work_done(issue, completing=(), trusted=lambda run: True):
+def work_done(issue, completing=(), trusted=lambda run, commit, attempt: True):
     """Whether an issue's work is complete on working: a pull request in hand completes it, or CI has recorded it. A
     manual close proves nothing (requirement feature-completion)."""
     return issue.number in completing or bool(records(issue, trusted))
 
 
-def check_locked(issue, block, trusted=lambda run: True):
+def check_locked(issue, block, trusted=lambda run, commit, attempt: True):
     """A requirement locked by the Development record cannot change, move to retired or disappear (requirement
     lock-at-development); a later change needs a new Feature that corrects this one (requirement revert-work)."""
     problems = []

@@ -101,7 +101,7 @@ class WriterTests(unittest.TestCase):
             "os": "linux", "rid": "linux-x64", "script": "diagnostics/restore-tabs.yaml",
             "script_blob": git(self.repository, "rev-parse", "HEAD:diagnostics/restore-tabs.yaml"),
             "features": [410, 411], "version": VERSION, "run_id": 123456, "run_attempt": 2, "event": "pull_request",
-            "head_sha": head, "checkout_sha": self.checkout,
+            "head_sha": head, "checkout_sha": self.checkout, "tree_sha": git(self.repository, "rev-parse", "HEAD^{tree}"),
             "recording_sha256": hashlib.sha256(self.recording.read_bytes()).hexdigest(), "result": "PASS"})
 
     def test_a_push_names_the_checkout_as_its_head(self):
@@ -202,6 +202,7 @@ class RunDiagnosticsTests(unittest.TestCase):
             "os": "linux", "rid": "linux-x64", "script": self.SCRIPT,
             "script_blob": git(REPO_ROOT, "hash-object", self.SCRIPT), "features": [], "version": VERSION,
             "run_id": 77, "run_attempt": 3, "event": "push", "head_sha": checkout, "checkout_sha": checkout,
+            "tree_sha": git(REPO_ROOT, "rev-parse", "HEAD^{tree}"),
             "recording_sha256": hashlib.sha256((self.out / "diagnostics-linux.mp4").read_bytes()).hexdigest(),
             "result": "PASS"})
 
