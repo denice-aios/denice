@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+# Copyright (c) Denice.ai. All rights reserved.
+"""Tests eng/release-archive.py with a fake `az` first on PATH that records its arguments and keeps the container's
+blobs in a JSON file, so nothing reaches Azure. The script runs as CI runs it, a separate process, and its output, exit
+code, the fake's calls and the blobs left behind are checked: a published version's second copy, a closed attempt's
+record from an untrusted artifact, the preflight, the gathering of result files, replays, retries and verification.
+
+Usage: eng/test-release-archive.py
+"""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parent / "release-archive.py"
+REPOSITORY = "denice-aios/denice"
+TAG = "0.2.117-pre-release"
+RELEASE = f"{REPOSITORY}/releases/{TAG}/"
+RUN, ATTEMPT, EARLIER_RUN = 51172792938, 2, 51156049455
+ATTEMPT_FOLDER = f"{REPOSITORY}/runs/{RUN}/{ATTEMPT}/"
+RELEASE_FILES = ["coverage-linux-x64.json", "diagnostics-linux.json", "release-record.json",
+                 "release-record.json.cosign.bundle", "releases.json", "releases.json.cosign.bundle",
+                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "tests-linux-x64.json"]
+ATTEMPT_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "diagnostics-linux.json",
+                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "tests-linux-x64.json"]
+MEDIA = (".zip", ".exe", ".mp4", ".txt")
+
+# The fake az. storage blob list prints the blobs under --prefix as az does (name, contentLength, Content-MD5, tier), at
+# most --num-results of them; storage blob upload stores the blob and refuses one that exists unless --overwrite true.
+# FAKE_AZ_DENY fails every call, as a missing role would; FAKE_AZ_FAIL fails that many calls first, as a passing outage
+# would; FAKE_AZ_CORRUPT names a blob stored one byte longer than its file, as a damaged upload would.
+FAKE_AZ = """\
+import json, os, sys
+arguments = sys.argv[1:]
+with open(os.environ["FAKE_AZ_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(arguments) + "\\n")
+option = lambda name: arguments[arguments.index(name) + 1] if name in arguments else None
+path = os.environ["FAKE_AZ_STATE"]
+state = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {"blobs": {}, "failed": 0}
+def save():
+    json.dump(state, open(path, "w", encoding="utf-8"))
+if os.environ.get("FAKE_AZ_DENY"):
+    sys.exit("ERROR: This request is not authorized to perform this operation using this permission.")
+if state["failed"] < int(os.environ.get("FAKE_AZ_FAIL") or 0):
+    state["failed"] += 1
+    save()
+    sys.exit("ERROR: The operation timed out.")
+blobs = state["blobs"]
+if arguments[:3] == ["storage", "blob", "list"]:
+    found = [{"name": name, "properties": {"contentLength": blob["size"], "blobTier": blob["tier"],
+                                           "contentSettings": {"contentMd5": blob["md5"]}}}
+             for name, blob in sorted(blobs.items()) if name.startswith(option("--prefix"))]
+    limit = option("--num-results")
+    print(json.dumps(found if limit == "*" else found[:int(limit)]))
+elif arguments[:3] == ["storage", "blob", "upload"]:
+    name = option("--name")
+    if name in blobs and option("--overwrite") != "true":
+        sys.exit("ERROR: The specified blob already exists. ErrorCode:BlobAlreadyExists")
+    size = os.path.getsize(option("--file")) + (1 if name == os.environ.get("FAKE_AZ_CORRUPT") else 0)
+    blobs[name] = {"size": size, "md5": option("--content-md5"), "tier": option("--tier") or "Hot"}
+    save()
+else:
+    sys.exit("fake az: unsupported command: " + " ".join(arguments))
+"""
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def write_json(path, document):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(document, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+
+
+def result_files(folder):
+    """One target's .NET and Rust tests and coverage and one recording sidecar, each naming what its name says."""
+    for name in ("tests-linux-x64.json", "rust-tests-linux-x64.json", "coverage-linux-x64.json", "rust-coverage-linux-x64.json"):
+        write_json(Path(folder) / name, {"target": "linux-x64", "file": name})
+    write_json(Path(folder) / "diagnostics-linux.json", {"os": "linux", "result": "PASS"})
+
+
+class ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.root = Path(self.work.name)
+        bin_folder = self.root / "bin"
+        bin_folder.mkdir()
+        fake = bin_folder / "az"
+        fake.write_text(f"#!{sys.executable} -IB\n{FAKE_AZ}", encoding="utf-8")
+        fake.chmod(0o755)
+        self.log, self.state = self.root / "az.log", self.root / "state.json"
+        self.environment = {**os.environ, "PATH": f"{bin_folder}{os.pathsep}{os.environ['PATH']}",
+                            "FAKE_AZ_LOG": str(self.log), "FAKE_AZ_STATE": str(self.state)}
+
+    def tearDown(self):
+        self.work.cleanup()
+
+    def archive(self, *arguments, tier="Cold", **environment):
+        result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "--repository", REPOSITORY, "--account", "testaccount",
+                                 "--container", "testcontainer", "--tier", tier, *arguments],
+                                capture_output=True, text=True, env={**self.environment, **environment})
+        return result.returncode, result.stdout + result.stderr
+
+    def calls(self, command=None):
+        if not self.log.exists():
+            return []
+        return [arguments for arguments in map(json.loads, self.log.read_text(encoding="utf-8").splitlines())
+                if command is None or arguments[:3] == ["storage", "blob", command]]
+
+    def blobs(self):
+        return json.loads(self.state.read_text(encoding="utf-8"))["blobs"] if self.state.exists() else {}
+
+    def assert_no_media(self):
+        self.assertEqual([name for name in self.blobs() if name.endswith(MEDIA)], [])
+
+
+class ReleaseTests(ArchiveTests):
+    """A published version's second copy, from the release job's dist folder and the published signed list."""
+
+    def setUp(self):
+        super().setUp()
+        self.dist, self.listing = self.root / "dist", self.root / "release-list"
+        self.dist.mkdir()
+        for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-v0.2.117-pre-release+abc1234-linux-x64.zip.sha256",
+                     "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe", "evidence.zip", "diagnostics-linux.mp4",
+                     "diagnostics-linux.txt", "install.sh", "denice-windows-public.cer"):
+            (self.dist / name).write_text(f"{name} contents\n", encoding="utf-8")
+        write_json(self.dist / "coverage-osx-x64.json", {"target": "osx-x64"})
+        (self.dist / "versions" / TAG).mkdir(parents=True)
+        (self.dist / "versions" / TAG / "SHA256SUMS").write_text("layout\n", encoding="utf-8")
+        result_files(self.dist)
+        # Reused results: the tests and coverage came from an earlier run, which each entry names as its origin.
+        reused = {"run": EARLIER_RUN, "attempt": 1, "sha": "a" * 40}
+        entry = lambda name, **more: {"file": name, "sha256": sha256(self.dist / name), "origin": reused, **more}
+        self.record = {"schema": 1, "tag": TAG, "version": TAG,
+                       "targets": {"linux-x64": {"asset": "denice-v0.2.117-pre-release+abc1234-linux-x64.zip",
+                                                 "sha256": sha256(self.dist / "denice-v0.2.117-pre-release+abc1234-linux-x64.zip")}},
+                       "tests": {"linux-x64": entry("tests-linux-x64.json")},
+                       "rust_tests": {"linux-x64": entry("rust-tests-linux-x64.json")},
+                       "coverage": {"linux-x64": entry("coverage-linux-x64.json", covered=1, testable=2)},
+                       "rust_coverage": {"linux-x64": entry("rust-coverage-linux-x64.json", covered=1, testable=2)},
+                       "recordings": [{"os": "linux", "asset": "diagnostics-linux.mp4",
+                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4")}],
+                       "evidence": {"asset": "evidence.zip", "sha256": sha256(self.dist / "evidence.zip")}}
+        write_json(self.dist / "release-record.json", self.record)
+        (self.dist / "release-record.json.cosign.bundle").write_text("record bundle\n", encoding="utf-8")
+        write_json(self.listing / "releases.json", [{"tag_name": TAG, "assets": []}])
+        (self.listing / "releases.json.cosign.bundle").write_text("list bundle\n", encoding="utf-8")
+
+    def release(self, tier="Cold", **environment):
+        return self.archive("release", "--tag", TAG, "--dist", str(self.dist), "--list", str(self.listing),
+                            "--retry-delay", "0", tier=tier, **environment)
+
+    def test_selection_is_exactly_the_metadata_and_refuses_binaries_videos_logs_and_layouts(self):
+        spec = importlib.util.spec_from_file_location("release_archive", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        selection = module.select_release(self.dist, self.listing, TAG)
+        self.assertEqual(sorted(selection.files), RELEASE_FILES)
+        refused = dict(selection.refused)
+        for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe",
+                     "evidence.zip", "diagnostics-linux.mp4", "diagnostics-linux.txt"):
+            self.assertEqual(refused[name], "a binary, video or log, kept out of Azure")
+        self.assertEqual(refused["versions"], "a folder, such as an install layout")
+        self.assertEqual(refused["coverage-osx-x64.json"], "not named by the signed release record")
+        self.assertEqual(refused["denice-windows-public.cer"], "not release metadata")
+
+    def test_a_release_with_reused_results_is_archived_in_the_given_tier_without_executables_or_video(self):
+        code, output = self.release(tier="Cool")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(self.blobs()), [RELEASE + name for name in RELEASE_FILES])
+        self.assert_no_media()
+        self.assertEqual({blob["tier"] for blob in self.blobs().values()}, {"Cool"})
+        for arguments in self.calls("upload"):
+            for flag, value in (("--auth-mode", "login"), ("--tier", "Cool"), ("--overwrite", "false")):
+                self.assertEqual(arguments[arguments.index(flag) + 1], value, arguments)
+            self.assertIn("--validate-content", arguments)
+        self.assertEqual(len(self.calls("list")), 2, "listed once before uploading and once to read it back")
+        self.assertIn(f"{len(RELEASE_FILES)} files in testaccount/testcontainer/{RELEASE} read back", output)
+
+    def test_a_missing_required_file_uploads_nothing(self):
+        for folder, name in ((self.dist, "tests-linux-x64.json"), (self.dist, "diagnostics-linux.json"),
+                             (self.dist, "release-record.json.cosign.bundle"), (self.listing, "releases.json.cosign.bundle")):
+            with self.subTest(name=name):
+                content = (folder / name).read_bytes()
+                (folder / name).unlink()
+                code, output = self.release()
+                (folder / name).write_bytes(content)
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {name}", output)
+                self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG} is not in the archive", output)
+                self.assertEqual(self.calls(), [])
+
+    def test_a_file_unlike_the_record_a_list_without_the_tag_or_a_result_without_its_origin_uploads_nothing(self):
+        (self.dist / "coverage-linux-x64.json").write_text("changed after signing\n", encoding="utf-8")
+        write_json(self.listing / "releases.json", [{"tag_name": "0.2.116-pre-release"}])
+        del self.record["tests"]["linux-x64"]["origin"]["attempt"]
+        write_json(self.dist / "release-record.json", self.record)
+        code, output = self.release()
+        self.assertEqual(code, 1, output)
+        self.assertIn("PROBLEM coverage-linux-x64.json does not match the record", output)
+        self.assertIn(f"PROBLEM The signed release list releases.json does not hold {TAG}.", output)
+        self.assertIn("PROBLEM The record's tests for linux-x64 does not name the run and attempt that produced it.", output)
+        self.assertEqual(self.calls(), [])
+
+    def test_missing_settings_never_give_a_backup(self):
+        code, output = self.release(tier="")
+        self.assertEqual(code, 1, output)
+        self.assertIn("PROBLEM --tier is not set.", output)
+        self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG} is not in the archive.", output)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_existing_different_version_is_never_overwritten(self):
+        existing = {RELEASE + "coverage-linux-x64.json": {"size": 3, "md5": "b3RoZXI=", "tier": "Cold"}}
+        write_json(self.state, {"blobs": existing, "failed": 0})
+        code, output = self.release()
+        self.assertEqual(code, 1, output)
+        self.assertIn("already holds a different copy, which is never overwritten; nothing is uploaded", output)
+        self.assertEqual(self.calls("upload"), [])
+        self.assertEqual(self.blobs(), existing)
+
+    def test_the_read_back_catches_a_blob_that_does_not_match_its_file(self):
+        code, output = self.release(FAKE_AZ_CORRUPT=RELEASE + "tests-linux-x64.json")
+        self.assertEqual(code, 1, output)
+        size = (self.dist / "tests-linux-x64.json").stat().st_size
+        self.assertIn(f"PROBLEM tests-linux-x64.json in Azure is {size + 1} bytes", output)
+        self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG}", output)
+
+    def test_a_passing_outage_is_retried_from_the_original_files(self):
+        code, output = self.release(FAKE_AZ_FAIL="2")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("RETRY "), 2)
+        self.assertEqual(sorted(self.blobs()), [RELEASE + name for name in RELEASE_FILES])
+
+    def test_an_outage_that_lasts_reports_the_missing_version(self):
+        code, output = self.release(FAKE_AZ_FAIL="9")
+        self.assertEqual(code, 2, output)
+        self.assertEqual(output.count("RETRY "), 2)
+        self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG} is not in the archive testaccount/testcontainer/{RELEASE}.",
+                      output)
+        self.assertEqual(self.blobs(), {})
+
+
+class PreflightTests(ArchiveTests):
+    def test_the_preflight_lists_and_writes_a_probe(self):
+        code, output = self.archive("preflight", "--probe", f"{RUN}-{ATTEMPT}")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.blobs(), {f"{REPOSITORY}/preflight/{RUN}-{ATTEMPT}":
+                                        {"size": 0, "md5": "1B2M2Y8AsgTpgAmY7PhCfg==", "tier": "Cold"}})
+        self.assertEqual(self.calls("list")[0][self.calls("list")[0].index("--num-results") + 1], "1")
+
+    def test_the_preflight_fails_without_settings_or_permission(self):
+        code, output = self.archive("preflight", tier="Frozen")
+        self.assertEqual(code, 1, output)
+        self.assertIn("PROBLEM --tier 'Frozen' is not one of Azure's access tiers Hot, Cool, Cold, Archive.", output)
+        self.assertEqual(self.calls(), [])
+        code, output = self.archive("preflight", "--probe", "x", FAKE_AZ_DENY="1")
+        self.assertEqual(code, 2, output)
+        self.assertIn("not authorized", output)
+
+
+class AttemptTests(ArchiveTests):
+    """A closed attempt's record, from its downloaded ci-record artifact, which a pull request's own code may write."""
+
+    def setUp(self):
+        super().setUp()
+        self.artifact = self.root / "ci-record"
+        result_files(self.artifact / "results")
+        self.record = {"schema": 1, "run": {"id": RUN, "attempt": ATTEMPT, "event": "pull_request"},
+                       "units": {"tests/linux-x64": {"result": "reused", "from": {"run": EARLIER_RUN, "attempt": 1}},
+                                 "tests/win-x64": {"result": "reused", "from": {"run": EARLIER_RUN, "attempt": None}}},
+                       "tests": {"linux-x64": "tests-linux-x64.json"},
+                       "rust_tests": {"linux-x64": "rust-tests-linux-x64.json", "evidence-rust-Windows": "unavailable"},
+                       "coverage": {"linux-x64": {"covered": 1, "testable": 2, "file": "coverage-linux-x64.json"}},
+                       "rust_coverage": {"linux-x64": {"covered": 1, "testable": 2, "file": "rust-coverage-linux-x64.json"},
+                                         "evidence-rust-Windows": "unavailable"},
+                       "recordings": {"linux": "diagnostics-linux.json", "windows": "unavailable"}, "ledger": None}
+        write_json(self.artifact / "ci-record.json", self.record)
+        self.info = self.root / "attempt.json"
+        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success"})
+
+    def attempt(self, run=RUN, attempt=ATTEMPT, **environment):
+        return self.archive("run", "--run", str(run), "--attempt", str(attempt), "--artifact", str(self.artifact),
+                            "--attempt-info", str(self.info), "--retry-delay", "0", **environment)
+
+    def test_a_closed_attempt_is_archived_under_the_run_and_attempt_github_reported(self):
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(self.blobs()), [ATTEMPT_FOLDER + name for name in ATTEMPT_FILES])
+        self.assert_no_media()
+        self.assertIn("NOTE tests/win-x64 is reused without the attempt that produced it.", output)
+        self.assertIn(f"{len(ATTEMPT_FILES)} files in testaccount/testcontainer/{ATTEMPT_FOLDER} read back", output)
+
+    def test_untrusted_files_outside_the_allowed_names_or_shapes_upload_nothing(self):
+        cases = {
+            "a video in the results": (lambda: (self.artifact / "results" / "diagnostics-linux.mp4").write_bytes(b"video"),
+                                       "results/diagnostics-linux.mp4 is not an allowed file."),
+            "a log at the root": (lambda: (self.artifact / "run.txt").write_text("log\n"), "run.txt is not an allowed file."),
+            "a nested folder": (lambda: write_json(self.artifact / "results" / "deeper" / "tests-osx-x64.json",
+                                                   {"target": "osx-x64"}), "results/deeper/ is not an allowed folder."),
+            "a link": (lambda: (self.artifact / "results" / "tests-osx-x64.json").symlink_to("/etc/hosts"),
+                       "results/tests-osx-x64.json is a link"),
+            "a file over the cap": (lambda: (self.artifact / "results" / "tests-linux-x64.json").write_bytes(b" " * (8 * 1024 * 1024 + 1)),
+                                    "tests-linux-x64.json is 8388609 bytes, over the 8388608-byte cap."),
+            "a file of the wrong target": (lambda: write_json(self.artifact / "results" / "tests-linux-x64.json",
+                                                              {"target": "win-x64"}),
+                                           "tests-linux-x64.json does not record target linux-x64."),
+            "a file the record does not name": (lambda: write_json(self.artifact / "results" / "tests-osx-x64.json",
+                                                                   {"target": "osx-x64"}),
+                                                "tests-osx-x64.json is not named by ci-record.json."),
+            "an attempt still running": (lambda: write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "in_progress"}),
+                                         f"Run {RUN} attempt {ATTEMPT} has not closed"),
+        }
+        for case, (spoil, problem) in cases.items():
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                spoil()
+                code, output = self.attempt()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {problem}", output)
+                self.assertIn(f"PROBLEM MISSING {REPOSITORY} run {RUN} attempt {ATTEMPT} is not in the archive", output)
+                self.assertEqual(self.calls("upload"), [])
+
+    def test_the_folder_comes_from_github_never_from_the_artifact(self):
+        # Another attempt's artifact replayed for this one: its record names attempt 1, and nothing is uploaded anywhere.
+        self.record["run"]["attempt"] = 1
+        write_json(self.artifact / "ci-record.json", self.record)
+        code, output = self.attempt()
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"PROBLEM ci-record.json is for run {RUN} attempt 1, not the closed run {RUN} attempt {ATTEMPT} "
+                      "GitHub reported.", output)
+        self.assertEqual(self.blobs(), {})
+
+    def test_a_replayed_event_finds_the_same_files_and_succeeds_while_different_content_fails(self):
+        self.assertEqual(self.attempt()[0], 0)
+        archived = self.blobs()
+        self.log.unlink()
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("KEPT "), len(ATTEMPT_FILES))
+        self.assertEqual(self.calls("upload"), [])
+        write_json(self.artifact / "results" / "tests-linux-x64.json", {"target": "linux-x64", "changed": True})
+        code, output = self.attempt()
+        self.assertEqual(code, 1, output)
+        self.assertIn("already holds a different copy, which is never overwritten; nothing is uploaded", output)
+        self.assertIn(f"PROBLEM MISSING {REPOSITORY} run {RUN} attempt {ATTEMPT}", output)
+        self.assertEqual(self.calls("upload"), [])
+        self.assertEqual(self.blobs(), archived)
+
+
+class GatherTests(ArchiveTests):
+    def test_gather_copies_only_result_files_flat_and_stops_on_two_different_files_of_one_name(self):
+        downloads = self.root / "downloads"
+        result_files(downloads / "evidence-linux" / "evidence")
+        (downloads / "diagnostics-linux").mkdir()
+        (downloads / "diagnostics-linux" / "diagnostics-linux.mp4").write_bytes(b"video")
+        (downloads / "diagnostics-linux" / "diagnostics-linux.txt").write_text("log\n")
+        (downloads / "evidence-linux" / "build.binlog").write_bytes(b"log")
+        target = self.root / "results"
+        code, output = self.archive("gather", "--from", str(downloads), "--to", str(target))
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(path.name for path in target.iterdir()),
+                         ["coverage-linux-x64.json", "diagnostics-linux.json", "rust-coverage-linux-x64.json",
+                          "rust-tests-linux-x64.json", "tests-linux-x64.json"])
+        write_json(downloads / "evidence-linux-x64" / "tests-linux-x64.json", {"target": "linux-x64", "other": 1})
+        code, output = self.archive("gather", "--from", str(downloads), "--to", str(self.root / "again"))
+        self.assertEqual(code, 1, output)
+        self.assertIn("differs from another tests-linux-x64.json already gathered", output)
+        self.assertEqual(self.calls(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
