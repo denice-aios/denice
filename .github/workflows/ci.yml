@@ -167,6 +167,7 @@ jobs:
           name: ${{ matrix.name }}
           run-id: ${{ matrix.run_id }}
           github-token: ${{ github.token }}
+          origin: ${{ toJSON(matrix.from) }}
 
   version:
     needs: plan

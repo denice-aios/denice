@@ -224,8 +224,9 @@ class Planning(unittest.TestCase):
         self.assertEqual((written["run_id"], written["run_attempt"], written["work"], written["mode"], written["stage"]),
                          ("123", "2", {"issue": 410}, "selected", "working"))
         self.assertEqual(written["units"]["requirements"]["hit"]["attempt"], "3")
-        # The restore job's matrix keeps the name and run only.
-        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9"}])
+        # The restore job's matrix carries the origin it writes into the restored artifact.
+        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9",
+                                                               "from": {"run": 9, "attempt": 3, "sha": "c" * 40}}])
 
 
 class PullRequestLine(unittest.TestCase):
@@ -311,7 +312,8 @@ class PullRequestLine(unittest.TestCase):
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"rust-gate/Linux": (hit, "matching passing proof")}
         result = self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")
-        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77"}, result["restore"])
+        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "from": {"run": 77, "attempt": 2, "sha": "d" * 40}},
+                      result["restore"])
         self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "unit": "rust-gate/Linux",
                        "from": {"run": 77, "attempt": 2, "sha": "d" * 40}}, self.written["restore"])
         self.assertEqual(len(result["restore"]), len(self.written["restore"]))

@@ -1,7 +1,7 @@
 name: Restore a reused unit's artifact
 description: >
   Republishes one artifact a reused proof recorded (from the run that passed) under the same name in this run, so the
-  jobs that consume it download it exactly as if its unit had run here.
+  jobs that consume it download it exactly as if its unit had run here, with origin.json naming the run that made it.
 inputs:
   name:
     description: The artifact name.
@@ -12,6 +12,10 @@ inputs:
   github-token:
     description: Token with actions:read.
     required: true
+  origin:
+    description: >-
+      JSON {run, attempt, sha} of the run that produced the artifact (the proof's), from the plan's restore list.
+    required: true
 runs:
   using: composite
   steps:
@@ -21,6 +25,19 @@ runs:
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
         path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
+    # origin.json at the artifact's root names the run, attempt and commit that produced its files, so every reader (the
+    # run record, the release record, evidence.zip) can tell a restored artifact from one this run made. An artifact
+    # restored again keeps the origin.json it already carries: that names the run that first produced it.
+    - shell: bash
+      env:
+        ORIGIN: ${{ inputs.origin }}
+        TARGET: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$TARGET/origin.json" ]; then
+          jq -ce 'if (.run|type) == "number" then {run, attempt, sha} else error("the origin names no run: \(.)") end' \
+            <<< "$ORIGIN" > "$TARGET/origin.json"
+        fi
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.name }}
