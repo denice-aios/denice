@@ -258,6 +258,27 @@ class Record(unittest.TestCase):
         self.assertEqual(document["delivered"], [])
         self.assertIn({"issue": 410, "type": "Feature"}, document["history"])
 
+    def test_work_completed_after_the_promotion_is_not_in_the_release(self):
+        """#410 reaches Development on working only after working was promoted to fast: its Task's pull request #470
+        merges later, and CI's record names that later commit. fast's Alpha holds #482 but not the finishing merge, so
+        #410 stays in history."""
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            history.git("tag", "0.2.100-internal", history.base)
+            test_validate.working_with(history, merged(482, GOOD_BODY.replace("- #410 completes  tabs-r1 tabs-r3\n- #411 completes",
+                                                                              "- #410 contributes")))
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            test_validate.working_with(history, merged(470, TASK_BODY))
+            later = history.tip("working")
+            feature, task = tabs()
+            for raw in (feature, task):
+                item = validate.issue_from_graphql(raw)
+                test_validate.ci_record(raw, workitem.completion_record(item, workitem.read_block(item), later,
+                                                                        51234567890, 1))
+            code, out, document = record(history, history.github(feature, task), "fast", "0.2.104-internal", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["delivered"], [])
+        self.assertIn({"issue": 410, "type": "Feature"}, document["history"])
+
     def test_a_missing_coverage_target_fails(self):
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             shutil.rmtree(evidence.coverage / "coverage-json-win-arm64")

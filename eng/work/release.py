@@ -130,22 +130,32 @@ def read_work(github, brought, enforcement, findings):
     return entries
 
 
-def complete(github, issue, completes, people, issues):
-    """Whether the issue's work is complete: a Feature with CI's Development record or finished once this range's
-    completing entries are counted; a Bug with CI's completion record or completed by a pull request in the range."""
-    trusted = github.ci_push_run
+def holds(commit, ancestor):
+    """Whether `commit` holds `ancestor` (git merge-base --is-ancestor)."""
+    return validate.git_answer("merge-base", "--is-ancestor", ancestor, commit, answers=(0, 1),
+                               what=f"tell whether {commit} holds {ancestor}")[0] == 0
+
+
+def trusted_in(github, commit):
+    """The completion records that count for a release of `commit`: CI's own, for a commit the release holds. Work
+    completed on working after the commit was promoted is not in this release, whatever its record says."""
+    return lambda run, record_commit, attempt: github.ci_push_run(run, record_commit, attempt) and holds(commit, record_commit)
+
+
+def complete(github, issue, completes, people, issues, trusted):
+    """Whether the issue's work is complete in this release: a Feature with a Development record the release holds, or
+    finished once this range's completing entries are counted; a Bug with a completion record the release holds, or
+    completed by a pull request in the range."""
     if issue.type == "Feature":
         return (any(found.kind == "development" for found in workitem.records(issue, trusted))
-                or validate.feature_finished(github, issue, completes, completes, people, issues))
+                or validate.feature_finished(github, issue, completes, completes, people, issues, trusted))
     return workitem.work_done(issue, completes, trusted)
 
 
 def shipped_before(github, issue, previous):
     """Whether the channel's previous release already delivered the issue: it holds the commit of the issue's completion
     record, so the work was complete before it (each completed Feature or fix is included once per channel)."""
-    return any(validate.git_answer("merge-base", "--is-ancestor", found.commit, previous, answers=(0, 1),
-                                   what=f"tell whether {previous} holds {found.commit}")[0] == 0
-               for found in workitem.records(issue, github.ci_push_run))
+    return bool(workitem.records(issue, trusted_in(github, previous)))
 
 
 def delivered_entry(issue, people, prs, findings):
@@ -174,7 +184,7 @@ def delivered_entry(issue, people, prs, findings):
             "approval": f"sha256:{approval.approved_hash}", "prs": prs}
 
 
-def work_items(github, entries, people, findings, previous):
+def work_items(github, entries, people, findings, previous, commit):
     """(delivered, history): each Feature or Bug whose work is complete, once, with the pull requests that name it or
     one of its Tasks; and every Task, and every other issue the range contributes to, under history. Cancelled work is
     never delivered."""
@@ -197,7 +207,8 @@ def work_items(github, entries, people, findings, previous):
     delivered = []
     for number in sorted(candidates):
         issue = read(number)
-        if (workitem.cancelled(issue, people) or not complete(github, issue, completes, people, issues)
+        if (workitem.cancelled(issue, people)
+                or not complete(github, issue, completes, people, issues, trusted_in(github, commit))
                 or shipped_before(github, issue, previous)):
             continue
         tasks = {child.number for child in issue.children}
@@ -299,7 +310,7 @@ def record(args, github, out):
         enforcement = validate.read_enforcement(previous[1])
         people = workitem.read_people(validate.read_rule_file("people.yaml", previous[1], out))
         entries = read_work(github, validate.brought_pulls(github, previous[1], commit, branch), enforcement, findings)
-        delivered, history = work_items(github, entries, people, findings, previous[1])
+        delivered, history = work_items(github, entries, people, findings, previous[1], commit)
     dotnet, rust = release_targets()
     targets = {rid: asset(args.dist, f"denice-v{args.version}-{rid}.zip", findings, f"the {rid} install zip")
                for rid in sorted(dotnet)}
