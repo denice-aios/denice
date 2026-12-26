@@ -61,7 +61,7 @@ def sha256_of(path):
             for piece in iter(lambda: file.read(1 << 20), b""):
                 digest.update(piece)
     except OSError as error:
-        raise CheckError(f"cannot read the recording {path}: {error}") from error
+        raise CheckError(f"cannot read {path}: {error}") from error
     return digest.hexdigest()
 
 

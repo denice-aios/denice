@@ -17,7 +17,6 @@ Exit 0 when nothing is wrong, 1 when the release breaks a rule, 2 when GitHub, g
 """
 import argparse
 from dataclasses import dataclass, field
-import hashlib
 import importlib
 import json
 from pathlib import Path
@@ -55,12 +54,8 @@ class Findings:
     notes: list = field(default_factory=list)
 
 
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as source:
-        for chunk in iter(lambda: source.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+# A file's SHA-256, read in pieces: eng/check-recording.py's, which checks a recording the same way.
+file_sha256 = validate.check_recording.sha256_of
 
 
 def read_json(path):
