@@ -26,11 +26,21 @@ echo "rust-checks: formatting"
 echo "rust-checks: lint (warnings are errors)"
 RUSTFLAGS="-D warnings" "$CARGO" clippy --workspace --all-targets --locked
 
-echo "rust-checks: tests with coverage (min 75% of product lines)"
-"$CARGO" llvm-cov clean --workspace
-"$CARGO" llvm-cov --workspace --locked --ignore-filename-regex '(_tests\.rs|/tests/)' \
-  --fail-under-lines 75 --lcov --output-path "$LCOV"
-"$CARGO" llvm-cov report --ignore-filename-regex '(_tests\.rs|/tests/)' --summary-only
+# MSVC's linker can produce unreadable LLVM profiles on Windows ARM64 (rust-lang/rust#150123).
+# First exercise the normal linker. Limit rust-lld to the coverage commands in this subshell.
+(
+  if [[ ${DENICE_EXPECT_RID:-} == win-arm64 ]]; then
+    echo "rust-checks: Windows ARM64 tests with the default MSVC linker"
+    "$CARGO" test --workspace --locked
+    echo "rust-checks: Windows ARM64 coverage with rust-lld"
+    export CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=rust-lld
+  fi
+  echo "rust-checks: tests with coverage (min 75% of product lines)"
+  "$CARGO" llvm-cov clean --workspace
+  "$CARGO" llvm-cov --workspace --locked --ignore-filename-regex '(_tests\.rs|/tests/)' \
+    --fail-under-lines 75 --lcov --output-path "$LCOV"
+  "$CARGO" llvm-cov report --ignore-filename-regex '(_tests\.rs|/tests/)' --summary-only
+)
 echo "rust-checks: custom rules R1-R12 — their own tests, then the product code"
 ( cd lints/denice_rules && "$CARGO" test --locked )
 "$CARGO" dylint --path lints/denice_rules --all -- --all-targets --locked
