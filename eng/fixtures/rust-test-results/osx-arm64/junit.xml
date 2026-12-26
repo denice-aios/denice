@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="9" failures="1" errors="1" uuid="8d1f0c52-6a3e-4b7d-9c21-3e5f7a9b1d24" timestamp="2026-12-24T18:02:11.204+00:00" time="41.877">
+    <testsuite name="denice-core" tests="4" disabled="0" errors="0" failures="1">
+        <testcase name="platform::tests::this_platform_is_one_of_the_six_released" classname="denice-core" timestamp="2026-12-24T18:02:11.390+00:00" time="0.004">
+        </testcase>
+        <testcase name="version::tests::release_outranks_its_own_pre_release" classname="denice-core" timestamp="2026-12-24T18:02:11.390+00:00" time="0.003">
+        </testcase>
+        <testcase name="platform::tests::entry_name_matches_the_release_naming_convention" classname="denice-core" timestamp="2026-12-24T18:02:11.391+00:00" time="0.005">
+            <failure message="thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5" type="test failure with exit code 101">thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5:
+assertion `left == right` failed
+  left: &quot;denice-v0.1.100-pre-release+aaaaaaa-osx-arm64&quot;
+ right: &quot;denice-v0.1.100-osx-arm64&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <rerunFailure timestamp="2026-12-24T18:02:11.402+00:00" time="0.004" type="test failure with exit code 101">thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5:
+assertion `left == right` failed
+  left: &quot;denice-v0.1.100-pre-release+aaaaaaa-osx-arm64&quot;
+ right: &quot;denice-v0.1.100-osx-arm64&quot;
+                <system-out>
+running 1 test
+test platform::tests::entry_name_matches_the_release_naming_convention ... FAILED
+
+failures:
+
+failures:
+    platform::tests::entry_name_matches_the_release_naming_convention
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5:
+assertion `left == right` failed
+  left: &quot;denice-v0.1.100-pre-release+aaaaaaa-osx-arm64&quot;
+ right: &quot;denice-v0.1.100-osx-arm64&quot;
+</system-err>
+            </rerunFailure>
+            <rerunFailure timestamp="2026-12-24T18:02:11.411+00:00" time="0.004" type="test failure with exit code 101">thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5:
+assertion `left == right` failed
+  left: &quot;denice-v0.1.100-pre-release+aaaaaaa-osx-arm64&quot;
+ right: &quot;denice-v0.1.100-osx-arm64&quot;
+                <system-out>
+running 1 test
+test platform::tests::entry_name_matches_the_release_naming_convention ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5:
+</system-err>
+            </rerunFailure>
+            <system-out>
+running 1 test
+test platform::tests::entry_name_matches_the_release_naming_convention ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>thread &apos;platform::tests::entry_name_matches_the_release_naming_convention&apos; panicked at crates/denice-core/src/platform_tests.rs:17:5:
+assertion `left == right` failed
+  left: &quot;denice-v0.1.100-pre-release+aaaaaaa-osx-arm64&quot;
+ right: &quot;denice-v0.1.100-osx-arm64&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="version::tests::higher_height_wins" classname="denice-core" timestamp="2026-12-24T18:02:11.420+00:00" time="0.003">
+            <flakyFailure timestamp="2026-12-24T18:02:11.392+00:00" time="0.004" type="test failure with exit code 101">thread &apos;version::tests::higher_height_wins&apos; panicked at crates/denice-core/src/version_tests.rs:13:5:
+assertion failed: v(&quot;0.1.200&quot;) &gt; v(&quot;0.1.100&quot;)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test version::tests::higher_height_wins ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>thread &apos;version::tests::higher_height_wins&apos; panicked at crates/denice-core/src/version_tests.rs:13:5:
+assertion failed: v(&quot;0.1.200&quot;) &gt; v(&quot;0.1.100&quot;)
+</system-err>
+            </flakyFailure>
+        </testcase>
+    </testsuite>
+    <testsuite name="denice-entry::bin/denice-entry" tests="2" disabled="0" errors="1" failures="0">
+        <testcase name="hosting::tests::nul_in_an_argument_is_refused" classname="denice-entry::bin/denice-entry" timestamp="2026-12-24T18:02:12.015+00:00" time="0.006">
+        </testcase>
+        <testcase name="hosting::tests::missing_runtime_is_reported_before_loading_anything" classname="denice-entry::bin/denice-entry" timestamp="2026-12-24T18:02:12.016+00:00" time="0.112">
+            <error type="test passed but leaked handles"/>
+            <system-out>(stdout not captured)</system-out>
+            <system-err>(stderr not captured)</system-err>
+        </testcase>
+    </testsuite>
+    <testsuite name="denice-loader::loader_rules" tests="1" disabled="0" errors="0" failures="0">
+        <testcase name="starts_the_highest_known_version_and_returns_its_exit_code" classname="denice-loader::loader_rules" timestamp="2026-12-24T18:02:12.204+00:00" time="0.031">
+        </testcase>
+    </testsuite>
+    <testsuite name="denice-loader::real_processes" tests="2" disabled="0" errors="0" failures="0">
+        <testcase name="runs the highest version with the arguments and returns its code" classname="denice-loader::real_processes" timestamp="2026-12-24T18:02:12.311+00:00" time="0.842">
+        </testcase>
+        <testcase name="removes external library overrides from the version process" classname="denice-loader::real_processes" timestamp="2026-12-24T18:02:12.311+00:00" time="0.910">
+        </testcase>
+    </testsuite>
+</testsuites>

@@ -2514,6 +2514,7 @@ jobs:
           bash eng/test-coverage-gate.sh
           bash eng/test-rust-coverage-record.sh
           python3 -IB eng/test-test-results.py
+          python3 -IB eng/test-rust-test-results.py
           python3 -IB eng/test-check-recording.py
           python3 -IB eng/test-diagnostics-sidecar.py
           python3 -IB eng/test-ci-record.py
