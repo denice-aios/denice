@@ -618,7 +618,7 @@ class Promotions(unittest.TestCase):
             history.git("add", "file.txt")
             history.git("commit", "-q", "-m", "Back-merge fast into working")
             resolved = history.git("rev-parse", "HEAD")
-            # A clean back-merge of the same two commits as git would make it has none.
+            # A merge that keeps only this branch's side (-s ours) is not git's merge of the two either.
             history.git("checkout", "-q", "--detach", history.tip("working"))
             history.git("merge", "-q", "--no-ff", "-s", "ours", "-m", "ours", history.tip("fast"))
             altered = history.git("rev-parse", "HEAD")
@@ -673,7 +673,7 @@ class Promotions(unittest.TestCase):
                 code, out = run(github, "pr", "--number", "500", "--base", "origin/fast")
         self.assertEqual(code, 1)
         self.assertIn(f"Commit {late[:12]} reached a protected branch without a pull request", out)
-        self.assertNotIn(old[:12], out, "history the rules started on is left alone")
+        self.assertNotIn(old[:12], out, "fast already holds it from the promotion that brought the rules")
 
     def test_a_clean_back_merge_that_changes_content_in_its_merge_commit_has_changes_of_its_own(self):
         with History() as history:
@@ -704,6 +704,41 @@ class Promotions(unittest.TestCase):
                                 "--base", "origin/fast", "--branch", "fast", "--queue")
         self.assertEqual(code, 1)
         self.assertIn("PR #500: #411: the public text has no approval.", out)
+
+    def test_a_push_is_not_hidden_by_an_open_pull_request_whose_head_it_is(self):
+        with History() as history:
+            feature, task = feature_and_task(approve_task=False)
+            before = history.tip("fast")
+            pushed = history.head(before, "pushed straight to fast")
+            history.git("update-ref", "refs/heads/fast", pushed)
+            github = history.github(feature, task)
+            # GitHub associates the commit with the open pull request #600 into working, whose head it is.
+            github.commits[pushed] = [{**merged(600, GOOD_BODY, merged_at=None), "head_sha": pushed}]
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "range", "--base-sha", before, "--head-sha", pushed, "--base", "origin/fast",
+                                "--branch", "fast")
+                complete_code, complete_out = run(github, "complete", "--base-sha", before, "--head-sha", pushed,
+                                                  "--base", "origin/fast", "--branch", "main", "--run", "1", "--attempt", "1")
+        self.assertEqual(code, 1)
+        self.assertIn(f"Commit {pushed[:12]} reached a protected branch without a pull request", out)
+        self.assertNotIn("PR #600", out)
+        self.assertEqual(complete_code, 0, complete_out)
+        self.assertNotIn("/denice", complete_out, "an open pull request delivered nothing")
+
+    def test_a_merge_pushed_straight_to_a_branch_is_not_taken_for_its_queue_entry(self):
+        with History() as history:
+            head = history.head(history.tip("working"), "change")
+            github = history.github(*feature_and_task(approve_task=False))
+            github.queue["working"] = [{**merged(482, GOOD_BODY, merged_at=None), "head_sha": head}]
+            before = history.tip("working")
+            history.git("checkout", "-q", "working")
+            history.git("merge", "-q", "--no-ff", "-m", "merged by hand", head)
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "range", "--base-sha", before, "--head-sha", history.tip("working"),
+                                "--base", "origin/working", "--branch", "working")
+        self.assertEqual(code, 1)
+        self.assertIn("reached a protected branch without a pull request", out)
+        self.assertNotIn("PR #482", out)
 
     def test_a_commit_no_pull_request_brought_is_reported(self):
         with History() as history:
