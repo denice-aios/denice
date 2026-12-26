@@ -40,8 +40,10 @@ def node(number, kind, block, title="A title", parent=None, children=(), comment
                       "nodes": [{"number": n, "issueType": {"name": t}} for n, t in children]},
         "blockedBy": {"pageInfo": {"hasNextPage": False}, "nodes": []},
         "issueFieldValues": {"pageInfo": {"hasNextPage": False},
-                             "nodes": ([{"name": work_approval, "field": {"name": "Work approval"}}] if work_approval else [])
-                             + [{}, {"name": "High", "field": {"name": "Priority"}}]},
+                             "nodes": ([{"__typename": "IssueFieldSingleSelectValue", "name": work_approval,
+                                         "field": {"name": "Work approval"}}] if work_approval else [])
+                             + [{"__typename": "IssueFieldDateValue", "field": {"name": "Start date"}},
+                                {"__typename": "IssueFieldSingleSelectValue", "name": "High", "field": {"name": "Priority"}}]},
         "comments": {"pageInfo": {"hasNextPage": False, "endCursor": None},
                      "nodes": [{"databaseId": i, "author": {"login": a}, "body": b, "createdAt": t, "lastEditedAt": None}
                                for i, (a, b, t) in enumerate(comments, 1)]},
@@ -1083,7 +1085,7 @@ class Uat(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("approve the Linux recording sha256:999999999999…", out)
 
-    def test_recordings_of_another_feature_build_or_system_do_not_count(self):
+    def test_recordings_of_another_feature_or_build_do_not_count(self):
         def setup(github, history, head):
             github.accept(head, systems=("macos", "windows"))
             base = history.tip("working")
@@ -1092,10 +1094,6 @@ class Uat(unittest.TestCase):
                                           "recording_sha256": "2" * 64, "run_attempt": 1,
                                           **uploaded("linux", 51200000002)})                          # an older build
             github.decide(410, "2" * 64)
-            github.recorded[head].append({"os": "macos", "features": [410], "head_sha": head, "result": "PASS",
-                                          "recording_sha256": "3" * 64, "run_attempt": 1,
-                                          **uploaded("linux", 51200000003)})                          # another system
-            github.decide(410, "3" * 64)
         code, out = self.check(setup)
         self.assertEqual(code, 1)
         self.assertIn("#410: UAT needs a Linux recording of this change.", out)
@@ -1117,11 +1115,17 @@ class Uat(unittest.TestCase):
             github.recorded[head][-1]["recording_sha256"] = None
         self.assertEqual(self.check(unrelated)[0], 0, "another Feature's failed attempt does not replace this one's")
 
-    def test_a_partial_upload_after_an_approval_blocks_until_a_later_approved_attempt(self):
-        """Through GitHub.recordings itself, reading artifact listings and zips in GitHub's shapes: a failed run still
-        uploads diagnostics-out/ (the text is written before the sidecar), so a later artifact with no sidecar is an
-        attempt that cannot be identified. It keeps an earlier approval from passing; another workflow's artifact or
-        another commit's does not; a later attempt that is approved recovers."""
+    CI, OTHER = ".github/workflows/ci.yml", ".github/workflows/desktop-capability.yml"
+
+    @staticmethod
+    def sidecar_json(head, digest, features=(410,), os_name="linux"):
+        return json.dumps({"os": os_name, "features": list(features), "head_sha": head, "result": "PASS",
+                           "recording_sha256": digest, "run_attempt": 1})
+
+    def check_with_artifacts(self, attempts):
+        """Runs work-check for a Linux-only #410 whose diagnostics-linux artifacts GitHub.recordings itself reads, in
+        GitHub's listing and zip shapes: `attempts(head)` gives (run, hour, zip members, workflow path, commit or None
+        for the head) per artifact, oldest first. Recordings d…d and 9…9 are approved."""
         linux = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
         feature = approved(node(410, "Feature", linux, children=[(411, "Task")], work_approval="Approved"))
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
@@ -1134,56 +1138,79 @@ class Uat(unittest.TestCase):
                     archive.writestr(name, text)
             return data.getvalue()
 
-        def check(attempts):
-            def setup(github, history, head):
-                artifacts, zips, runs = [], {}, {}
-                for number, (run, hour, members, path, commit) in enumerate(attempts(head), 1):
-                    artifacts.insert(0, {"id": number, "name": "diagnostics-linux", "expired": False,
-                                         "created_at": f"2026-12-26T{hour}:00:00Z",
-                                         "workflow_run": {"id": run, "head_sha": commit or head}})
-                    zips[number], runs[run] = zipped(members), {"path": path}
+        def setup(github, history, head):
+            artifacts, zips, runs = [], {}, {}
+            for number, (run, hour, members, path, commit) in enumerate(attempts(head), 1):
+                artifacts.insert(0, {"id": number, "name": "diagnostics-linux", "expired": False,
+                                     "created_at": f"2026-12-26T{hour}:00:00Z",
+                                     "workflow_run": {"id": run, "head_sha": commit or head}})
+                zips[number], runs[run] = zipped(members), {"path": path}
 
-                def fake(args, *rest, **options):
-                    if args[0] != "gh":
-                        return real(args, *rest, **options)
-                    path = args[2].split("/", 3)[3]
-                    if path.startswith("actions/artifacts?name=diagnostics-linux&"):
-                        body = json.dumps({"artifacts": artifacts if path.endswith("page=1") else []})
-                    elif path.startswith("actions/artifacts?"):
-                        body = json.dumps({"artifacts": []})
-                    elif path.endswith("/zip"):
-                        return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
-                    else:
-                        body = json.dumps(runs[int(path.split("/")[2])])
-                    return subprocess.CompletedProcess(args, 0, body, "")
-                patcher = patch.object(validate.subprocess, "run", side_effect=fake)
-                patcher.start()
-                self.addCleanup(patcher.stop)
-                reader = validate.GitHub()
-                github.recordings = reader.recordings
-                for digest in ("d" * 64, "9" * 64):
-                    github.decide(410, digest)
-            return pr(FakeGitHub(feature, task), GOOD_BODY, uat=False, setup=setup)
+            def fake(args, *rest, **options):
+                if args[0] != "gh":
+                    return real(args, *rest, **options)
+                path = args[2].split("/", 3)[3]
+                if path.startswith("actions/artifacts?name=diagnostics-linux&"):
+                    body = json.dumps({"artifacts": artifacts if path.endswith("page=1") else []})
+                elif path.startswith("actions/artifacts?"):
+                    body = json.dumps({"artifacts": []})
+                elif path.endswith("/zip"):
+                    return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
+                else:
+                    body = json.dumps(runs[int(path.split("/")[2])])
+                return subprocess.CompletedProcess(args, 0, body, "")
+            patcher = patch.object(validate.subprocess, "run", side_effect=fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            github.recordings = validate.GitHub().recordings
+            for digest in ("d" * 64, "9" * 64):
+                github.decide(410, digest)
+        return pr(FakeGitHub(feature, task), GOOD_BODY, uat=False, setup=setup)
 
+    def test_a_partial_upload_after_an_approval_blocks_until_a_later_approved_attempt(self):
+        """A failed run still uploads diagnostics-out/ (the text is written before the sidecar), so a later artifact
+        with no sidecar is an attempt that cannot be identified. It keeps an earlier approval from passing; another
+        workflow's artifact or another commit's does not; a later attempt that is approved recovers."""
         def sidecar(head, digest):
-            return {"diagnostics-linux.json": json.dumps({"os": "linux", "features": [410], "head_sha": head,
-                                                          "result": "PASS", "recording_sha256": digest,
-                                                          "run_attempt": 1}),
-                    "diagnostics-linux.txt": "PASS", "diagnostics-linux.mp4": "video"}
+            return {"diagnostics-linux.json": self.sidecar_json(head, digest), "diagnostics-linux.txt": "PASS",
+                    "diagnostics-linux.mp4": "video"}
         partial = {"diagnostics-linux.txt": "the recording stopped"}
-        ci, other = ".github/workflows/ci.yml", ".github/workflows/desktop-capability.yml"
-
-        self.assertEqual(check(lambda head: [(501, 11, sidecar(head, "d" * 64), ci, None)])[0], 0)
-        code, out = check(lambda head: [(501, 11, sidecar(head, "d" * 64), ci, None), (502, 12, partial, ci, None)])
+        ci, other = self.CI, self.OTHER
+        self.assertEqual(self.check_with_artifacts(lambda head: [(501, 11, sidecar(head, "d" * 64), ci, None)])[0], 0)
+        code, out = self.check_with_artifacts(lambda head: [(501, 11, sidecar(head, "d" * 64), ci, None),
+                                                            (502, 12, partial, ci, None)])
         self.assertEqual(code, 1)
         self.assertIn("#410: the current Linux recording attempt of this change (Linux, run 502) cannot be identified "
-                      "(artifact 2 holds no diagnostics-linux.json), so UAT cannot pass on Linux.", out)
-        self.assertEqual(check(lambda head: [(501, 11, sidecar(head, "d" * 64), ci, None), (502, 12, partial, other, None),
-                                             (503, 13, partial, ci, "e" * 40)])[0], 0,
-                         "another workflow's or another commit's partial upload does not count")
-        self.assertEqual(check(lambda head: [(501, 11, sidecar(head, "d" * 64), ci, None), (502, 12, partial, ci, None),
-                                             (503, 13, sidecar(head, "9" * 64), ci, None)])[0], 0,
-                         "a later approved attempt recovers")
+                      "(artifact 2 holds 0 diagnostics-linux.json sidecars for 1 scripts), so UAT cannot pass on Linux.", out)
+        self.assertEqual(self.check_with_artifacts(lambda head: [
+            (501, 11, sidecar(head, "d" * 64), ci, None), (502, 12, partial, other, None),
+            (503, 13, partial, ci, "e" * 40)])[0], 0, "another workflow's or another commit's partial upload does not count")
+        self.assertEqual(self.check_with_artifacts(lambda head: [
+            (501, 11, sidecar(head, "d" * 64), ci, None), (502, 12, partial, ci, None),
+            (503, 13, sidecar(head, "9" * 64), ci, None)])[0], 0, "a later approved attempt recovers")
+
+    def test_a_probe_s_numbered_script_folders_are_read_and_a_missing_script_blocks(self):
+        """A probe running several scripts puts each script's results in 001/, 002/, ... and lists them in scripts.txt
+        (eng/run-diagnostics.sh). Each sidecar there is an attempt; a listed script with no sidecar cannot be
+        identified."""
+        self.assertEqual(self.check_with_artifacts(lambda head: [
+            (501, 11, {"scripts.txt": "diagnostics/other.yaml\ndiagnostics/restore-tabs.yaml\n",
+                       "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[999]),
+                       "002/diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None)])[0], 0)
+        code, out = self.check_with_artifacts(lambda head: [
+            (501, 11, {"diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None),
+            (502, 12, {"scripts.txt": "diagnostics/other.yaml\ndiagnostics/restore-tabs.yaml\n",
+                       "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[999]),
+                       "002/diagnostics-linux.txt": "the recording stopped"}, self.CI, None)])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be identified (artifact 2 holds 1 diagnostics-linux.json sidecars for 2 scripts)", out)
+
+    def test_a_sidecar_naming_another_system_blocks_instead_of_being_skipped(self):
+        code, out = self.check_with_artifacts(lambda head: [
+            (501, 11, {"diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None),
+            (502, 12, {"diagnostics-linux.json": self.sidecar_json(head, "9" * 64, os_name="windows")}, self.CI, None)])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be identified (its sidecar names system 'windows', not 'linux')", out)
 
     def test_only_valid_decisions_by_maintainers_and_administrators_count(self):
         for decide in (lambda github, digest: github.decide(410, digest, author="writer"),
@@ -1428,7 +1455,11 @@ class GitHubReads(unittest.TestCase):
         for values, readable in (({"pageInfo": last, "nodes": []}, True), (None, False),
                                  ({"pageInfo": last, "nodes": None}, False),
                                  ({"pageInfo": last, "nodes": [{"name": "Approved", "field": None}]}, False),
-                                 ({"pageInfo": last, "nodes": [{}]}, True),
+                                 ({"pageInfo": last, "nodes": [{}]}, False),
+                                 ({"pageInfo": last, "nodes": [{"__typename": "IssueFieldDateValue",
+                                                                "field": {"name": "Start date"}}]}, True),
+                                 ({"pageInfo": last, "nodes": [{"__typename": "IssueFieldTextValue",
+                                                                "field": {"name": "Work approval"}}]}, False),
                                  ({"pageInfo": {"hasNextPage": True}, "nodes": []}, False),
                                  ({"nodes": []}, False)):
             with self.subTest(values=values), self.graphql_answers(issue_answer(values)):

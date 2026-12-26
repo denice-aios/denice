@@ -36,6 +36,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -73,7 +74,14 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
       blockedBy(first: 100) { pageInfo { hasNextPage } nodes { number } }
       issueFieldValues(first: 50) {
         pageInfo { hasNextPage }
-        nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } }
+        nodes {
+          __typename
+          ... on IssueFieldSingleSelectValue { name field { ...FieldName } }
+          ... on IssueFieldMultiSelectValue { field { ...FieldName } }
+          ... on IssueFieldTextValue { field { ...FieldName } }
+          ... on IssueFieldNumberValue { field { ...FieldName } }
+          ... on IssueFieldDateValue { field { ...FieldName } }
+        }
       }
       comments(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -81,6 +89,13 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
       }
     }
   }
+}
+fragment FieldName on IssueFields {
+  ... on IssueFieldSingleSelect { name }
+  ... on IssueFieldMultiSelect { name }
+  ... on IssueFieldText { name }
+  ... on IssueFieldNumber { name }
+  ... on IssueFieldDate { name }
 }"""
 # The issue fields the caller can see on the repository's owner: GitHub hides a Restricted field from callers that are
 # neither organization members nor collaborators, so a field missing here makes every value of it unknowable.
@@ -125,6 +140,27 @@ class Unreadable(RuntimeError):
 
 class NoSuchIssue(Unreadable):
     """GitHub answered, and the repository has no issue with that number."""
+
+
+def attempts_in(members, name, artifact, where):
+    """The recording attempts one diagnostics-<os> artifact holds, each its sidecar's fields plus `where` (run, system,
+    upload time). One run of one script writes <name>.json at the root; a probe running several scripts writes each
+    script's into a numbered folder (001/<name>.json, ...; eng/run-diagnostics.sh) and lists the scripts in
+    scripts.txt. A failed run still uploads what it wrote, and the text comes before the sidecar, so a script with no
+    readable sidecar is an attempt that cannot be identified (`unreadable`, with the reason)."""
+    sidecars = sorted(member for member in members if re.fullmatch(rf"(?:\d{{3}}/)?{re.escape(name)}\.json", member))
+    listed = [line for line in members.get("scripts.txt", b"").decode("utf-8", "replace").splitlines() if line.strip()]
+    found = []
+    for member in sidecars:
+        try:
+            found.append({**json.loads(members[member]), **where})
+        except json.JSONDecodeError as error:
+            found.append({**where, "unreadable": f"{member} in artifact {artifact}: {error}"})
+    expected = max(len(listed), 1)
+    if len(sidecars) < expected:
+        found.append({**where, "unreadable": f"artifact {artifact} holds {len(sidecars)} {name}.json sidecars for "
+                                             f"{expected} scripts"})
+    return found
 
 
 def instant(text):
@@ -273,37 +309,27 @@ class GitHub:
                     if self.workflow_run(run["id"]).get("path", "").split("@")[0] != CI_WORKFLOW:
                         continue
                     where = {"run_id": run["id"], "artifact_os": name.split("-", 1)[1], "created_at": artifact["created_at"]}
-                    sidecar = self.artifact_file(artifact["id"], f"{name}.json")
-                    if sidecar is None:
-                        # A failed run still uploads what it wrote (the text comes before the sidecar), so the attempt
-                        # exists but cannot be identified.
-                        found.append({**where, "unreadable": f"artifact {artifact['id']} holds no {name}.json"})
-                        continue
-                    try:
-                        found.append({**json.loads(sidecar), **where})
-                    except json.JSONDecodeError as error:
-                        found.append({**where, "unreadable": f"{name}.json in artifact {artifact['id']}: {error}"})
+                    found += attempts_in(self.artifact_members(artifact["id"]), name, artifact["id"], where)
                 if len(listed) < 100 or any(instant(a.get("created_at")) < instant(since) for a in listed):
                     break
                 page += 1
         return found
 
-    def artifact_bytes(self, artifact, member):
-        """One file's bytes from an artifact's zip, or None when the artifact does not hold it."""
+    def artifact_members(self, artifact, wanted=lambda member: member.endswith((".json", ".txt"))):
+        """{member: bytes} for the files of an artifact's zip that `wanted` picks (by default its small text files)."""
         result = subprocess.run(["gh", "api", f"repos/{self.owner}/{self.name}/actions/artifacts/{artifact}/zip"],
                                 capture_output=True)
         if result.returncode != 0:
             raise Unreadable(f"could not download artifact {artifact}: {result.stderr.decode(errors='replace').strip()}")
         try:
             with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
-                return archive.read(member) if member in archive.namelist() else None
+                return {member: archive.read(member) for member in archive.namelist() if wanted(member)}
         except zipfile.BadZipFile as error:
             raise Unreadable(f"artifact {artifact} is not a readable zip: {error}") from error
 
-    def artifact_file(self, artifact, member):
-        """One text file from an artifact's zip, or None when the artifact does not hold it."""
-        found = self.artifact_bytes(artifact, member)
-        return None if found is None else found.decode("utf-8")
+    def artifact_bytes(self, artifact, member):
+        """One file's bytes from an artifact's zip, or None when the artifact does not hold it."""
+        return self.artifact_members(artifact, lambda name: name == member).get(member)
 
     def evidence_file(self, named, head):
         """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
@@ -355,8 +381,9 @@ def _type(node):
 def readable_field_values(raw):
     """Refuses an issue whose field values this token could not read, so an unreadable Work approval is never taken
     for an unset one: GitHub answers null for the connection, or a value without its field, when the field is hidden
-    from the caller, while an issue with no value set answers an empty list. A page that does not say it is the last
-    could hold the value beyond it, so it is refused too, never read as unset."""
+    from the caller, while an issue with no value set answers an empty list. Every value must name its field, whatever
+    its type, so an unnamed value is never skipped as some other field's. A page that does not say it is the last could
+    hold the value beyond it, so it is refused too, never read as unset."""
     values = raw.get("issueFieldValues")
     if values is None or values.get("nodes") is None:
         raise Unreadable(f"could not read the issue fields of #{raw['number']} (the token cannot see them), so its "
@@ -365,9 +392,13 @@ def readable_field_values(raw):
         raise Unreadable(f"#{raw['number']}'s issue field values did not all arrive in one page, so its "
                          f"{workitem.WORK_APPROVAL_FIELD} is unknown")
     for value in values["nodes"]:
-        if value and value.get("name") is not None and not (value.get("field") or {}).get("name"):
+        field = ((value or {}).get("field") or {}).get("name")
+        if not field:
             raise Unreadable(f"#{raw['number']} has an issue field value whose field this token cannot see, so its "
                              f"{workitem.WORK_APPROVAL_FIELD} is unknown")
+        if field == workitem.WORK_APPROVAL_FIELD and value.get("__typename") != "IssueFieldSingleSelectValue":
+            raise Unreadable(f"#{raw['number']}'s {field} value is a {value.get('__typename')}, not a single select, "
+                             f"so its {workitem.WORK_APPROVAL_FIELD} is unknown")
 
 
 def issue_from_graphql(raw):
@@ -539,8 +570,8 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
             if feature_finished(github, parent, completed, completed, people):
                 try:
                     finishing.setdefault(parent.number, (parent, workitem.read_block(parent)))
-                except WorkError:
-                    pass  # the Task's check already reports a parent without a readable block
+                except WorkError as error:
+                    problems.append(f"#{parent.number}: UAT for the Feature this Task finishes cannot be checked: {error}")
     if base_branch == "main" and work.entries and not types & {"Bug", "Feature"}:
         problems.append("A fix straight into main must name a Bug or a Feature in its Work: block.")
     if base_branch in COMPLETING_BRANCHES and not move:
@@ -569,9 +600,11 @@ def check_uat(github, feature, block, head, number, evidence=None):
             try:
                 attempt = {**check_recording.read_sidecar_fields(attempt, f"the {attempt['artifact_os']} recording of "
                                                                           f"{head}"), "unreadable": None}
-                if (check_recording.feature_problems(attempt, feature.number, number or 0, head, workitem.ROOT)
-                        or attempt.get("os") != attempt["artifact_os"]):
+                if check_recording.feature_problems(attempt, feature.number, number or 0, head, workitem.ROOT):
                     continue
+                if attempt.get("os") != attempt["artifact_os"]:
+                    attempt = {**attempt, "unreadable": f"its sidecar names system {attempt.get('os')!r}, not "
+                                                        f"{attempt['artifact_os']!r}"}
             except check_recording.CheckError as error:
                 attempt = {**attempt, "unreadable": str(error)}
         held = current.get(attempt["artifact_os"])
