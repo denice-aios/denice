@@ -85,10 +85,18 @@ def problems(sidecar, recording=None, feature=None, pull_request=None, head=None
         elif sha256_of(recording) != sidecar["recording_sha256"]:
             found.append(f"{Path(recording).name} is not the recording the sidecar names (sha256 {sidecar['recording_sha256']})")
     if feature is not None:
-        if feature not in sidecar["features"]:
-            found.append(f"the recording's script does not name Feature #{feature}")
-        if not contains(repository, head, sidecar["head_sha"]):
-            found.append(f"the recording's build does not contain PR #{pull_request}'s head")
+        found += feature_problems(sidecar, feature, pull_request, head, repository)
+    return found
+
+
+def feature_problems(sidecar, feature, pull_request, head, repository="."):
+    """Whether the recording is one of `feature` made from the change under review: its script names the Feature and
+    its build contains the pull request's head. The result is not part of it (problems checks that)."""
+    found = []
+    if feature not in sidecar["features"]:
+        found.append(f"the recording's script does not name Feature #{feature}")
+    if not contains(repository, head, sidecar["head_sha"]):
+        found.append(f"the recording's build does not contain PR #{pull_request}'s head")
     return found
 
 

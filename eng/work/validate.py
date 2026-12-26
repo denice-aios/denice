@@ -227,7 +227,8 @@ class GitHub:
     def recordings(self, head, since):
         """The identity sidecars of the recordings CI made for the commit `head`: its pull request runs and the probes on
         it (each run's head is that commit). Artifacts are listed newest first and read back to `since`, the commit's
-        date, before which no build of it exists; an expired artifact is gone. Each sidecar gains the run it came from."""
+        date, before which no build of it exists; an expired artifact is gone. Each sidecar gains the run, system and time
+        of its artifact; an artifact without a readable sidecar is listed as `unreadable`, with the reason."""
         found = []
         for name in RECORDING_ARTIFACTS:
             page = 1
@@ -240,9 +241,17 @@ class GitHub:
                         continue
                     if self.workflow_run(run["id"]).get("path", "").split("@")[0] != CI_WORKFLOW:
                         continue
+                    where = {"run_id": run["id"], "artifact_os": name.split("-", 1)[1], "created_at": artifact["created_at"]}
                     sidecar = self.artifact_file(artifact["id"], f"{name}.json")
-                    if sidecar is not None:
-                        found.append({**json.loads(sidecar), "run_id": run["id"], "artifact_os": name.split("-", 1)[1]})
+                    if sidecar is None:
+                        # A failed run still uploads what it wrote (the text comes before the sidecar), so the attempt
+                        # exists but cannot be identified.
+                        found.append({**where, "unreadable": f"artifact {artifact['id']} holds no {name}.json"})
+                        continue
+                    try:
+                        found.append({**json.loads(sidecar), **where})
+                    except json.JSONDecodeError as error:
+                        found.append({**where, "unreadable": f"{name}.json in artifact {artifact['id']}: {error}"})
                 if len(listed) < 100 or any(instant(a.get("created_at")) < instant(since) for a in listed):
                     break
                 page += 1
@@ -485,30 +494,31 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
 
 def check_uat(github, feature, block, head, number):
     """The UAT problems of the merge that finishes `feature` (section 10). For each system, the current recording is
-    the newest one CI made of the change under review (`head`: this pull request's runs or a probe on it) whose sidecar
-    names the Feature, was recorded on the system its artifact is named for and contains the change (eng/check-recording.py's
-    rule), whatever its result: a later failed attempt, or one that produced no video, replaces an earlier approved one.
-    An older recording, or one of an earlier head, is never current. The decisions are
-    the ones maintainers and administrators recorded on the Feature issue. CI reads both from GitHub, never from
-    Denice.ai."""
+    the newest attempt (by its artifact's time) CI made of the change under review (`head`: this pull request's runs or
+    a probe on it) on the system its artifact is named for, whose sidecar names the Feature and whose build contains the
+    change (eng/check-recording.py's feature check), whatever its result: a later failed attempt, or one that produced
+    no video, replaces an earlier approved one. An artifact of the change with no readable sidecar is an attempt whose
+    Features are unknown, so it is current for every Feature on its system until a later attempt replaces it. The
+    decisions are the ones maintainers and administrators recorded on the Feature issue. CI reads both from GitHub,
+    never from Denice.ai."""
     where = f"pull request #{number}'s runs" if number else "this branch's pull request runs"
     if head is None:
         return [f"#{feature.number}: UAT cannot be checked without the change's head commit."]
     since = git("show", "-s", "--format=%cI", head, what=f"read the date of {head}").strip()
     current = {}
-    for sidecar in github.recordings(head, since):
-        try:
-            sidecar = check_recording.read_sidecar_fields(sidecar, f"the {sidecar.get('artifact_os')} recording of {head}")
-            found = check_recording.problems({**sidecar, "result": "PASS"}, feature=feature.number,
-                                             pull_request=number or 0, head=head, repository=workitem.ROOT)
-        except check_recording.CheckError as error:
-            raise Unreadable(f"could not check a recording of {head}: {error}") from error
-        if found or sidecar.get("os") != sidecar.get("artifact_os"):
-            continue
-        key = (int(sidecar.get("run_id") or 0), int(sidecar.get("run_attempt") or 0))
-        held = current.get(sidecar["os"])
-        if held is None or key > (int(held.get("run_id") or 0), int(held.get("run_attempt") or 0)):
-            current[sidecar["os"]] = sidecar
+    for attempt in github.recordings(head, since):
+        if attempt.get("unreadable") is None:
+            try:
+                attempt = {**check_recording.read_sidecar_fields(attempt, f"the {attempt['artifact_os']} recording of "
+                                                                          f"{head}"), "unreadable": None}
+                if (check_recording.feature_problems(attempt, feature.number, number or 0, head, workitem.ROOT)
+                        or attempt.get("os") != attempt["artifact_os"]):
+                    continue
+            except check_recording.CheckError as error:
+                attempt = {**attempt, "unreadable": str(error)}
+        held = current.get(attempt["artifact_os"])
+        if held is None or instant(attempt["created_at"]) > instant(held["created_at"]):
+            current[attempt["artifact_os"]] = attempt
     decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
     return workitem.uat_problems(feature, block, current, decisions, where)
 

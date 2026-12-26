@@ -460,6 +460,10 @@ def uat_problems(issue, block, current, decisions, where):
             continue
         digest = recording.get("recording_sha256")
         place = f"{system}, run {recording.get('run_id')}"
+        if recording.get("unreadable"):
+            problems.append(f"{n}: the current {system} recording attempt of this change ({place}) cannot be identified "
+                            f"({recording['unreadable']}), so UAT cannot pass on {system}. Record it again.")
+            continue
         if recording.get("result") != "PASS" or digest is None:
             what = "did not pass" if recording.get("result") != "PASS" else "produced no video"
             problems.append(f"{n}: the current {system} recording of this change ({place}) {what}. Fix the Feature "
