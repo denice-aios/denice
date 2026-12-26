@@ -428,11 +428,17 @@ def demonstration_decisions(issue, may_decide):
     return decisions, notes
 
 
-def uat_problems(issue, block, recordings, decisions, where):
-    """The problems that keep the merge that finishes a Feature from passing UAT (section 10): its exact recording,
-    made from the change under review, approved by a maintainer or administrator; or, when the developer accepted an
-    exception during requirements review, that exception. `recordings` are the passing recordings of this change that
-    name the Feature, each a sidecar (eng/write-diagnostics-sidecar.sh); `where` names the change for the messages."""
+# The system a Feature's `systems:` names, as a recording's sidecar names it (eng/run-diagnostics.sh's OS).
+RECORDING_OS = {"macOS": "macos", "Windows": "windows", "Linux": "linux"}
+
+
+def uat_problems(issue, block, current, decisions, where):
+    """The problems that keep the merge that finishes a Feature from passing UAT (section 10). Every system the Feature
+    supports (its approved `systems:`) needs its current recording of the change under review to have passed and to be
+    approved, for that exact file, by a maintainer or administrator; a missing, failed, pending or rejected recording
+    on any of them fails, even when another system passes. An approved exception, agreed in the requirements review,
+    stands in for the recordings. `current` maps each recording system (RECORDING_OS) to the newest recording CI made
+    of the change that names the Feature, or None; `where` names the change for the messages."""
     n = f"#{issue.number}"
     plan = block.get("demonstration")
     if not isinstance(plan, dict) or plan.get("kind") not in ("script", "exception"):
@@ -440,22 +446,31 @@ def uat_problems(issue, block, recordings, decisions, where):
                 "review (kind: script, or an approved exception)."]
     if plan["kind"] == "exception":
         return []  # the exception is part of the approved public text, which the approval check already requires
-    if not recordings:
-        return [f"{n}: UAT needs a recording of this change. Run {plan.get('script') or 'the agreed Diagnostics script'} "
-                f"in {where} or a probe on its head, then ask a maintainer or administrator to approve it on Denice.ai."]
-    for recording in recordings:
-        if decisions.get(recording["recording_sha256"], (None,))[0] == "approved":
-            return []
+    systems = block.get("systems") or []
+    if not systems:
+        return [f"{n}: the Feature names no systems, so UAT cannot tell which recordings it needs. Add \"systems:\" to "
+                "its denice-work block and approve it."]
+    script = plan.get("script") or "the agreed Diagnostics script"
     problems = []
-    for recording in recordings:
-        digest = recording["recording_sha256"]
+    for system in systems:
+        recording = current.get(RECORDING_OS.get(system))
+        if recording is None:
+            problems.append(f"{n}: UAT needs a {system} recording of this change. Run {script} on {system} in {where} or "
+                            "a probe on its head, then ask a maintainer or administrator to approve it on Denice.ai.")
+            continue
+        digest = recording.get("recording_sha256")
+        place = f"{system}, run {recording.get('run_id')}"
+        if recording.get("result") != "PASS" or digest is None:
+            what = "did not pass" if recording.get("result") != "PASS" else "produced no video"
+            problems.append(f"{n}: the current {system} recording of this change ({place}) {what}. Fix the Feature "
+                            "and record it again.")
+            continue
         decision, reason = decisions.get(digest, (None, ""))
-        place = f"run {recording.get('run_id')}, {recording.get('os')}"
         if decision == "rejected":
-            problems.append(f"{n}: UAT rejected recording sha256:{digest[:12]}… ({place}): {reason}. Fix the Feature, "
-                            "record it again and get the new recording approved.")
-        else:
-            problems.append(f"{n}: UAT is waiting for a maintainer or administrator to approve recording "
+            problems.append(f"{n}: UAT rejected the {system} recording sha256:{digest[:12]}… ({place}): {reason}. Fix the "
+                            "Feature, record it again and get the new recording approved.")
+        elif decision != "approved":
+            problems.append(f"{n}: UAT is waiting for a maintainer or administrator to approve the {system} recording "
                             f"sha256:{digest[:12]}… ({place}) on Denice.ai. Then run work-check again.")
     return problems
 

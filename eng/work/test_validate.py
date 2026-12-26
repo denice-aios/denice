@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 import sys
 import unittest
+import zipfile
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -84,10 +85,13 @@ class FakeGitHub:
     def pull_request(self, number):
         return self.pulls[number]
 
-    def record(self, head, feature=410, result="PASS", digest="d" * 64, os_name="linux", run=51200000001):
-        """A recording CI made of `head` naming `feature`; returns its sha256."""
+    def record(self, head, feature=410, result="PASS", digest=None, os_name="linux", run=51200000001, attempt=1):
+        """A recording CI made of `head` on `os_name` naming `feature`, in the diagnostics-<os> artifact of `run`;
+        returns its sha256."""
+        digest = digest or {"macos": "a", "windows": "b", "linux": "d"}[os_name] * 64
         self.recorded.setdefault(head, []).append({"os": os_name, "features": [feature], "head_sha": head, "result": result,
-                                                   "recording_sha256": digest, "run_id": run})
+                                                   "recording_sha256": digest, "run_id": run, "run_attempt": attempt,
+                                                   "artifact_os": os_name})
         return digest
 
     def decide(self, feature, digest, decision="approved", author=None, reason="", edited=False):
@@ -98,10 +102,11 @@ class FakeGitHub:
             "body": text, "createdAt": f"2026-12-25T1{len(self.nodes[feature]['comments']['nodes']) % 10}:00:00Z",
             "lastEditedAt": "2026-12-25T23:00:00Z" if edited else None})
 
-    def accept(self, head, feature=410):
-        """The Feature's recording of `head`, approved by a maintainer: UAT passes."""
+    def accept(self, head, feature=410, systems=("macos", "windows", "linux")):
+        """The Feature's recording of `head` on each system, each approved by a maintainer: UAT passes."""
         if feature in self.nodes:
-            self.decide(feature, self.record(head, feature))
+            for system in systems:
+                self.decide(feature, self.record(head, feature, os_name=system))
 
     def pulls_for_commit(self, sha):
         return self.commits.get(sha, [])
@@ -987,61 +992,116 @@ EXCEPTION = TABS[:TABS.index("demonstration:")] + """demonstration:
 
 
 class Uat(unittest.TestCase):
-    """Section 10: the merge that finishes a Feature on working needs a maintainer's or administrator's approval of the
-    exact recording of the change, read from GitHub; an approved exception stands in for it."""
+    """Section 10: the merge that finishes a Feature on working needs, on every system the Feature supports, a passing
+    current recording of the change approved for that exact file by a maintainer or administrator, read from GitHub;
+    an approved exception stands in for the recordings."""
 
     def check(self, setup, github=None, body=GOOD_BODY, **options):
         return pr(github or FakeGitHub(*feature_and_task()), body, uat=False, setup=setup, **options)
 
-    def test_approving_the_recording_of_the_change_passes(self):
-        code, out = self.check(lambda github, history, head: github.decide(410, github.record(head)))
+    def test_every_supported_system_approved_passes(self):
+        code, out = self.check(lambda github, history, head: github.accept(head))
         self.assertEqual(code, 0, out)
 
-    def test_no_recording_blocks(self):
+    def test_no_recording_blocks_on_each_system(self):
         code, out = self.check(None)
         self.assertEqual(code, 1)
-        self.assertIn("#410: UAT needs a recording of this change. Run diagnostics/restore-tabs.yaml in pull request "
-                      "#482's runs or a probe on its head", out)
+        for system in ("macOS", "Windows", "Linux"):
+            self.assertIn(f"#410: UAT needs a {system} recording of this change. Run diagnostics/restore-tabs.yaml on "
+                          f"{system} in pull request #482's runs or a probe on its head", out)
 
-    def test_a_pending_recording_blocks(self):
-        code, out = self.check(lambda github, history, head: github.record(head))
+    def test_a_missing_system_blocks_even_when_the_others_pass(self):
+        code, out = self.check(lambda github, history, head: github.accept(head, systems=("macos", "linux")))
         self.assertEqual(code, 1)
-        self.assertIn(f"#410: UAT is waiting for a maintainer or administrator to approve recording sha256:{'d' * 12}… "
-                      "(run 51200000001, linux) on Denice.ai.", out)
+        self.assertIn("#410: UAT needs a Windows recording of this change.", out)
+        self.assertNotIn("macOS recording", out)
 
-    def test_a_rejected_recording_blocks_with_its_reason(self):
-        code, out = self.check(lambda github, history, head: github.decide(
-            410, github.record(head), "rejected", reason="the duplicate tab did not reopen"))
+    def test_a_pending_system_blocks_even_when_the_others_pass(self):
+        def setup(github, history, head):
+            github.accept(head, systems=("macos", "windows"))
+            github.record(head, os_name="linux")
+        code, out = self.check(setup)
         self.assertEqual(code, 1)
-        self.assertIn("UAT rejected recording sha256:dddddddddddd… (run 51200000001, linux): the duplicate tab did not "
-                      "reopen.", out)
+        self.assertIn(f"#410: UAT is waiting for a maintainer or administrator to approve the Linux recording "
+                      f"sha256:{'d' * 12}… (Linux, run 51200000001) on Denice.ai.", out)
+
+    def test_a_rejected_system_blocks_with_its_reason_even_when_the_others_pass(self):
+        def setup(github, history, head):
+            github.accept(head, systems=("macos", "linux"))
+            github.decide(410, github.record(head, os_name="windows"), "rejected", reason="the duplicate tab did not reopen")
+        code, out = self.check(setup)
+        self.assertEqual(code, 1)
+        self.assertIn("UAT rejected the Windows recording sha256:bbbbbbbbbbbb… (Windows, run 51200000001): the duplicate "
+                      "tab did not reopen.", out)
 
     def test_a_rejection_overrides_an_earlier_approval_of_the_same_recording(self):
         def setup(github, history, head):
-            digest = github.record(head)
-            github.decide(410, digest)
-            github.decide(410, digest, "rejected", reason="seen again: the order is wrong")
+            github.accept(head)
+            github.decide(410, "d" * 64, "rejected", reason="seen again: the order is wrong")
         self.assertEqual(self.check(setup)[0], 1)
+
+    def test_only_the_current_recording_counts(self):
+        def setup(github, history, head):
+            github.accept(head)                                             # run 51200000001 on every system
+            github.record(head, os_name="linux", digest="c" * 64, run=51200000009)   # a later Linux run: pending
+        code, out = self.check(setup)
+        self.assertEqual(code, 1)
+        self.assertIn("approve the Linux recording sha256:cccccccccccc… (Linux, run 51200000009)", out)
+        def rerun(github, history, head):
+            github.accept(head)
+            github.record(head, os_name="linux", digest="c" * 64, attempt=2)        # a rerun attempt of the same run
+        self.assertEqual(self.check(rerun)[0], 1)
+
+    def test_a_current_recording_that_failed_blocks(self):
+        def setup(github, history, head):
+            github.accept(head)
+            github.decide(410, github.record(head, os_name="macos", digest="e" * 64, run=51200000009, result="FAIL"))
+        code, out = self.check(setup)
+        self.assertEqual(code, 1)
+        self.assertIn("#410: the current macOS recording of this change (macOS, run 51200000009) did not pass.", out)
 
     def test_a_replacement_recording_needs_its_own_approval(self):
         def setup(github, history, head):
-            github.decide(410, "a" * 64)               # the approved recording was of an earlier head
-            github.record(head, digest="b" * 64)       # this change's recording is a different file
+            github.accept(head, systems=("macos", "windows"))
+            github.decide(410, "f" * 64)                         # the approved Linux recording was of an earlier head
+            github.record(head, os_name="linux", digest="9" * 64)
         code, out = self.check(setup)
         self.assertEqual(code, 1)
-        self.assertIn("approve recording sha256:bbbbbbbbbbbb…", out)
+        self.assertIn("approve the Linux recording sha256:999999999999…", out)
 
-    def test_a_recording_that_does_not_show_this_change_does_not_count(self):
+    def test_recordings_of_another_feature_build_or_system_do_not_count(self):
         def setup(github, history, head):
+            github.accept(head, systems=("macos", "windows"))
             base = history.tip("working")
-            github.decide(410, github.record(head, result="FAIL"))
-            github.recorded[head].append({"os": "macos", "features": [410], "head_sha": base, "result": "PASS",
-                                          "recording_sha256": "e" * 64, "run_id": 51200000002})
-            github.decide(410, "e" * 64)
-            github.decide(410, github.record(head, feature=999, digest="f" * 64))
+            github.decide(410, github.record(head, os_name="linux", feature=999, digest="1" * 64))     # another Feature
+            github.recorded[head].append({"os": "linux", "features": [410], "head_sha": base, "result": "PASS",
+                                          "recording_sha256": "2" * 64, "run_id": 51200000002, "run_attempt": 1,
+                                          "artifact_os": "linux"})                                    # an older build
+            github.decide(410, "2" * 64)
+            github.recorded[head].append({"os": "macos", "features": [410], "head_sha": head, "result": "PASS",
+                                          "recording_sha256": "3" * 64, "run_id": 51200000003, "run_attempt": 1,
+                                          "artifact_os": "linux"})                                    # another system
+            github.decide(410, "3" * 64)
         code, out = self.check(setup)
         self.assertEqual(code, 1)
-        self.assertIn("#410: UAT needs a recording of this change.", out)
+        self.assertIn("#410: UAT needs a Linux recording of this change.", out)
+
+    def test_a_later_failed_or_videoless_attempt_replaces_an_earlier_approval(self):
+        for result, digest, what in (("FAIL", None, "did not pass"), ("PASS", None, "produced no video"),
+                                     ("FAIL", "e" * 64, "did not pass")):
+            with self.subTest(result=result, digest=digest):
+                def setup(github, history, head, result=result, digest=digest):
+                    github.accept(head)
+                    github.record(head, os_name="linux", result=result, run=51200000009)
+                    github.recorded[head][-1]["recording_sha256"] = digest
+                code, out = self.check(setup)
+                self.assertEqual(code, 1)
+                self.assertIn(f"#410: the current Linux recording of this change (Linux, run 51200000009) {what}.", out)
+        def unrelated(github, history, head):
+            github.accept(head)
+            github.record(head, os_name="linux", result="FAIL", run=51200000009, feature=999)
+            github.recorded[head][-1]["recording_sha256"] = None
+        self.assertEqual(self.check(unrelated)[0], 0, "another Feature's failed attempt does not replace this one's")
 
     def test_only_valid_decisions_by_maintainers_and_administrators_count(self):
         for decide in (lambda github, digest: github.decide(410, digest, author="writer"),
@@ -1049,20 +1109,23 @@ class Uat(unittest.TestCase):
                        lambda github, digest: github.decide(410, digest, "rejected")):
             with self.subTest(decide=decide):
                 def setup(github, history, head, decide=decide):
-                    github.decide(410, github.record(head))
-                    github.nodes[410]["comments"]["nodes"].pop()
-                    decide(github, "d" * 64)
-                    if github.nodes[410]["comments"]["nodes"][-1]["author"]["login"] == "writer":
-                        return
+                    github.accept(head, systems=("macos", "windows"))
+                    decide(github, github.record(head, os_name="linux"))
                 self.assertEqual(self.check(setup)[0], 1)
         # A rejection without a reason is ignored, so an earlier approval stands.
         def setup(github, history, head):
-            digest = github.record(head)
-            github.decide(410, digest)
-            github.decide(410, digest, "rejected")
+            github.accept(head)
+            github.decide(410, "d" * 64, "rejected")
         self.assertEqual(self.check(setup)[0], 0)
 
-    def test_an_approved_exception_stands_in_for_the_recording(self):
+    def test_a_feature_supported_on_fewer_systems_needs_only_those(self):
+        one = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+        feature = approved(node(410, "Feature", one, children=[(411, "Task")], work_approval="Approved"))
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        code, out = self.check(lambda github, history, head: github.accept(head, systems=("linux",)), FakeGitHub(feature, task))
+        self.assertEqual(code, 0, out)
+
+    def test_an_approved_exception_stands_in_for_the_recordings(self):
         feature = approved(node(410, "Feature", EXCEPTION, children=[(411, "Task")], work_approval="Approved"))
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
         code, out = self.check(None, FakeGitHub(feature, task))
@@ -1073,7 +1136,7 @@ class Uat(unittest.TestCase):
         github = FakeGitHub(feature, task_pr_comments(task, "2026-12-21T09:00:00Z"))
         code, out = self.check(None, github, TASK_ONLY_BODY)
         self.assertEqual(code, 1)
-        self.assertIn("#410: UAT needs a recording of this change.", out)
+        self.assertIn("#410: UAT needs a macOS recording of this change.", out)
 
     def test_a_task_that_leaves_its_feature_unfinished_needs_no_uat(self):
         feature = approved(node(410, "Feature", TABS, children=[(411, "Task"), (412, "Task")], work_approval="Approved"))
@@ -1094,7 +1157,7 @@ class Uat(unittest.TestCase):
     def test_a_fix_into_main_that_finishes_a_feature_needs_its_uat(self):
         code, out = self.check(None, base="origin/main")
         self.assertEqual(code, 1)
-        self.assertIn("#410: UAT needs a recording of this change.", out)
+        self.assertIn("#410: UAT needs a macOS recording of this change.", out)
 
     def test_a_promotion_carries_the_accepted_evidence_and_needs_no_new_uat(self):
         with History() as history:
@@ -1120,10 +1183,97 @@ class Uat(unittest.TestCase):
             with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
                 code, out = run(github, "range", "--base-sha", before, "--head-sha", group, "--base", "origin/working",
                                 "--branch", "working", "--queue")
-                self.assertIn("PR #482: #410: UAT needs a recording of this change.", out)
+                self.assertIn("PR #482: #410: UAT needs a macOS recording of this change.", out)
                 github.accept(head)
                 self.assertEqual(run(github, "range", "--base-sha", before, "--head-sha", group, "--base",
                                      "origin/working", "--branch", "working", "--queue")[0], 0)
+
+
+class GitHubReads(unittest.TestCase):
+    """The GitHub calls UAT makes, answered in the shapes GitHub's REST API returns (artifact listings, artifact zips,
+    collaborator permission), so the code that reads them runs as it does in CI."""
+
+    HEAD = "c" * 40
+
+    def answer(self, listings, zips, runs, permission=None):
+        def fake(args, capture_output, text=False):
+            path = args[2].split("/", 3)[3]
+            if path.startswith("actions/artifacts?name="):
+                name = path.split("=")[1].split("&")[0]
+                page = int(path.rsplit("page=", 1)[1])
+                body = json.dumps({"artifacts": listings.get((name, page), [])})
+            elif path.startswith("actions/artifacts/") and path.endswith("/zip"):
+                return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
+            elif path.startswith("actions/runs/"):
+                body = json.dumps(runs[int(path.split("/")[2])])
+            elif path.startswith("collaborators/"):
+                body = json.dumps(permission)
+            else:
+                raise AssertionError(f"unexpected call {path}")
+            return subprocess.CompletedProcess(args, 0, body, "")
+        return patch.object(validate.subprocess, "run", side_effect=fake)
+
+    @staticmethod
+    def zipped(members):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name, text in members.items():
+                archive.writestr(name, text)
+        return data.getvalue()
+
+    def artifact(self, number, run, head, created, expired=False):
+        return {"id": number, "name": "diagnostics-linux", "expired": expired, "created_at": created,
+                "workflow_run": {"id": run, "head_sha": head, "head_branch": "x"}}
+
+    def test_reads_the_sidecars_of_this_commit_s_ci_runs_only(self):
+        sidecar = json.dumps({"os": "linux", "features": [410], "head_sha": self.HEAD, "result": "PASS",
+                              "recording_sha256": "d" * 64, "run_attempt": 1})
+        listings = {("diagnostics-linux", 1): [
+            self.artifact(1, 501, self.HEAD, "2026-12-26T18:00:00Z"),
+            self.artifact(2, 502, "e" * 40, "2026-12-26T17:00:00Z"),                    # another commit
+            self.artifact(3, 503, self.HEAD, "2026-12-26T16:00:00Z"),                   # another workflow
+            self.artifact(4, 504, self.HEAD, "2026-12-26T15:00:00Z", expired=True)]}    # gone
+        zips = {1: self.zipped({"diagnostics-linux.json": sidecar, "diagnostics-linux.mp4": "video"}),
+                3: self.zipped({"diagnostics-linux.json": sidecar})}
+        runs = {501: {"path": ".github/workflows/ci.yml"}, 503: {"path": ".github/workflows/other.yml"}}
+        with self.answer(listings, zips, runs):
+            found = validate.GitHub().recordings(self.HEAD, "2026-12-26T09:00:00-06:00")
+        self.assertEqual([(s["run_id"], s["artifact_os"], s["recording_sha256"]) for s in found], [(501, "linux", "d" * 64)])
+
+    def test_reads_back_to_the_commit_s_date_across_time_zones(self):
+        # The commit was made at 09:00 at UTC-6, which is 15:00 UTC: an artifact from 14:30 UTC is older than the commit
+        # and ends the listing, while one from 15:30 UTC is not (comparing the text would stop at neither).
+        full = [self.artifact(100 + i, 600 + i, "e" * 40, "2026-12-26T15:30:00Z") for i in range(100)]
+        listings = {("diagnostics-linux", 1): full,
+                    ("diagnostics-linux", 2): [self.artifact(9, 609, "e" * 40, "2026-12-26T14:30:00Z")] + full[:99]}
+        calls = []
+        with self.answer(listings, {}, {}) as run:
+            validate.GitHub().recordings(self.HEAD, "2026-12-26T09:00:00-06:00")
+            calls = [c.args[0][2] for c in run.call_args_list if "diagnostics-linux&" in c.args[0][2]]
+        self.assertEqual([c.rsplit("page=", 1)[1] for c in calls], ["1", "2"], "page 2 holds an older artifact and ends it")
+
+    def test_an_unset_work_approval_reads_as_unset_and_a_hidden_one_cannot_be_read(self):
+        def issue_answer(values):
+            raw = node(410, "Feature", TABS, children=[(411, "Task")])
+            raw["issueFieldValues"] = values
+            raw["comments"]["pageInfo"] = {"hasNextPage": False, "endCursor": None}
+            return json.dumps({"data": {"repository": {"issue": raw}}})
+        for values, readable in (({"nodes": []}, True), (None, False), ({"nodes": None}, False),
+                                 ({"nodes": [{"name": "Approved", "field": None}]}, False),
+                                 ({"nodes": [{}]}, True)):
+            answer = subprocess.CompletedProcess([], 0, issue_answer(values), "")
+            with self.subTest(values=values), patch.object(validate.subprocess, "run", return_value=answer):
+                if readable:
+                    self.assertIsNone(validate.GitHub().issue(410).work_approval)
+                else:
+                    with self.assertRaisesRegex(validate.Unreadable, "Work approval is unknown"):
+                        validate.GitHub().issue(410)
+
+    def test_a_reviewer_may_decide_with_maintain_or_admin_access_only(self):
+        for role, permission, allowed in (("admin", "admin", True), ("maintain", "write", True),
+                                          ("write", "write", False), ("triage", "read", False), ("read", "read", False)):
+            with self.subTest(role=role), self.answer({}, {}, {}, {"permission": permission, "role_name": role}):
+                self.assertEqual(validate.GitHub().may_decide("reviewer"), allowed)
 
 
 if __name__ == "__main__":

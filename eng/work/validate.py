@@ -28,6 +28,7 @@ Exit 0 when nothing is wrong, 1 when the issue breaks a rule, 2 when GitHub or g
 """
 import argparse
 from dataclasses import dataclass, field
+import datetime
 import functools
 import importlib
 import importlib.util
@@ -116,6 +117,11 @@ class NoSuchIssue(Unreadable):
     """GitHub answered, and the repository has no issue with that number."""
 
 
+def instant(text):
+    """A GitHub or git ISO 8601 time (Z or an offset) as an aware datetime, so times in different zones compare."""
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
 def pull(number, body, created, merged, head, base, head_sha):
     """A pull request as the work rules read it, from either of GitHub's APIs."""
     return {"number": number, "body": body or "", "createdAt": created, "mergedAt": merged, "head": head, "base": base,
@@ -163,6 +169,7 @@ class GitHub:
                 raw["comments"]["nodes"] += page["comments"]["nodes"]
             info = page["comments"]["pageInfo"]
             if not info["hasNextPage"]:
+                readable_field_values(raw)
                 return issue_from_graphql(raw)
             after = info["endCursor"]
 
@@ -235,8 +242,8 @@ class GitHub:
                         continue
                     sidecar = self.artifact_file(artifact["id"], f"{name}.json")
                     if sidecar is not None:
-                        found.append({**json.loads(sidecar), "run_id": run["id"]})
-                if len(listed) < 100 or any((a.get("created_at") or "") < since for a in listed):
+                        found.append({**json.loads(sidecar), "run_id": run["id"], "artifact_os": name.split("-", 1)[1]})
+                if len(listed) < 100 or any(instant(a.get("created_at")) < instant(since) for a in listed):
                     break
                 page += 1
         return found
@@ -280,6 +287,20 @@ class GitHub:
 
 def _type(node):
     return (node.get("issueType") or {}).get("name") if node else None
+
+
+def readable_field_values(raw):
+    """Refuses an issue whose field values this token could not read, so an unreadable Work approval is never taken
+    for an unset one: GitHub answers null for the connection, or a value without its field, when the field is hidden
+    from the caller, while an issue with no value set answers an empty list."""
+    values = raw.get("issueFieldValues")
+    if values is None or values.get("nodes") is None:
+        raise Unreadable(f"could not read the issue fields of #{raw['number']} (the token cannot see them), so its "
+                         f"{workitem.WORK_APPROVAL_FIELD} is unknown")
+    for value in values["nodes"]:
+        if value and value.get("name") is not None and not (value.get("field") or {}).get("name"):
+            raise Unreadable(f"#{raw['number']} has an issue field value whose field this token cannot see, so its "
+                             f"{workitem.WORK_APPROVAL_FIELD} is unknown")
 
 
 def issue_from_graphql(raw):
@@ -463,25 +484,33 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
 
 
 def check_uat(github, feature, block, head, number):
-    """The UAT problems of the merge that finishes `feature` (section 10): the passing recordings CI made of the change
-    under review (`head`, from this pull request's runs or a probe on it) that name the Feature and contain the change,
-    and the decisions maintainers and administrators recorded on the Feature issue. CI reads both from GitHub and never
-    from Denice.ai."""
+    """The UAT problems of the merge that finishes `feature` (section 10). For each system, the current recording is
+    the newest one CI made of the change under review (`head`: this pull request's runs or a probe on it) whose sidecar
+    names the Feature, was recorded on the system its artifact is named for and contains the change (eng/check-recording.py's
+    rule), whatever its result: a later failed attempt, or one that produced no video, replaces an earlier approved one.
+    An older recording, or one of an earlier head, is never current. The decisions are
+    the ones maintainers and administrators recorded on the Feature issue. CI reads both from GitHub, never from
+    Denice.ai."""
     where = f"pull request #{number}'s runs" if number else "this branch's pull request runs"
     if head is None:
         return [f"#{feature.number}: UAT cannot be checked without the change's head commit."]
     since = git("show", "-s", "--format=%cI", head, what=f"read the date of {head}").strip()
-    recordings = []
+    current = {}
     for sidecar in github.recordings(head, since):
         try:
-            found = check_recording.problems(check_recording.read_sidecar_fields(sidecar), feature=feature.number,
+            sidecar = check_recording.read_sidecar_fields(sidecar, f"the {sidecar.get('artifact_os')} recording of {head}")
+            found = check_recording.problems({**sidecar, "result": "PASS"}, feature=feature.number,
                                              pull_request=number or 0, head=head, repository=workitem.ROOT)
         except check_recording.CheckError as error:
             raise Unreadable(f"could not check a recording of {head}: {error}") from error
-        if not found:
-            recordings.append(sidecar)
+        if found or sidecar.get("os") != sidecar.get("artifact_os"):
+            continue
+        key = (int(sidecar.get("run_id") or 0), int(sidecar.get("run_attempt") or 0))
+        held = current.get(sidecar["os"])
+        if held is None or key > (int(held.get("run_id") or 0), int(held.get("run_attempt") or 0)):
+            current[sidecar["os"]] = sidecar
     decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
-    return workitem.uat_problems(feature, block, recordings, decisions, where)
+    return workitem.uat_problems(feature, block, current, decisions, where)
 
 
 def first_parent_rows(head, *exclude):
@@ -654,17 +683,18 @@ def completion_records(github, pulls, commit, run, attempt, people):
     return pending
 
 
-def feature_finished(github, feature, completes, done, people, issues=None):
+def feature_finished(github, feature, completes, done, people, issues=None, trusted=None):
     """Whether a Feature's work is all merged once `completes` (issue numbers merged work completes) and `done` (issues
     whose work is complete, those included) are counted: its own completing pull request with every Task it still
     requires done, or every Task it still requires done (cancelled Tasks are not required). The same rule decides the
-    Development record and the merge that needs UAT."""
+    Development record, the merge that needs UAT and what a release delivers. `trusted` decides which completion records
+    count (github.ci_push_run unless given)."""
     issues = issues or {}
     required = []
     for child in feature.children:
         task = issues.get(child.number) or github.issue(child.number)
         if not workitem.cancelled(task, people):
-            required.append(workitem.work_done(task, done, github.ci_push_run))
+            required.append(workitem.work_done(task, done, trusted or github.ci_push_run))
     return (feature.number in completes and all(required)) or (bool(required) and all(required))
 
 
