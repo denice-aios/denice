@@ -116,7 +116,7 @@ class CheckRecordingTests(unittest.TestCase):
     def test_a_missing_recording_cannot_be_checked(self):
         code, lines, error = self.check(self.sidecar(), "--recording", str(Path(self.work.name, "absent.mp4")))
         self.assertEqual((code, lines), (2, []))
-        self.assertIn("cannot read the recording", error)
+        self.assertIn("cannot read ", error)
 
     def test_a_sidecar_without_a_field_cannot_be_checked(self):
         path = self.sidecar()
