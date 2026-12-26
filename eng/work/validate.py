@@ -29,6 +29,7 @@ Exit 0 when nothing is wrong, 1 when the issue breaks a rule, 2 when GitHub or g
 import argparse
 from dataclasses import dataclass, field
 import datetime
+import hashlib
 import functools
 import importlib
 import importlib.util
@@ -257,17 +258,40 @@ class GitHub:
                 page += 1
         return found
 
-    def artifact_file(self, artifact, member):
-        """One file from an artifact's zip, or None when the artifact does not hold it."""
+    def artifact_bytes(self, artifact, member):
+        """One file's bytes from an artifact's zip, or None when the artifact does not hold it."""
         result = subprocess.run(["gh", "api", f"repos/{self.owner}/{self.name}/actions/artifacts/{artifact}/zip"],
                                 capture_output=True)
         if result.returncode != 0:
             raise Unreadable(f"could not download artifact {artifact}: {result.stderr.decode(errors='replace').strip()}")
         try:
             with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
-                return archive.read(member).decode("utf-8") if member in archive.namelist() else None
+                return archive.read(member) if member in archive.namelist() else None
         except zipfile.BadZipFile as error:
             raise Unreadable(f"artifact {artifact} is not a readable zip: {error}") from error
+
+    def artifact_file(self, artifact, member):
+        """One text file from an artifact's zip, or None when the artifact does not hold it."""
+        found = self.artifact_bytes(artifact, member)
+        return None if found is None else found.decode("utf-8")
+
+    def evidence_file(self, named, head):
+        """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
+        CI's (.github/workflows/ci.yml) for the change under review, and its live artifact must hold the file."""
+        attempt = self.rest(f"actions/runs/{named.run}/attempts/{named.attempt}", f"run {named.run} attempt {named.attempt}")
+        if attempt.get("path", "").split("@")[0] != CI_WORKFLOW:
+            return None, f"run {named.run} is not CI ({CI_WORKFLOW})"
+        if attempt.get("head_sha") != head:
+            return None, f"run {named.run} built {str(attempt.get('head_sha'))[:12]}, not the change under review ({head[:12]})"
+        listed = self.rest(f"actions/runs/{named.run}/artifacts?name={named.artifact}&per_page=100",
+                           f"the artifacts of run {named.run}").get("artifacts", [])
+        live = [artifact for artifact in listed if artifact.get("name") == named.artifact and not artifact.get("expired")]
+        if not live:
+            return None, f"run {named.run} has no live artifact {named.artifact}"
+        found = self.artifact_bytes(live[0]["id"], named.path)
+        if found is None:
+            return None, f"artifact {named.artifact} of run {named.run} holds no {named.path}"
+        return hashlib.sha256(found).hexdigest(), None
 
     @functools.lru_cache(maxsize=None)
     def may_decide(self, login):
@@ -488,11 +512,11 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
     if base_branch in COMPLETING_BRANCHES and not move:
         for feature, block in finishing.values():
             if not workitem.records(feature, github.ci_push_run):
-                problems += check_uat(github, feature, block, head, number)
+                problems += check_uat(github, feature, block, head, number, work.evidence)
     return problems
 
 
-def check_uat(github, feature, block, head, number):
+def check_uat(github, feature, block, head, number, evidence=None):
     """The UAT problems of the merge that finishes `feature` (section 10). For each system, the current recording is
     the newest attempt (by its artifact's time) CI made of the change under review (`head`: this pull request's runs or
     a probe on it) on the system its artifact is named for, whose sidecar names the Feature and whose build contains the
@@ -520,7 +544,11 @@ def check_uat(github, feature, block, head, number):
         if held is None or instant(attempt["created_at"]) > instant(held["created_at"]):
             current[attempt["artifact_os"]] = attempt
     decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
-    return workitem.uat_problems(feature, block, current, decisions, where)
+    alternative = None
+    if (block.get("demonstration") or {}).get("kind") == "exception":
+        named = (evidence or {}).get(feature.number)
+        alternative = (named, *github.evidence_file(named, head)) if named else None
+    return workitem.uat_problems(feature, block, current, decisions, where, alternative)
 
 
 def first_parent_rows(head, *exclude):

@@ -2,6 +2,7 @@
 """Tests for eng/work/validate.py with GitHub replaced by GraphQL-shaped issue nodes (the shape ISSUE_QUERY returns).
 Run: python3 -IB eng/work/test_validate.py (needs the pinned yq, eng/devsetup.sh install probe)."""
 import contextlib
+import hashlib
 import importlib
 import io
 import json
@@ -68,6 +69,11 @@ class FakeGitHub:
 
     def may_decide(self, login):
         return login in self.maintainers
+
+    def evidence_file(self, named, head):
+        """The agreed evidence files CI made, as (artifact, path, run) -> SHA-256 in self.evidence_files."""
+        found = getattr(self, "evidence_files", {}).get((named.artifact, named.path, named.run))
+        return (found, None) if found else (None, f"run {named.run} has no live artifact {named.artifact}")
 
     def issue(self, number):
         if number in self.unreadable:
@@ -1199,11 +1205,36 @@ class Uat(unittest.TestCase):
         code, out = self.check(lambda github, history, head: github.accept(head, systems=("linux",)), FakeGitHub(feature, task))
         self.assertEqual(code, 0, out)
 
-    def test_an_approved_exception_stands_in_for_the_recordings(self):
+    def exception_check(self, line, files=None):
         feature = approved(node(410, "Feature", EXCEPTION, children=[(411, "Task")], work_approval="Approved"))
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
-        code, out = self.check(None, FakeGitHub(feature, task))
+        github = FakeGitHub(feature, task)
+        github.evidence_files = files or {}
+        body = GOOD_BODY.replace("Impact:", (line + "\n\n" if line else "") + "Impact:")
+        return self.check(None, github, body)
+
+    def test_an_approved_exception_stands_in_for_the_recordings_with_its_agreed_evidence(self):
+        line = f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json sha256:{'7' * 64}"
+        code, out = self.exception_check(line, {("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007): "7" * 64})
         self.assertEqual(code, 0, out)
+
+    def test_an_exception_without_its_evidence_or_with_another_file_blocks(self):
+        code, out = self.exception_check(None)
+        self.assertEqual(code, 1)
+        self.assertIn("#410: the approved exception needs its agreed evidence (The release record's per-target Rust coverage "
+                      "table.). Name it in the description: \"Evidence: #410 run <run> attempt <attempt> file "
+                      "<artifact>/<file> sha256:<hash>\".", out)
+        line = f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json sha256:{'7' * 64}"
+        code, out = self.exception_check(line)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be used: run 51200000007 has no live artifact evidence-rust-Linux.", out)
+        code, out = self.exception_check(line, {("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007): "8" * 64})
+        self.assertEqual(code, 1)
+        self.assertIn("has sha256:888888888888…, not the named sha256:777777777777…. Name the file CI made.", out)
+        code, out = self.exception_check("Evidence: #410 run 51200000007 the coverage table")
+        self.assertEqual(code, 1)
+        self.assertIn("\"Evidence: #410 run 51200000007 the coverage table\" must read \"Evidence: #<Feature> run <run> "
+                      "attempt <attempt> file <artifact>/<file> sha256:<64 hex digits>\".", out)
 
     def test_the_task_that_finishes_its_feature_needs_the_feature_s_uat(self):
         feature, task = feature_and_task()
@@ -1325,6 +1356,40 @@ class GitHubReads(unittest.TestCase):
             validate.GitHub().recordings(self.HEAD, "2026-12-26T09:00:00-06:00")
             calls = [c.args[0][2] for c in run.call_args_list if "diagnostics-linux&" in c.args[0][2]]
         self.assertEqual([c.rsplit("page=", 1)[1] for c in calls], ["1", "2"], "page 2 holds an older artifact and ends it")
+
+    def test_the_agreed_evidence_file_is_read_from_ci_s_run_of_the_change(self):
+        named = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
+        report = b'{"target": "linux-arm64"}'
+        zips = {7: self.zipped({"rust-coverage-linux-arm64.json": report})}
+        def answer(attempt, artifacts):
+            def fake(args, capture_output, text=False):
+                path = args[2].split("/", 3)[3]
+                if path == "actions/runs/501/attempts/2":
+                    body = json.dumps(attempt)
+                elif path.startswith("actions/runs/501/artifacts?name=evidence-rust-Linux"):
+                    body = json.dumps({"artifacts": artifacts})
+                elif path.endswith("/zip"):
+                    return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
+                else:
+                    raise AssertionError(f"unexpected call {path}")
+                return subprocess.CompletedProcess(args, 0, body, "")
+            return patch.object(validate.subprocess, "run", side_effect=fake)
+        ours = {"path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
+        live = [{"id": 7, "name": "evidence-rust-Linux", "expired": False}]
+        for attempt, artifacts, expected in (
+                (ours, live, (hashlib.sha256(report).hexdigest(), None)),
+                ({**ours, "path": ".github/workflows/other.yml"}, live, (None, "run 501 is not CI (.github/workflows/ci.yml)")),
+                ({**ours, "head_sha": "e" * 40}, live, (None, "run 501 built eeeeeeeeeeee, not the change under review "
+                                                            "(cccccccccccc)")),
+                (ours, [{**live[0], "expired": True}], (None, "run 501 has no live artifact evidence-rust-Linux")),
+                (ours, live, None)):
+            with self.subTest(attempt=attempt, artifacts=artifacts), answer(attempt, artifacts):
+                if expected is None:
+                    named_missing = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "other.json", "0" * 64)
+                    self.assertEqual(validate.GitHub().evidence_file(named_missing, self.HEAD),
+                                     (None, "artifact evidence-rust-Linux of run 501 holds no other.json"))
+                else:
+                    self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
 
     def test_an_unset_work_approval_reads_as_unset_and_a_hidden_one_cannot_be_read(self):
         def issue_answer(values):

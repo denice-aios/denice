@@ -10,6 +10,10 @@ import workitem
 WORK_LINE = re.compile(r"^-[ \t]+#(\d+)[ \t]+(completes|contributes)\b[ \t]*(.*)$")
 TASK_REQUEST = re.compile(r"\A/denice task-pr-request[ \t]*\r?\n+```json[ \t]*\r?\n(.*?)\r?\n```[ \t]*\Z", re.DOTALL)
 TASK_APPROVE = re.compile(rf"\A/denice approve task-pr (\d+) {workitem.SHA256}[ \t]*\Z")
+# The file a Feature's approved exception agreed on, as the pull request that finishes the Feature names it (section 10:
+# "Identify that file by run, attempt, file and sha256"): one line per Feature, the file as <artifact>/<path in it>.
+EVIDENCE_LINE = re.compile(r"^Evidence:[ \t]+#(\d+)[ \t]+run[ \t]+(\d+)[ \t]+attempt[ \t]+(\d+)[ \t]+file[ \t]+"
+                           r"([A-Za-z0-9._-]+)/(\S+)[ \t]+sha256:([0-9a-f]{64})[ \t]*$")
 
 
 @dataclass
@@ -20,11 +24,21 @@ class WorkEntry:
 
 
 @dataclass
+class Evidence:
+    run: int
+    attempt: int
+    artifact: str
+    path: str
+    sha256: str
+
+
+@dataclass
 class WorkBlock:
     entries: list = field(default_factory=list)
     impact: str = ""
     verification: str = ""
     problems: list = field(default_factory=list)
+    evidence: dict = field(default_factory=dict)
 
 
 def work_block_start(lines):
@@ -66,6 +80,18 @@ def read_work_block(body):
         if entry.issue in seen:
             block.problems.append(f"Work: names #{entry.issue} more than once.")
         seen.add(entry.issue)
+    for line in lines:
+        if not line.startswith("Evidence:"):
+            continue
+        match = EVIDENCE_LINE.match(line.strip())
+        if not match:
+            block.problems.append(f"\"{line.strip()}\" must read \"Evidence: #<Feature> run <run> attempt <attempt> file "
+                                  "<artifact>/<file> sha256:<64 hex digits>\".")
+        elif int(match.group(1)) in block.evidence:
+            block.problems.append(f"Evidence: names #{match.group(1)} more than once.")
+        else:
+            block.evidence[int(match.group(1))] = Evidence(int(match.group(2)), int(match.group(3)), match.group(4),
+                                                          match.group(5), match.group(6))
     for label in ("Impact", "Verification"):
         found = next((line.split(":", 1)[1].strip() for line in lines if line.startswith(f"{label}:")), "")
         setattr(block, label.lower(), found)

@@ -432,20 +432,35 @@ def demonstration_decisions(issue, may_decide):
 RECORDING_OS = {"macOS": "macos", "Windows": "windows", "Linux": "linux"}
 
 
-def uat_problems(issue, block, current, decisions, where):
+def uat_problems(issue, block, current, decisions, where, alternative=None):
     """The problems that keep the merge that finishes a Feature from passing UAT (section 10). Every system the Feature
     supports (its approved `systems:`) needs its current recording of the change under review to have passed and to be
     approved, for that exact file, by a maintainer or administrator; a missing, failed, pending or rejected recording
     on any of them fails, even when another system passes. An approved exception, agreed in the requirements review,
-    stands in for the recordings. `current` maps each recording system (RECORDING_OS) to the newest recording CI made
-    of the change that names the Feature, or None; `where` names the change for the messages."""
+    stands in for the recordings when the agreed alternative evidence exists: `alternative` is (the pull request's
+    Evidence line for the Feature or None, the SHA-256 of the file it names as CI read it or None, why it could not be
+    read or None). `current` maps each recording system (RECORDING_OS) to the newest recording CI made of the change
+    that names the Feature, or None; `where` names the change for the messages."""
     n = f"#{issue.number}"
     plan = block.get("demonstration")
     if not isinstance(plan, dict) or plan.get("kind") not in ("script", "exception"):
         return [f"{n}: the Feature has no demonstration plan, so it cannot pass UAT. Agree one in the requirements "
                 "review (kind: script, or an approved exception)."]
     if plan["kind"] == "exception":
-        return []  # the exception is part of the approved public text, which the approval check already requires
+        # The exception itself is part of the approved public text, which the approval check already requires; the
+        # file it agreed on must exist and be the one named (approval of the plan cannot stand in for the report).
+        named, digest, reason = alternative or (None, None, None)
+        if named is None:
+            return [f"{n}: the approved exception needs its agreed evidence ({plan.get('evidence') or 'the agreed file'}). "
+                    f"Name it in the description: \"Evidence: #{issue.number} run <run> attempt <attempt> file "
+                    "<artifact>/<file> sha256:<hash>\"."]
+        if reason:
+            return [f"{n}: the agreed evidence {named.artifact}/{named.path} (run {named.run}, attempt {named.attempt}) "
+                    f"cannot be used: {reason}."]
+        if digest != named.sha256:
+            return [f"{n}: {named.artifact}/{named.path} in run {named.run} has sha256:{(digest or '')[:12]}…, not the "
+                    f"named sha256:{named.sha256[:12]}…. Name the file CI made."]
+        return []
     systems = block.get("systems") or []
     if not systems:
         return [f"{n}: the Feature names no systems, so UAT cannot tell which recordings it needs. Add \"systems:\" to "
