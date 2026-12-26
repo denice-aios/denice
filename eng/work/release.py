@@ -75,11 +75,13 @@ def field_of(document, name, path):
 @dataclass
 class Targets:
     """Each target's artifacts the release reads, from the CI units: the .NET coverage record's artifact, the test
-    results' artifact (the evidence of the unit that ran the target's tests, the coverage unit's upstream) and the Rust
-    gate's artifact, each {rid: artifact name}."""
+    results' artifact (the evidence of the unit that ran the target's tests, the coverage unit's upstream), the Rust
+    gate's artifact, and the Rust gate artifacts that carry the target's Rust test results (marked `tests: true` in the
+    CI units once the gate writes rust-tests-<rid>.json), each {rid: artifact name}."""
     coverage: dict
     tests: dict
     rust: dict
+    rust_tests: dict
 
 
 def release_targets(catalog=CATALOG):
@@ -90,7 +92,7 @@ def release_targets(catalog=CATALOG):
     def handed(unit, prefix):
         return next(a["name"] for a in unit.get("artifacts") or [] if a.get("for") == "release" and a["name"].startswith(prefix))
 
-    found = Targets({}, {}, {})
+    found = Targets({}, {}, {}, {})
     for unit in units:
         if unit.get("job") == "coverage":
             rid = unit["matrix"]["target"]
@@ -98,6 +100,8 @@ def release_targets(catalog=CATALOG):
             found.tests[rid] = handed(by_id[unit["upstream"][0]], "evidence-")
         elif unit.get("job") == "rust-gate":
             found.rust[unit["matrix"]["rid"]] = handed(unit, "evidence-rust-")
+            if any(a.get("tests") for a in unit.get("artifacts") or [] if a["name"] == found.rust[unit["matrix"]["rid"]]):
+                found.rust_tests[unit["matrix"]["rid"]] = found.rust[unit["matrix"]["rid"]]
     return found
 
 
@@ -297,17 +301,19 @@ def recordings(dist, findings):
     return found
 
 
-def test_entries(folder, artifacts, this_run, dist, findings):
-    """{rid: {file, sha256, origin, counts}} from each target's test results (tests-<rid>.json, eng/test-results.py) in
-    the evidence artifact of the unit that ran its tests, each copied into the dist folder for the release to publish.
-    Every target is required, and a release never carries a failed test: the gate stops that build before it gets
-    here, so one here means the results are not this build's."""
+def test_entries(folder, artifacts, pattern, this_run, dist, findings):
+    """{rid: {file, sha256, origin, counts}} from each target's test results (`pattern`: tests-{rid}.json from
+    eng/test-results.py, rust-tests-{rid}.json from eng/rust-test-results.py) in the artifact that carries them, each
+    copied into the dist folder for the release to publish. Every target is required, and a release never carries a
+    failed or unavailable result: the gate stops that build before it gets here, so one here means the results are not
+    this build's."""
     entries = {}
     for rid, artifact in sorted(artifacts.items()):
         root = Path(folder) / artifact
-        found = sorted(root.glob(f"**/tests-{rid}.json")) if root.is_dir() else []
+        name = pattern.format(rid=rid)
+        found = sorted(path for path in root.glob(f"**/{name}") if path.name == name) if root.is_dir() else []
         if len(found) != 1:
-            findings.problems.append(f"{artifact} holds {len(found)} tests-{rid}.json files, not one, so the release would "
+            findings.problems.append(f"{artifact} holds {len(found)} {name} files, not one, so the release would "
                                      f"have no test result for {rid}. Never publish an incomplete release.")
             continue
         document = read_json(found[0])
@@ -320,9 +326,9 @@ def test_entries(folder, artifacts, this_run, dist, findings):
         if not counts:
             findings.problems.append(f"{found[0]} holds no test result, so there is no verdict for {rid}.")
             continue
-        if counts.get("failed"):
-            findings.problems.append(f"{found[0]} records {counts['failed']} failed test methods on {rid}; a release "
-                                     "carries only passing results.")
+        if counts.get("failed") or counts.get("unavailable"):
+            findings.problems.append(f"{found[0]} records {counts.get('failed', 0)} failed and {counts.get('unavailable', 0)} "
+                                     f"unavailable tests on {rid}; a release carries only passing results.")
             continue
         copy = Path(dist) / found[0].name
         shutil.copyfile(found[0], copy)
@@ -359,7 +365,8 @@ def record(args, github, out):
         "targets": targets,
         "delivered": delivered,
         "history": history,
-        "tests": test_entries(args.evidence, found.tests, this_run, args.dist, findings),
+        "tests": test_entries(args.evidence, found.tests, "tests-{rid}.json", this_run, args.dist, findings),
+        "rust_tests": test_entries(args.evidence, found.rust_tests, "rust-tests-{rid}.json", this_run, args.dist, findings),
         "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", this_run, args.dist, findings),
         "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", this_run, args.dist, findings),
         "recordings": recordings(args.dist, findings),

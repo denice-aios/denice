@@ -2841,6 +2841,7 @@ jobs:
             coverage-*.json \
             rust-coverage-*.json \
             tests-*.json \
+            rust-tests-*.json \
             ${CERTS[@]+"${CERTS[@]}"} \
             ${TRUST[@]+"${TRUST[@]}"}
 

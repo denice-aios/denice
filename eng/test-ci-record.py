@@ -278,6 +278,22 @@ class ResultFiles(unittest.TestCase):
         self.assertEqual(result["recordings"], {"macos": "diagnostics-macos.json"})
         self.assertEqual(result["ledger"], "test-ledger.json")
 
+    def test_each_rust_target_s_test_results_come_from_its_gate_evidence_in_either_layout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for artifact, rid in (("evidence-rust-Linux", "linux-arm64"), ("evidence-rust-win-arm64", "win-arm64")):
+                Path(folder, artifact).mkdir()
+                Path(folder, artifact, f"rust-coverage-{rid}.json").write_text(json.dumps({"covered": 3, "testable": 4}))
+                Path(folder, artifact, f"rust-tests-{rid}.json").write_text(json.dumps({"target": rid, "tests": []}))
+            Path(folder, "evidence-rust-osx-x64").mkdir()
+            Path(folder, "evidence-rust-osx-x64", "rust-tests-osx-x64.json").write_text("{ not json")
+            github = FakeGitHub(ALL | {"evidence-rust-Linux", "evidence-rust-win-arm64", "evidence-rust-osx-x64",
+                                       "evidence-rust-linux-x64"}, folder=folder)
+            result = build(github)
+        self.assertEqual(result["rust_tests"], {"linux-arm64": "rust-tests-linux-arm64.json",
+                                                "win-arm64": "rust-tests-win-arm64.json", "osx-x64": UNAVAILABLE,
+                                                "evidence-rust-linux-x64": UNAVAILABLE})
+        self.assertEqual(sorted(result["rust_coverage"]), ["evidence-rust-linux-x64", "linux-arm64", "win-arm64"])
+
     def test_coverage_records_and_recordings_come_from_this_runs_artifacts(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "coverage-json-linux-x64").mkdir()

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 # Python started with -I does not search the script's folder.
@@ -300,13 +301,37 @@ class Record(unittest.TestCase):
                  "test result for win-arm64. Never publish an incomplete release."),
                 ("failed", lambda root: Evidence.test_results(root / found.tests["osx-x64"] / "evidence" / "tests-osx-x64.json",
                                                              "osx-x64", ("passed", "failed")),
-                 "records 1 failed test methods on osx-x64; a release carries only passing results.")):
+                 "records 1 failed and 0 unavailable tests on osx-x64; a release carries only passing results.")):
             with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
                 change(evidence.evidence)
                 code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
                 self.assertEqual(code, 1)
                 self.assertIn(message, out)
                 self.assertIsNone(document, "no record is written")
+
+    def test_rust_test_results_are_required_once_the_gate_writes_them(self):
+        """A Rust gate artifact the CI units mark `tests: true` must carry its target's rust-tests-<rid>.json, with no
+        failed or unavailable result; one restored from an earlier run keeps that run as its origin."""
+        found = release.release_targets()
+        marked = {rid: artifact for rid, artifact in found.rust.items()}
+        with patch.object(release, "release_targets",
+                          return_value=release.Targets(found.coverage, found.tests, found.rust, marked)):
+            with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                for rid, artifact in marked.items():
+                    Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid)
+                rid, artifact = sorted(marked.items())[0]
+                (evidence.evidence / artifact / "origin.json").write_text(json.dumps({"run": 51100000000, "attempt": 2,
+                                                                                      "sha": "f" * 40}))
+                github = alpha(history, *tabs())
+                code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(sorted(document["rust_tests"]), sorted(marked))
+                self.assertEqual(document["rust_tests"][rid]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
+                Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid, ("passed", "unavailable"))
+                (evidence.dist / release.RECORD).unlink()
+                code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+            self.assertEqual(code, 1)
+            self.assertIn(f"records 0 failed and 1 unavailable tests on {rid}", out)
 
     def test_reused_test_results_keep_their_origin(self):
         found = release.release_targets()

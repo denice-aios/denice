@@ -14,8 +14,8 @@ only when its job reports one. It publishes job and step names, results and time
 
     python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>]
 
---results names a folder holding this run's tests-<rid>.json, coverage-<rid>.json, diagnostics-<os>.json and
-test-ledger.json files; each one present is listed in the record by file name.
+--results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
+diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
 """
 import argparse
 import importlib
@@ -49,9 +49,12 @@ LEDGER = "test-ledger.json"
 # with its sidecar (eng/run-diagnostics.sh).
 COVERAGE_ARTIFACT = re.compile(r"coverage-json-(?P<rid>[a-z0-9]+-[a-z0-9]+)")
 RECORDING_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|linux|windows)")
-# Each Rust gate leg's evidence holds its per-crate coverage record (eng/rust-checks.sh), rust-coverage-<rid>.json.
-RUST_ARTIFACT = re.compile(r"evidence-rust-(?:macOS|Windows|Linux)")
+# Each Rust gate leg's evidence (evidence-rust-<OS> for the three OS legs, evidence-rust-<rid> for the per-target legs)
+# holds its per-crate coverage record (eng/rust-checks.sh), rust-coverage-<rid>.json, and, once the gate runs its tests
+# under nextest, its test results (eng/rust-test-results.py), rust-tests-<rid>.json.
+RUST_ARTIFACT = re.compile(r"evidence-rust-(?:macOS|Windows|Linux|[a-z]+-[a-z0-9]+)")
 RUST_COVERAGE = re.compile(r"rust-coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
+RUST_TESTS = re.compile(r"rust-tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 
 
 class GitHub:
@@ -256,10 +259,10 @@ def results_part(folder, github=None, run_id=None, names=None):
     artifacts, and any result file in the results folder. A target or system without a file has no entry (its job has
     not written one). An artifact the run holds that cannot be downloaded or read is listed as unavailable, never left
     out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable."""
-    parts = {"tests": {}, "coverage": {}, "rust_coverage": {}, "recordings": {}, "ledger": None}
+    parts = {"tests": {}, "rust_tests": {}, "coverage": {}, "rust_coverage": {}, "recordings": {}, "ledger": None}
     if github is not None:
         if names is None:
-            parts["coverage"] = parts["rust_coverage"] = parts["recordings"] = UNAVAILABLE
+            parts["coverage"] = parts["rust_coverage"] = parts["rust_tests"] = parts["recordings"] = UNAVAILABLE
         else:
             for name in sorted(names):
                 if coverage := COVERAGE_ARTIFACT.fullmatch(name):
@@ -272,16 +275,21 @@ def results_part(folder, github=None, run_id=None, names=None):
                 elif RUST_ARTIFACT.fullmatch(name):
                     folder = github.download(run_id, name)
                     if folder is None:
-                        parts["rust_coverage"][name] = UNAVAILABLE
+                        parts["rust_coverage"][name] = parts["rust_tests"][name] = UNAVAILABLE
                         continue
-                    for path in sorted(Path(folder).glob("rust-coverage-*.json")):
+                    for path in sorted(Path(folder).glob("rust-*.json")):
                         if rust := RUST_COVERAGE.fullmatch(path.name):
                             parts["rust_coverage"][rust["rid"]] = coverage_entry(read_json(folder, path.name), path.name)
+                        elif rust := RUST_TESTS.fullmatch(path.name):
+                            readable = available(read_json(folder, path.name))
+                            parts["rust_tests"][rust["rid"]] = path.name if readable else UNAVAILABLE
     if folder is None:
         return parts
     for path in sorted(Path(folder).rglob("*.json")):
         if tests := TESTS.fullmatch(path.name):
             parts["tests"][tests["rid"]] = path.name
+        elif (rust := RUST_TESTS.fullmatch(path.name)) and isinstance(parts["rust_tests"], dict):
+            parts["rust_tests"][rust["rid"]] = path.name
         elif (coverage := COVERAGE.fullmatch(path.name)) and isinstance(parts["coverage"], dict):
             parts["coverage"][coverage["rid"]] = coverage_entry(read_json(path.parent, path.name), path.name)
         elif (recording := RECORDING.fullmatch(path.name)) and isinstance(parts["recordings"], dict):
