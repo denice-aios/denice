@@ -290,6 +290,10 @@ jobs:
       PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.scope.rids, ' ') }}
       PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filtered }}
       TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filter || matrix.filter }}
+      # The tests that measure real time (the desktop scenarios' sound-and-picture sync, the orb's cost), which the test
+      # step runs again without coverage, as a VSTest filter; the test results read the same filter (eng/test-results.py).
+      REAL_TIME_FILTER: >-
+        FullyQualifiedName~Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent|FullyQualifiedName~Denice.CrossPlatform.Tests.OrbCostTests.
       AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
@@ -422,19 +426,12 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
           # Every test runs in the first pass, with coverage, which the per-target gate reads. The tests that measure real time
-          # (the desktop scenarios' sound-and-picture sync, the orb's cost) run again in a second pass without coverage
-          # collection, which slows the code many times over: their real-time limits are enforced there only, and the
-          # coverage pass checks everything else (CoverageRun in the tests; Tim, 2026-12-10).
-          REAL_TIME_TESTS: >-
-            Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent
-            Denice.CrossPlatform.Tests.OrbCostTests.
+          # (REAL_TIME_FILTER) run again in a second pass without coverage collection, which slows the code many times
+          # over: their real-time limits are enforced there only, and the coverage pass checks everything else
+          # (CoverageRun in the tests; Tim, 2026-12-10).
         # At a user-launched app's priority, not the runner's QoS clamp (eng/macos/run-unclamped.sh, issue #195).
         run: |
           set -euo pipefail
-          real=""
-          for name in $REAL_TIME_TESTS; do
-            real+="${real:+|}FullyQualifiedName~$name"
-          done
           scope="${TEST_FILTER:+($TEST_FILTER)&}"
           # Each pass runs through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's
           # message carries the signature of one of its Unstable causes, and passes it only when every failure was one and
@@ -443,13 +440,15 @@ jobs:
             eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed"
           # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
           python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }}.real-time --trx-name macos-${{ matrix.rid }}.real-time.trx -- \
-            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed"
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($REAL_TIME_FILTER)" -l "console;verbosity=detailed"
       - name: Write ${{ matrix.rid }}'s test results (evidence/tests-${{ matrix.rid }}.json)
         if: (always()) && env.TESTS_PROVEN != 'true' && steps.tests.outcome != 'skipped'
         uses: ./.github/actions/test-results
         with:
           rid: ${{ matrix.rid }}
           passes: macos-${{ matrix.rid }} macos-${{ matrix.rid }}.real-time
+          filter: ${{ env.TEST_FILTER }}
+          selections: macos-${{ matrix.rid }}.real-time=${{ env.REAL_TIME_FILTER }}
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -545,8 +544,9 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
-            # Every test method's outcome on this target (eng/test-results.py).
+            # Every test method's outcome on this target, and each test assembly's catalog it was joined to (eng/test-results.py).
             evidence/tests-*.json
+            evidence/test-catalogs/**
             # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
             evidence/loader-e2e/**
             evidence/*.binlog
@@ -933,6 +933,7 @@ jobs:
         with:
           rid: win-x64
           passes: windows
+          filter: ${{ env.TEST_FILTER }}
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1168,8 +1169,9 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
-            # Every test method's outcome on this target (eng/test-results.py).
+            # Every test method's outcome on this target, and each test assembly's catalog it was joined to (eng/test-results.py).
             evidence/tests-*.json
+            evidence/test-catalogs/**
             # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
             evidence/loader-e2e/**
             evidence/*.binlog
@@ -1490,6 +1492,7 @@ jobs:
         with:
           rid: linux-arm64
           passes: linux
+          filter: ${{ env.TEST_FILTER }}
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1553,8 +1556,9 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
-            # Every test method's outcome on this target (eng/test-results.py).
+            # Every test method's outcome on this target, and each test assembly's catalog it was joined to (eng/test-results.py).
             evidence/tests-*.json
+            evidence/test-catalogs/**
             # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
             evidence/loader-e2e/**
             evidence/*.binlog
@@ -1690,6 +1694,7 @@ jobs:
         with:
           rid: ${{ matrix.rid }}
           passes: ${{ matrix.rid }}
+          filter: ${{ env.TEST_FILTER }}
       - name: Require results for the selected tests
         if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
         shell: bash
@@ -1721,8 +1726,9 @@ jobs:
           path: |
             # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
             evidence/unstable-reruns/**
-            # Every test method's outcome on this target (eng/test-results.py).
+            # Every test method's outcome on this target, and each test assembly's catalog it was joined to (eng/test-results.py).
             evidence/tests-*.json
+            evidence/test-catalogs/**
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             # A reused test project's results carry the run, attempt and commit that produced them (ci-test-reuse).
             TestResults/${{ matrix.rid }}/**/origin.json

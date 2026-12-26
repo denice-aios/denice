@@ -15,9 +15,9 @@ namespace Denice.TestHelpers;
 /// The test catalog of a test assembly (docs/feature-release-tracking-spec.html, "Which test checked which promise?", the
 /// Catalog): each test method xUnit runs, with its class, whether it is a Fact or a Theory, the requirements it checks
 /// (<see cref="ChecksAttribute"/>), its name before a rename (<see cref="RenamedFromAttribute"/>), where a Theory's cases
-/// come from, and its Unstable causes (<see cref="UnstableAttribute"/>), as one JSON document. Every test project's entry
+/// come from, its Unstable causes (<see cref="UnstableAttribute"/>) and its xUnit traits, as one JSON document. Every test project's entry
 /// point writes it when it is started with the one argument <see cref="Argument"/> (<see cref="UnstableTests.Listed"/>);
-/// eng/test-results.py joins it to the test run's results by method.
+/// eng/test-results.py joins it to the test run's results by method, and evaluates each test run's filter against it.
 /// </summary>
 public static class TestCatalog
 {
@@ -66,6 +66,8 @@ public static class TestCatalog
     /// results.</item>
     /// <item><c>monikers</c>: its Checks monikers, sorted, each once; <c>renamed-from</c>: its RenamedFrom name, or
     /// <c>null</c>.</item>
+    /// <item><c>traits</c>: its xUnit traits (<see cref="TraitReader"/>), from the assembly, the method and the class, by
+    /// name, each with its values sorted: <c>{"Category": ["GpuHardware"]}</c>; empty when it has none.</item>
     /// <item><c>unstable</c>: its Unstable causes, sorted by <c>cause</c>, each <c>{"cause", "issue", "signature"}</c>.</item>
     /// </list>
     /// </remarks>
@@ -91,6 +93,7 @@ public static class TestCatalog
             name + "." + method.Name,
             [.. method.GetCustomAttributes<ChecksAttribute>().Select(checks => checks.Moniker).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
             method.GetCustomAttribute<RenamedFromAttribute>()?.PreviousName,
+            TraitReader.Of(type, method),
             [.. method.GetCustomAttributes<UnstableAttribute>().Select(flag => new UnstableCause(flag.Cause, flag.Issue, flag.Signature)).OrderBy(cause => cause.Cause, StringComparer.Ordinal)]);
     }
 
@@ -128,6 +131,7 @@ public static class TestCatalog
         string Method,
         IReadOnlyList<string> Monikers,
         string? RenamedFrom,
+        IReadOnlyDictionary<string, string[]> Traits,
         IReadOnlyList<UnstableCause> Unstable);
 
     private sealed record CaseSource(

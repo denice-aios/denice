@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -40,6 +41,7 @@ public sealed class TestCatalogTests
                   "method": "Fixtures.Catalogued.Restores",
                   "monikers": ["tabs-r1", "tabs-r3"],
                   "renamed-from": null,
+                  "traits": {"Checks": ["tabs-r1", "tabs-r3"]},
                   "unstable": []
                 }
               ]
@@ -124,6 +126,42 @@ public sealed class TestCatalogTests
     }
 
     [Fact]
+    public void ATestsTraitsAreTheOnesXunitGivesItFromItsAssemblyMethodAndClass()
+    {
+        ConstructorInfo trait = typeof(TraitAttribute).GetConstructor([typeof(string), typeof(string)])!;
+        CustomAttributeBuilder[] onMethod =
+        [
+            Attribute<FactAttribute>(),
+            new CustomAttributeBuilder(trait, ["Category", "Proof"]),
+            new CustomAttributeBuilder(trait, ["category", "Proof"]),
+            new CustomAttributeBuilder(typeof(UnstableAttribute).GetConstructor([typeof(string), typeof(string), typeof(string)])!, ["slow host", "https://example.test/2", "timed out"]),
+            Checks("orb-r7"),
+        ];
+        Type tests = Catalogued([new CustomAttributeBuilder(trait, ["Area", "Fixtures"])], [new CustomAttributeBuilder(trait, ["Category", "GpuHardware"])], ("Measures", onMethod));
+
+        JsonNode entry = Catalog(tests)["tests"]![0]!;
+
+        AssertJson(
+            """
+            {
+              "Area": ["Fixtures"],
+              "Category": ["GpuHardware", "Proof"],
+              "Checks": ["orb-r7"],
+              "Stability": ["Unstable"],
+              "UnstableCause": ["slow host https://example.test/2"]
+            }
+            """,
+            entry["traits"]);
+        Assert.Equal(XunitTraits(tests, "Measures"), Traits(entry));
+    }
+
+    [Fact]
+    public void ATestWithoutTraitsHasNone()
+    {
+        Assert.Empty(Catalog(Catalogued(("Plain", [Attribute<FactAttribute>()])))["tests"]![0]!["traits"]!.AsObject());
+    }
+
+    [Fact]
     public void XunitSeesEachMonikerAsAChecksTrait()
     {
         MethodInfo test = Catalogued(("Restores", [Checks("tabs-r1"), Checks("tabs-r3")])).GetMethod("Restores")!;
@@ -150,11 +188,31 @@ public sealed class TestCatalogTests
     private static CustomAttributeBuilder Inline(string row) =>
         new(typeof(InlineDataAttribute).GetConstructor([typeof(object[])])!, [new object[] { row }]);
 
-    /// <summary>Builds a public class Fixtures.Catalogued with one public method for each name, carrying its attributes.</summary>
-    private static Type Catalogued(params (string Name, CustomAttributeBuilder[] Attributes)[] methods)
+    // The traits xUnit's own test case gives a method of a class, each name with its values sorted, as the runner filters by.
+    private static SortedDictionary<string, string> XunitTraits(Type type, string method)
     {
-        AssemblyBuilder assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Fixtures"), AssemblyBuilderAccess.Run);
+        var testClass = new TestClass(new TestCollection(new Xunit.Sdk.TestAssembly(Reflector.Wrap(type.Assembly)), null, "Fixtures"), Reflector.Wrap(type));
+        using var testCase = new XunitTestCase(new NullMessageSink(), TestMethodDisplay.ClassAndMethod, TestMethodDisplayOptions.None, new TestMethod(testClass, Reflector.Wrap(type.GetMethod(method)!)));
+        return new(testCase.Traits.ToDictionary(trait => trait.Key, trait => string.Join(",", trait.Value.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)), StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static SortedDictionary<string, string> Traits(JsonNode entry) =>
+        new(entry["traits"]!.AsObject().ToDictionary(trait => trait.Key, trait => string.Join(",", trait.Value!.AsArray().Select(value => (string)value!)), StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Builds a public class Fixtures.Catalogued with one public method for each name, carrying its attributes.</summary>
+    private static Type Catalogued(params (string Name, CustomAttributeBuilder[] Attributes)[] methods) => Catalogued([], [], methods);
+
+    /// <summary>Builds Fixtures.Catalogued as <see cref="Catalogued(ValueTuple{string, CustomAttributeBuilder[]}[])"/> does, with
+    /// attributes on its assembly and on the class.</summary>
+    private static Type Catalogued(CustomAttributeBuilder[] onAssembly, CustomAttributeBuilder[] onClass, params (string Name, CustomAttributeBuilder[] Attributes)[] methods)
+    {
+        AssemblyBuilder assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Fixtures"), AssemblyBuilderAccess.Run, onAssembly);
         TypeBuilder type = assembly.DefineDynamicModule("Fixtures").DefineType("Fixtures.Catalogued", TypeAttributes.Public | TypeAttributes.Sealed);
+        foreach (CustomAttributeBuilder attribute in onClass)
+        {
+            type.SetCustomAttribute(attribute);
+        }
+
         foreach ((string name, CustomAttributeBuilder[] attributes) in methods)
         {
             MethodBuilder method = type.DefineMethod(name, MethodAttributes.Public, typeof(void), Type.EmptyTypes);

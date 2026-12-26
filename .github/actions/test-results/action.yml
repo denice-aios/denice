@@ -3,8 +3,10 @@ description: >-
   Writes evidence/tests-<rid>.json, every .NET test method's outcome on this target, from its TRX reports, the retry
   reports and each project's origin (eng/test-results.py; docs/feature-release-tracking-spec.html "Which test checked
   which promise?"). Each test project must have a report for each of the job's test runs, so a missing one fails the
-  step and writes no file: a missing result gives no verdict. The caller runs it whether its tests passed or failed,
-  once its reuse step has run, so a failure is recorded.
+  step and writes no file: a missing result gives no verdict. Each test assembly's catalog (its `test-catalog` listing)
+  is written to evidence/test-catalogs/<rid>/ first and joined by method, with the filter each test run selected its
+  tests with, so a selected test with no result is not-run. The caller runs it whether its tests passed or failed, once
+  its reuse step has run, so a failure is recorded.
 inputs:
   rid:
     description: The target the tests ran on.
@@ -12,6 +14,17 @@ inputs:
   passes:
     description: The job's test runs, by report name without .trx, separated by spaces.
     required: true
+  filter:
+    description: >-
+      The job's test filter (TEST_FILTER, empty for none). Every test run of the job runs under it, and so do the
+      always-run classes of a reused project (ci-test-reuse).
+    required: true
+  selections:
+    description: >-
+      A further filter of one test run, as <report name>=<filter>, one per line; it applies with the job's filter
+      (the macOS real-time run: its real-time classes).
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -20,10 +33,19 @@ runs:
       env:
         RID: ${{ inputs.rid }}
         PASSES: ${{ inputs.passes }}
+        FILTER: ${{ inputs.filter }}
+        SELECTIONS: ${{ inputs.selections }}
         PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
       run: |
         set -euo pipefail
-        args=()
-        for name in $PASSES; do args+=(--pass "$name"); done
+        catalogs="evidence/test-catalogs/$RID"
+        "$PYTHON" -IB eng/test-results.py catalogs "TestResults/$RID" "$catalogs"
+        args=(--always-filter "$FILTER")
+        for name in $PASSES; do args+=(--pass "$name" --selection "$name=$FILTER"); done
+        while IFS= read -r line; do
+          line="${line%$'\r'}"
+          if [ -n "$line" ]; then args+=(--selection "$line"); fi
+        done <<< "$SELECTIONS"
+        for catalog in "$catalogs"/*.json; do args+=(--catalog "$catalog"); done
         "$PYTHON" -IB eng/test-results.py "$RID" "TestResults/$RID" "evidence/tests-$RID.json" \
           --reruns evidence/unstable-reruns "${args[@]}"

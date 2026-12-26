@@ -12,7 +12,20 @@ a case needs a failure or a retry), then runs the script as CI does.
   4. An artifact restored whole carries origin.json at its root only: every project gets that origin, and a retry report
      written on Windows still joins.
   5. No TRX, an unreadable TRX, reports without a result, an outcome the TRX logger does not write and a retry report
-     whose pass its rerun's results do not hold: each is an error, and no file is written."""
+     whose pass its rerun's results do not hold: each is an error, and no file is written.
+  6. The VSTest filter evaluator: each operator, case, a trait a method lacks, a bare value, & before |, parentheses,
+     escapes, Name and ClassName read as traits as the xUnit adapter reads them, an empty filter, and every filter it
+     cannot read (an open parenthesis, a missing condition, a ! alone, DisplayName, two operators, a bad escape).
+  7. Catalogs (--catalog) with each test run's selection (--selection, --always-filter): each method gets its catalog's
+     monikers in every run; a catalogued method its run selected with no result is not-run, and one no run selected has
+     no entry, in the macOS real-time run (the job's filter and the real-time classes) and in a reused project's
+     always-run classes; an unreadable filter, a result the filter or the catalog does not account for, a run without a
+     selection, catalogs without selections, always-run results without their filter, a project without a catalog, an
+     unreadable catalog, another schema and two catalogs of one assembly are each an error, and no file is written.
+  8. The `catalogs` mode starts each test assembly the reports name, once, with test-catalog, and writes its catalog as
+     <assembly>.json, and for a project whose reports hold no result, the one assembly it built; an assembly whose
+     listing fails, and a project with no result and no one built assembly, are errors."""
+import importlib.util
 import hashlib
 import json
 import os
@@ -74,7 +87,8 @@ def linux_leg():
     }
 
 
-def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=None, passes=None, projects=None):
+def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=None, passes=None, projects=None,
+        catalogs=(), selections=(), always=None):
     """Runs the script as CI does; (exit code, stderr, the document it wrote or None). The job's test runs (`passes`)
     and the checkout's test projects (`projects`, laid out as tests/<name>/<name>.Tests.csproj in a stand-in checkout)
     default to the ones the fixture's reports hold."""
@@ -90,11 +104,26 @@ def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=No
         (checkout / "tests" / project).mkdir(parents=True)
         (checkout / "tests" / project / f"{project}.csproj").write_text("<Project />")
     process = subprocess.run([sys.executable, "-IB", str(SCRIPT), rid, str(results), str(output), "--reruns", str(reruns),
-                              "--repository", str(checkout), *[arg for name in passes for arg in ("--pass", name)]],
+                              "--repository", str(checkout), *[arg for name in passes for arg in ("--pass", name)],
+                              *[arg for catalog in catalogs for arg in ("--catalog", str(catalog))],
+                              *[arg for selection in selections for arg in ("--selection", selection)],
+                              *(["--always-filter", always] if always is not None else [])],
                              cwd=cwd, env=env, capture_output=True, text=True, check=False)
     shutil.rmtree(checkout)
     path = Path(cwd) / output
     return process.returncode, process.stderr, json.loads(path.read_text()) if path.is_file() else None
+
+
+def write_catalog(path, assembly, monikers, schema=1, traits=None):
+    """Writes a test catalog as a test project's entry point does for test-catalog, one entry per method in `monikers`
+    ({method: [moniker]}), with its traits ({method: {name: [value]}}); returns its path."""
+    traits = traits or {}
+    tests = [{"case-sources": [], "class": method.rsplit(".", 1)[0], "kind": "fact", "method": method, "monikers": names,
+              "renamed-from": None, "traits": traits.get(method, {}), "unstable": []}
+             for method, names in sorted(monikers.items())]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"assembly": assembly, "schema": schema, "tests": tests}, indent=2))
+    return path
 
 
 def by_method(document):
@@ -274,6 +303,286 @@ class RefusalTests(TempDir):
         lay_out(self.root, mac_leg())
         (self.root / "evidence/unstable-reruns/macos-osx-arm64/1/macos-osx-arm64.trx").unlink()
         self.refused("says the rerun of")
+
+
+_spec = importlib.util.spec_from_file_location("test_results", SCRIPT)
+test_results = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(test_results)
+
+
+class FilterTests(unittest.TestCase):
+    """Case 6."""
+
+    METHOD = "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart"
+    TRAITS = {"Category": ["GpuHardware", "Proof"], "Stability": ["Unstable"]}
+
+    def selects(self, text, method=METHOD, traits=None):
+        return test_results.Filter(text).selects(method, self.TRAITS if traits is None else traits)
+
+    def refused(self, text, says):
+        with self.assertRaises(test_results.Refused) as raised:
+            test_results.Filter(text)
+        self.assertIn(says, str(raised.exception))
+
+    def test_each_operator_on_the_name_and_on_a_trait(self):
+        for text, selected in (
+                (f"FullyQualifiedName={self.METHOD}", True), ("FullyQualifiedName=Denice.CrossPlatform.Tests.OrbCostTests", False),
+                (f"FullyQualifiedName!={self.METHOD}", False), ("FullyQualifiedName!=Other", True),
+                ("FullyQualifiedName~OrbCostTests.", True), ("FullyQualifiedName~DesktopExecution", False),
+                ("FullyQualifiedName!~OrbCostTests.", False), ("FullyQualifiedName!~DesktopExecution", True),
+                ("Category=Proof", True), ("Category=SoftwareGraphics", False),
+                ("Category!=GpuHardware", False), ("Category!=SoftwareGraphics", True),
+                ("Category~Hard", True), ("Category~Soft", False), ("Category!~Hard", False), ("Category!~Soft", True)):
+            with self.subTest(text=text):
+                self.assertEqual(self.selects(text), selected)
+
+    def test_names_and_values_ignore_case(self):
+        self.assertTrue(self.selects("category=gpuhardware&fullyqualifiedname~orbcosttests."))
+
+    def test_a_trait_the_method_lacks(self):
+        self.assertEqual([self.selects(text, traits={}) for text in ("Category=Proof", "Category~P", "Category!=Proof", "Category!~P")],
+                         [False, False, True, True])
+
+    def test_name_and_class_name_are_traits_as_the_xunit_adapter_reads_them(self):
+        self.assertFalse(self.selects("ClassName=Denice.CrossPlatform.Tests.OrbCostTests"))
+        self.assertFalse(self.selects("Name=TheOrbsCostIsMeasuredPartByPart"))
+        self.assertTrue(self.selects("ClassName!=Denice.CrossPlatform.Tests.OrbCostTests"))
+        self.assertTrue(self.selects("Name=x", traits={"name": ["X"]}))
+
+    def test_a_bare_value_is_a_name_that_contains_it(self):
+        self.assertTrue(self.selects("OrbCostTests.TheOrbs"))
+        self.assertFalse(self.selects("DesktopExecutionTests"))
+
+    def test_and_comes_before_or(self):
+        # A | (B & C): true by A alone; (A | B) & C would be false.
+        self.assertTrue(self.selects("FullyQualifiedName~OrbCost|FullyQualifiedName~Desktop&Category=None"))
+        self.assertFalse(self.selects("Category=None&FullyQualifiedName~OrbCost|FullyQualifiedName~Desktop"))
+
+    def test_parentheses_group(self):
+        self.assertFalse(self.selects("(FullyQualifiedName~OrbCost|FullyQualifiedName~Desktop)&Category=None"))
+        self.assertTrue(self.selects("(Category!=SoftwareGraphics)&((FullyQualifiedName~Desktop)|(FullyQualifiedName~OrbCostTests.))"))
+        self.assertTrue(self.selects(" ( Category != SoftwareGraphics ) & ( FullyQualifiedName ~ OrbCostTests. ) "))
+
+    def test_an_escape_is_its_character(self):
+        self.assertTrue(self.selects("Diagnostic=a\\(b\\)\\&c\\|d\\=e\\!f\\~g\\\\h", traits={"Diagnostic": ["a(b)&c|d=e!f~g\\h"]}))
+
+    def test_an_empty_filter_selects_every_test(self):
+        self.assertTrue(self.selects(""))
+        self.assertTrue(self.selects("   ", traits={}))
+
+    def test_a_filter_it_cannot_read_is_refused(self):
+        for text, says in (("(Category=Proof", "a ( is not closed"), ("Category=Proof)", "unexpected ')'"),
+                           ("Category=Proof&", "a condition is missing"), ("|Category=Proof", "a condition is missing"),
+                           ("()", "a condition is missing"), ("A&!(B)", "starts with !"),
+                           ("!Category=Proof", "starts with !"), ("DisplayName~Orb", "DisplayName names each case"),
+                           ("Category=Proof=GpuHardware", "more than one operator"), ("Category=", "needs a property and a value"),
+                           ("=Proof", "needs a property and a value"), ("Category=a\\b", "escapes nothing VSTest escapes")):
+            with self.subTest(text=text):
+                self.refused(text, says)
+
+
+class CatalogsModeTests(TempDir):
+    """Case 8, with a stand-in dotnet that logs how it was started and writes an empty catalog for the assembly."""
+
+    def write_catalogs(self, fail="", files=None, repository=None):
+        lay_out(self.root, linux_leg() if files is None else files)
+        dotnet, log = self.root / "dotnet", self.root / "started.txt"
+        dotnet.write_text(f"""#!{sys.executable}
+import json, os, sys
+with open({str(log)!r}, "a") as out:
+    out.write(" ".join(sys.argv[1:]) + "\\n")
+name = os.path.basename(sys.argv[1])[:-len(".dll")]
+if name == {fail!r}:
+    sys.exit("no catalog")
+print(json.dumps({{"assembly": name, "schema": 1, "tests": []}}))
+""")
+        dotnet.chmod(0o755)
+        results = next(iter(files)).split("/")[1] if files else "linux-x64"
+        process = subprocess.run([sys.executable, "-IB", str(SCRIPT), "catalogs", f"TestResults/{results}", "catalogs",
+                                  "--dotnet", str(dotnet), "--repository", str(repository or self.root)],
+                                 cwd=self.root, capture_output=True, text=True, check=False)
+        return process, log.read_text().splitlines() if log.is_file() else []
+
+    def test_each_assembly_writes_its_catalog_once(self):
+        process, started = self.write_catalogs()
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(started, [
+            "/home/runner/work/denice/denice/analyzers/Denice.Analyzers.Tests/bin/Release/net10.0/Denice.Analyzers.Tests.dll test-catalog",
+            "/home/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll test-catalog"])
+        self.assertEqual(sorted(path.name for path in (self.root / "catalogs").iterdir()),
+                         ["Denice.Analyzers.Tests.json", "Denice.Tests.json"])
+        self.assertEqual(json.loads((self.root / "catalogs/Denice.Tests.json").read_text())["assembly"], "Denice.Tests")
+
+    def test_a_project_with_no_result_takes_the_one_assembly_it_built(self):
+        # The real-time run of Denice.Tests selected none of its tests, so its only report names no assembly.
+        files = {"TestResults/osx-arm64/Denice.Tests/macos-osx-arm64.real-time.trx": MAC / "Denice.Tests.real-time.trx"}
+        built = self.root / "checkout/tests/Denice.Tests/bin/Release/net10.0/osx-arm64/Denice.Tests.dll"
+        reference = self.root / "checkout/tests/Denice.Tests/bin/Release/net10.0/osx-arm64/ref/Denice.Tests.dll"
+        for path in (built, reference):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"")
+        process, started = self.write_catalogs(files=files, repository=self.root / "checkout")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(started, [f"{built} test-catalog"])
+
+    def test_a_project_with_no_result_and_no_built_assembly_is_an_error(self):
+        files = {"TestResults/osx-arm64/Denice.Tests/macos-osx-arm64.real-time.trx": MAC / "Denice.Tests.real-time.trx"}
+        process, started = self.write_catalogs(files=files, repository=self.root / "nowhere")
+        self.assertEqual((process.returncode, started), (1, []), process.stderr)
+        self.assertIn("Denice.Tests reported no result to name its test assembly, and its build output under", process.stderr)
+
+    def test_a_listing_that_fails_is_an_error(self):
+        process, _ = self.write_catalogs(fail="Denice.Tests")
+        self.assertEqual(process.returncode, 1, process.stderr)
+        self.assertIn("::error::test-results catalogs: the catalog of /home/runner/work/denice/denice/tests/Denice.Tests/"
+                      "bin/Release/net10.0/Denice.Tests.dll exited 1: no catalog", process.stderr)
+
+
+class CatalogTests(TempDir):
+    """Case 7."""
+
+    WELCOME = "Denice.Tests.ScreenChannelTests.TheWelcomeComesFirstWithTheProtocolAndEverySchema"
+    NEVER_RAN = "Denice.Tests.ScreenChannelTests.ACatalogedTestTheRunLeftOut"
+    ORB = "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart"
+    DEGRADED = "Denice.CrossPlatform.Tests.OrbCostTests.ADegradedFrame_CostsLittleMoreThanAnIdleOne"
+    RECORDING = "Denice.CrossPlatform.Tests.DesktopExecutionTests.RecordingCarriesAudioAcrossARecovery"
+    NATIVE = "Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent"
+    SOFTWARE = "Denice.CrossPlatform.Tests.DesktopExecutionTests.SoftwareGraphicsOnly"
+    # The osx-arm64 leg's filter (.github/ci-units.yml) and its real-time run's classes (ci.yml REAL_TIME_FILTER).
+    MAC_FILTER = "Category!=SoftwareGraphics"
+    REAL_TIME = f"FullyQualifiedName~{NATIVE}|FullyQualifiedName~Denice.CrossPlatform.Tests.OrbCostTests."
+    MAC_SELECTIONS = [f"macos-osx-arm64={MAC_FILTER}", f"macos-osx-arm64.real-time={MAC_FILTER}",
+                      f"macos-osx-arm64.real-time={REAL_TIME}"]
+    LEG_FILTER = "Category!=GpuHardware&Category!=Proof"
+    VERSION = "Denice.Tests.VersionStampTests.AssemblyVersionFieldsAreWithinRange"
+    BUILD_INFO = "Denice.Tests.BoundariesBuildInfoTests.TheBuildInfoIsThisBuilds"
+    SHARED = "Denice.Tests.Composition.AllTests.ASharedServiceBuiltFromItems_IsKeptOnTheHighestLayerThatAddedOne"
+    ANALYZER = "Denice.Analyzers.Tests.RawPrimitiveOnlyInOwnerAnalyzerTests.FileCall_InPerOsPlatformLibrary_IsStillReported"
+
+    def lay_out_mac_leg(self):
+        lay_out(self.root, mac_leg(), older={"TestResults/osx-arm64/Denice.Tests/earlier/macos-osx-arm64.trx"})
+
+    def mac_catalogs(self, extra=None):
+        gpu = {"Category": ["GpuHardware"]}
+        return [write_catalog(self.root / "catalogs/Denice.Tests.json", "Denice.Tests", {
+                    self.WELCOME: ["tabs-r1", "tabs-r3"], self.NEVER_RAN: ["tabs-r2"],
+                    "Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed": [],
+                    "Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents": [],
+                    "Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing": [], **(extra or {})}),
+                write_catalog(self.root / "catalogs/Denice.CrossPlatform.Tests.json", "Denice.CrossPlatform.Tests",
+                              {self.ORB: ["orb-r7"], self.DEGRADED: [], self.RECORDING: [], self.NATIVE: [], self.SOFTWARE: []},
+                              traits={self.ORB: gpu, self.DEGRADED: gpu, self.SOFTWARE: {"Category": ["SoftwareGraphics"]}})]
+
+    def run_mac(self, catalogs=None, selections=None):
+        self.lay_out_mac_leg()
+        return run(self.root, "osx-arm64", "TestResults/osx-arm64", "evidence/tests-osx-arm64.json",
+                   catalogs=self.mac_catalogs() if catalogs is None else catalogs,
+                   selections=self.MAC_SELECTIONS if selections is None else selections)
+
+    def test_each_method_gets_its_catalogs_monikers_in_every_test_run(self):
+        code, stderr, document = self.run_mac()
+        self.assertEqual(code, 0, stderr)
+        monikers = {(test["method"], test["pass"]): test["monikers"] for test in document["tests"] if test["monikers"]}
+        self.assertEqual(monikers, {(self.WELCOME, "macos-osx-arm64"): ["tabs-r1", "tabs-r3"],
+                                    (self.NEVER_RAN, "macos-osx-arm64"): ["tabs-r2"],
+                                    (self.ORB, "macos-osx-arm64"): ["orb-r7"],
+                                    (self.ORB, "macos-osx-arm64.real-time"): ["orb-r7"]})
+        # Apart from the monikers and the not-run entries, the file is the one written without catalogs.
+        expected = json.loads((MAC / "expected.json").read_text())
+        ran = [dict(test, monikers=[]) for test in document["tests"] if test["outcome"] != "not-run"]
+        self.assertEqual(ran, expected["tests"])
+
+    def test_a_selected_method_without_a_result_is_not_run_and_an_unselected_one_has_no_entry(self):
+        code, stderr, document = self.run_mac()
+        self.assertEqual(code, 0, stderr)
+        not_run = {(test["project"], test["method"], test["pass"]) for test in document["tests"] if test["outcome"] == "not-run"}
+        # The real-time run selects only the real-time classes: the Denice.Tests methods are not in it, and the
+        # SoftwareGraphics test is in no run of this leg.
+        self.assertEqual(not_run, {("Denice.Tests", self.NEVER_RAN, "macos-osx-arm64"),
+                                   ("Denice.CrossPlatform.Tests", self.DEGRADED, "macos-osx-arm64"),
+                                   ("Denice.CrossPlatform.Tests", self.NATIVE, "macos-osx-arm64"),
+                                   ("Denice.CrossPlatform.Tests", self.NATIVE, "macos-osx-arm64.real-time")})
+        self.assertNotIn(self.SOFTWARE, {test["method"] for test in document["tests"]})
+        self.assertEqual(by_method(document)[("Denice.Tests", self.NEVER_RAN, "macos-osx-arm64")],
+                         {"attempts": [], "cases": [], "method": self.NEVER_RAN, "monikers": ["tabs-r2"], "origin": None,
+                          "outcome": "not-run", "pass": "macos-osx-arm64", "project": "Denice.Tests"})
+
+    def test_without_the_real_time_classes_the_real_time_run_would_miss_every_test(self):
+        # The same leg with the real-time run's own classes left out: every Denice.Tests method is selected there and
+        # has no result, which is what the second selection of that run rules out.
+        code, stderr, document = self.run_mac(selections=self.MAC_SELECTIONS[:2])
+        self.assertEqual(code, 0, stderr)
+        self.assertIn(("Denice.Tests", self.WELCOME, "macos-osx-arm64.real-time"),
+                      {(t["project"], t["method"], t["pass"]) for t in document["tests"] if t["outcome"] == "not-run"})
+
+    def linux_catalogs(self):
+        return [write_catalog(self.root / "catalogs/Denice.Tests.json", "Denice.Tests",
+                              {self.VERSION: ["version-r1"], self.BUILD_INFO: [], self.SHARED: []}),
+                write_catalog(self.root / "catalogs/Denice.Analyzers.Tests.json", "Denice.Analyzers.Tests", {self.ANALYZER: []})]
+
+    def test_a_reused_projects_always_run_classes_are_selected_by_the_job_filter_and_their_classes(self):
+        lay_out(self.root, linux_leg())
+        code, stderr, document = run(self.root, "linux-x64", "TestResults/linux-x64", "evidence/tests-linux-x64.json",
+                                     catalogs=self.linux_catalogs(), selections=[f"linux-x64={self.LEG_FILTER}"],
+                                     always=self.LEG_FILTER)
+        self.assertEqual(code, 0, stderr)
+        always = {test["method"]: test["outcome"] for test in document["tests"] if test["project"] == "Denice.Tests.always"}
+        # VersionStampTests ran; BoundariesBuildInfoTests is an always-run class with no result; AllTests is not one.
+        self.assertEqual(always, {self.VERSION: "passed", self.BUILD_INFO: "not-run"})
+        self.assertEqual({t["project"]: t["monikers"] for t in document["tests"] if t["method"] == self.VERSION},
+                         {"Denice.Tests": ["version-r1"], "Denice.Tests.always": ["version-r1"]})
+        # The reused project's own run selected BoundariesBuildInfoTests too, and its restored report has no result.
+        self.assertEqual(by_method(document)[("Denice.Tests", self.BUILD_INFO, "linux-x64")]["outcome"], "not-run")
+
+    def refused(self, says, catalogs=None, selections=None):
+        code, stderr, document = self.run_mac(catalogs, selections)
+        self.assertEqual((code, document), (1, None), stderr)
+        self.assertIn("::error::test-results osx-arm64: ", stderr)
+        self.assertIn(says, stderr)
+
+    def test_a_filter_it_cannot_read_writes_nothing(self):
+        self.refused("the test filter 'Category!=SoftwareGraphics&!(Category=Proof)' cannot be evaluated",
+                     selections=[f"macos-osx-arm64={self.MAC_FILTER}&!(Category=Proof)", *self.MAC_SELECTIONS[1:]])
+
+    def test_a_result_its_filter_does_not_select_writes_nothing(self):
+        self.refused(f"Denice.CrossPlatform.Tests reported {self.ORB} in macos-osx-arm64, but its filter does not select it",
+                     selections=[f"macos-osx-arm64={self.MAC_FILTER}&Category!=GpuHardware", *self.MAC_SELECTIONS[1:]])
+
+    def test_a_result_its_catalog_does_not_list_writes_nothing(self):
+        catalogs = self.mac_catalogs()
+        write_catalog(catalogs[1], "Denice.CrossPlatform.Tests", {self.DEGRADED: []})
+        self.refused(f"Denice.CrossPlatform.Tests reported {self.ORB}, which its catalog does not list", catalogs=catalogs)
+
+    def test_a_run_without_a_selection_writes_nothing(self):
+        self.refused("no --selection for the test run macos-osx-arm64.real-time", selections=self.MAC_SELECTIONS[:1])
+
+    def test_catalogs_without_selections_write_nothing(self):
+        self.refused("catalogs and selections go together", selections=[])
+
+    def test_always_run_results_without_their_filter_write_nothing(self):
+        lay_out(self.root, linux_leg())
+        code, stderr, document = run(self.root, "linux-x64", "TestResults/linux-x64", "evidence/tests.json",
+                                     catalogs=self.linux_catalogs(), selections=[f"linux-x64={self.LEG_FILTER}"])
+        self.assertEqual((code, document), (1, None), stderr)
+        self.assertIn("Denice.Tests.always holds always-run results, but no --always-filter", stderr)
+
+    def test_a_project_without_its_catalog_writes_nothing(self):
+        self.refused("no catalog for Denice.CrossPlatform.Tests: those projects' tests are unknown",
+                     catalogs=self.mac_catalogs()[:1])
+
+    def test_an_unreadable_catalog_writes_nothing(self):
+        broken = self.root / "catalogs/broken.json"
+        broken.parent.mkdir(parents=True)
+        broken.write_text('{"assembly": "Denice.Tests", "schema": 1, "tests": [')
+        self.refused(f"the catalog {broken} cannot be read", catalogs=[*self.mac_catalogs(), broken])
+
+    def test_a_catalog_of_another_schema_writes_nothing(self):
+        other = write_catalog(self.root / "catalogs/other.json", "Denice.Other.Tests", {}, schema=2)
+        self.refused("schema 2, not 1", catalogs=[*self.mac_catalogs(), other])
+
+    def test_two_catalogs_of_one_assembly_write_nothing(self):
+        again = write_catalog(self.root / "catalogs/again.json", "Denice.Tests", {self.WELCOME: ["tabs-r9"]})
+        self.refused("two catalogs of Denice.Tests are given", catalogs=[*self.mac_catalogs(), again])
 
 
 if __name__ == "__main__":
