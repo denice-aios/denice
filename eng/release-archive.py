@@ -21,6 +21,9 @@ Layout (provisional), in one container:
                                        without a record, attempt.json and no-ci-record.json
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
                                        test ledger, coverage and recording sidecars the release record lists
+  <repository>/commits/<sha>/<branch>/<run>-<attempt>/attempt.json
+                                       the commit index: for each archived push attempt whose record lists a ledger, a
+                                       copy of its attempt.json under the commit it ran on (head_sha) and its branch
   <repository>/preflight/<name>        an empty blob: the preflight's proof that this identity can write
 The identity may create and read blobs; nothing here deletes, overwrites or re-tiers one.
 Only those JSON names and the cosign bundles are ever uploaded: never a binary, video, log or install layout. Nothing is
@@ -52,23 +55,38 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
   release --tag <tag> --dist <folder> --list <folder>
                                archives a published version from the release job's dist folder and the published signed
                                list
-  ledgers --head <sha> --to <folder> --out <file> [--git <checkout>]
-                               reads, never writes, the test ledgers archived for this repository's earlier attempts,
-                               <repository>/runs/<run>/<attempt>/test-ledger.json, for eng/test-ledger.py to recover a
-                               gap in its history: each attempt holding a ledger, newest first, with its attempt.json
-                               (GitHub's own answer for the attempt, archived beside it), each downloaded into --to and
-                               checked against its Content-MD5. Only push runs' ledgers are candidates (a pull request
-                               run's ledger is of its merge checkout and its own code). Each is a candidate with the
-                               run, attempt and commit (head_sha) of attempt.json, never the ledger's word: "ledger"
-                               when it reads and has the ledger's shape, "lost" when it does not match its Content-MD5
-                               or has no ledger's shape. It stops after the first readable ledger whose commit is an
-                               ancestor of --head (git merge-base --is-ancestor in --git). The candidates file it writes
-                               (--out) says "source": "archive" and "archived": how many push runs' ledgers it read, so
-                               0 means the archive holds none. Only --repository, --account and --container are needed;
-                               a setting missing, az failing after the tries, or an archived attempt.json that is
-                               missing, damaged or names another attempt is UNRECOVERABLE: no file is written, never an
-                               empty answer that would read as "no history".
-run, release and ledgers retry a failed az call from the original files (--tries, --retry-delay); when run or release
+                               A push attempt whose record lists a ledger is also indexed under the commit it ran
+                               on: <repository>/commits/<head_sha>/<head_branch>/<run>-<attempt>/attempt.json, a
+                               copy of --attempt-info, written and read back the same way (create only). A branch
+                               whose name holds "/" is not indexed (its prefix would hold other branches').
+  ledgers --head <sha> --branch <branch> (--attempt <run>:<attempt>... | --gaps <file>) --to <folder> --out <file>
+          [--git <checkout>]
+                               reads, never writes, only what eng/test-ledger.py's gaps name, for it to recover a gap
+                               in its history; it never lists the container. Each named attempt, in order (each
+                               --attempt, then the gaps file's), is fetched directly: <repository>/runs/<run>/<attempt>/
+                               is listed for its blobs' Content-MD5 and only its attempt.json and test-ledger.json are
+                               downloaded into --to and checked against it. attempt.json (GitHub's own answer for the
+                               attempt, archived beside it) must be that run and attempt's, and a push run of
+                               .github/workflows/ci.yml on --branch in --repository (event, head_branch, path and
+                               repository, each required); the ledger must have the ledger's shape. Then each commit of
+                               the gaps file, nearest first: <repository>/commits/<sha>/<branch>/ alone is listed and
+                               the attempts it indexes are fetched the same way, newest first. It stops after the first
+                               ledger recovered whose commit is an ancestor of --head (git merge-base --is-ancestor in
+                               --git). Each recovered ledger is a candidate with the run, attempt and commit (head_sha)
+                               of attempt.json, never the ledger's word. The candidates file it writes (--out) says
+                               "source": "archive" and lists what it could not give: "refused" (attempt.json is not a
+                               trusted push run on the branch), "unrecoverable" (missing or damaged) and "unindexed"
+                               (commits the index holds nothing for); those stay gaps. Only --repository, --account and
+                               --container are needed; a setting missing or az failing after the tries is
+                               UNRECOVERABLE: no file is written, never an empty answer that would read as no history.
+  baseline --branch <branch> (--attempt <run>:<attempt>... | --gaps <file>) --out <folder>
+                               the same narrow fetch for ci-archive.yml, which a pull request cannot make itself: the
+                               first named attempt the archive gives, after the same checks, is copied into
+                               <out>/ledger-baseline-<run>-<attempt>/ (attempt.json and test-ledger.json) for the
+                               workflow to upload as an artifact of that name; eng/test-ledger.py candidates reads it
+                               back on the pull request's next attempt and believes only the archived attempt.json in
+                               it. When the archive gives none of them, nothing is written.
+run, release, ledgers and baseline retry a failed az call from the original files (--tries, --retry-delay); when run or release
 still cannot make the copy, they print the attempt or version that is missing from the archive.
 Exit 0 when done and verified, 1 when a file or setting is missing or wrong, a blob would be overwritten or the listing
 does not match, 2 when a file cannot be read or az still fails.
@@ -114,6 +132,11 @@ NEVER = (".zip", ".exe", ".mp4", ".txt")
 MAX_FILE = 8 * 1024 * 1024
 MAX_ATTEMPT = 32 * 1024 * 1024
 UNAVAILABLE = "unavailable"
+# The commit index: <repository>/commits/<head_sha>/<branch>/<run>-<attempt>/attempt.json, a copy of GitHub's answer for
+# each archived push attempt whose record lists a ledger, so recovery can look an ancestor commit up by its own prefix,
+# never by listing the container. A branch with "/" in its name is not indexed: its prefix would hold other branches'.
+INDEX_ENTRY = re.compile(r"(?P<run>[1-9][0-9]*)-(?P<attempt>[1-9][0-9]*)/attempt\.json")
+BRANCH = re.compile(r"[A-Za-z0-9._-]+")
 
 
 class ArchiveError(Exception):
@@ -480,57 +503,121 @@ def download(settings, name, path):
        "--output", "none")
 
 
+class NotRecovered(Exception):
+    """One named attempt that the archive cannot give: `refused` when it is there but is not a push run of ci.yml on the
+    branch in this repository, otherwise missing or damaged."""
+
+    def __init__(self, reason, refused=False):
+        super().__init__(reason)
+        self.reason, self.refused = reason, refused
+
+
 def archived_attempt(settings, folder, files, run, attempt, work):
     """GitHub's archived answer for one attempt, downloaded and checked: it must match its Content-MD5 and be the
     answer for that run and attempt, with the commit it ran on."""
-    if ATTEMPT_INFO not in files:
-        raise ArchiveError([f"{folder}{ATTEMPT_INFO} is not in the archive beside the attempt's ledger."], code=2)
     path = Path(work) / str(run) / str(attempt) / ATTEMPT_INFO
     download(settings, folder + ATTEMPT_INFO, path)
     if content_md5(path) != files[ATTEMPT_INFO]:
-        raise ArchiveError([f"{folder}{ATTEMPT_INFO} does not match its Content-MD5 {files[ATTEMPT_INFO]}."], code=2)
+        raise NotRecovered(f"{folder}{ATTEMPT_INFO} does not match its Content-MD5 {files[ATTEMPT_INFO]}")
     info = read_json(path)
     if (not isinstance(info, dict) or (info.get("id"), info.get("run_attempt")) != (run, attempt)
             or not isinstance(info.get("head_sha"), str) or not release.test_ledger.COMMIT.fullmatch(info["head_sha"])):
-        raise ArchiveError([f"{folder}{ATTEMPT_INFO} is not GitHub's answer for run {run} attempt {attempt} with its "
-                            "commit."], code=2)
+        raise NotRecovered(f"{folder}{ATTEMPT_INFO} is not GitHub's answer for run {run} attempt {attempt} with its commit")
     return info
 
 
-def archived_ledgers(settings, head, git, work):
-    """The archive's candidates file for eng/test-ledger.py: each archived attempt's ledger, newest first, until the
-    first readable one whose commit is an ancestor of HEAD."""
+def fetch_attempt(settings, run, attempt, branch, work, commit=None):
+    """One archived attempt's ledger, fetched directly: its folder <repository>/runs/<run>/<attempt>/ is the only one
+    listed (for each blob's Content-MD5), and only its attempt.json and test-ledger.json are downloaded, each checked
+    against its Content-MD5. attempt.json must be GitHub's answer for that run and attempt (on `commit`, when given),
+    with the provenance of a push run of ci.yml on the branch in this repository (eng/test-ledger.py provenance; a
+    field missing is refused); the ledger must have the ledger's shape. (info, the ledger's path), or NotRecovered."""
     test_ledger = release.test_ledger
-    prefix = f"{settings.repository}/runs/"
-    attempts = {}
-    for name, (_size, md5, _tier) in stored(settings, prefix).items():
-        parts = name.split("/")
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2] in (test_ledger.LEDGER, ATTEMPT_INFO):
-            attempts.setdefault((int(parts[0]), int(parts[1])), {})[parts[2]] = md5
-    is_ancestor = test_ledger.ancestry(git)
-    runs, archived = [], 0
-    for (run, attempt), files in sorted(attempts.items(), reverse=True):
-        if test_ledger.LEDGER not in files:
-            continue  # an attempt that never wrote a ledger leaves no gap
-        folder = f"{prefix}{run}/{attempt}/"
-        info = archived_attempt(settings, folder, files, run, attempt, work)
-        if not test_ledger.trusted_run(info):
-            continue
-        archived += 1
-        path = Path(work) / str(run) / str(attempt) / test_ledger.LEDGER
-        download(settings, folder + test_ledger.LEDGER, path)
-        if content_md5(path) != files[test_ledger.LEDGER]:
-            runs.append(test_ledger.candidate(info, test_ledger.LOST, reason=f"the archived ledger does not match its "
-                                              f"Content-MD5 {files[test_ledger.LEDGER]}", attempt=attempt))
-            continue
-        problems = shape_problems(path, test_ledger.LEDGER)
-        if problems:
-            runs.append(test_ledger.candidate(info, test_ledger.LOST, reason=" ".join(problems), attempt=attempt))
-            continue
+    folder = f"{settings.repository}/runs/{run}/{attempt}/"
+    files = {name: md5 for name, (_size, md5, _tier) in stored(settings, folder).items()}
+    missing = [name for name in (ATTEMPT_INFO, test_ledger.LEDGER) if name not in files]
+    if missing:
+        raise NotRecovered(f"{folder} holds no {' and no '.join(missing)}")
+    info = archived_attempt(settings, folder, files, run, attempt, work)
+    if commit is not None and info["head_sha"] != commit:
+        raise NotRecovered(f"{folder}{ATTEMPT_INFO} ran on {info['head_sha']}, not {commit}", refused=True)
+    why = test_ledger.provenance(info, settings.repository, branch)
+    if why is not None:
+        raise NotRecovered(f"{folder}{ATTEMPT_INFO} is refused: {why}", refused=True)
+    path = Path(work) / str(run) / str(attempt) / test_ledger.LEDGER
+    download(settings, folder + test_ledger.LEDGER, path)
+    if content_md5(path) != files[test_ledger.LEDGER]:
+        raise NotRecovered(f"{folder}{test_ledger.LEDGER} does not match its Content-MD5 {files[test_ledger.LEDGER]}")
+    problems = shape_problems(path, test_ledger.LEDGER)
+    if problems:
+        raise NotRecovered(" ".join(problems))
+    return info, path
+
+
+def indexed_attempts(settings, commit, branch):
+    """The attempts the commit index holds for one commit on one branch, newest first: one listing, of
+    <repository>/commits/<commit>/<branch>/ only."""
+    prefix = f"{settings.repository}/commits/{commit}/{branch}/"
+    found = [INDEX_ENTRY.fullmatch(name) for name in stored(settings, prefix)]
+    return sorted(((int(m["run"]), int(m["attempt"])) for m in found if m), reverse=True)
+
+
+def recover(settings, attempts, commits, branch, head, git, work, out):
+    """The archive's candidates file for eng/test-ledger.py, fetched narrowly: the named attempts in their order
+    (fetch_attempt), then the named commits nearest first, each looked up in the commit index by its own prefix and its
+    attempts fetched directly, until the first ledger that is recovered and whose commit is an ancestor of HEAD. Every
+    attempt it could not give is listed: "refused" (not a trusted push run on the branch) or "unrecoverable" (missing
+    or damaged), and so is every commit the index holds nothing for. With no HEAD, it stops at the first ledger
+    recovered. An az failure is an ArchiveError for the caller."""
+    test_ledger = release.test_ledger
+    is_ancestor = test_ledger.ancestry(git) if head else None
+    runs, refused, unrecoverable, unindexed = [], [], [], []
+
+    def attempt_found(run, attempt, commit=None):
+        try:
+            info, path = fetch_attempt(settings, run, attempt, branch, work, commit)
+        except NotRecovered as failure:
+            (refused if failure.refused else unrecoverable).append({"attempt": attempt, "reason": failure.reason, "run": run})
+            print(f"{'REFUSED' if failure.refused else 'UNRECOVERABLE'} run {run} attempt {attempt}: {failure.reason}",
+                  file=out)
+            return False
         runs.append(test_ledger.candidate(info, test_ledger.READABLE, path.resolve(), attempt=attempt))
-        if is_ancestor(info["head_sha"], head) is True:
-            break
-    return {"archived": archived, "head": head, "runs": runs, "schema": test_ledger.SCHEMA, "source": test_ledger.ARCHIVE}
+        print(f"RECOVERED run {run} attempt {attempt} ({info['head_sha']})", file=out)
+        return head is None or is_ancestor(info["head_sha"], head) is True
+
+    def search():
+        for run, attempt in attempts:
+            if attempt_found(run, attempt):
+                return
+        for commit in commits:
+            found = indexed_attempts(settings, commit, branch)
+            if not found:
+                unindexed.append(commit)
+            for run, attempt in found:
+                if attempt_found(run, attempt, commit):
+                    return
+    search()
+    return {"branch": branch, "head": head, "refused": refused, "runs": runs, "schema": test_ledger.SCHEMA,
+            "source": test_ledger.ARCHIVE, "unindexed": unindexed, "unrecoverable": unrecoverable}
+
+
+def index_attempt(settings, run, attempt, artifact, attempt_info, tries, delay, out):
+    """After `run` archived a push attempt whose record lists a ledger, its entry in the commit index: a copy of
+    GitHub's answer (attempt.json) at <repository>/commits/<head_sha>/<branch>/<run>-<attempt>/attempt.json, created
+    and read back like every write. Nothing for any other attempt."""
+    info = read_json(attempt_info)
+    record = read_json(Path(artifact) / RUN_RECORD) if (Path(artifact) / RUN_RECORD).is_file() else None
+    if not isinstance(record, dict) or record.get("ledger") != release.test_ledger.LEDGER or info.get("event") != "push":
+        return
+    sha, branch = info.get("head_sha"), info.get("head_branch")
+    if not isinstance(sha, str) or not release.test_ledger.COMMIT.fullmatch(sha):
+        raise ArchiveError([f"{ATTEMPT_INFO} names no commit for run {run} attempt {attempt}, so it cannot be indexed."])
+    if not isinstance(branch, str) or not BRANCH.fullmatch(branch):
+        print(f"NOTE run {run} attempt {attempt} is not indexed: its branch {branch!r} is not a plain name.", file=out)
+        return
+    folder = f"{settings.repository}/commits/{sha}/{branch}/{run}-{attempt}/"
+    with_retries(lambda: Selection(files={ATTEMPT_INFO: Path(attempt_info)}), settings, folder,
+                 f"the commit index entry of {settings.repository} run {run} attempt {attempt}", tries, delay, out)
 
 
 def preflight(settings, probe, out):
@@ -554,18 +641,63 @@ def unrecoverable(settings):
             "history cannot be recovered; this is not an answer of no history.")
 
 
+def named(args):
+    """(attempts, commits) to recover: each --attempt RUN:ATTEMPT in order, then those of the --gaps file
+    (eng/test-ledger.py build --gaps; its commits come only from there)."""
+    attempts, commits = [], []
+    for text in args.attempt:
+        match = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*)", text)
+        if not match:
+            raise ArchiveError([f"--attempt {text!r} is not RUN:ATTEMPT."])
+        attempts.append((int(match[1]), int(match[2])))
+    if args.gaps:
+        try:
+            more, commits = release.test_ledger.read_gaps(args.gaps)
+        except release.test_ledger.Refused as error:
+            raise ArchiveError([str(error)]) from error
+        attempts += more
+    if not BRANCH.fullmatch(args.branch):
+        raise ArchiveError([f"--branch {args.branch!r} is not a plain branch name."])
+    if not attempts and not commits:
+        raise ArchiveError(["Name the attempts to recover (--attempt RUN:ATTEMPT or --gaps); nothing is listed."])
+    return list(dict.fromkeys(attempts)), commits
+
+
 def read_ledgers(settings, args, out):
-    """The ledgers command: the archive's candidates file, or UNRECOVERABLE and no file."""
+    """The ledgers command: the archive's candidates file for what was named, or UNRECOVERABLE and no file."""
+    attempts, commits = named(args)
     try:
-        document = retrying(lambda: archived_ledgers(settings, args.head, args.git, args.to), args.tries, args.retry_delay,
-                            out)
+        document = retrying(lambda: recover(settings, attempts, commits, args.branch, args.head, args.git, args.to, out),
+                            args.tries, args.retry_delay, out)
     except ArchiveError as error:
         error.problems.append(unrecoverable(settings))
         raise
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(document, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-    print(f"{args.out}: {len(document['runs'])} candidates from the archive; {document['archived']} push runs' ledgers "
-          "read.", file=out)
+    print(f"{args.out}: {len(document['runs'])} ledgers recovered from the archive.", file=out)
+    return 0
+
+
+def write_baseline(settings, args, out):
+    """The baseline command: the first named attempt the archive gives (recover, with no ancestry to check: ci-archive.yml
+    checks out its own branch, not the pull request's commit, and the pull request's run checks ancestry), copied as
+    <out>/ledger-baseline-<run>-<attempt>/ holding the archived attempt.json and test-ledger.json, for ci-archive.yml to
+    upload as an artifact of that name. Nothing found writes nothing."""
+    attempts, commits = named(args)
+    with tempfile.TemporaryDirectory() as work:
+        document = retrying(lambda: recover(settings, attempts, commits, args.branch, None, args.git, work, out),
+                            args.tries, args.retry_delay, out)
+        if not document["runs"]:
+            print("No baseline: the archive gives none of the named attempts.", file=out)
+            return 0
+        found = document["runs"][0]
+        folder = Path(args.out) / release.test_ledger.BASELINE.format(run=found["run"], attempt=found["attempt"])
+        folder.mkdir(parents=True, exist_ok=True)
+        source = Path(found["ledger"]).parent
+        for name in (ATTEMPT_INFO, release.test_ledger.LEDGER):
+            shutil.copyfile(source / name, folder / name)
+    print(f"{folder}: the archived baseline of run {found['run']} attempt {found['attempt']} ({found['commit']}).",
+          file=out)
     return 0
 
 
@@ -596,9 +728,15 @@ def main(argv=None, out=sys.stdout):
     ledgers.add_argument("--head", required=True, help="this build's commit")
     ledgers.add_argument("--to", required=True, help="where the archived ledgers are downloaded")
     ledgers.add_argument("--out", required=True, help="the candidates file to write")
-    ledgers.add_argument("--git", default=str(Path(__file__).resolve().parents[1]),
-                         help="the checkout whose history decides ancestry")
-    for command in (attempt, version, ledgers):
+    baseline = commands.add_parser("baseline")
+    baseline.add_argument("--out", required=True, help="the folder to write ledger-baseline-<run>-<attempt>/ into")
+    for command in (ledgers, baseline):
+        command.add_argument("--branch", required=True, help="the branch whose push runs' ledgers may be recovered")
+        command.add_argument("--attempt", action="append", default=[], help="RUN:ATTEMPT to fetch, in order")
+        command.add_argument("--gaps", help="eng/test-ledger.py's gaps file: its attempts, then its commits")
+        command.add_argument("--git", default=str(Path(__file__).resolve().parents[1]),
+                             help="the checkout whose history decides ancestry")
+    for command in (attempt, version, ledgers, baseline):
         command.add_argument("--tries", type=int, default=3)
         command.add_argument("--retry-delay", type=float, default=30)
     args = parser.parse_args(argv)
@@ -608,15 +746,18 @@ def main(argv=None, out=sys.stdout):
     try:
         if args.command == "gather":
             return gather(args.source, args.target, out) or 0
-        problems = settings.problems(writing=args.command != "ledgers")
+        reading = args.command in ("ledgers", "baseline")
+        problems = settings.problems(writing=not reading)
         if args.command == "release" and not TAG.fullmatch(args.tag):
             problems.append(f"--tag {args.tag!r} is not a release tag.")
         if problems:
             raise ArchiveError([*problems, "Every archive setting is required; none has a default.",
                                 *([f"MISSING {missing} is not in the archive."] if missing else []),
-                                *([unrecoverable(settings)] if args.command == "ledgers" else [])])
+                                *([unrecoverable(settings)] if reading else [])])
         if args.command == "ledgers":
             return read_ledgers(settings, args, out)
+        if args.command == "baseline":
+            return write_baseline(settings, args, out)
         if args.command == "preflight":
             preflight(settings, args.probe, out)
         elif args.command == "run":
@@ -625,6 +766,8 @@ def main(argv=None, out=sys.stdout):
                                                 args.attempt, work),
                              settings, f"{settings.repository}/runs/{args.run}/{args.attempt}/", missing, args.tries,
                              args.retry_delay, out)
+            index_attempt(settings, args.run, args.attempt, args.artifact, args.attempt_info, args.tries,
+                          args.retry_delay, out)
         else:
             with_retries(lambda: select_release(args.dist, args.list, args.tag), settings,
                          f"{settings.repository}/releases/{args.tag}/", missing, args.tries, args.retry_delay, out)

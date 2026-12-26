@@ -13,9 +13,14 @@ A part it cannot read is recorded as "unavailable"; a missing file is never reco
 only when its job reports one. It publishes job and step names, results and times only, never log text.
 
     python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>]
+    python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
 
 --results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
 diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
+
+--parts run,source writes a partial record, {"schema", "run", "source"}, from the same functions, while the run is still
+going: eng/test-ledger.py --ci-record takes it for its source facts before the record job runs. It reads no gate, jobs
+or results; the whole record still comes from the record job.
 """
 import argparse
 import importlib
@@ -37,6 +42,9 @@ gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
 
 SCHEMA = 1
 UNAVAILABLE = "unavailable"
+# The parts a partial record (--parts) may hold: what this run is and the change it builds, known before its jobs end,
+# so eng/test-ledger.py can take its source facts (commit, date, run, attempt, pr, work) before the record job runs.
+PARTS = ("run", "source")
 # What GitHub reports for a job or step that has not finished, as the record names it.
 PENDING = {"queued": "queued", "waiting": "queued", "pending": "queued", "requested": "queued", "in_progress": "running"}
 # The result files the record lists by name: a target's tests (eng/test-results.py), its .NET coverage summary
@@ -299,7 +307,9 @@ def results_part(folder, github=None, run_id=None, names=None):
     return parts
 
 
-def build_record(env, github, workflow, needs, results=None):
+def build_record(env, github, workflow, needs, results=None, parts=None):
+    """The run record; with `parts` (a sequence of PARTS), only those parts and the schema, read by the same functions
+    and without reading the gate, the jobs or the results."""
     run_id, attempt = env["GITHUB_RUN_ID"], int(env["GITHUB_RUN_ATTEMPT"])
     names = github.artifacts(run_id)
 
@@ -307,23 +317,28 @@ def build_record(env, github, workflow, needs, results=None):
         return UNAVAILABLE if names is None or name not in names else read_json(github.download(run_id, name), file)
 
     plan_name = newest_attempt(names or (), "ci-plan", attempt)
-    gate_name = newest_attempt(names or (), "gate", attempt)
     work_name = newest_attempt(names or (), "work-check", attempt)
     plan = artifact_json(plan_name, "plan.json") if plan_name else UNAVAILABLE
-    gate = artifact_json(gate_name, "gate.json") if gate_name else UNAVAILABLE
     source = artifact_json("ci-source", "source.json")
-    outcome = artifact_json("probe-outcome", "probe-outcome.json") if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else UNAVAILABLE
-    jobs = github.jobs(run_id, attempt)
-    return {
+    record = {
         "schema": SCHEMA,
         "run": run_part(env, github.attempt(run_id, attempt)),
         "source": source_part(env, source, plan, artifact_json(work_name, "work.json") if work_name else UNAVAILABLE, github),
+    }
+    if parts is not None:
+        return {key: record[key] for key in ("schema", *parts)}
+    gate_name = newest_attempt(names or (), "gate", attempt)
+    gate = artifact_json(gate_name, "gate.json") if gate_name else UNAVAILABLE
+    outcome = artifact_json("probe-outcome", "probe-outcome.json") if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else UNAVAILABLE
+    jobs = github.jobs(run_id, attempt)
+    record.update({
         "version": env.get("VERSION") or UNAVAILABLE,
         "targets": targets_part(plan),
         "jobs": jobs_part(jobs, workflow),
         "units": units_part(plan, gate, outcome, jobs, workflow, needs),
         **results_part(results, github, run_id, names),
-    }
+    })
+    return record
 
 
 def read_workflow(path):
@@ -341,15 +356,28 @@ def read_needs(text):
     return needs if isinstance(needs, dict) else UNAVAILABLE
 
 
+def read_parts(text):
+    """The --parts list: names from PARTS, comma separated, each once, in PARTS order."""
+    names = [name.strip() for name in text.split(",") if name.strip()]
+    unknown = sorted(set(names) - set(PARTS))
+    if not names or unknown or len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError(f"--parts takes {' and '.join(PARTS)}, comma separated, each once; given {text!r}")
+    return [name for name in PARTS if name in names]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", required=True)
     parser.add_argument("--results")
+    parser.add_argument("--parts", type=read_parts, help="write only these parts: run,source (no gate, jobs or results)")
     args = parser.parse_args(argv)
+    if args.parts is not None and args.results is not None:
+        parser.error("--parts writes the run and source parts only; --results belongs to the whole record")
     env = os.environ
     with tempfile.TemporaryDirectory() as work:
-        record = build_record(env, GitHub(env["GITHUB_REPOSITORY"], work), read_workflow(ROOT / WORKFLOW),
-                              read_needs(env.get("NEEDS")), args.results)
+        whole = args.parts is None
+        record = build_record(env, GitHub(env["GITHUB_REPOSITORY"], work), read_workflow(ROOT / WORKFLOW) if whole else None,
+                              read_needs(env.get("NEEDS")) if whole else None, args.results, args.parts)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     unavailable = sorted(key for key, value in record.items() if value == UNAVAILABLE)

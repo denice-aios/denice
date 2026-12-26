@@ -13,7 +13,9 @@ doc line that starts with `Checks:` names one moniker (rust/lints R13, C# DN0124
 eng/work/workitem.py MONIKER whole. A doc line that starts with `RenamedFrom:` names the test's previous name, the
 spec's Rust form of a test rename: "a Rust test names it with a /// RenamedFrom: <old test path> comment immediately
 above the test, beside its /// Checks: lines". The old test path is the test's former path within its test binary, as
-nextest names it (module path and function, e.g. version::tests::duplicate_addresses); a test has at most one.
+nextest names it (module path and function, e.g. version::tests::duplicate_addresses), or, for a test that moved from
+another binary, that path fully qualified by the old binary's crate name (denice_core::session::tests::restores); a
+test has at most one.
 
 Output, schema 1 (PROVISIONAL), keyed the way cargo nextest list names a test, so the ledger and the results join by
 (binary id, test name):
@@ -50,8 +52,10 @@ coverage_record = importlib.import_module("coverage_record")
 SCHEMA = 1
 CHECKS_LINE = "Checks:"
 RENAMED_LINE = "RenamedFrom:"
-# A test's path within its test binary, as nextest names a #[test] function: module names and the function, by "::".
-TEST_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+# A test's previous name: its path within its test binary, as nextest names a #[test] function (module names and the
+# function, by "::"), or that path fully qualified by the crate name of the binary it moved from, which for a [[bin]]
+# is the bin's name and may hold "-" (eng/test-ledger.py crate_name).
+TEST_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
 
 
 class Report:

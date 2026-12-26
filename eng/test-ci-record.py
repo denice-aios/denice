@@ -7,8 +7,10 @@ names of ci.yml's jobs at the run's head; artifacts/ci-source is the run's own a
 is the plan job's recorded output (its log) with each reused proof's attempt and commit from that proof's manifest;
 artifacts/gate-1/gate.json holds the verdicts the gate printed; needs.json is each job's result as the jobs list shows
 it (the gate printed gpu-linux's as "gpu-linux failure")."""
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 import shutil
 from pathlib import Path
@@ -258,6 +260,46 @@ class Work(unittest.TestCase):
     def test_without_work_checks_record_the_work_is_unavailable(self):
         result = build(FakeGitHub(ALL), environment(GITHUB_EVENT_NAME="push"))
         self.assertEqual((result["source"]["work"], result["source"]["pull_requests"]), (UNAVAILABLE, UNAVAILABLE))
+
+
+class PartialRecord(unittest.TestCase):
+    """--parts run,source: the run and source parts alone, from the same functions, for eng/test-ledger.py's source
+    facts before the record job runs."""
+
+    class Counting(FakeGitHub):
+        def jobs(self, run_id, attempt):
+            self.jobs_read = True
+            return super().jobs(run_id, attempt)
+
+    def test_the_parts_are_the_whole_records_own(self):
+        github = self.Counting(ALL)
+        partial = record.build_record(environment(), github, None, None, parts=["run", "source"])
+        whole = build(FakeGitHub(ALL))
+        self.assertEqual(list(partial), ["schema", "run", "source"])
+        self.assertEqual((partial["schema"], partial["run"], partial["source"]), (whole["schema"], whole["run"], whole["source"]))
+        self.assertFalse(hasattr(github, "jobs_read"), "the jobs are not read")
+        self.assertNotIn("gate-1", github.downloads, "the gate is not read")
+
+    def test_the_ledger_takes_its_source_facts_from_the_partial_file(self):
+        partial = record.build_record(environment(), FakeGitHub(ALL), None, None, parts=["run", "source"])
+        spec = importlib.util.spec_from_file_location("test_ledger", Path(__file__).resolve().parent / "test-ledger.py")
+        test_ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(test_ledger)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "ci-record-source.json"
+            path.write_text(json.dumps(partial, indent=1) + "\n")
+            facts = test_ledger.facts(test_ledger.read_json(path, "a run record"), path)
+        self.assertEqual(facts, {"attempt": 1, "commit": "e70729f2f4f900527a8cdbdd178b6b0c769f3216",
+                                 "date": "2026-12-22T15:23:33Z", "pr": 308, "run": 51094888603, "work": UNAVAILABLE})
+
+    def test_only_run_and_source_can_be_asked_for_and_never_with_results(self):
+        self.assertEqual(record.read_parts("source, run"), ["run", "source"])
+        self.assertEqual(record.read_parts("run"), ["run"])
+        for wrong in ("run,jobs", "", "run,run"):
+            with self.subTest(parts=wrong), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                record.main(["--output", "x.json", "--parts", wrong])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            record.main(["--output", "x.json", "--parts", "run,source", "--results", "folder"])
 
 
 class ResultFiles(unittest.TestCase):

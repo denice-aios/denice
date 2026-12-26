@@ -220,6 +220,34 @@ mod session {
         self.assertIn('RenamedFrom "duplicate addresses"', err)
 
 
+class QualifiedRenamedFrom(unittest.TestCase):
+    """A test moved from another binary names its old path fully qualified by that binary's crate name, which for a
+    [[bin]] is its name and may hold "-"; a "-" anywhere after the crate name is malformed."""
+
+    def test_a_crate_qualified_previous_name_is_read(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = workspace(Path(work), {"src/lib.rs": """
+/// RenamedFrom: denice_core::session::tests::restores
+#[test]
+fn from_the_library() {}
+
+/// RenamedFrom: denice-entry::tests::starts
+#[test]
+fn from_a_binary() {}
+
+/// RenamedFrom: denice-entry::bad-module::starts
+#[test]
+fn hyphen_after_the_crate() {}
+"""})
+            code, out, err = run("--rust", str(root))
+        document = json.loads(out)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(document["renamed-from"], {"denice-core": {"from_a_binary": "denice-entry::tests::starts",
+                                                                    "from_the_library": "denice_core::session::tests::restores"}})
+        self.assertEqual([(bad["test"], bad["text"]) for bad in document["renamed-from-problems"]],
+                         [("hyphen_after_the_crate", "denice-entry::bad-module::starts")])
+
+
 class RealTree(unittest.TestCase):
     """The repository's own rust/ tree: every #[test] function is found under the name nextest lists for it."""
 
