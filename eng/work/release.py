@@ -11,13 +11,15 @@ cosign, and checked against the push that publishes it.
                     [--cosign <program>] -- <cosign verify-blob identity arguments>
       check the record's cosign signature, that its build is the publishing push, and every file it lists by its hash
 
---coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence-rust-<OS> artifacts, one folder
-per artifact. The previous release in the channel is the nearest earlier tag of the same channel that the commit holds.
+--coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
+results, the evidence-rust-<OS> artifacts and the one that carries the build's test-ledger.json), one folder per
+artifact. The previous release in the channel is the nearest earlier tag of the same channel that the commit holds.
 Exit 0 when nothing is wrong, 1 when the release breaks a rule, 2 when GitHub, git or a file cannot be read.
 """
 import argparse
 from dataclasses import dataclass, field
 import importlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -30,6 +32,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 pullrequest = importlib.import_module("pullrequest")
 validate = importlib.import_module("validate")
 workitem = importlib.import_module("workitem")
+# The test ledger's writer, eng/test-ledger.py, whose shape check the release applies to the ledger it carries.
+_spec = importlib.util.spec_from_file_location("test_ledger", workitem.ROOT / "eng" / "test-ledger.py")
+test_ledger = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(test_ledger)
 
 # The branch a release is published from, and the channel it publishes.
 CHANNELS = {"fast": "alpha", "dev": "beta", "main": "stable"}
@@ -301,6 +307,11 @@ def recordings(dist, findings):
     return found
 
 
+def files_named(root, name):
+    """Every file called `name` anywhere under the folder, sorted; none when the folder is missing."""
+    return sorted(path for path in Path(root).glob(f"**/{name}") if path.name == name) if Path(root).is_dir() else []
+
+
 def test_entries(folder, artifacts, pattern, this_run, dist, findings):
     """{rid: {file, sha256, origin, counts}} from each target's test results (`pattern`: tests-{rid}.json from
     eng/test-results.py, rust-tests-{rid}.json from eng/rust-test-results.py) in the artifact that carries them, each
@@ -311,7 +322,7 @@ def test_entries(folder, artifacts, pattern, this_run, dist, findings):
     for rid, artifact in sorted(artifacts.items()):
         root = Path(folder) / artifact
         name = pattern.format(rid=rid)
-        found = sorted(path for path in root.glob(f"**/{name}") if path.name == name) if root.is_dir() else []
+        found = files_named(root, name)
         if len(found) != 1:
             findings.problems.append(f"{artifact} holds {len(found)} {name} files, not one, so the release would "
                                      f"have no test result for {rid}. Never publish an incomplete release.")
@@ -335,6 +346,31 @@ def test_entries(folder, artifacts, pattern, this_run, dist, findings):
         entries[rid] = {"file": copy.name, "sha256": file_sha256(copy), "origin": origin(root, this_run),
                         "counts": dict(sorted(counts.items()))}
     return entries
+
+
+def ledger_entry(folder, this_run, dist, findings):
+    """{file, sha256, origin} of the build's test ledger (eng/test-ledger.py), test-ledger.json in the one artifact under
+    the folder that carries it, copied into the dist folder for the release to publish ("tests-<rid>.json and the
+    ledger ... A release copies them into its record"). It is required, must have the ledger's shape, and must be the
+    ledger of the commit its origin names: this build's, or the earlier run's it was restored from."""
+    found = files_named(folder, test_ledger.LEDGER)
+    if len(found) != 1:
+        findings.problems.append(f"{folder} holds {len(found)} {test_ledger.LEDGER} files, not one, so the release would "
+                                 "have no test ledger. Never publish an incomplete release.")
+        return None
+    document = read_json(found[0])
+    problems = test_ledger.shape_problems(document, str(found[0]))
+    if problems:
+        findings.problems += problems
+        return None
+    source = origin(Path(folder) / found[0].relative_to(folder).parts[0], this_run)
+    if document["commit"] != source["sha"]:
+        findings.problems.append(f"{found[0]} is the ledger of {document['commit']}, not of {source['sha']}, the commit "
+                                 "that produced it.")
+        return None
+    copy = Path(dist) / found[0].name
+    shutil.copyfile(found[0], copy)
+    return {"file": copy.name, "sha256": file_sha256(copy), "origin": source}
 
 
 def record(args, github, out):
@@ -367,6 +403,7 @@ def record(args, github, out):
         "history": history,
         "tests": test_entries(args.evidence, found.tests, "tests-{rid}.json", this_run, args.dist, findings),
         "rust_tests": test_entries(args.evidence, found.rust_tests, "rust-tests-{rid}.json", this_run, args.dist, findings),
+        "test_ledger": ledger_entry(args.evidence, this_run, args.dist, findings),
         "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", this_run, args.dist, findings),
         "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", this_run, args.dist, findings),
         "recordings": recordings(args.dist, findings),
@@ -444,7 +481,8 @@ def main(argv=None, github=None, out=sys.stdout):
     write.add_argument("--version", required=True, help="the asset version, the tag with its +<hash> build metadata")
     write.add_argument("--dist", required=True)
     write.add_argument("--coverage", required=True, help="the coverage-json-<rid> artifacts, one folder each")
-    write.add_argument("--evidence", required=True, help="the evidence-rust-<OS> artifacts, one folder each")
+    write.add_argument("--evidence", required=True,
+                       help="the evidence artifacts: test results, evidence-rust-<OS> and the test ledger's, one folder each")
     write.add_argument("--out")
     check = commands.add_parser("verify", help="check a signed release record against the publishing push")
     check.add_argument("--record", required=True)

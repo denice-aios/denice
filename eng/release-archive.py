@@ -16,11 +16,11 @@ docs/feature-release-tracking-spec.html:
 Layout (provisional), in one container:
   <repository>/runs/<run>/<attempt>/   ci-record.json (eng/ci-record.py), attempt.json (GitHub's completed attempt) and
                                        the attempt's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
-                                       rust-coverage-<rid>.json and diagnostics-<os>.json recording sidecars that the
-                                       record names; or, for an attempt GitHub closed without a record, attempt.json and
-                                       no-ci-record.json
+                                       rust-coverage-<rid>.json and diagnostics-<os>.json recording sidecars and the
+                                       test-ledger.json that the record names; or, for an attempt GitHub closed
+                                       without a record, attempt.json and no-ci-record.json
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
-                                       coverage and recording sidecars the release record lists
+                                       test ledger, coverage and recording sidecars the release record lists
   <repository>/preflight/<name>        an empty blob: the preflight's proof that this identity can write
 Only those JSON names and the cosign bundles are ever uploaded: never a binary, video, log or install layout. Nothing is
 overwritten: a blob already there that is the same file is kept, and one that differs stops the write before anything
@@ -87,10 +87,10 @@ WITHOUT_RECORD = ("cancelled", "startup_failure")
 LIST = "releases.json"
 LIST_BUNDLE = f"{LIST}.cosign.bundle"
 # The result files: a target's .NET and Rust tests (eng/test-results.py, eng/rust-test-results.py), its .NET and Rust
-# coverage records, and a system's recording sidecar (eng/write-diagnostics-sidecar.sh); each names its target or
-# system in the field the file name gives.
+# coverage records, and a system's recording sidecar (eng/write-diagnostics-sidecar.sh), each naming its target or
+# system in the field the file name gives; and the build's test ledger (eng/test-ledger.py), checked by its own shape.
 RESULT = re.compile(r"(?P<kind>tests|rust-tests|coverage|rust-coverage)-(?P<target>[a-z0-9]+-[a-z0-9]+)\.json"
-                    r"|diagnostics-(?P<os>macos|linux|windows)\.json")
+                    r"|diagnostics-(?P<os>macos|linux|windows)\.json|(?P<ledger>test-ledger)\.json")
 # Binaries, installers, videos and logs: never in Azure, whatever the selection says.
 NEVER = (".zip", ".exe", ".mp4", ".txt")
 # The caps on an attempt's untrusted files (provisional): one file, and the whole attempt.
@@ -143,7 +143,8 @@ def read_json(path):
 
 
 def shape_problems(path, name):
-    """What is wrong with a result file's shape: a JSON object naming the target or system its file name gives."""
+    """What is wrong with a result file's shape: a JSON object naming the target or system its file name gives, or, for
+    the test ledger, the ledger's shape (eng/test-ledger.py shape_problems)."""
     match = RESULT.fullmatch(name)
     if match is None:
         return [f"{name} is not a result file name."]
@@ -151,6 +152,8 @@ def shape_problems(path, name):
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         return [f"{name} is not readable JSON: {error}"]
+    if match["ledger"]:
+        return release.test_ledger.shape_problems(document, name)
     key, want = ("os", match["os"]) if match["os"] else ("target", match["target"])
     if not isinstance(document, dict) or document.get(key) != want:
         return [f"{name} does not record {key} {want}."]
@@ -184,6 +187,11 @@ def select_release(dist, listing, tag):
             source = entry.get("origin") if isinstance(entry, dict) else None
             if not isinstance(source, dict) or source.get("run") is None or source.get("attempt") is None:
                 problems.append(f"The record's {section} for {target} does not name the run and attempt that produced it.")
+    ledger = record.get("test_ledger")
+    if not isinstance(ledger, dict) or ledger.get("file") != release.test_ledger.LEDGER:
+        problems.append(f"The record lists no {release.test_ledger.LEDGER}.")
+    elif not isinstance(ledger.get("origin"), dict) or None in (ledger["origin"].get("run"), ledger["origin"].get("attempt")):
+        problems.append("The record's test_ledger does not name the run and attempt that produced it.")
     for name, digest in release.listed_files(record):
         if RESULT.fullmatch(name) is None:
             continue
@@ -214,6 +222,8 @@ def listed_results(record):
     recordings = record.get("recordings")
     if isinstance(recordings, dict):
         names += [name for name in recordings.values() if isinstance(name, str) and name != UNAVAILABLE]
+    if isinstance(record.get("ledger"), str) and record["ledger"] != UNAVAILABLE:
+        names.append(record["ledger"])
     return names
 
 

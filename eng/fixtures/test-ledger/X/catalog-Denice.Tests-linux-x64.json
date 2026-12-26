@@ -1,0 +1,58 @@
+{
+  "assembly": "Denice.Tests",
+  "schema": 1,
+  "tests": [
+    {
+      "case-sources": [
+        {
+          "rows": 2,
+          "source": "InlineData"
+        }
+      ],
+      "class": "Denice.Tests.ParserTests",
+      "kind": "theory",
+      "method": "Denice.Tests.ParserTests.Parses",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.DuplicateAddresses",
+      "monikers": [
+        "tabs-r3"
+      ],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.Old",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.SideTests",
+      "kind": "fact",
+      "method": "Denice.Tests.SideTests.OnlyOnTheSideBranch",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    }
+  ]
+}

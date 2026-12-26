@@ -1,0 +1,594 @@
+#!/usr/bin/env python3
+"""Tests for eng/test-ledger.py, against a real git history and with GitHub replaced by a stand-in.
+
+The story (eng/fixtures/test-ledger/): four builds on the working branch, A (run 100, the first ledger), B (run 200),
+C (run 300) and D (run 400), each commit the child of the one before, and X (run 999), a newer build on a branch that
+left at A. Each build's catalogs, results and nextest list are fixtures; the Rust monikers come from running
+eng/rust-test-monikers.py over eng/fixtures/test-ledger/rust/; each build's ledger is the next build's candidate, as CI
+chains them.
+  A  KeepsOrder, Old, Parses (a theory), Rust higher_height_wins: the history already merged.
+  B  adds DuplicateAddresses (passed on linux-x64, passed on a retry on win-x64), Shortcut (win-x64 only), Rust
+     release_outranks_its_own_pre_release and nested::deep, and denice-entry's nul_in_an_argument_is_refused (no result).
+  C  renames DuplicateAddresses to DuplicateAddressesReopenSeparately, removes Old, adds NewButReused (its results reused
+     from run 150 attempt 2), reuses KeepsOrder's results, and runs nul_in_an_argument_is_refused for the first time.
+  D  renames it again to DuplicateTabsReopen, adds SelectedTab (failed on linux-x64), and drops Shortcut from win-x64,
+     its only catalog.
+
+Usage: python3 -IB eng/test-test-ledger.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE / "test-ledger.py"
+FIXTURE = HERE / "fixtures/test-ledger"
+_spec = importlib.util.spec_from_file_location("test_ledger", SCRIPT)
+ledger = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ledger)
+_spec = importlib.util.spec_from_file_location("rust_test_monikers", HERE / "rust-test-monikers.py")
+rust_test_monikers = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rust_test_monikers)
+
+TARGETS = ("linux-x64", "win-x64")
+RUNS = {"A": 100, "B": 200, "C": 300, "D": 400, "X": 999}
+DATES = {"A": "2026-12-21T09:00:00Z", "B": "2026-12-22T09:00:00Z", "C": "2026-12-23T09:00:00Z",
+         "D": "2026-12-25T09:00:00Z", "X": "2026-12-26T09:00:00Z"}
+WORK = {"A": [], "B": [{"pr": 308, "issue": 410, "role": "completes", "requirements": ["tabs-r3"]}],
+        "C": [{"pr": 309, "issue": 411, "role": "contributes", "requirements": []}],
+        "D": [{"pr": 312, "issue": 410, "role": "contributes", "requirements": ["tabs-r4"]}], "X": []}
+PRS = {"D": 312}
+P = "Denice.Tests"
+K, OLD, PARSES = f"{P}.RestoreTabsTests.KeepsOrder", f"{P}.RestoreTabsTests.Old", f"{P}.ParserTests.Parses"
+DUP, DUP2, DUP3 = (f"{P}.RestoreTabsTests.DuplicateAddresses", f"{P}.RestoreTabsTests.DuplicateAddressesReopenSeparately",
+                   f"{P}.RestoreTabsTests.DuplicateTabsReopen")
+WIN, REUSED, SEL = f"{P}.WindowsTests.Shortcut", f"{P}.ReusedTests.NewButReused", f"{P}.RestoreTabsTests.SelectedTab"
+CORE, ENTRY = "denice-core", "denice-entry::bin/denice-entry"
+HH, RO, DEEP = ("version::tests::higher_height_wins", "version::tests::release_outranks_its_own_pre_release",
+                "version::tests::nested::deep")
+NUL = "hosting::tests::nul_in_an_argument_is_refused"
+
+
+class History:
+    """A git repository holding the story's commits, each made at a fixed time so its hash never changes."""
+
+    def __init__(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.git_dir = self.root / "repo"
+        self.git_dir.mkdir()
+        self.git("init", "-q", "-b", "working")
+        self.commits = {}
+        self.commit("A", {"tests/Denice.Tests/Denice.Tests.csproj": "<Project />\n",
+                          "tests/Denice.Runtime.Tests/Denice.Runtime.Tests.csproj": "<Project />\n"})
+        for name in "BCD":
+            self.commit(name, {f"{name}.txt": name})
+        self.git("checkout", "-q", "-b", "side", self.commits["A"])
+        self.commit("X", {"X.txt": "X"})
+        self.git("checkout", "-q", "working")
+        self.work = self.root / "work"
+        self.work.mkdir()
+
+    def git(self, *arguments):
+        env = dict(os.environ, GIT_AUTHOR_NAME="Ledger Test", GIT_AUTHOR_EMAIL="ledger@example.invalid",
+                   GIT_COMMITTER_NAME="Ledger Test", GIT_COMMITTER_EMAIL="ledger@example.invalid",
+                   GIT_AUTHOR_DATE="2026-12-20T00:00:00Z", GIT_COMMITTER_DATE="2026-12-20T00:00:00Z", GIT_CONFIG_GLOBAL="/dev/null")
+        return subprocess.run(["git", "-C", str(self.git_dir), *arguments], capture_output=True, text=True, check=True,
+                              env=env).stdout.strip()
+
+    def commit(self, name, files):
+        for path, text in files.items():
+            (self.git_dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.git_dir / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", name)
+        self.commits[name] = self.git("rev-parse", "HEAD")
+
+    def record(self, name, attempt=1, **changes):
+        """The build's ci-record.json, its run and source parts as eng/ci-record.py writes them."""
+        source = {"pr": PRS.get(name), "pull_requests": [], "head": self.commits[name], "base": None,
+                  "checkout": self.commits[name], "tree": "e" * 40, "stage": "working", "probe": None, "work": WORK[name]}
+        source.update(changes)
+        path = self.work / f"ci-record-{name}-{attempt}.json"
+        path.write_text(json.dumps({"schema": 1, "run": {"id": RUNS[name], "attempt": attempt, "created": DATES[name]},
+                                    "source": source}))
+        return path
+
+    def candidate(self, name, attempt=1, status=ledger.READABLE, path=None, reason=None):
+        return {"attempt": attempt, "commit": self.commits[name], "created": DATES[name],
+                "ledger": str(path or self.work / f"ledger-{name}-{attempt}.json") if status == ledger.READABLE else None,
+                "reason": reason, "run": RUNS[name], "status": status}
+
+    def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
+              out=None, monikers=True):
+        """Runs `build` for one of the story's builds; (exit code, ledger or None, error output)."""
+        files = FIXTURE / name
+        listing = self.work / f"candidates-{name}-{attempt}.json"
+        listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1}))
+        out = out or self.work / f"ledger-{name}-{attempt}.json"
+        arguments = ["build", "--ci-record", str(record or self.record(name, attempt)), "--candidates", str(listing),
+                     "--out", str(out), "--git", str(self.git_dir)]
+        for rid, path in catalogs if catalogs is not None else [(rid, files / f"catalog-{P}-{rid}.json") for rid in TARGETS
+                                                                if (files / f"catalog-{P}-{rid}.json").is_file()]:
+            arguments += ["--catalog", rid, str(path)]
+        if (files / "nextest-list-linux-x64.json").is_file():
+            arguments += ["--rust-list", "linux-x64", str(files / "nextest-list-linux-x64.json")]
+        if monikers:
+            arguments += ["--rust-monikers", str(self.monikers())]
+        for path in results if results is not None else sorted(files.glob("*tests-*.json")):
+            arguments += ["--results", str(path)]
+        if recovered:
+            arguments.append("--recovered")
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            code = ledger.main(arguments)
+        return code, json.loads(out.read_text()) if out.exists() else None, error.getvalue()
+
+    def monikers(self):
+        path = self.work / "rust-monikers.json"
+        if not path.exists():
+            path.write_text(json.dumps(rust_test_monikers.read(FIXTURE / "rust")))
+        return path
+
+    def chain(self, upto):
+        """Builds A up to `upto`, each with every earlier ledger as a candidate; the last build's result."""
+        done = []
+        for name in "ABCD":
+            result = self.build(name, [self.candidate(earlier) for earlier in done])
+            assert result[0] == 0, (name, result[2])
+            done.append(name)
+            if name == upto:
+                return result
+        raise ValueError(upto)
+
+    def facts(self, name, attempt=1):
+        return {"attempt": attempt, "commit": self.commits[name], "date": DATES[name], "pr": PRS.get(name),
+                "run": RUNS[name], "work": WORK[name]}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *failure):
+        shutil.rmtree(self.root)
+
+
+def test(document, project, method):
+    found = [entry for entry in document["tests"] if (entry["project"], entry["method"]) == (project, method)]
+    assert len(found) == 1, (project, method, len(found))
+    return found[0]
+
+
+class FirstLedger(unittest.TestCase):
+    def test_the_first_ledger_leaves_the_history_already_merged_as_it_is(self):
+        """existing-working-history: no ancestor and no lost ledger, so no method is dated to this build."""
+        with History() as history:
+            code, document, err = history.build("A")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((document["history"], document["ancestor"], document["gaps"]), (ledger.EXISTING, None, []))
+        self.assertEqual(len(document["tests"]), 4)
+        for entry in document["tests"]:
+            self.assertEqual((entry["introduced"], entry["introduced-unknown"], entry["first-run"]),
+                             (None, ledger.EXISTING, None), entry["method"])
+        self.assertEqual(test(document, CORE, HH)["language"], "rust")
+
+
+class NewMethods(unittest.TestCase):
+    def test_a_new_method_gets_introduced_and_its_first_run(self):
+        with History() as history:
+            code, document, err = history.chain("B")
+            facts = history.facts("B")
+            ancestor = history.commits["A"]
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["ancestor"], {"attempt": 1, "commit": ancestor, "run": 100})
+        self.assertEqual(document["history"], "ancestor")
+        duplicate = test(document, P, DUP)
+        self.assertEqual(duplicate["introduced"], facts)
+        self.assertEqual(duplicate["introduced"]["work"], WORK["B"], "work comes from ci-record.source")
+        self.assertEqual(duplicate["monikers"], ["tabs-r3"])
+        # Retries change the outcome, not the identity: one entry, its first run the worst of the two targets' outcomes.
+        self.assertEqual(duplicate["first-run"], {"attempt": 1, "outcome": "passed-on-retry", "run": 200,
+                                                  "targets": {"linux-x64": "passed", "win-x64": "passed-on-retry"}})
+        self.assertEqual(test(document, CORE, RO)["introduced"], facts)
+        self.assertEqual(test(document, CORE, RO)["monikers"], ["version-r1", "version-r2"])
+        self.assertEqual(test(document, CORE, DEEP)["first-run"]["outcome"], "failed")
+        self.assertIsNone(test(document, ENTRY, NUL)["first-run"], "a test with no result has not run yet")
+
+    def test_an_unchanged_method_keeps_what_it_had(self):
+        with History() as history:
+            code, document, err = history.chain("B")
+        self.assertEqual(code, 0, err)
+        for method in (K, OLD, PARSES):
+            entry = test(document, P, method)
+            self.assertEqual((entry["introduced"], entry["introduced-unknown"], entry["first-run"]),
+                             (None, ledger.EXISTING, None), method)
+
+    def test_a_method_on_some_targets_only_lists_them(self):
+        with History() as history:
+            code, document, err = history.chain("B")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(test(document, P, WIN)["targets"], ["win-x64"])
+        self.assertEqual(test(document, P, WIN)["first-run"]["targets"], {"win-x64": "passed"})
+        self.assertEqual(test(document, P, DUP)["targets"], ["linux-x64", "win-x64"])
+        self.assertEqual(test(document, CORE, HH)["targets"], ["linux-x64"])
+
+    def test_parameterized_cases_are_listed_under_their_method(self):
+        with History() as history:
+            code, document, err = history.chain("B")
+        self.assertEqual(code, 0, err)
+        parses = test(document, P, PARSES)
+        self.assertEqual((parses["kind"], parses["cases"]),
+                         ("theory", ["sha256:0000000000000001", "sha256:0000000000000002", "sha256:0000000000000003"]))
+        self.assertEqual([entry["method"] for entry in document["tests"]].count(PARSES), 1)
+        self.assertEqual(len(document["tests"]), len({(e["project"], e["method"]) for e in document["tests"]}))
+
+    def test_a_rerun_attempt_of_the_same_commit_keeps_the_first_attempts_introduction(self):
+        with History() as history:
+            history.chain("D")
+            code, document, err = history.build("D", [history.candidate("D", 1), history.candidate("C")], attempt=2)
+            first = json.loads((history.work / "ledger-D-1.json").read_text())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["ancestor"]["attempt"], 1)
+        self.assertEqual(test(document, P, SEL)["introduced"]["attempt"], 1)
+        self.assertEqual(document["tests"], first["tests"])
+
+
+class Reuse(unittest.TestCase):
+    def test_reused_results_never_reintroduce_a_method_and_name_the_run_that_ran_a_new_one(self):
+        with History() as history:
+            code, document, err = history.chain("C")
+            facts = history.facts("C")
+        self.assertEqual(code, 0, err)
+        keeps = test(document, P, K)
+        self.assertEqual((keeps["introduced"], keeps["introduced-unknown"]), (None, ledger.EXISTING),
+                         "results reused from run 150 do not make KeepsOrder new")
+        reused = test(document, P, REUSED)
+        self.assertEqual(reused["introduced"], facts, "introduced is the build that first holds it on this branch")
+        self.assertEqual(reused["first-run"], {"attempt": 2, "outcome": "passed", "run": 150,
+                                               "targets": {"linux-x64": "passed", "win-x64": "passed"}})
+
+    def test_a_first_run_comes_once_and_stays(self):
+        with History() as history:
+            code, document, err = history.chain("C")
+            introduced_b = history.facts("B")
+        self.assertEqual(code, 0, err)
+        nul = test(document, ENTRY, NUL)
+        self.assertEqual((nul["introduced"], nul["first-run"]["run"]), (introduced_b, 300))
+        self.assertEqual(test(document, CORE, DEEP)["first-run"]["run"], 200, "a later pass does not move the first run")
+
+
+class Renames(unittest.TestCase):
+    def test_renamed_from_carries_the_origin_through_a_chain(self):
+        with History() as history:
+            _, document_c, _ = history.chain("C")
+            code, document, err = history.build("D", [history.candidate(n) for n in "ABC"])
+            introduced_b = history.facts("B")
+        self.assertEqual(code, 0, err)
+        first = test(document_c, P, DUP2)
+        self.assertEqual((first["introduced"], first["previous-names"], first["renamed-from"]), (introduced_b, [DUP], DUP))
+        self.assertEqual(first["first-run"]["run"], 200)
+        renamed = test(document, P, DUP3)
+        self.assertEqual((renamed["introduced"], renamed["previous-names"]), (introduced_b, [DUP, DUP2]))
+        self.assertEqual(renamed["first-run"], first["first-run"])
+        names = {entry["method"] for entry in document["tests"]}
+        self.assertFalse({DUP, DUP2} & names, "the old names move with the method; they are not removed")
+
+    def test_a_reference_that_matches_no_former_test_or_one_still_present_is_rejected(self):
+        with History() as history:
+            history.chain("C")
+            catalog = json.loads((FIXTURE / "D" / f"catalog-{P}-linux-x64.json").read_text())
+            for entry in catalog["tests"]:
+                if entry["method"] == DUP3:
+                    entry["renamed-from"] = f"{P}.RestoreTabsTests.NeverExisted"
+                if entry["method"] == SEL:
+                    entry["renamed-from"] = K
+            path = history.work / "catalog.json"
+            path.write_text(json.dumps(catalog))
+            code, document, err = history.build("D", [history.candidate("C")], catalogs=[("linux-x64", path)])
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"names RenamedFrom '{P}.RestoreTabsTests.NeverExisted', which matches 0 former tests", err)
+        self.assertIn(f"names RenamedFrom '{K}', which this build still has", err)
+        for method in (DUP3, SEL):
+            entry = test(document, P, method)
+            self.assertEqual((entry["introduced"], entry["introduced-unknown"]), (None, ledger.UNRESOLVED))
+
+    def test_two_methods_claiming_one_former_test_are_both_rejected(self):
+        with History() as history:
+            history.chain("C")
+            catalog = json.loads((FIXTURE / "D" / f"catalog-{P}-linux-x64.json").read_text())
+            for entry in catalog["tests"]:
+                if entry["method"] == SEL:
+                    entry["renamed-from"] = DUP2
+            path = history.work / "catalog.json"
+            path.write_text(json.dumps(catalog))
+            code, document, err = history.build("D", [history.candidate("C")], catalogs=[("linux-x64", path)])
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"all name RenamedFrom '{DUP2}'", err)
+        self.assertEqual(test(document, P, DUP3)["introduced-unknown"], ledger.UNRESOLVED)
+
+    def test_a_rename_without_its_marker_is_a_removal_and_an_addition(self):
+        """The spec: "A name comparison alone cannot tell a rename from a removal and an addition." The ledger records
+        exactly that, and nothing here claims to catch the missing marker."""
+        with History() as history:
+            history.chain("C")
+            catalog = json.loads((FIXTURE / "D" / f"catalog-{P}-linux-x64.json").read_text())
+            for entry in catalog["tests"]:
+                entry["renamed-from"] = None
+            path = history.work / "catalog.json"
+            path.write_text(json.dumps(catalog))
+            code, document, err = history.build("D", [history.candidate("C")], catalogs=[("linux-x64", path)])
+            facts = history.facts("D")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(test(document, P, DUP2)["removed"], facts)
+        self.assertEqual(test(document, P, DUP3)["introduced"], facts)
+
+
+class Removal(unittest.TestCase):
+    def test_a_method_gone_from_every_catalog_is_removed_and_kept(self):
+        with History() as history:
+            _, document_c, _ = history.chain("C")
+            code, document, err = history.build("D", [history.candidate("C")])
+            facts_c, facts_d = history.facts("C"), history.facts("D")
+        self.assertEqual(code, 0, err)
+        old = test(document_c, P, OLD)
+        self.assertEqual((old["removed"], old["targets"], old["introduced-unknown"]), (facts_c, [], ledger.EXISTING))
+        self.assertEqual(test(document, P, OLD)["removed"], facts_c, "a removal stays as it was recorded")
+        shortcut = test(document, P, WIN)
+        self.assertEqual((shortcut["removed"], shortcut["targets"]), (facts_d, []))
+        self.assertEqual(shortcut["introduced"]["run"], 200, "a removed method keeps its history")
+
+    def test_a_missing_catalog_never_removes_a_method(self):
+        with History() as history:
+            history.chain("C")
+            code, document, err = history.build("D", [history.candidate("C")], catalogs=[])
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"no catalog of {P} was read, so {K} is neither present nor removed", err)
+        self.assertIsNone(test(document, P, K)["removed"])
+
+    def test_the_methods_of_a_project_gone_from_the_checkout_are_removed(self):
+        with History() as history:
+            history.chain("C")
+            history.git("rm", "-q", "--cached", f"tests/{P}/{P}.csproj")
+            code, document, err = history.build("D", [history.candidate("C")], catalogs=[])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(test(document, P, K)["removed"]["run"], 400)
+
+
+class Ancestors(unittest.TestCase):
+    def test_a_newer_ledger_from_an_unrelated_branch_is_refused(self):
+        with History() as history:
+            history.chain("C")
+            code, side, err = history.build("X", [history.candidate("A")])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(test(side, P, f"{P}.SideTests.OnlyOnTheSideBranch")["introduced"]["run"], 999)
+            code, document, err = history.build("D", [history.candidate("X"), history.candidate("C"),
+                                                      history.candidate("B"), history.candidate("A")])
+            commits = dict(history.commits)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["ancestor"], {"attempt": 1, "commit": commits["C"], "run": 300})
+        self.assertEqual(document["refused"], [{"attempt": 1, "commit": commits["X"], "run": 999,
+                                                "reason": f"{commits['X']} is not an ancestor of {commits['D']}"}])
+        self.assertNotIn(f"{P}.SideTests.OnlyOnTheSideBranch", {entry["method"] for entry in document["tests"]})
+
+    def test_the_nearest_ancestor_wins_over_an_older_one(self):
+        with History() as history:
+            history.chain("C")
+            code, document, err = history.build("D", [history.candidate("A"), history.candidate("C"), history.candidate("B")])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["ancestor"]["run"], 300)
+
+    def test_a_ledger_that_names_another_build_is_not_verified(self):
+        with History() as history:
+            history.chain("C")
+            forged = history.candidate("C", path=history.work / "ledger-B-1.json")
+            code, document, err = history.build("D", [forged, history.candidate("B")])
+        self.assertEqual(code, 3, err)
+        self.assertIsNone(document)
+        self.assertIn("GAP the ledger of run 300 attempt 1", err)
+        self.assertIn("its ledger names commit", err)
+
+
+class Gaps(unittest.TestCase):
+    def test_a_lost_ledger_is_recovered_once_and_then_no_date_is_invented(self):
+        with History() as history:
+            history.chain("C")
+            lost = history.candidate("C", status=ledger.LOST, reason="ci-record-1 has expired")
+            code, document, err = history.build("D", [lost, history.candidate("B")])
+            self.assertEqual((code, document), (3, None), err)
+            self.assertIn("GAP the ledger of run 300 attempt 1", err)
+            self.assertIn("ci-record-1 has expired; recover it from the archive", err)
+            code, document, err = history.build("D", [lost, history.candidate("B")], recovered=True)
+            introduced_b = history.facts("B")
+        self.assertEqual(code, 1, err)
+        self.assertEqual((document["history"], document["ancestor"]["run"]), (ledger.GAP, 200))
+        self.assertEqual(len(document["gaps"]), 1)
+        for method in (REUSED, SEL, DUP3):
+            entry = test(document, P, method)
+            self.assertEqual((entry["introduced"], entry["introduced-unknown"], entry["first-run"]),
+                             (None, ledger.GAP, None), method)
+        self.assertEqual(test(document, P, OLD)["removed"], ledger.UNAVAILABLE)
+        self.assertEqual(test(document, P, WIN)["introduced"], introduced_b, "what the ancestor knew is kept")
+        self.assertIsNone(test(document, ENTRY, NUL)["first-run"], "it may have run first inside the gap (it did, in C)")
+
+    def test_an_archived_copy_of_the_lost_ledger_closes_the_gap(self):
+        with History() as history:
+            history.chain("C")
+            lost = history.candidate("C", status=ledger.LOST, reason="ci-record-1 has expired")
+            code, document, err = history.build("D", [lost, history.candidate("C"), history.candidate("B")], recovered=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((document["history"], document["ancestor"]["run"]), ("ancestor", 300))
+
+    def test_with_no_ancestor_and_a_lost_ledger_every_method_waits_for_recovery(self):
+        with History() as history:
+            lost = history.candidate("A", status=ledger.LOST, reason="ci-record-1 has expired")
+            code, _, err = history.build("B", [lost])
+            self.assertEqual(code, 3, err)
+            code, document, err = history.build("B", [lost], recovered=True)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(document["history"], ledger.GAP)
+        self.assertEqual({entry["introduced-unknown"] for entry in document["tests"]}, {ledger.GAP})
+
+    def test_runs_that_never_wrote_a_ledger_are_no_gap(self):
+        with History() as history:
+            history.chain("B")
+            code, document, err = history.build("C", [history.candidate("B"),
+                                                      history.candidate("C", status=ledger.NO_RECORD),
+                                                      history.candidate("A", status=ledger.NO_LEDGER)], attempt=2)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["history"], "ancestor")
+
+    def test_a_shallow_clone_that_cannot_place_a_candidate_is_a_gap(self):
+        candidates = [{"attempt": 1, "commit": "a" * 40, "ledger": None, "run": 1, "status": ledger.LOST},
+                      {"attempt": 1, "commit": "b" * 40, "ledger": None, "run": 2, "status": ledger.NO_LEDGER}]
+        nearest, refused, _, gaps = ledger.choose(candidates, "c" * 40, (3, 1), lambda ancestor, descendant: None)
+        self.assertEqual((nearest, refused), (None, []))
+        self.assertEqual(len(gaps), 2)
+        self.assertIn("the shallow clone cannot tell whether", gaps[0])
+
+    def test_verified_ancestors_on_two_lines_of_history_leave_no_nearest(self):
+        with History() as history:
+            history.chain("B")
+            history.build("X", [history.candidate("A")])
+            merge = history.git("commit-tree", "-p", history.commits["B"], "-p", history.commits["X"], "-m", "merge",
+                                history.commits["B"] + "^{tree}")
+            history.commits["M"] = merge
+            record = history.record("D", checkout=merge)
+            code, _, err = history.build("D", [history.candidate("B"), history.candidate("X")], record=record)
+        self.assertEqual(code, 3, err)
+        self.assertIn("are on different lines of history", err)
+
+
+class Inputs(unittest.TestCase):
+    def test_a_record_with_no_commit_cannot_give_a_ledger(self):
+        with History() as history:
+            record = history.record("B", checkout="unavailable")
+            code, document, err = history.build("B", record=record)
+        self.assertEqual((code, document), (2, None))
+        self.assertIn("names no commit for this build", err)
+
+    def test_an_unreadable_source_part_stays_unavailable_never_guessed(self):
+        with History() as history:
+            history.build("A")
+            path = history.work / "record.json"
+            path.write_text(json.dumps({"schema": 1, "run": {"id": 200, "attempt": 1, "created": "unavailable"},
+                                        "source": {"pr": "unavailable", "checkout": history.commits["B"], "work": "unavailable"}}))
+            code, document, err = history.build("B", [history.candidate("A")], record=path)
+        self.assertEqual(code, 0, err)
+        introduced = test(document, P, DUP)["introduced"]
+        self.assertEqual((introduced["date"], introduced["pr"], introduced["work"]), ("unavailable",) * 3)
+
+    def test_the_command_runs_as_ci_runs_it(self):
+        with History() as history:
+            listing = history.work / "candidates.json"
+            listing.write_text(json.dumps({"runs": []}))
+            out = history.work / "out" / "test-ledger.json"
+            result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "build", "--ci-record", str(history.record("A")),
+                                     "--candidates", str(listing), "--catalog", "linux-x64",
+                                     str(FIXTURE / "A" / f"catalog-{P}-linux-x64.json"), "--results",
+                                     str(FIXTURE / "A/tests-linux-x64.json"), "--out", str(out), "--git", str(history.git_dir)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(ledger.shape_problems(json.loads(out.read_text())), [])
+        self.assertIn("methods, history existing-working-history", result.stderr)
+
+    def test_the_shape_check_refuses_what_is_not_a_ledger(self):
+        self.assertEqual(ledger.shape_problems({"schema": 1, "commit": "a" * 40, "run": {"id": 1, "attempt": 1},
+                                                "tests": [{"project": "p", "method": "m"}]}), [])
+        self.assertEqual(len(ledger.shape_problems({"schema": 1, "commit": "x", "run": {}, "tests": [{"method": 1}]})), 3)
+        self.assertEqual(ledger.shape_problems([]), ["test-ledger.json is not a schema 1 test ledger."])
+
+
+class FakeGitHub:
+    """GitHub's answers for the branch's runs: {run id: {"run": run, "artifacts": [...], "folders": {name: folder}}}."""
+
+    def __init__(self, runs):
+        self.data, self.downloads = runs, []
+
+    def runs(self, branch):
+        return [entry["run"] for entry in self.data.values()]
+
+    def artifact_entries(self, run_id):
+        return self.data[run_id]["artifacts"]
+
+    def download(self, run_id, name):
+        self.downloads.append((run_id, name))
+        return self.data[run_id]["folders"].get(name)
+
+
+class Candidates(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def artifact(self, run, attempt, ledger_file=True, record_run=None):
+        """A ci-record-<attempt> artifact as the record job uploads it."""
+        folder = self.root / f"{run}-{attempt}"
+        (folder / "results").mkdir(parents=True)
+        (folder / "ci-record.json").write_text(json.dumps({"schema": 1, "run": {"id": record_run or run, "attempt": attempt},
+                                                           "ledger": "test-ledger.json" if ledger_file else None}))
+        if ledger_file:
+            (folder / "results" / "test-ledger.json").write_text("{}")
+        return folder
+
+    def test_push_runs_on_the_branch_newest_first_until_the_nearest_ancestors_ledger(self):
+        def run(run_id, sha, attempts=1, event="push", branch="working"):
+            return {"id": run_id, "head_sha": sha * 40, "run_attempt": attempts, "event": event, "head_branch": branch,
+                    "created_at": f"2026-12-2{run_id % 10}T00:00:00Z"}
+        github = FakeGitHub({
+            60: {"run": run(60, "6", attempts=2), "artifacts": [{"name": "ci-record-1", "expired": False}],
+                 "folders": {"ci-record-1": self.artifact(60, 1)}},
+            55: {"run": run(55, "5", event="pull_request"), "artifacts": [], "folders": {}},
+            54: {"run": run(54, "4", branch="fast"), "artifacts": [], "folders": {}},
+            50: {"run": run(50, "e"), "artifacts": [{"name": "ci-record-1", "expired": False}],
+                 "folders": {"ci-record-1": self.artifact(50, 1)}},
+            40: {"run": run(40, "d"), "artifacts": [{"name": "ci-record-1", "expired": True}], "folders": {}},
+            35: {"run": run(35, "c"), "artifacts": [{"name": "ci-record-1", "expired": False}],
+                 "folders": {"ci-record-1": self.artifact(35, 1, ledger_file=False)}},
+            33: {"run": run(33, "f"), "artifacts": [{"name": "ci-record-1", "expired": False}],
+                 "folders": {"ci-record-1": self.artifact(33, 1, record_run=34)}},
+            32: {"run": run(32, "9"), "artifacts": [{"name": "ci-record-1", "expired": False}], "folders": {}},
+            31: {"run": run(31, "8"), "artifacts": [], "folders": {}},
+            30: {"run": run(30, "b"), "artifacts": [{"name": "ci-record-1", "expired": False}],
+                 "folders": {"ci-record-1": self.artifact(30, 1)}},
+            20: {"run": run(20, "a"), "artifacts": [{"name": "ci-record-1", "expired": False}],
+                 "folders": {"ci-record-1": self.artifact(20, 1)}},
+        })
+        # e (run 50) was force-pushed away: not an ancestor. b (run 30) is.
+        ancestors = {"b" * 40, "a" * 40, "c" * 40, "d" * 40, "f" * 40, "9" * 40, "8" * 40}
+        document = ledger.list_candidates(github, "working", "h" * 40, (60, 2),
+                                          lambda ancestor, head: ancestor in ancestors)
+        self.assertEqual([(c["run"], c["attempt"], c["status"]) for c in document["runs"]], [
+            (60, 1, ledger.READABLE), (50, 1, ledger.READABLE), (40, 1, ledger.LOST), (35, 1, ledger.NO_LEDGER),
+            (33, 1, ledger.LOST), (32, 1, ledger.LOST), (31, 1, ledger.NO_RECORD), (30, 1, ledger.READABLE)])
+        self.assertNotIn(20, [run_id for run_id, _ in github.downloads], "it stops at the nearest ancestor's ledger")
+        by_run = {c["run"]: c for c in document["runs"]}
+        self.assertEqual(by_run[60]["commit"], "6" * 40, "the commit is GitHub's head_sha")
+        self.assertEqual(by_run[40]["reason"], "ci-record-1 has expired")
+        self.assertEqual(by_run[33]["reason"], "ci-record-1 holds no ci-record.json for run 33 attempt 1")
+        self.assertEqual(by_run[32]["reason"], "ci-record-1 could not be downloaded")
+        self.assertTrue(by_run[30]["ledger"].endswith("30-1/results/test-ledger.json"))
+
+    def test_github_that_does_not_answer_gives_no_candidates_file(self):
+        class Silent(FakeGitHub):
+            def runs(self, branch):
+                return None
+        out = self.root / "candidates.json"
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            code = ledger.main(["candidates", "--repository", "o/r", "--branch", "working", "--head", "a" * 40, "--run", "1",
+                                "--attempt", "1", "--out", str(out)], github=Silent({}))
+        self.assertEqual(code, 2)
+        self.assertFalse(out.exists())
+        self.assertIn("GitHub did not list the push runs of working", error.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

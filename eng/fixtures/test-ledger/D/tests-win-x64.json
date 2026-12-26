@@ -1,0 +1,117 @@
+{
+  "run": {
+    "attempt": 1,
+    "id": 400,
+    "job": "tests"
+  },
+  "schema": 1,
+  "target": "win-x64",
+  "tests": [
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed"
+        }
+      ],
+      "cases": [
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "id": "sha256:0000000000000001",
+          "outcome": "passed"
+        },
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "id": "sha256:0000000000000002",
+          "outcome": "passed"
+        },
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "id": "sha256:0000000000000003",
+          "outcome": "passed"
+        }
+      ],
+      "method": "Denice.Tests.ParserTests.Parses",
+      "monikers": [],
+      "origin": null,
+      "outcome": "passed",
+      "pass": "win-x64",
+      "project": "Denice.Tests"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed"
+        }
+      ],
+      "cases": [],
+      "method": "Denice.Tests.RestoreTabsTests.DuplicateTabsReopen",
+      "monikers": [],
+      "origin": null,
+      "outcome": "passed",
+      "pass": "win-x64",
+      "project": "Denice.Tests"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed"
+        }
+      ],
+      "cases": [],
+      "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+      "monikers": [],
+      "origin": null,
+      "outcome": "passed",
+      "pass": "win-x64",
+      "project": "Denice.Tests"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed"
+        }
+      ],
+      "cases": [],
+      "method": "Denice.Tests.RestoreTabsTests.SelectedTab",
+      "monikers": [],
+      "origin": null,
+      "outcome": "passed",
+      "pass": "win-x64",
+      "project": "Denice.Tests"
+    },
+    {
+      "attempts": [
+        {
+          "attempt": 1,
+          "outcome": "passed"
+        }
+      ],
+      "cases": [],
+      "method": "Denice.Tests.ReusedTests.NewButReused",
+      "monikers": [],
+      "origin": null,
+      "outcome": "passed",
+      "pass": "win-x64",
+      "project": "Denice.Tests"
+    }
+  ]
+}

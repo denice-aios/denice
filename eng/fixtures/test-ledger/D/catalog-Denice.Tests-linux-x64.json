@@ -1,0 +1,60 @@
+{
+  "assembly": "Denice.Tests",
+  "schema": 1,
+  "tests": [
+    {
+      "case-sources": [
+        {
+          "rows": 3,
+          "source": "InlineData"
+        }
+      ],
+      "class": "Denice.Tests.ParserTests",
+      "kind": "theory",
+      "method": "Denice.Tests.ParserTests.Parses",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.DuplicateTabsReopen",
+      "monikers": [
+        "tabs-r3"
+      ],
+      "renamed-from": "Denice.Tests.RestoreTabsTests.DuplicateAddressesReopenSeparately",
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.SelectedTab",
+      "monikers": [
+        "tabs-r4"
+      ],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.ReusedTests",
+      "kind": "fact",
+      "method": "Denice.Tests.ReusedTests.NewButReused",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# A two-crate workspace for eng/test-rust-test-monikers.py and eng/test-test-ledger.py; never built.
+[workspace]
+members = ["crates/denice-core", "crates/denice-entry"]

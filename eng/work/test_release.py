@@ -114,7 +114,17 @@ class Evidence:
                                                "outcome": outcome, "attempts": [], "cases": [], "monikers": [],
                                                "origin": None} for i, outcome in enumerate(outcomes)]}))
 
+    def ledger(self, commit, run=RUN, attempt=ATTEMPT):
+        """The build's test-ledger.json (eng/test-ledger.py) in the artifact that carries it."""
+        path = self.evidence / "test-ledger" / "test-ledger.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"schema": 1, "commit": commit, "run": {"id": run, "attempt": attempt},
+                                    "history": "ancestor", "tests": [{"project": "Denice.Tests", "method": "Denice.Tests.T.M0"}]}))
+        return path
+
     def args(self, commit):
+        if not (self.evidence / "test-ledger").exists():
+            self.ledger(commit)
         return ["--dist", str(self.dist), "--coverage", str(self.coverage), "--evidence", str(self.evidence),
                 "--commit", commit, "--run", str(RUN), "--attempt", str(ATTEMPT)]
 
@@ -152,6 +162,7 @@ class Record(unittest.TestCase):
             code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
             commit, tree = history.tip("fast"), history.git("rev-parse", "fast^{tree}")
             tests_sha = release.file_sha256(evidence.dist / "tests-linux-x64.json") if code == 0 else None
+            ledger_sha = release.file_sha256(evidence.dist / "test-ledger.json") if code == 0 else None
         self.assertEqual(code, 0, out)
         self.assertIn("Previous alpha release: 0.2.100-internal", out)
         self.assertEqual(document["delivered"], [{
@@ -177,6 +188,8 @@ class Record(unittest.TestCase):
             "features": [410], "source": {"run": RUN - 1, "attempt": 1, "head": "c" * 40}}])
         self.assertEqual(document["evidence"]["asset"], "evidence.zip")
         self.assertEqual(sorted(document["rust_coverage"]), ["linux-arm64", "osx-arm64", "win-x64"])
+        self.assertEqual(document["test_ledger"], {"file": "test-ledger.json", "sha256": ledger_sha,
+                                                   "origin": {"run": RUN, "attempt": ATTEMPT, "sha": commit}})
 
     def test_a_promotion_carries_the_work_and_delivers_its_own_fix(self):
         """dev's Beta after 0.2.100-pre-release: the promotion #501 from fast brings #482 (carried from working through
@@ -342,6 +355,33 @@ class Record(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(document["tests"]["win-x64"]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
         self.assertEqual(document["tests"]["linux-arm64"]["origin"]["run"], RUN)
+
+    def test_the_test_ledger_is_required_with_its_origin(self):
+        """The ledger goes into the release record the way the test results do: required, copied for publishing, with
+        the run that produced it; a ledger restored from an earlier run keeps that run and must be that run's commit's."""
+        restored = {"run": 51100000000, "attempt": 2, "sha": "f" * 40}
+        for name, change, wanted in (
+                ("missing", lambda evidence, commit: (evidence.evidence / "test-ledger").mkdir(),
+                 "holds 0 test-ledger.json files, not one, so the release would have no test ledger."),
+                ("not a ledger", lambda evidence, commit: evidence.ledger(commit).write_text("[]"),
+                 "test-ledger.json is not a schema 1 test ledger."),
+                ("another commit's", lambda evidence, commit: evidence.ledger("0" * 40),
+                 f"is the ledger of {'0' * 40}, not of"),
+                ("restored", lambda evidence, commit: (evidence.ledger("f" * 40, run=restored["run"], attempt=2),
+                                                       (evidence.evidence / "test-ledger" / "origin.json").write_text(
+                                                           json.dumps(restored))), None)):
+            with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                github = alpha(history, *tabs())
+                change(evidence, history.tip("fast"))
+                code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+                if wanted is None:
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(document["test_ledger"]["origin"], restored)
+                    self.assertTrue((evidence.dist / "test-ledger.json").is_file())
+                else:
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(wanted, out)
+                    self.assertIsNone(document, "no record is written")
 
     def test_a_missing_coverage_target_fails(self):
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:

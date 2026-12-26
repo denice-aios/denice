@@ -32,9 +32,9 @@ RUN, ATTEMPT, EARLIER_RUN = 51172792938, 2, 51156049455
 ATTEMPT_FOLDER = f"{REPOSITORY}/runs/{RUN}/{ATTEMPT}/"
 RELEASE_FILES = ["coverage-linux-x64.json", "diagnostics-linux.json", "release-record.json",
                  "release-record.json.cosign.bundle", "releases.json", "releases.json.cosign.bundle",
-                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "tests-linux-x64.json"]
+                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
 ATTEMPT_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "diagnostics-linux.json",
-                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "tests-linux-x64.json"]
+                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
 MEDIA = (".zip", ".exe", ".mp4", ".txt")
 
 # The fake az. storage blob list prints the blobs under --prefix as az does (name, contentLength, Content-MD5, tier), at
@@ -85,11 +85,17 @@ def write_json(path, document):
     Path(path).write_text(json.dumps(document, sort_keys=True, indent=1) + "\n", encoding="utf-8")
 
 
+LEDGER = {"schema": 1, "commit": "a" * 40, "run": {"id": EARLIER_RUN, "attempt": 1}, "history": "ancestor",
+          "tests": [{"project": "Denice.Tests", "method": "Denice.Tests.RestoreTabsTests.DuplicateAddresses"}]}
+
+
 def result_files(folder):
-    """One target's .NET and Rust tests and coverage and one recording sidecar, each naming what its name says."""
+    """One target's .NET and Rust tests and coverage and one recording sidecar, each naming what its name says, and
+    the build's test ledger."""
     for name in ("tests-linux-x64.json", "rust-tests-linux-x64.json", "coverage-linux-x64.json", "rust-coverage-linux-x64.json"):
         write_json(Path(folder) / name, {"target": "linux-x64", "file": name})
     write_json(Path(folder) / "diagnostics-linux.json", {"os": "linux", "result": "PASS"})
+    write_json(Path(folder) / "test-ledger.json", LEDGER)
 
 
 class ArchiveTests(unittest.TestCase):
@@ -152,6 +158,7 @@ class ReleaseTests(ArchiveTests):
                        "rust_tests": {"linux-x64": entry("rust-tests-linux-x64.json")},
                        "coverage": {"linux-x64": entry("coverage-linux-x64.json", covered=1, testable=2)},
                        "rust_coverage": {"linux-x64": entry("rust-coverage-linux-x64.json", covered=1, testable=2)},
+                       "test_ledger": entry("test-ledger.json"),
                        "recordings": [{"os": "linux", "asset": "diagnostics-linux.mp4",
                                        "sha256": sha256(self.dist / "diagnostics-linux.mp4")}],
                        "evidence": {"asset": "evidence.zip", "sha256": sha256(self.dist / "evidence.zip")}}
@@ -215,6 +222,24 @@ class ReleaseTests(ArchiveTests):
         self.assertIn(f"PROBLEM The signed release list releases.json does not hold {TAG}.", output)
         self.assertIn("PROBLEM The record's tests for linux-x64 does not name the run and attempt that produced it.", output)
         self.assertEqual(self.calls(), [])
+
+    def test_the_test_ledger_is_required_with_its_origin_and_its_shape(self):
+        for case, spoil, problem in (
+                ("not listed", lambda: self.record.pop("test_ledger"), "The record lists no test-ledger.json."),
+                ("no origin", lambda: self.record["test_ledger"].pop("origin"),
+                 "The record's test_ledger does not name the run and attempt that produced it."),
+                ("not a ledger", lambda: (write_json(self.dist / "test-ledger.json", {"schema": 1, "tests": []}),
+                                          self.record["test_ledger"].update(sha256=sha256(self.dist / "test-ledger.json"))),
+                 "test-ledger.json names no commit.")):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                spoil()
+                write_json(self.dist / "release-record.json", self.record)
+                code, output = self.release()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {problem}", output)
+                self.assertEqual(self.calls(), [])
 
     def test_missing_settings_never_give_a_backup(self):
         code, output = self.release(tier="")
@@ -302,7 +327,8 @@ class AttemptTests(ArchiveTests):
                        "coverage": {"linux-x64": {"covered": 1, "testable": 2, "file": "coverage-linux-x64.json"}},
                        "rust_coverage": {"linux-x64": {"covered": 1, "testable": 2, "file": "rust-coverage-linux-x64.json"},
                                          "evidence-rust-Windows": "unavailable"},
-                       "recordings": {"linux": "diagnostics-linux.json", "windows": "unavailable"}, "ledger": None}
+                       "recordings": {"linux": "diagnostics-linux.json", "windows": "unavailable"},
+                       "ledger": "test-ledger.json"}
         write_json(self.artifact / "ci-record.json", self.record)
         self.info = self.root / "attempt.json"
         write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success"})
@@ -347,6 +373,13 @@ class AttemptTests(ArchiveTests):
             "a file the record does not name": (lambda: write_json(self.artifact / "results" / "tests-osx-x64.json",
                                                                    {"target": "osx-x64"}),
                                                 "tests-osx-x64.json is not named by ci-record.json."),
+            "a ledger the record does not name": (lambda: (self.record.update(ledger=None),
+                                                           write_json(self.artifact / "ci-record.json", self.record)),
+                                                  "test-ledger.json is not named by ci-record.json."),
+            "a ledger the record names but the artifact lacks": (lambda: (self.artifact / "results" / "test-ledger.json").unlink(),
+                                                                 "test-ledger.json, which the record names, is not in"),
+            "a ledger of the wrong shape": (lambda: write_json(self.artifact / "results" / "test-ledger.json", [1]),
+                                            "test-ledger.json is not a schema 1 test ledger."),
             "an attempt still running": (lambda: write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "in_progress"}),
                                          f"Run {RUN} attempt {ATTEMPT} has not closed"),
         }
@@ -448,7 +481,7 @@ class GatherTests(ArchiveTests):
         self.assertEqual(code, 0, output)
         self.assertEqual(sorted(path.name for path in target.iterdir()),
                          ["coverage-linux-x64.json", "diagnostics-linux.json", "rust-coverage-linux-x64.json",
-                          "rust-tests-linux-x64.json", "tests-linux-x64.json"])
+                          "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"])
         write_json(downloads / "evidence-linux-x64" / "tests-linux-x64.json", {"target": "linux-x64", "other": 1})
         code, output = self.archive("gather", "--from", str(downloads), "--to", str(self.root / "again"))
         self.assertEqual(code, 1, output)
