@@ -12,6 +12,8 @@
                                                               check the pull requests a push or merge-queue group brings
                                                               to <branch>, with the work each promotion or back-merge
                                                               carries (--queue rechecks each direct one in full)
+  validate.py pulls --commit <sha>                            print the pull requests GitHub associates with a commit,
+                                                              as JSON numbers (the version job's ci-source.json)
   validate.py complete --base-sha <sha> --head-sha <sha> --base <ref> --branch <branch> --run <id> --attempt <n> [--post]
                                                               after the required checks pass on working or main, print
                                                               (and with --post, write) the completion records the push
@@ -24,6 +26,7 @@ the working tree: nothing blocks then, so nothing can approve itself.
 Exit 0 when nothing is wrong, 1 when the issue breaks a rule, 2 when GitHub or git cannot be read.
 """
 import argparse
+from dataclasses import dataclass, field
 import functools
 import importlib
 import json
@@ -101,6 +104,12 @@ class NoSuchIssue(Unreadable):
     """GitHub answered, and the repository has no issue with that number."""
 
 
+def pull(number, body, created, merged, head, base, head_sha):
+    """A pull request as the work rules read it, from either of GitHub's APIs."""
+    return {"number": number, "body": body or "", "createdAt": created, "mergedAt": merged, "head": head, "base": base,
+            "head_sha": head_sha}
+
+
 class GitHub:
     """Reads issues with the GitHub CLI's GraphQL access (GITHUB_TOKEN in CI, the signed-in account locally)."""
 
@@ -157,9 +166,8 @@ class GitHub:
     def pulls_for_commit(self, sha):
         """The pull requests GitHub associates with a commit (REST commits/{sha}/pulls): the merged pull request that
         brought it, and any open pull request whose head contains it."""
-        return [{"number": p["number"], "body": p.get("body") or "", "createdAt": p["created_at"],
-                 "mergedAt": p.get("merged_at"), "state": p["state"], "head": p["head"]["ref"], "base": p["base"]["ref"],
-                 "head_sha": p["head"]["sha"]}
+        return [pull(p["number"], p.get("body"), p["created_at"], p.get("merged_at"), p["head"]["ref"], p["base"]["ref"],
+                     p["head"]["sha"])
                 for p in self.rest(f"commits/{sha}/pulls", f"the pull requests of commit {sha}")]
 
     @functools.lru_cache(maxsize=None)
@@ -167,8 +175,8 @@ class GitHub:
         """The pull requests in the branch's merge queue, in pulls_for_commit's shape."""
         data = self.graphql(QUEUE_QUERY, branch=branch)
         entries = (((data.get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}).get("nodes") or []
-        return [{"number": pr["number"], "body": pr.get("body") or "", "createdAt": pr["createdAt"], "mergedAt": None,
-                 "state": "open", "head": pr["headRefName"], "base": pr["baseRefName"], "head_sha": pr["headRefOid"]}
+        return [pull(pr["number"], pr.get("body"), pr["createdAt"], None, pr["headRefName"], pr["baseRefName"],
+                     pr["headRefOid"])
                 for pr in (entry.get("pullRequest") for entry in entries) if pr]
 
     def work_check_passed(self, sha):
@@ -235,15 +243,20 @@ def issue_from_graphql(raw):
     )
 
 
+def git(*args, what):
+    """git's output in the repository; Unreadable, saying what could not be read, when git fails."""
+    result = subprocess.run(["git", "-C", str(workitem.ROOT), *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Unreadable(f"could not {what}: {result.stderr.strip()}")
+    return result.stdout
+
+
 def read_file(name, base):
     """eng/work/<name> from the working tree, or from git ref `base`."""
     path = f"eng/work/{name}"
     if base is None:
         return (workitem.ROOT / path).read_text(encoding="utf-8")
-    result = subprocess.run(["git", "-C", str(workitem.ROOT), "show", f"{base}:{path}"], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise Unreadable(f"could not read {path} at {base}: {result.stderr.strip()}")
-    return result.stdout
+    return git("show", f"{base}:{path}", what=f"read {path} at {base}")
 
 
 def read_rule_file(name, base, out):
@@ -324,8 +337,11 @@ def read_enforcement(base):
 
 
 def ref_exists(ref):
-    return subprocess.run(["git", "-C", str(workitem.ROOT), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
-                          capture_output=True).returncode == 0
+    try:
+        git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", what=f"find {ref}")
+    except Unreadable:
+        return False
+    return True
 
 
 def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=None):
@@ -365,28 +381,25 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
     return problems
 
 
+def first_parent_rows(head, *exclude):
+    """Each commit on head's first-parent line that the `exclude` commits do not hold, newest first, as (commit, first
+    parent, second parent); the second parent is None when the commit is not a merge."""
+    out = git("rev-list", "--first-parent", "--parents", head, *[f"^{commit}" for commit in exclude],
+              what=f"list the commits of {head} that {', '.join(exclude) or 'nothing'} does not hold")
+    return [tuple((line.split() + [None, None])[:3]) for line in out.splitlines()]
+
+
 def mainline(base_sha, head_sha, exclude=()):
     """Each commit on the first-parent line from base to head, newest first, as (commit, first parent, second parent):
     the second parent is the head a pull request brought, None when the commit is not a merge. Commits the `exclude`
     commits already hold are left out."""
-    result = subprocess.run(["git", "-C", str(workitem.ROOT), "rev-list", "--first-parent", "--parents",
-                             f"{base_sha}..{head_sha}", *[f"^{commit}" for commit in exclude]], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise Unreadable(f"could not list the commits between {base_sha} and {head_sha}: {result.stderr.strip()}")
-    return [tuple((line.split() + [None, None])[:3]) for line in result.stdout.splitlines()]
-
-
-def git_lines(*args):
-    result = subprocess.run(["git", "-C", str(workitem.ROOT), *args], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise Unreadable(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout.split()
+    return first_parent_rows(head_sha, base_sha, *exclude)
 
 
 @functools.lru_cache(maxsize=None)
 def first_parent_line(branch):
     """Every commit made on a protected branch: its first-parent line (origin/<branch>; the checkout holds every branch)."""
-    return frozenset(git_lines("rev-list", "--first-parent", f"origin/{branch}"))
+    return frozenset(git("rev-list", "--first-parent", f"origin/{branch}", what=f"list the commits of origin/{branch}").split())
 
 
 def line_holding(commit, branch):
@@ -396,47 +409,78 @@ def line_holding(commit, branch):
 
 def moved_from(commit, branch, base):
     """For a commit brought into `branch` on top of `base` (a merge's second parent and first parent, or a pull
-    request's head and base): (source branch, from, to) when it moves work from another protected branch, else None. A promotion brings a commit made on the branch
-    below; a back-merge brings a merge commit made on this branch's tip whose second parent was made on the branch
-    above (eng/backmerge.sh). A feature branch's commits are on no protected branch's first-parent line. The pull
-    requests the move carries are those the commits between from and to bring."""
-    source = line_holding(commit, branch)
-    if source:
-        return source, base, commit
-    parents = git_lines("rev-list", "--parents", "-n", "1", commit)[1:]
-    if len(parents) == 2 and parents[0] in first_parent_line(branch):
-        source = line_holding(parents[1], branch)
+    request's head and base): (source branch, from, to, own changes) when it moves work from another protected branch,
+    else None; own changes is True when commits were added on top of the move.
+    The commit's own first-parent line, down to what the base holds, is read: a promotion reaches a commit made on
+    another protected branch (directly, or under commits made during the move); a back-merge reaches a merge of a commit
+    made on this branch with one made on another (eng/backmerge.sh, or a person finishing one). A feature branch's
+    commits are on no protected branch's first-parent line. The pull requests the move carries are those the commits
+    between from and to bring."""
+    for row, first, second in first_parent_rows(commit, base):
+        source = line_holding(row, branch)
         if source:
-            return source, parents[0], parents[1]
+            return source, base, row, row != commit
+        if second and first in first_parent_line(branch):
+            source = line_holding(second, branch)
+            if source:
+                return source, first, second, row != commit
     return None
 
 
 def merging_pulls(github, commit, second, branch):
     """The pull requests that merged a commit into `branch`: the one whose head is the merge's second parent. GitHub
-    associates a merged commit with the pull request that made it; a merge-queue group's commit with none yet, so the
-    branch's queue entries are read. A commit that is not a merge gives the pull requests GitHub associates with it."""
+    associates a merged commit with the pull request that made it, but not at once, and a merge-queue group's commit
+    with none yet, so the branch's queue entries and then the second parent's own pull requests are read. A commit
+    that is not a merge gives the pull requests GitHub associates with it."""
     pulls = github.pulls_for_commit(commit)
     if second is None:
         return pulls
     return ([pr for pr in pulls if pr["head_sha"] == second]
-            or [pr for pr in github.queued_pulls(branch) if pr["head_sha"] == second])
+            or [pr for pr in github.queued_pulls(branch) if pr["head_sha"] == second]
+            or [pr for pr in github.pulls_for_commit(second) if pr["head_sha"] == second])
 
 
-def brought_pulls(github, base_sha, head_sha, branch, carried=False, exclude=()):
-    """The pull requests the commits between two points of `branch` bring, oldest first, each once. A move (a promotion
-    or a back-merge) also brings every pull request it carried that the branch does not hold yet, found on the source
-    branch's own first-parent line; those are marked carried (each passed work-check when it merged into its own
-    branch)."""
-    found = {}
-    exclude = (*exclude, base_sha)
-    for commit, first, second in reversed(mainline(base_sha, head_sha, exclude[:-1])):
+@dataclass
+class Brought:
+    """What the commits between two points bring: the pull requests, oldest first, each once, and the commits no pull
+    request is found for (a push without one), whose work cannot be checked or recorded."""
+    pulls: list = field(default_factory=list)
+    unlinked: list = field(default_factory=list)
+
+
+def brought_pulls(github, base_sha, head_sha, branch, carried=False, exclude=(), brought=None):
+    """The pull requests the commits between two points of `branch` bring. A move (a promotion or a back-merge) also
+    brings every pull request it carried that the branch does not hold yet, found on the source branch's own
+    first-parent line; those are marked carried (each passed work-check when it merged into its own branch)."""
+    brought = brought or Brought()
+    numbers = {pr["number"] for pr in brought.pulls}
+    for commit, first, second in reversed(mainline(base_sha, head_sha, exclude)):
         moved = moved_from(second, branch, first) if second else None
         if moved:
-            for pr in brought_pulls(github, moved[1], moved[2], moved[0], carried=True, exclude=exclude):
-                found.setdefault(pr["number"], pr)
-        for pr in merging_pulls(github, commit, second, branch):
-            found.setdefault(pr["number"], {**pr, "carried": carried, "move": moved is not None})
-    return list(found.values())
+            brought_pulls(github, moved[1], moved[2], moved[0], True, (*exclude, base_sha), brought)
+            numbers = {pr["number"] for pr in brought.pulls}
+        pulls = merging_pulls(github, commit, second, branch)
+        if not pulls:
+            brought.unlinked.append(commit)
+        for pr in pulls:
+            if pr["number"] not in numbers:
+                brought.pulls.append({**pr, "carried": carried, "move": moved is not None,
+                                      "own_changes": bool(moved and moved[3])})
+                numbers.add(pr["number"])
+    return brought
+
+
+def unlinked_problems(commits, enforcement):
+    """A commit no pull request brought: its work cannot be checked or recorded. Commits made before enforcement started
+    are left alone (requirement existing-working-history)."""
+    start = (enforcement or {}).get("start")
+    problems = []
+    for commit in commits:
+        when = git("show", "-s", "--format=%cI", commit, what=f"read the date of {commit}").strip()
+        if start is None or when >= start:
+            problems.append(f"Commit {commit[:12]} reached the branch without a pull request, so its work cannot be "
+                            "checked or recorded. Bring changes through a pull request with a Work: block.")
+    return problems
 
 
 def check_carried(github, pulls, enforcement):
@@ -447,7 +491,7 @@ def check_carried(github, pulls, enforcement):
     start = (enforcement or {}).get("start")
     exempt = exempt_prs(enforcement)
     for pr in pulls:
-        if pr.get("move") and not pullrequest.has_work_block(pr["body"]):
+        if pr.get("move") and not pr.get("own_changes") and not pullrequest.has_work_block(pr["body"]):
             continue  # a move's own block is needed only for a change made during the move
         work = pullrequest.read_work_block(pr["body"])
         entries += [(pr["number"], entry) for entry in work.entries]
@@ -521,6 +565,8 @@ def main(argv=None, github=None, out=sys.stdout):
     span.add_argument("--branch", required=True, choices=PROTECTED_BRANCHES, help="the branch the commits are on")
     span.add_argument("--queue", action="store_true", help="recheck each pull request in full (merge queue)")
     span.add_argument("--record", help="write the work the commits bring, as JSON, for the run record")
+    pulls = commands.add_parser("pulls", help="print, as JSON, the numbers of the pull requests GitHub associates with a commit")
+    pulls.add_argument("--commit", required=True)
     complete = commands.add_parser("complete", help="write the completion records a push to working earns")
     complete.add_argument("--base-sha", required=True)
     complete.add_argument("--head-sha", required=True)
@@ -531,6 +577,13 @@ def main(argv=None, github=None, out=sys.stdout):
     complete.add_argument("--post", action="store_true")
     args = parser.parse_args(argv)
     github = github or GitHub()
+    if args.command == "pulls":
+        try:
+            print(json.dumps([pr["number"] for pr in github.pulls_for_commit(args.commit)]), file=out)
+        except Unreadable as error:
+            print(str(error), file=out)
+            return 2
+        return 0
     try:
         vocabulary = workitem.Vocabulary.read(read_rule_file("vocabulary.yaml", args.base, out))
         people = workitem.read_people(read_rule_file("people.yaml", args.base, out))
@@ -544,7 +597,7 @@ def main(argv=None, github=None, out=sys.stdout):
         if args.command == "pr":
             return report_pull_request(github, args, vocabulary, people, out)
         if args.command == "complete":
-            pending = completion_records(github, brought_pulls(github, args.base_sha, args.head_sha, args.branch),
+            pending = completion_records(github, brought_pulls(github, args.base_sha, args.head_sha, args.branch).pulls,
                                          args.head_sha, args.run, args.attempt, people)
             for number, comment in pending:
                 print(f"#{number}:\n{comment}\n", file=out)
@@ -598,22 +651,25 @@ def report_pull_request(github, args, vocabulary, people, out):
     else:
         # Step 9: a promotion or back-merge carries the work of the pull requests it brings; its own Work: block is
         # needed only for a change made during the move.
-        problems, carried = check_carried(github, brought_pulls(github, moved[1], moved[2], moved[0], carried=True),
-                                          enforcement)
+        brought = brought_pulls(github, moved[1], moved[2], moved[0], carried=True)
+        problems, carried = check_carried(github, brought.pulls, enforcement)
+        problems += unlinked_problems(brought.unlinked, enforcement)
         entries += carried
-        if pullrequest.has_work_block(body):
+        if pullrequest.has_work_block(body) or moved[3]:
             problems += check_pull_request(github, body, opened_at, vocabulary, people, branch)
     return finish(label, problems, enforcement, out, args.record, [args.number] if args.number else [], entries)
 
 
 def report_range(github, args, vocabulary, people, out):
     enforcement = read_enforcement(args.base)
-    pulls = brought_pulls(github, args.base_sha, args.head_sha, args.branch)
+    brought = brought_pulls(github, args.base_sha, args.head_sha, args.branch)
+    pulls = brought.pulls
     label = f"the {len(pulls)} pull request(s) between {args.base_sha[:12]} and {args.head_sha[:12]}"
     # The work moves and carried pull requests bring passed when it merged into its own branch, and is checked as
     # carried work; in the merge queue each pull request the group merges here directly is checked again in full.
     direct = [pr for pr in pulls if not pr["carried"] and not pr["move"]] if args.queue else []
     problems, entries = check_carried(github, [pr for pr in pulls if pr not in direct], enforcement)
+    problems += unlinked_problems(brought.unlinked, enforcement)
     for pr in direct:
         entries += [(pr["number"], entry) for entry in pullrequest.read_work_block(pr["body"]).entries]
         if pr["number"] not in exempt_prs(enforcement):

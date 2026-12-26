@@ -19,8 +19,6 @@
 #   head_sha           the build's head commit: on a pull_request event the pull request's head, read from the event
 #                      payload (pull_request.head.sha), never GitHub's temporary merge commit; otherwise the checkout
 #   checkout_sha       the commit checked out where the recording ran (git rev-parse HEAD)
-#   tree_sha           that checkout's source tree (git rev-parse HEAD^{tree}): what was built, which the release compares
-#                      with its own before it publishes the recording
 #   recording_sha256   the SHA-256 of the recording; null when the run left no recording
 #   result             PASS or FAIL, the .txt's RESULT
 # JSON is written and read with Perl's core JSON::PP and Digest::SHA: eng/run-diagnostics.sh already needs Perl on every
@@ -52,12 +50,11 @@ if $windows && [ -n "$event_path" ]; then event_path="$(cygpath -u "$event_path"
 # Each git call is its own command, so set -e stops the script when one fails.
 script_blob="$(git -C "$REPOSITORY" hash-object -- "$NAME")"
 checkout="$(git -C "$REPOSITORY" rev-parse HEAD)"
-tree="$(git -C "$REPOSITORY" rev-parse 'HEAD^{tree}')"
 
 # The sidecar appears whole or not at all.
 trap 'rm -f "$SIDECAR.partial"' EXIT
 SIDECAR_OS="$OS" SIDECAR_RID="$RID" SIDECAR_SCRIPT="$NAME" SIDECAR_SCRIPT_FILE="$REPOSITORY/$NAME" \
-SIDECAR_SCRIPT_BLOB="$script_blob" SIDECAR_VERSION="${versions[0]}" SIDECAR_CHECKOUT="$checkout" SIDECAR_TREE="$tree" \
+SIDECAR_SCRIPT_BLOB="$script_blob" SIDECAR_VERSION="${versions[0]}" SIDECAR_CHECKOUT="$checkout" \
 SIDECAR_RECORDING="$RECORDING" SIDECAR_RESULT="$RESULT" SIDECAR_EVENT_PATH="$event_path" \
   perl -MJSON::PP -MDigest::SHA -e '
     use strict;
@@ -99,7 +96,7 @@ SIDECAR_RECORDING="$RECORDING" SIDECAR_RESULT="$RESULT" SIDECAR_EVENT_PATH="$eve
       os => $ENV{SIDECAR_OS}, rid => $ENV{SIDECAR_RID}, script => $script, script_blob => $ENV{SIDECAR_SCRIPT_BLOB},
       features => \@features, version => $ENV{SIDECAR_VERSION}, run_id => number("GITHUB_RUN_ID"),
       run_attempt => number("GITHUB_RUN_ATTEMPT"), event => $event, head_sha => $head,
-      checkout_sha => $ENV{SIDECAR_CHECKOUT}, tree_sha => $ENV{SIDECAR_TREE}, recording_sha256 => $sha256, result => $ENV{SIDECAR_RESULT},
+      checkout_sha => $ENV{SIDECAR_CHECKOUT}, recording_sha256 => $sha256, result => $ENV{SIDECAR_RESULT},
     );
     print JSON::PP->new->canonical->pretty->encode(\%sidecar);
   ' > "$SIDECAR.partial"

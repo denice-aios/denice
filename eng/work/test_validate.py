@@ -4,6 +4,7 @@ Run: python3 -IB eng/work/test_validate.py (needs the pinned yq, eng/devsetup.sh
 import contextlib
 import importlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -166,6 +167,17 @@ class IssueCommand(unittest.TestCase):
         code, out = run(FakeGitHub(raw), "issue", "410")
         self.assertEqual(code, 1)
         self.assertIn("#410: the issue has no denice-work block", out)
+        # Every required field counts as missing (section 1.5).
+        self.assertIn("PROBLEM #410 has no public summary. Add \"summary:\" to its denice-work block and approve it.", out)
+        self.assertGreater(out.count("PROBLEM #410"), 3, out)
+
+
+class PullsCommand(unittest.TestCase):
+    def test_prints_the_pull_requests_of_a_commit(self):
+        github = FakeGitHub()
+        github.commits = {"m1": [merged(482, GOOD_BODY)]}
+        self.assertEqual(run(github, "pulls", "--commit", "m1"), (0, "[482]\n"))
+        self.assertEqual(run(github, "pulls", "--commit", "other"), (0, "[]\n"))
 
 
 class RequestCommand(unittest.TestCase):
@@ -215,15 +227,26 @@ class Vocabulary(unittest.TestCase):
     def test_a_base_without_the_rules_reads_them_from_the_change_before_enforcement(self):
         # The change that adds eng/work, and each branch's first promotion after it: the base has no rule files and no
         # eng/work/enforcement.json, so the rules are read from the change and nothing blocks.
-        with History() as history, history.published():
-            raw = node(410, "Feature", TABS)
-            with patch.object(validate.workitem, "ROOT", HERE.parents[1]), \
-                    patch.object(validate, "ref_exists", return_value=True), \
-                    patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(
-                        encoding="utf-8") if base is None else (_ for _ in ()).throw(validate.Unreadable(f"no {name}"))):
-                code, out = run(FakeGitHub(raw), "issue", "410", "--base", history.base)
+        with History() as history:
+            Path(history.root, "eng/work").mkdir(parents=True)
+            for name in ("vocabulary.yaml", "people.yaml"):
+                shutil.copy(HERE / name, Path(history.root, "eng/work", name))
+            history.git("checkout", "-q", "working")
+            history.git("add", "eng")
+            history.commit("Add the work rules")
+            with history.published():
+                code, out = run(FakeGitHub(node(410, "Feature", TABS)), "issue", "410", "--base", history.base)
+                history.head(history.tip("working"), "start enforcement")
+                Path(history.root, "eng/work/enforcement.json").write_text('{"start": "2026-12-01T00:00:00Z"}')
+                history.git("add", "eng")
+                history.commit("Start enforcement without the rule files")
+                history.git("rm", "-q", "eng/work/vocabulary.yaml")
+                started = history.commit("remove the vocabulary")
+                refused, said = run(FakeGitHub(node(410, "Feature", TABS)), "issue", "410", "--base", started)
         self.assertEqual(code, 0, out)
-        self.assertIn("NOTE eng/work/vocabulary.yaml is not at", out)
+        self.assertIn(f"NOTE eng/work/vocabulary.yaml is not at {history.base}", out)
+        self.assertEqual(refused, 2, "once enforcement starts at the base, its rule files are required")
+        self.assertIn("could not read eng/work/vocabulary.yaml", said)
 
 
 OPENED = "2026-12-22T09:00:00Z"
@@ -406,8 +429,7 @@ class PullRequestCommand(unittest.TestCase):
 
 
 def merged(number, body_, merged_at="2026-12-23T09:00:00Z", head="x", base="working"):
-    return {"number": number, "body": body_, "createdAt": "2026-12-22T09:00:00Z", "mergedAt": merged_at, "state": "closed",
-            "head": head, "base": base, "head_sha": f"head-{number}"}
+    return validate.pull(number, body_, "2026-12-22T09:00:00Z", merged_at, head, base, f"head-{number}")
 
 
 class History:
@@ -545,11 +567,56 @@ class Promotions(unittest.TestCase):
             with history.published():
                 self.assertIsNone(validate.moved_from(head, "working", history.base))
 
+    def test_a_promotion_with_a_commit_of_its_own_is_a_move_that_needs_its_own_block(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            fix = history.head(history.tip("working"), "a fix made during the promotion")
+            github = history.github()
+            github.pulls[500] = {"number": 500, "body": "Promote working to fast", "createdAt": OPENED,
+                                 "baseRefName": "fast", "headRefName": "x", "baseRefOid": history.tip("fast"), "headRefOid": fix}
+            with history.published(), rules()[0], rules()[1]:
+                self.assertEqual(validate.moved_from(fix, "fast", history.tip("fast"))[0::3], ("working", True))
+                code, out = run(github, "pr", "--number", "500", "--base", "origin/fast")
+        self.assertEqual(code, 1)
+        self.assertIn('The description has no "Work:" block', out)
+
+    def test_a_back_merge_a_person_finished_is_a_move_that_needs_its_own_block(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            history.merge("fast", history.head(history.tip("fast"), "urgent fix"), merged(600, GOOD_BODY, base="fast"))
+            working_with(history, merged(483, GOOD_BODY))
+            history.git("checkout", "-q", "--detach", history.tip("working"))
+            history.git("merge", "-q", "--no-ff", "-m", "Back-merge fast into working", history.tip("fast"))
+            finished = history.commit("resolve what the back-merge could not")
+            before = history.tip("working")
+            history.merge("working", finished, merged(700, "Back-merge fast into working"))
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                self.assertEqual(validate.moved_from(finished, "working", before)[0::3], ("fast", True))
+                code, out = run(history.github(), "range", "--base-sha", before, "--head-sha", history.tip("working"),
+                                "--base", "origin/working", "--branch", "working")
+        self.assertEqual(code, 1)
+        self.assertIn('PR #700: The description has no "Work:" block', out)
+        self.assertIn("brought: PR #600 completes #410", out)
+
+    def test_a_commit_no_pull_request_brought_is_reported(self):
+        with History() as history:
+            before = history.tip("working")
+            history.git("checkout", "-q", "working")
+            direct = history.commit("pushed straight to working")
+            with history.published(), rules()[0], rules()[1]:
+                code, out = run(history.github(), "range", "--base-sha", before, "--head-sha", direct,
+                                "--base", "origin/working", "--branch", "working", "--record", f"{history.root}/work.json")
+                record = json.loads(Path(history.root, "work.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertIn(f"Commit {direct[:12]} reached the branch without a pull request", out)
+        self.assertEqual(record["pull_requests"], [])
+
     def test_merge_queue_rechecks_each_pull_request(self):
         with History() as history:
             head = history.head(history.tip("working"), "change")
             github = history.github(*feature_and_task(approve_task=False))
-            github.queue["working"] = [{**merged(482, GOOD_BODY, merged_at=None), "head_sha": head, "state": "open"}]
+            github.queue["working"] = [{**merged(482, GOOD_BODY, merged_at=None), "head_sha": head}]
             # The queue's group commit: working's tip and the pull request's head, which GitHub associates with nothing.
             history.git("checkout", "-q", "working")
             history.git("merge", "-q", "--no-ff", "-m", "Merge pull request #482 (queue)", head)

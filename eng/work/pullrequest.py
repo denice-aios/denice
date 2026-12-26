@@ -27,8 +27,13 @@ class WorkBlock:
     problems: list = field(default_factory=list)
 
 
+def work_block_start(lines):
+    """The index of the description's `Work:` line, or None."""
+    return next((i for i, line in enumerate(lines) if line.strip() == "Work:"), None)
+
+
 def has_work_block(body):
-    return any(line.strip() == "Work:" for line in (body or "").splitlines())
+    return work_block_start((body or "").splitlines()) is not None
 
 
 def read_work_block(body):
@@ -36,7 +41,7 @@ def read_work_block(body):
     then `Impact:` and `Verification:` lines. Closing keywords and titles are never read."""
     block = WorkBlock()
     lines = (body or "").splitlines()
-    start = next((i for i, line in enumerate(lines) if line.strip() == "Work:"), None)
+    start = work_block_start(lines)
     if start is None:
         block.problems.append("The description has no \"Work:\" block naming the issues this pull request completes or "
                               "contributes to.")

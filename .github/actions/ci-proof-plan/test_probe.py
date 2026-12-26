@@ -19,7 +19,6 @@ import outcome  # noqa: E402
 import plan  # noqa: E402
 from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
                    read_request, resolve, system_units)
-import proofs  # noqa: E402
 from proofs import Lookup, load_yaml, origin  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -541,7 +540,7 @@ class TestReuse(unittest.TestCase):
                        WORKFLOW=".github/workflows/ci.yml", GITHUB_WORKSPACE=str(ROOT), GITHUB_REPOSITORY="test/repo",
                        GITHUB_REPOSITORY_ID="1", GITHUB_RUN_ID="123")
             found = lambda uid, key, **options: (hit, "matching passing proof") if uid.endswith("/Denice.Engine.Tests") else (None, "no proof")
-            with patch.dict(os.environ, env), patch.object(proofs.Lookup, "find", side_effect=found), \
+            with patch.dict(os.environ, env), patch.object(Lookup, "find", side_effect=found), \
                     contextlib.chdir(directory), contextlib.redirect_stdout(io.StringIO()):
                 runpy.run_path(str(ROOT / ".github/actions/ci-test-reuse/reuse.py"))
             restored = work / "TestResults/win-x64/Denice.Engine.Tests"

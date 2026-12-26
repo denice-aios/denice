@@ -177,6 +177,7 @@ jobs:
     permissions:
       contents: read
       actions: read              # version file lookup and download across runs
+      pull-requests: read        # a push's pull requests, for ci-source.json
     outputs:
       height: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).height || steps.id.outputs.height }}
       patch: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).patch || steps.id.outputs.patch }}
@@ -229,6 +230,7 @@ jobs:
           SOURCE_RUN_ID: ${{ github.run_id }}
           SOURCE_PR: ${{ github.event.pull_request.number || 0 }}
           SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # The base is the one the checkout was made on, a commit of the pull request's base branch: the event's base.sha is
           # the base GitHub recorded for the pull request and is not updated when the branch moves, and the GPU jobs check
@@ -239,8 +241,12 @@ jobs:
             branch="origin/$GITHUB_BASE_REF"
           fi
           SOURCE_BASE="$(eng/checkout-base.sh "$SOURCE_HEAD" HEAD "$branch")"
+          # A push names no pull request in its event: the pull requests GitHub associates with the pushed commit (the
+          # merged one for a merge commit). Other events record none here; a pull request's own number is `pr`.
+          pulls='[]'
+          if [ "$GITHUB_EVENT_NAME" = push ]; then pulls="$(python3 -IB eng/work/validate.py pulls --commit "$GITHUB_SHA")"; fi
           mkdir -p "$RUNNER_TEMP/denice-media-source"
-          jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$SOURCE_PR" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,run_attempt:$attempt,pr:$pr,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
+          jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$SOURCE_PR" --argjson pulls "$pulls" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,run_attempt:$attempt,pr:$pr,pull_requests:$pulls,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
       - name: Retain immutable ordinary CI source provenance
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2560,9 +2566,9 @@ jobs:
         # macOS runs on every releasing stage (fast, dev, main); Linux and Windows on the stages whose plan holds their GPU unit (run here or restored
         # from its proof). Each one expected must be present, and is taken by its sidecar (docs/feature-release-tracking-spec.html:
         # "The release job takes recordings only by their sidecar"; "Verify the published file against the recorded hash"):
-        # eng/check-recording.py requires the sidecar's result to be PASS, the .mp4 to be the recording it names by its
-        # SHA-256, and the recorded build to have this release's source tree, so a recording restored from other source
-        # is never published. The sidecar is published beside the .mp4 and .txt.
+        # eng/check-recording.py requires the sidecar's result to be PASS and the .mp4 to be the recording it names by its
+        # SHA-256. The sidecar is published beside the .mp4 and .txt, so the recording keeps the identity of the build
+        # that made it even when a later release reuses it.
         env:
           UNITS: ${{ needs.plan.outputs.units }}
         run: |
@@ -2575,7 +2581,7 @@ jobs:
             for file in "diagnostics-$os.json" "diagnostics-$os.mp4" "diagnostics-$os.txt"; do
               [ -s "$from/$file" ] || { echo "::error::Missing $file from diagnostics-$os — refusing to publish."; exit 1; }
             done
-            if ! problems="$(python3 -IB eng/check-recording.py "$from/diagnostics-$os.json" --recording "$from/diagnostics-$os.mp4" --source "$GITHUB_SHA")"; then
+            if ! problems="$(python3 -IB eng/check-recording.py "$from/diagnostics-$os.json" --recording "$from/diagnostics-$os.mp4")"; then
               echo "::error::diagnostics-$os is not a passing recording named by its sidecar — refusing to publish: ${problems//$'\n'/; }"
               exit 1
             fi
