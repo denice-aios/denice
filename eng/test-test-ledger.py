@@ -39,12 +39,12 @@ rust_test_monikers = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rust_test_monikers)
 
 TARGETS = ("linux-x64", "win-x64")
-RUNS = {"A": 100, "B": 200, "C": 300, "D": 400, "X": 999}
+RUNS = {"A": 100, "B": 200, "C": 300, "D": 400, "E": 500, "X": 999}
 DATES = {"A": "2026-12-21T09:00:00Z", "B": "2026-12-22T09:00:00Z", "C": "2026-12-23T09:00:00Z",
-         "D": "2026-12-25T09:00:00Z", "X": "2026-12-26T09:00:00Z"}
+         "D": "2026-12-25T09:00:00Z", "E": "2026-12-26T15:00:00Z", "X": "2026-12-26T09:00:00Z"}
 WORK = {"A": [], "B": [{"pr": 308, "issue": 410, "role": "completes", "requirements": ["tabs-r3"]}],
         "C": [{"pr": 309, "issue": 411, "role": "contributes", "requirements": []}],
-        "D": [{"pr": 312, "issue": 410, "role": "contributes", "requirements": ["tabs-r4"]}], "X": []}
+        "D": [{"pr": 312, "issue": 410, "role": "contributes", "requirements": ["tabs-r4"]}], "E": [], "X": []}
 PRS = {"D": 312}
 P = "Denice.Tests"
 K, OLD, PARSES = f"{P}.RestoreTabsTests.KeepsOrder", f"{P}.RestoreTabsTests.Old", f"{P}.ParserTests.Parses"
@@ -75,6 +75,7 @@ class History:
         self.git("checkout", "-q", "-b", "side", self.commits["A"])
         self.commit("X", {"X.txt": "X"})
         self.git("checkout", "-q", "working")
+        self.commit("E", {"E.txt": "E"})
         self.work = self.root / "work"
         self.work.mkdir()
 
@@ -109,8 +110,10 @@ class History:
                 "reason": reason, "run": RUNS[name], "status": status}
 
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
-              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER):
-        """Runs `build` for one of the story's builds; (exit code, ledger or None, error output)."""
+              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None):
+        """Runs `build` for one of the story's builds; (exit code, ledger or None, error output). monikers is True for
+        the fixture workspace's report, a path for another report, or False for none; rust_list replaces the build's
+        own nextest list."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
         listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1}))
@@ -126,10 +129,11 @@ class History:
         for rid, path in catalogs if catalogs is not None else [(rid, files / f"catalog-{P}-{rid}.json") for rid in TARGETS
                                                                 if (files / f"catalog-{P}-{rid}.json").is_file()]:
             arguments += ["--catalog", rid, str(path)]
-        if (files / "nextest-list-linux-x64.json").is_file():
-            arguments += ["--rust-list", "linux-x64", str(files / "nextest-list-linux-x64.json")]
+        rust_list = rust_list or files / "nextest-list-linux-x64.json"
+        if rust_list.is_file():
+            arguments += ["--rust-list", "linux-x64", str(rust_list)]
         if monikers:
-            arguments += ["--rust-monikers", str(self.monikers())]
+            arguments += ["--rust-monikers", str(self.monikers() if monikers is True else monikers)]
         for path in results if results is not None else sorted(files.glob("*tests-*.json")):
             arguments += ["--results", str(path)]
         if recovered:
@@ -546,6 +550,145 @@ class Inputs(unittest.TestCase):
                                                 "tests": [{"project": "p", "method": "m"}]}), [])
         self.assertEqual(len(ledger.shape_problems({"schema": 1, "commit": "x", "run": {}, "tests": [{"method": 1}]})), 3)
         self.assertEqual(ledger.shape_problems([]), ["test-ledger.json is not a schema 1 test ledger."])
+
+
+RUST_RENAMES = FIXTURE / "rust-renames"
+SESSION = "session::tests::"
+
+
+class RustRenames(unittest.TestCase):
+    """The spec's Rust rename form, from the source lines to the ledger: "a Rust test names it with a /// RenamedFrom:
+    <old test path> comment immediately above the test ... the previous name must match exactly one former test, a
+    wrong or ambiguous reference is rejected, and the marker may stay on later builds without changing the history".
+    eng/fixtures/test-ledger/rust-renames/<build>/rust/ is each build's Rust workspace, read by eng/rust-test-monikers.py
+    into the report the ledger takes, beside the build's nextest list and results:
+      A  keeps_order (the history already merged)
+      B  adds duplicate_addresses (Checks: tabs-r3)
+      C  renames it to duplicate_tabs (RenamedFrom: session::tests::duplicate_addresses)
+      D  renames it to duplicate_tabs_reopen (RenamedFrom: session::tests::duplicate_tabs)
+      E  D's sources again: the marker stays."""
+
+    def build(self, history, name, candidates, source=None, tree=None):
+        """One build from its Rust sources: the monikers report of `tree` (default: the build's fixture workspace), the
+        build's nextest list (for another tree, the list of the tests the report names) and its results."""
+        folder = RUST_RENAMES / (source or name)
+        report = rust_test_monikers.read(tree or folder / "rust")
+        monikers = history.work / f"rust-monikers-{name}.json"
+        monikers.write_text(json.dumps(report))
+        listing = folder / "nextest-list-linux-x64.json"
+        if tree is not None:
+            listing = history.work / f"nextest-list-{name}.json"
+            listing.write_text(json.dumps({"rust-build-meta": {}, "test-count": sum(map(len, report["tests"].values())),
+                                           "rust-suites": {binary: {"binary-id": binary, "status": "listed", "testcases": {
+                                               test: {"kind": "test", "ignored": False, "filter-match": {"status": "matches"}}
+                                               for test in tests}} for binary, tests in report["tests"].items()}}))
+        else:
+            listed = json.loads(listing.read_text())["rust-suites"]
+            self.assertEqual({b: sorted(s["testcases"]) for b, s in listed.items()},
+                             {b: sorted(t) for b, t in report["tests"].items()}, "the sources and the list agree")
+        results = [] if tree is not None else [folder / "rust-tests-linux-x64.json"]
+        return history.build(name, candidates, catalogs=[], results=results, monikers=monikers, rust_list=listing)
+
+    def chain(self, history, upto="E"):
+        documents = {}
+        for name, before in (("A", None), ("B", "A"), ("C", "B"), ("D", "C"), ("E", "D")):
+            code, documents[name], err = self.build(history, name, [history.candidate(before)] if before else [],
+                                                    source="D" if name == "E" else None)
+            self.assertEqual(code, 0, (name, err))
+            if name == upto:
+                return documents
+
+    def variant(self, history, source, edit):
+        """A copy of a build's Rust workspace with its session tests edited."""
+        tree = history.work / f"variant-{source}"
+        shutil.copytree(RUST_RENAMES / source / "rust", tree, dirs_exist_ok=True)
+        tests = tree / "crates/denice-core/src/session_tests.rs"
+        tests.write_text(edit(tests.read_text()))
+        return tree
+
+    def test_one_rename_keeps_the_history(self):
+        with History() as history:
+            documents = self.chain(history, "C")
+            introduced_b = history.facts("B")
+        renamed = test(documents["C"], CORE, SESSION + "duplicate_tabs")
+        self.assertEqual((renamed["introduced"], renamed["previous-names"], renamed["renamed-from"], renamed["language"]),
+                         (introduced_b, [SESSION + "duplicate_addresses"], SESSION + "duplicate_addresses", "rust"))
+        self.assertEqual(renamed["first-run"]["run"], 200)
+        self.assertEqual(renamed["monikers"], ["tabs-r3"])
+        self.assertNotIn(SESSION + "duplicate_addresses", {entry["method"] for entry in documents["C"]["tests"]},
+                         "the old name moves with the test; it is not removed")
+
+    def test_a_chain_of_two_renames_across_three_builds(self):
+        with History() as history:
+            documents = self.chain(history, "D")
+            introduced_b = history.facts("B")
+        chained = test(documents["D"], CORE, SESSION + "duplicate_tabs_reopen")
+        self.assertEqual((chained["introduced"], chained["previous-names"]),
+                         (introduced_b, [SESSION + "duplicate_addresses", SESSION + "duplicate_tabs"]))
+        self.assertEqual(chained["first-run"], test(documents["B"], CORE, SESSION + "duplicate_addresses")["first-run"])
+
+    def test_the_marker_left_on_a_later_build_changes_nothing(self):
+        with History() as history:
+            documents = self.chain(history, "E")
+        self.assertEqual(documents["E"]["tests"], documents["D"]["tests"])
+        self.assertEqual(test(documents["E"], CORE, SESSION + "duplicate_tabs_reopen")["renamed-from"],
+                         SESSION + "duplicate_tabs")
+
+    def test_a_wrong_reference_is_rejected(self):
+        """No former test of that name in the test's own binary: a name that never existed, and a name that exists only
+        in another binary (a Rust rename stays inside its test binary)."""
+        with History() as history:
+            self.chain(history, "B")
+            tree = self.variant(history, "C", lambda text: text.replace("RenamedFrom: session::tests::duplicate_addresses",
+                                                                         "RenamedFrom: session::tests::never_existed"))
+            entry = tree / "crates/denice-entry/src/main.rs"
+            entry.write_text(entry.read_text().replace("fn starts() {}", "fn starts() {}\n\n    /// RenamedFrom: "
+                                                       "session::tests::keeps_order\n    #[test]\n    fn moved() {}"))
+            code, document, err = self.build(history, "C", [history.candidate("B")], tree=tree)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"{CORE} {SESSION}duplicate_tabs names RenamedFrom '{SESSION}never_existed', which matches 0 former "
+                      "tests, not exactly one", err)
+        self.assertIn(f"{ENTRY} tests::moved names RenamedFrom '{SESSION}keeps_order', which matches 0 former tests", err)
+        for project, method in ((CORE, SESSION + "duplicate_tabs"), (ENTRY, "tests::moved")):
+            entry = test(document, project, method)
+            self.assertEqual((entry["introduced"], entry["introduced-unknown"]), (None, ledger.UNRESOLVED))
+
+    def test_an_ambiguous_reference_is_rejected(self):
+        """Two tests claiming one former name: neither takes its history."""
+        with History() as history:
+            self.chain(history, "B")
+            tree = self.variant(history, "C", lambda text: text + "\n/// RenamedFrom: session::tests::duplicate_addresses\n"
+                                                                    "#[test]\nfn duplicate_tabs_too() {}\n")
+            code, document, err = self.build(history, "C", [history.candidate("B")], tree=tree)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"all name RenamedFrom '{SESSION}duplicate_addresses'", err)
+        for method in ("duplicate_tabs", "duplicate_tabs_too"):
+            self.assertEqual(test(document, CORE, SESSION + method)["introduced-unknown"], ledger.UNRESOLVED)
+
+    def test_a_rejected_renamed_from_line_leaves_the_test_unresolved(self):
+        with History() as history:
+            self.chain(history, "B")
+            tree = self.variant(history, "C", lambda text: text.replace(
+                "/// RenamedFrom: session::tests::duplicate_addresses\n",
+                "/// RenamedFrom: session::tests::duplicate_addresses\n/// RenamedFrom: session::tests::keeps_order\n"))
+            code, document, err = self.build(history, "C", [history.candidate("B")], tree=tree)
+        self.assertEqual(code, 1, err)
+        self.assertIn("the test has 2 RenamedFrom lines; a test is renamed from one name", err)
+        renamed = test(document, CORE, SESSION + "duplicate_tabs")
+        self.assertEqual((renamed["renamed-from"], renamed["introduced-unknown"]), ("unavailable", ledger.UNRESOLVED))
+
+    def test_a_rename_without_its_marker_is_a_removal_and_a_new_test(self):
+        """The spec: "A rename without its marker cannot be inferred reliably and appears as one removal and one new
+        test". The ledger records exactly that and infers nothing."""
+        with History() as history:
+            self.chain(history, "B")
+            tree = self.variant(history, "C", lambda text: text.replace(
+                "/// RenamedFrom: session::tests::duplicate_addresses\n", ""))
+            code, document, err = self.build(history, "C", [history.candidate("B")], tree=tree)
+            facts_c = history.facts("C")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(test(document, CORE, SESSION + "duplicate_addresses")["removed"], facts_c)
+        self.assertEqual(test(document, CORE, SESSION + "duplicate_tabs")["introduced"], facts_c)
 
 
 class FakeGitHub:

@@ -10,23 +10,32 @@ It reads every test target of the workspace's member crates (rust/Cargo.toml [wo
 [[test]] path), and follows `mod name;` declarations, #[path] included, through the module tree as rustc does. A test is
 a function with the attribute #[test]; its doc lines are the `///` comments and #[doc = "..."] attributes above it. Each
 doc line that starts with `Checks:` names one moniker (rust/lints R13, C# DN0124): what follows, trimmed, must match
-eng/work/workitem.py MONIKER whole.
+eng/work/workitem.py MONIKER whole. A doc line that starts with `RenamedFrom:` names the test's previous name, the
+spec's Rust form of a test rename: "a Rust test names it with a /// RenamedFrom: <old test path> comment immediately
+above the test, beside its /// Checks: lines". The old test path is the test's former path within its test binary, as
+nextest names it (module path and function, e.g. version::tests::duplicate_addresses); a test has at most one.
 
 Output, schema 1 (PROVISIONAL), keyed the way cargo nextest list names a test, so the ledger and the results join by
 (binary id, test name):
   {"schema": 1,
    "tests": {"<binary id>": {"<module path>::<function>": [valid monikers, in source order, each once]}},
    "malformed": [{"binary", "file", "line", "test", "text"}],   each Checks line whose text is no valid moniker
-   "problems": [sentences]}                                      a module file that cannot be found or read
+   "problems": [sentences],                                      a module file that cannot be found or read
+   "renamed-from": {"<binary id>": {"<test path>": "<old test path>"}},   each test that names its previous name
+   "renamed-from-problems": [{"binary", "file", "line", "problem", "test", "text"}]}
+                                each RenamedFrom line that is malformed, a second one on a test, or not directly above
+                                a #[test] function (test is then null)
 The binary id is nextest's: the package name for its library's tests, <package>::bin/<name> for a binary's,
 <package>::<name> for an integration test's. Every test is listed, with [] when it names no requirement. A malformed
-moniker is reported, never dropped silently and never guessed into a valid one; the file is still written, and the exit
-code is 1 when anything is malformed or a module cannot be read, else 0.
+moniker or RenamedFrom line is reported, never dropped silently and never guessed into a valid one; a test whose
+RenamedFrom lines are wrong gets no renamed-from value, only its problems. The file is still written, and the exit code
+is 1 when anything is malformed or misplaced or a module cannot be read, else 0.
 """
 import argparse
 import importlib
 import json
 from pathlib import Path
+import re
 import sys
 import tomllib
 
@@ -40,6 +49,32 @@ coverage_record = importlib.import_module("coverage_record")
 
 SCHEMA = 1
 CHECKS_LINE = "Checks:"
+RENAMED_LINE = "RenamedFrom:"
+# A test's path within its test binary, as nextest names a #[test] function: module names and the function, by "::".
+TEST_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+class Report:
+    """What the reading finds, in the output's parts."""
+
+    def __init__(self):
+        self.tests, self.malformed, self.problems, self.renamed, self.renamed_problems = {}, [], [], {}, []
+
+    def renamed_problem(self, binary, path, line, test, text, problem):
+        self.renamed_problems.append({"binary": binary, "file": str(path), "line": line, "problem": problem, "test": test,
+                                      "text": text})
+
+    def document(self):
+        return {"malformed": self.malformed, "problems": self.problems,
+                "renamed-from": {binary: dict(sorted(tests.items())) for binary, tests in sorted(self.renamed.items())},
+                "renamed-from-problems": self.renamed_problems, "schema": SCHEMA,
+                "tests": {binary: dict(sorted(tests.items())) for binary, tests in sorted(self.tests.items())}}
+
+
+def doc_line(text, start):
+    """What follows `start` on a doc line that begins with it, trimmed; None for any other line."""
+    named = text.strip()
+    return named[len(start):].strip() if named.startswith(start) else None
 
 
 # --- tokens -------------------------------------------------------------------------------------------------------------
@@ -161,11 +196,19 @@ class Source:
         base = self.path.parent if self.owns_directory else self.path.parent / self.path.stem
         return base.joinpath(*inline)
 
-    def read(self, binary, found, problems, malformed):
+    def unclaimed(self, binary, docs, report):
+        """Reports each RenamedFrom line of a doc block that no #[test] function takes: it is misplaced."""
+        for text, line in docs:
+            named = doc_line(text, RENAMED_LINE)
+            if named is not None:
+                report.renamed_problem(binary, self.path, line, None, named,
+                                       "a RenamedFrom line is not directly above a #[test] function")
+
+    def read(self, binary, report):
         try:
             items = tokens(self.path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as error:
-            problems.append(f"{self.path} cannot be read: {error}")
+            report.problems.append(f"{self.path} cannot be read: {error}")
             return
         inline, scopes, attributes, docs = [], [], [], []
         i = 0
@@ -188,8 +231,9 @@ class Source:
             elif (kind, value) == ("ident", "mod") and i + 1 < len(items) and items[i + 1][0] == "ident":
                 name = items[i + 1][1]
                 after = items[i + 2][1] if i + 2 < len(items) else None
+                self.unclaimed(binary, docs, report)
                 if after == ";":
-                    self.declare(name, attributes, inline, binary, found, problems, malformed)
+                    self.declare(name, attributes, inline, binary, report)
                     i += 2
                 elif after == "{":
                     inline.append(name)
@@ -199,21 +243,27 @@ class Source:
             elif (kind, value) == ("ident", "fn") and i + 1 < len(items) and items[i + 1][0] == "ident":
                 name = items[i + 1][1]
                 if any([(k, v) for k, v, _ in body] == [("ident", "test")] for body in attributes):
-                    self.add_test(binary, "::".join(self.module + inline + [name]), docs, found, malformed)
+                    self.add_test(binary, "::".join(self.module + inline + [name]), docs, report)
+                else:
+                    self.unclaimed(binary, docs, report)
                 i = _skip_function(items, i + 2)
                 attributes, docs = [], []
             elif (kind, value) == ("punct", "{"):
                 scopes.append(None)
+                self.unclaimed(binary, docs, report)
                 attributes, docs = [], []
             elif (kind, value) == ("punct", "}"):
                 if scopes and scopes.pop() is not None:
                     inline.pop()
+                self.unclaimed(binary, docs, report)
                 attributes, docs = [], []
             elif (kind, value) == ("punct", ";"):
+                self.unclaimed(binary, docs, report)
                 attributes, docs = [], []
             i += 1
+        self.unclaimed(binary, docs, report)
 
-    def declare(self, name, attributes, inline, binary, found, problems, malformed):
+    def declare(self, name, attributes, inline, binary, report):
         path_attribute = next((body[2][1] for body in attributes
                                if [v for _, v, _ in body[:2]] == ["path", "="] and len(body) == 3 and body[2][0] == "string"),
                               None)
@@ -225,23 +275,35 @@ class Source:
             candidates = [folder / f"{name}.rs", folder / name / "mod.rs"]
         target = next((path for path in candidates if path.is_file()), None)
         if target is None:
-            problems.append(f"{self.path}: the module {name} is in none of {', '.join(str(p) for p in candidates)}")
+            report.problems.append(f"{self.path}: the module {name} is in none of "
+                                   f"{', '.join(str(p) for p in candidates)}")
             return
-        Source(target, self.module + inline + [name], target.name == "mod.rs").read(binary, found, problems, malformed)
+        Source(target, self.module + inline + [name], target.name == "mod.rs").read(binary, report)
 
-    def add_test(self, binary, test, docs, found, malformed):
-        monikers = []
+    def add_test(self, binary, test, docs, report):
+        monikers, renamed = [], []
         for text, line in docs:
-            named = text.strip()
-            if not named.startswith(CHECKS_LINE):
-                continue
-            named = named[len(CHECKS_LINE):].strip()
-            if workitem.MONIKER.fullmatch(named):
-                if named not in monikers:
+            named = doc_line(text, CHECKS_LINE)
+            if named is not None:
+                if not workitem.MONIKER.fullmatch(named):
+                    report.malformed.append({"binary": binary, "file": str(self.path), "line": line, "test": test,
+                                             "text": named})
+                elif named not in monikers:
                     monikers.append(named)
+            previous = doc_line(text, RENAMED_LINE)
+            if previous is not None:
+                renamed.append((previous, line))
+        report.tests.setdefault(binary, {})[test] = monikers
+        for previous, line in renamed:
+            if len(renamed) > 1:
+                report.renamed_problem(binary, self.path, line, test, previous,
+                                       f"the test has {len(renamed)} RenamedFrom lines; a test is renamed from one name")
+            elif not TEST_PATH.fullmatch(previous):
+                report.renamed_problem(binary, self.path, line, test, previous,
+                                       "the previous name is not a test path within its test binary, such as "
+                                       "version::tests::duplicate_addresses")
             else:
-                malformed.append({"binary": binary, "file": str(self.path), "line": line, "test": test, "text": named})
-        found.setdefault(binary, {})[test] = monikers
+                report.renamed.setdefault(binary, {})[test] = previous
 
 
 def _closing(items, start, opening, closing):
@@ -303,13 +365,12 @@ def targets(crate):
 def read(rust):
     """The output document for the workspace at `rust`."""
     workspace = tomllib.loads((Path(rust) / "Cargo.toml").read_text(encoding="utf-8"))
-    found, problems, malformed = {}, [], []
+    report = Report()
     for member in workspace["workspace"]["members"]:
         for binary, root in targets(Path(rust) / member):
-            found.setdefault(binary, {})
-            Source(root, [], True).read(binary, found, problems, malformed)
-    return {"malformed": malformed, "problems": problems, "schema": SCHEMA,
-            "tests": {binary: dict(sorted(tests.items())) for binary, tests in sorted(found.items())}}
+            report.tests.setdefault(binary, {})
+            Source(root, [], True).read(binary, report)
+    return report.document()
 
 
 def main(argv=None):
@@ -329,10 +390,15 @@ def main(argv=None):
               "-r<number>, e.g. tabs-r3.", file=sys.stderr)
     for problem in document["problems"]:
         print(f"::error::rust-test-monikers: {problem}", file=sys.stderr)
+    for bad in document["renamed-from-problems"]:
+        print(f"::error file={bad['file']},line={bad['line']}::rust-test-monikers: {bad['binary']} "
+              f"{bad['test'] or '(no test)'}: RenamedFrom \"{bad['text']}\": {bad['problem']}.", file=sys.stderr)
     count = sum(len(tests) for tests in document["tests"].values())
+    renamed = sum(len(tests) for tests in document["renamed-from"].values())
     print(f"rust-test-monikers: {count} tests in {len(document['tests'])} test binaries; "
-          f"{len(document['malformed'])} malformed Checks lines", file=sys.stderr)
-    return 1 if document["malformed"] or document["problems"] else 0
+          f"{len(document['malformed'])} malformed Checks lines; {renamed} renamed tests; "
+          f"{len(document['renamed-from-problems'])} RenamedFrom problems", file=sys.stderr)
+    return 1 if document["malformed"] or document["problems"] or document["renamed-from-problems"] else 0
 
 
 if __name__ == "__main__":

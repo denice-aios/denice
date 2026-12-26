@@ -44,7 +44,7 @@ class Fixture(unittest.TestCase):
         code, out, err = run("--rust", str(FIXTURE))
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out), {
-            "malformed": [], "problems": [], "schema": 1,
+            "malformed": [], "problems": [], "renamed-from": {}, "renamed-from-problems": [], "schema": 1,
             "tests": {
                 "denice-core": {"version::tests::higher_height_wins": [],
                                 "version::tests::nested::deep": ["version-r3"],
@@ -144,12 +144,88 @@ fn not_a_test_with_an_invalid_moniker() {}
                                                      "denice-core::bin/tool": {"tests::c": []}})
 
 
+class RenamedFrom(unittest.TestCase):
+    """The spec's Rust rename marker: "a /// RenamedFrom: <old test path> comment immediately above the test, beside its
+    /// Checks: lines". At most one per test; a malformed, second or misplaced line is a problem, never dropped."""
+
+    def read(self, source):
+        with tempfile.TemporaryDirectory() as work:
+            root = workspace(Path(work), {"src/lib.rs": source})
+            out = root / "out.json"
+            code, _, err = run("--rust", str(root), "--out", str(out))
+            return code, json.loads(out.read_text()), err
+
+    def test_the_previous_name_is_read_beside_the_checks_lines(self):
+        code, document, err = self.read("""
+mod session {
+    /// Duplicate addresses reopen as separate tabs.
+    ///
+    /// Checks: tabs-r3
+    /// RenamedFrom: session::duplicate_addresses
+    #[test]
+    fn duplicate_tabs() {}
+
+    #[doc = "RenamedFrom: session::keeps_the_order"]
+    #[test]
+    fn keeps_order() {}
+
+    #[test]
+    fn never_renamed() {}
+}
+""")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(document["renamed-from"], {"denice-core": {"session::duplicate_tabs": "session::duplicate_addresses",
+                                                                    "session::keeps_order": "session::keeps_the_order"}})
+        self.assertEqual(document["tests"]["denice-core"]["session::duplicate_tabs"], ["tabs-r3"])
+        self.assertEqual(document["renamed-from-problems"], [])
+        self.assertIn("2 renamed tests; 0 RenamedFrom problems", err)
+
+    def test_a_second_line_a_malformed_name_and_a_misplaced_line_are_problems(self):
+        code, document, err = self.read("""
+/// RenamedFrom: on_a_module
+mod session {
+    /// RenamedFrom: session::first
+    /// RenamedFrom: session::second
+    #[test]
+    fn twice() {}
+
+    /// RenamedFrom: duplicate addresses
+    #[test]
+    fn spaced() {}
+
+    /// RenamedFrom:
+    #[test]
+    fn empty() {}
+
+    /// RenamedFrom: session::helper_name
+    fn helper() {}
+
+    /// RenamedFrom: session::on_a_struct
+    struct Holder;
+}
+/// RenamedFrom: at_the_end
+""")
+        self.assertEqual(code, 1, "the file is written and the run fails")
+        self.assertEqual(document["renamed-from"], {}, "a test whose RenamedFrom lines are wrong gets no previous name")
+        self.assertEqual([(bad["test"], bad["text"], bad["line"]) for bad in document["renamed-from-problems"]], [
+            (None, "on_a_module", 2),
+            ("session::twice", "session::first", 4), ("session::twice", "session::second", 5),
+            ("session::spaced", "duplicate addresses", 9), ("session::empty", "", 13),
+            (None, "session::helper_name", 17), (None, "session::on_a_struct", 20), (None, "at_the_end", 23)])
+        problems = {bad["text"]: bad["problem"] for bad in document["renamed-from-problems"]}
+        self.assertEqual(problems["session::first"], "the test has 2 RenamedFrom lines; a test is renamed from one name")
+        self.assertIn("is not a test path within its test binary", problems["duplicate addresses"])
+        self.assertEqual(problems["session::helper_name"], "a RenamedFrom line is not directly above a #[test] function")
+        self.assertEqual(set(document["tests"]["denice-core"]), {"session::twice", "session::spaced", "session::empty"})
+        self.assertIn('RenamedFrom "duplicate addresses"', err)
+
+
 class RealTree(unittest.TestCase):
     """The repository's own rust/ tree: every #[test] function is found under the name nextest lists for it."""
 
     def test_every_test_function_of_the_workspace_is_found(self):
         document = monikers.read(HERE.parent / "rust")
-        self.assertEqual((document["malformed"], document["problems"]), ([], []))
+        self.assertEqual((document["malformed"], document["problems"], document["renamed-from-problems"]), ([], [], []))
         found = {(binary, test) for binary, tests in document["tests"].items() for test in tests}
         written = sum(len(re.findall(r"^\s*#\[test\]", path.read_text(encoding="utf-8"), re.MULTILINE))
                       for path in (HERE.parent / "rust/crates").rglob("*.rs"))

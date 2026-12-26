@@ -8,6 +8,11 @@
   come from ci-record.source, and first-run: {run, attempt, outcome}. A method gone from every catalog gets removed.
   RenamedFrom carries the old entry's origin to the new name (test renames). Retries change the outcome, not the
   identity. Parameterized cases are listed under their method; the method is the unit."
+  "A C# test names its previous name with [RenamedFrom("Namespace.Class.OldMethod")]; a Rust test names it with a
+  /// RenamedFrom: <old test path> comment immediately above the test, beside its /// Checks: lines. Both follow the same
+  rule: the previous name must match exactly one former test, a wrong or ambiguous reference is rejected, and the marker
+  may stay on later builds without changing the history. A rename without its marker cannot be inferred reliably and
+  appears as one removal and one new test"
 
 Commands:
 
@@ -53,7 +58,8 @@ ledger but no answer from the archive, that cannot be told from every ledger art
 to recover (read the archive); with ledgers in the archive and none of them an ancestor, it is a gap.
 
 Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
-no former test or more than one, a project whose catalog is missing, a Rust test whose monikers are unavailable); 2 when an input cannot be read (no file); 3 when
+no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a Rust test
+whose monikers are unavailable); 2 when an input cannot be read (no file); 3 when
 the history has a gap to recover first (no file).
 """
 import argparse
@@ -124,7 +130,8 @@ GITHUB, ARCHIVE = "github", "archive"
 #       "monikers": [sorted], "previous-names": [each earlier name, oldest first],
 #       "project": the test assembly (C#), the nextest binary id (Rust: crate, crate::test, crate::bin/name),
 #       "removed": null | {"attempt", "commit", "date", "pr", "run", "work"} | "unavailable",
-#       "renamed-from": the catalog's RenamedFrom, or null,
+#       "renamed-from": the C# catalog's RenamedFrom or the Rust test's /// RenamedFrom: line, or null; "unavailable"
+#                       for a Rust test whose RenamedFrom lines eng/rust-test-monikers.py rejected,
 #       "targets": [the targets whose catalog lists it, sorted; empty once removed]}]}
 # A removed method stays in the ledger with its history; "unavailable" is a removal inside a gap, whose build is unknown.
 
@@ -184,10 +191,34 @@ def read_monikers(path):
     return (lambda binary, name: []) if path is None else rust_test_results.read_monikers(path)
 
 
-def methods(catalogs, rust_lists, monikers, problems):
-    """Every method this build's catalogs list: {(project, method): entry}, each with the targets that list it. A Rust
-    test whose monikers the report cannot vouch for (a malformed Checks line, an unread module) is a problem: its
+def read_renames(path):
+    """({(binary id, test path): previous test path}, problems) from the RenamedFrom lines in eng/rust-test-monikers.py's
+    report. A test whose RenamedFrom lines the report rejected (two on one test, a malformed name) gets UNAVAILABLE, so
+    the rename logic rejects it rather than taking the test for new; every rejected line is a problem."""
+    if path is None:
+        return {}, []
+    report = read_json(path, "the Rust test monikers")
+    try:
+        found = {(binary, test): previous for binary, tests in report["renamed-from"].items()
+                 for test, previous in tests.items()}
+        bad = [(line["binary"], line["test"], line["file"], line["line"], line["text"], line["problem"])
+               for line in report["renamed-from-problems"]]
+    except (KeyError, TypeError, AttributeError) as error:
+        raise Refused(f"{path} has no readable RenamedFrom part (eng/rust-test-monikers.py): {error!r}") from error
+    problems = []
+    for binary, test, file, line, text, problem in bad:
+        if test is not None:
+            found[(binary, test)] = UNAVAILABLE
+        problems.append(f"{file}:{line}: {binary} {test or '(no test)'} RenamedFrom {text!r}: {problem}")
+    return found, problems
+
+
+def methods(catalogs, rust_lists, monikers, problems, rust_renames=None):
+    """Every method this build's catalogs list: {(project, method): entry}, each with the targets that list it and its
+    RenamedFrom (the C# catalog's, or the Rust test's /// RenamedFrom: line, {(binary id, test path): previous path}). A
+    Rust test whose monikers the report cannot vouch for (a malformed Checks line, an unread module) is a problem: its
     valid monikers alone are never passed off as all of them."""
+    rust_renames = rust_renames or {}
     found = {}
 
     def add(project, method, rid, language, kind, names, renamed):
@@ -210,7 +241,7 @@ def methods(catalogs, rust_lists, monikers, problems):
             if names == UNAVAILABLE:
                 unvouched.add((binary, name))
                 names = []
-            add(binary, name, rid, "rust", "test", names, None)
+            add(binary, name, rid, "rust", "test", names, rust_renames.get((binary, name)))
     problems += [f"the monikers of {binary} {name} are unavailable: the monikers report has a malformed Checks line for "
                  "it or could not read its module" for binary, name in sorted(unvouched)]
     return found
@@ -388,22 +419,36 @@ def entry(project, method, found, result, previous=None):
     }
 
 
+def rename_scope(project, language):
+    """Where a test's previous name is looked up: a C# test's among every former C# test (RenamedFrom names a class and
+    method, not a project); a Rust test's within its own test binary (the old path is a path within the binary)."""
+    return ("rust", project) if language == "rust" else ("csharp",)
+
+
 def renames(present, ancestor_tests, problems, gap=False):
     """{(project, method): the ancestor entry's key it was renamed from, or None when the reference fails} for each
-    method new since the ancestor that names RenamedFrom: the name must match exactly one former test, which this build
-    no longer has and no other method claims ("Reject missing or ambiguous references")."""
+    method new since the ancestor that names RenamedFrom, C# and Rust alike: the name must match exactly one former test
+    in its scope (rename_scope), which this build no longer has and no other method claims ("the previous name must
+    match exactly one former test, a wrong or ambiguous reference is rejected"). A method the ancestor already has keeps
+    its history whatever marker it still carries ("the marker may stay on later builds without changing the
+    history")."""
     by_name = {}
     for (project, method), old in ancestor_tests.items():
-        if old["removed"] is None and old.get("language") == "csharp":
-            by_name.setdefault(method, []).append((project, method))
-    names_now = {method for _, method in present}
+        if old["removed"] is None:
+            by_name.setdefault((rename_scope(project, old.get("language")), method), []).append((project, method))
+    names_now = {(rename_scope(project, found["language"]), method) for (project, method), found in present.items()}
     claimed, found = {}, {}
     for key, method in sorted(present.items()):
         name, old = method["renamed-from"], ancestor_tests.get(key)
         if name is None or (old is not None and old["removed"] is None):
             continue
-        matches = by_name.get(name, [])
-        if name in names_now:
+        scope = rename_scope(key[0], method["language"])
+        matches = by_name.get((scope, name), [])
+        if name == UNAVAILABLE:
+            problems.append(f"{key[0]} {key[1]} has a RenamedFrom line the monikers report rejected, so its previous name "
+                            "is unknown")
+            found[key] = None
+        elif (scope, name) in names_now:
             problems.append(f"{key[0]} {key[1]} names RenamedFrom {name!r}, which this build still has")
             found[key] = None
         elif not matches and gap:
@@ -543,8 +588,10 @@ def build(args):
     facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
     runs, archived = read_candidates(args.candidates)
     problems = []
+    rust_renames, rename_problems = read_renames(args.rust_monikers)
+    problems += rename_problems
     present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list],
-                      read_monikers(args.rust_monikers), problems)
+                      read_monikers(args.rust_monikers), problems, rust_renames)
     outcomes = results(args.results)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git))
     document, found = ledger(facts_, present, outcomes, nearest, history_gaps(nearest, gaps, archived), refused,
