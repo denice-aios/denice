@@ -3,7 +3,10 @@
 """Tests eng/release-archive.py with a fake `az` first on PATH that records its arguments and keeps the container's
 blobs in a JSON file, so nothing reaches Azure. The script runs as CI runs it, a separate process, and its output, exit
 code, the fake's calls and the blobs left behind are checked: a published version's second copy, a closed attempt's
-record from an untrusted artifact, the preflight, the gathering of result files, replays, retries and verification.
+record from an untrusted artifact (or GitHub's answer for an attempt closed without one), the preflight, the gathering
+of result files, replays, retries and verification. The CI workflows that run it are read with the repository's own
+YAML reader (yq, eng/devsetup.sh install probe) and checked for where the preflight, the write and the archive's trust
+boundary sit.
 
 Usage: eng/test-release-archive.py
 """
@@ -12,12 +15,16 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parent / "release-archive.py"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "eng" / "release-archive.py"
+CI, CI_ARCHIVE = ROOT / ".github/workflows/ci.yml", ROOT / ".github/workflows/ci-archive.yml"
 REPOSITORY = "denice-aios/denice"
 TAG = "0.2.117-pre-release"
 RELEASE = f"{REPOSITORY}/releases/{TAG}/"
@@ -299,10 +306,21 @@ class AttemptTests(ArchiveTests):
         write_json(self.artifact / "ci-record.json", self.record)
         self.info = self.root / "attempt.json"
         write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success"})
+        self.listing = self.root / "artifacts.json"
+        self.list_artifact()
+
+    def list_artifact(self, *, listed=True, expired=False):
+        """GitHub's answer for the run's artifacts named ci-record-<attempt>."""
+        artifacts = [{"name": f"ci-record-{ATTEMPT}", "expired": expired, "created_at": "2026-12-26T10:00:00Z"}]
+        write_json(self.listing, {"total_count": int(listed), "artifacts": artifacts if listed else []})
+
+    def close(self, conclusion):
+        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": conclusion})
 
     def attempt(self, run=RUN, attempt=ATTEMPT, **environment):
         return self.archive("run", "--run", str(run), "--attempt", str(attempt), "--artifact", str(self.artifact),
-                            "--attempt-info", str(self.info), "--retry-delay", "0", **environment)
+                            "--attempt-info", str(self.info), "--artifact-list", str(self.listing),
+                            "--retry-delay", "0", **environment)
 
     def test_a_closed_attempt_is_archived_under_the_run_and_attempt_github_reported(self):
         code, output = self.attempt()
@@ -370,6 +388,53 @@ class AttemptTests(ArchiveTests):
         self.assertEqual(self.blobs(), archived)
 
 
+    def test_an_attempt_cancelled_before_its_record_was_uploaded_is_archived_from_githubs_answer(self):
+        for conclusion in ("cancelled", "startup_failure"):
+            with self.subTest(conclusion=conclusion):
+                self.tearDown()
+                self.setUp()
+                shutil.rmtree(self.artifact)
+                self.close(conclusion)
+                self.list_artifact(listed=False)
+                code, output = self.attempt()
+                self.assertEqual(code, 0, output)
+                self.assertEqual(sorted(self.blobs()), [ATTEMPT_FOLDER + "attempt.json", ATTEMPT_FOLDER + "no-ci-record.json"])
+                self.assertIn(f"NOTE GitHub lists no ci-record-{ATTEMPT} artifact for run {RUN} attempt {ATTEMPT}, which "
+                              f"GitHub concluded {conclusion}: the attempt ended before CI's record job uploaded its record.",
+                              output)
+                # A replayed event finds the same two files, byte for byte, and succeeds without uploading.
+                uploads = len(self.calls("upload"))
+                code, output = self.attempt()
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len(self.calls("upload")), uploads)
+                self.assertEqual(output.count("KEPT "), 2)
+
+    def test_an_attempt_that_should_have_a_record_but_has_none_is_missing_and_fails(self):
+        cases = {
+            "listed but not downloaded after the tries": (lambda: shutil.rmtree(self.artifact),
+                                                          f"GitHub lists ci-record-{ATTEMPT}, but it was not downloaded"),
+            "listed but expired": (lambda: self.list_artifact(expired=True),
+                                   f"ci-record-{ATTEMPT} of run {RUN} has expired"),
+            "not listed though the attempt was not cancelled": (
+                lambda: (shutil.rmtree(self.artifact), self.list_artifact(listed=False)),
+                f"GitHub lists no ci-record-{ATTEMPT} artifact for run {RUN} attempt {ATTEMPT}, which GitHub concluded "
+                "'success': CI's record job should have uploaded it."),
+            "cancelled after the record was uploaded, but not downloaded": (
+                lambda: (shutil.rmtree(self.artifact), self.close("cancelled")),
+                f"GitHub lists ci-record-{ATTEMPT}, but it was not downloaded"),
+        }
+        for case, (spoil, problem) in cases.items():
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                spoil()
+                code, output = self.attempt()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {problem}", output)
+                self.assertIn(f"PROBLEM MISSING {REPOSITORY} run {RUN} attempt {ATTEMPT} is not in the archive", output)
+                self.assertEqual(self.calls(), [])
+
+
 class GatherTests(ArchiveTests):
     def test_gather_copies_only_result_files_flat_and_stops_on_two_different_files_of_one_name(self):
         downloads = self.root / "downloads"
@@ -389,6 +454,82 @@ class GatherTests(ArchiveTests):
         self.assertEqual(code, 1, output)
         self.assertIn("differs from another tests-linux-x64.json already gathered", output)
         self.assertEqual(self.calls(), [])
+
+
+def workflow(path):
+    """A workflow as the repository's own YAML reader reads it (yq; `on` stays the key "on")."""
+    sys.path.insert(0, str(ROOT / ".github/actions/ci-proof-plan"))
+    return importlib.import_module("proofs").load_yaml(path)
+
+
+class WorkflowTests(unittest.TestCase):
+    """Where CI calls the archive: the release job's preflight before anything is built or published and its write
+    after; the record job's artifact; and ci-archive.yml's trust boundary."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ci, cls.archive = workflow(CI), workflow(CI_ARCHIVE)
+
+    @staticmethod
+    def names(job):
+        return [step.get("name") or step.get("uses") or step.get("run") for step in job["steps"]]
+
+    def test_the_release_preflight_comes_before_anything_is_built_or_published_and_the_write_after(self):
+        release = self.ci["jobs"]["release"]
+        self.assertEqual(release["environment"], "release-archive")
+        names = self.names(release)
+        preflight = names.index("Check the release archive's settings and that this identity can list and write it")
+        self.assertEqual(names[preflight - 1], "Sign in to Azure for the release archive (OIDC), before anything is published")
+        for later in ("Download all six signed install layouts", "Package the evidence zip (release-zip-layout)",
+                      "Write and sign the release record", "Create the GitHub release", "Publish the signed release list"):
+            self.assertLess(preflight, names.index(later), later)
+        step = release["steps"][preflight]
+        self.assertNotIn("if", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertIn("preflight --probe", step["run"])
+        write = names.index("Keep the second copy of this version in the Azure archive, and read it back")
+        self.assertGreater(write, names.index("Publish the signed release list"))
+        self.assertIn("release --tag", release["steps"][write]["run"])
+        self.assertIn("exit 1", release["steps"][write]["run"])
+
+    def test_the_record_job_uploads_its_attempts_record_with_the_result_files(self):
+        record = self.ci["jobs"]["record"]
+        self.assertNotIn("id-token", record["permissions"], "the record job runs pull request code and holds no identity")
+        upload = next(step for step in record["steps"] if step.get("uses", "").startswith("actions/upload-artifact"))
+        self.assertEqual(upload["with"]["name"], "ci-record-${{ github.run_attempt }}")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/ci-record/")
+        self.assertTrue(any("release-archive.py gather" in step.get("run", "") for step in record["steps"]))
+        fixtures = " ".join(step.get("run", "") for step in self.ci["jobs"]["devsetup-checks"]["steps"])
+        self.assertIn("python3 -IB eng/test-release-archive.py", fixtures)
+
+    def test_the_archive_workflow_runs_only_trusted_code_on_a_closed_ci_attempt(self):
+        self.assertEqual(self.archive["on"], {"workflow_run": {"workflows": [self.ci["name"]], "types": ["completed"]}})
+        self.assertEqual(self.archive["permissions"], {})
+        (job,) = self.archive["jobs"].values()
+        self.assertEqual(job["environment"], "ci-archive")
+        self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "id-token": "write"})
+        uses = [step["uses"] for step in job["steps"] if "uses" in step]
+        self.assertEqual([action.split("@")[0] for action in uses], ["actions/checkout", "azure/login"])
+        checkout = job["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertFalse({"ref", "repository"} & set(checkout.get("with", {})), "checks out the default branch only")
+        self.assertEqual(job["env"]["RUN"], "${{ github.event.workflow_run.id }}")
+        self.assertEqual(job["env"]["ATTEMPT"], "${{ github.event.workflow_run.run_attempt }}")
+
+    def test_the_archive_workflow_never_runs_anything_from_the_artifact(self):
+        (job,) = self.archive["jobs"].values()
+        allowed = ('rm -rf "$ARTIFACT"', 'mkdir -p "$ARTIFACT"', '-D "$ARTIFACT"', '--artifact "$ARTIFACT"')
+        scripts = [step["run"] for step in job["steps"] if "run" in step]
+        for script in scripts:
+            rest = script
+            for use in allowed:
+                rest = rest.replace(use, "")
+            self.assertIsNone(re.search(r"\$\{?ARTIFACT\b(?!_)", rest), script)
+            self.assertNotIn("${{ github.event.workflow_run.head", script, "nothing from the pull request's head")
+            for line in script.splitlines():
+                for program in ("python3 ", "bash ", "sh ", "source ", ". ./"):
+                    if line.strip().startswith(program) or f" {program}" in line:
+                        self.assertIn("eng/release-archive.py", line, line)
 
 
 if __name__ == "__main__":

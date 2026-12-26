@@ -15,8 +15,10 @@ docs/feature-release-tracking-spec.html:
 
 Layout (provisional), in one container:
   <repository>/runs/<run>/<attempt>/   ci-record.json (eng/ci-record.py), attempt.json (GitHub's completed attempt) and
-                                       the attempt's tests-<rid>.json, coverage-<rid>.json, rust-coverage-<rid>.json and
-                                       diagnostics-<os>.json recording sidecars that the record names
+                                       the attempt's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
+                                       rust-coverage-<rid>.json and diagnostics-<os>.json recording sidecars that the
+                                       record names; or, for an attempt GitHub closed without a record, attempt.json and
+                                       no-ci-record.json
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
                                        coverage and recording sidecars the release record lists
   <repository>/preflight/<name>        an empty blob: the preflight's proof that this identity can write
@@ -30,13 +32,22 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
                                also create a new empty blob, <repository>/preflight/<name>-<random>/probe, every time
   gather --from <folder> --to <folder>
                                copies the result files found anywhere under --from (downloaded artifacts) into --to, flat
-  run --run <id> --attempt <n> --artifact <folder> --attempt-info <file>
+  run --run <id> --attempt <n> --artifact <folder> --attempt-info <file> --artifact-list <file>
                                archives one closed attempt from its downloaded ci-record artifact: ci-record.json at its
                                root and the result files in results/. The artifact is untrusted (a pull request's own code
                                writes it): every file must be an allowed name, within the size caps, the shape its name
                                says, and named by the record, whose run and attempt must be the ones given. The folder is
                                named by --run and --attempt only, which the caller takes from GitHub's workflow_run event;
-                               --attempt-info is GitHub's answer for that attempt, which must be completed.
+                               --attempt-info is GitHub's answer for that attempt, which must be completed, and
+                               --artifact-list is GitHub's list of the run's artifacts named ci-record-<attempt>. Both come
+                               from GitHub's API and are trusted. They tell a missing record from an attempt that has none:
+                                 ci-record-<attempt> listed and not expired: the record must be in --artifact; when it was
+                                   not downloaded, the attempt is missing and the run fails;
+                                 not listed, and GitHub's conclusion is cancelled or startup_failure (the attempt was
+                                   cancelled before its record job uploaded the record, or never started its jobs): the
+                                   attempt is archived as attempt.json and no-ci-record.json, which says why;
+                                 not listed with any other conclusion, or listed but expired: the record job should have
+                                   left a record that cannot be read, so the attempt is missing and the run fails.
   release --tag <tag> --dist <folder> --list <folder>
                                archives a published version from the release job's dist folder and the published signed
                                list
@@ -69,6 +80,10 @@ REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TAG = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")
 RUN_RECORD = "ci-record.json"
 ATTEMPT_INFO = "attempt.json"
+NO_RECORD = "no-ci-record.json"
+# GitHub conclusions of an attempt that can end without the record job's artifact: cancelled before the record job
+# uploaded it, or failed to start any job (ci.yml's record job runs `if: always()` in every attempt that runs jobs).
+WITHOUT_RECORD = ("cancelled", "startup_failure")
 LIST = "releases.json"
 LIST_BUNDLE = f"{LIST}.cosign.bundle"
 # The result files: a target's .NET and Rust tests (eng/test-results.py, eng/rust-test-results.py), its .NET and Rust
@@ -202,9 +217,51 @@ def listed_results(record):
     return names
 
 
-def select_run(artifact, attempt_info, run, attempt):
-    """One closed attempt's files from its untrusted ci-record artifact, after every check; an ArchiveError naming every
-    problem, before anything is read as JSON when a file is not allowed or too large."""
+def closed_attempt(attempt_info, artifact_list, run, attempt):
+    """GitHub's completed answer for the attempt and its ci-record artifact's entry in GitHub's artifact list (None when
+    GitHub lists none); an ArchiveError when the answer is for another attempt or the attempt has not closed."""
+    info, listing = read_json(attempt_info), read_json(artifact_list)
+    if not isinstance(info, dict) or (info.get("id"), info.get("run_attempt")) != (run, attempt):
+        raise ArchiveError([f"{attempt_info} is not GitHub's answer for run {run} attempt {attempt}."])
+    if info.get("status") != "completed":
+        raise ArchiveError([f"Run {run} attempt {attempt} has not closed: GitHub reports it {info.get('status')!r}."])
+    artifacts = listing.get("artifacts") if isinstance(listing, dict) else None
+    if not isinstance(artifacts, list):
+        raise ArchiveError([f"{artifact_list} is not GitHub's artifact list."], code=2)
+    found = [entry for entry in artifacts if isinstance(entry, dict) and entry.get("name") == f"ci-record-{attempt}"]
+    return info, max(found, key=lambda entry: entry.get("created_at") or "") if found else None
+
+
+def without_record(info, attempt_info, run, attempt, work):
+    """The archive of an attempt GitHub closed without a ci-record artifact: GitHub's own answer, and why there is no
+    record. The same attempt always gives the same bytes, so a replayed event finds the same files."""
+    reason = (f"GitHub lists no ci-record-{attempt} artifact for run {run} attempt {attempt}, which GitHub concluded "
+              f"{info['conclusion']}: the attempt ended before CI's record job uploaded its record.")
+    note = Path(work) / NO_RECORD
+    note.write_text(json.dumps({"schema": 1, "run": run, "attempt": attempt, "ci_record": None,
+                                "conclusion": info["conclusion"], "reason": reason}, sort_keys=True, indent=1) + "\n",
+                    encoding="utf-8")
+    selection = Selection(files={ATTEMPT_INFO: Path(attempt_info), NO_RECORD: note})
+    selection.notes.append(reason)
+    return selection
+
+
+def select_run(artifact, attempt_info, artifact_list, run, attempt, work):
+    """One closed attempt's files: from its untrusted ci-record artifact after every check, or, when GitHub closed it
+    without one, GitHub's answer and why; an ArchiveError naming every problem, before anything in the artifact is read
+    as JSON when a file is not allowed or too large."""
+    info, entry = closed_attempt(attempt_info, artifact_list, run, attempt)
+    name = f"ci-record-{attempt}"
+    if entry is None:
+        if info.get("conclusion") in WITHOUT_RECORD:
+            return without_record(info, attempt_info, run, attempt, work)
+        raise ArchiveError([f"GitHub lists no {name} artifact for run {run} attempt {attempt}, which GitHub concluded "
+                            f"{info.get('conclusion')!r}: CI's record job should have uploaded it."])
+    if entry.get("expired"):
+        raise ArchiveError([f"{name} of run {run} has expired, so the attempt's record can no longer be read."])
+    if not (Path(artifact) / RUN_RECORD).is_file():
+        raise ArchiveError([f"GitHub lists {name}, but it was not downloaded into {artifact} (see the download step's "
+                            "tries)."])
     artifact, selection, problems = Path(artifact), Selection(), []
     results = artifact / "results"
     for path in sorted(artifact.rglob("*")):
@@ -241,11 +298,6 @@ def select_run(artifact, attempt_info, run, attempt):
     for name, path in selection.files.items():
         if name != RUN_RECORD:
             problems += shape_problems(path, name)
-    info = read_json(attempt_info)
-    if not isinstance(info, dict) or (info.get("id"), info.get("run_attempt")) != (run, attempt):
-        problems.append(f"{attempt_info} is not GitHub's answer for run {run} attempt {attempt}.")
-    elif info.get("status") != "completed":
-        problems.append(f"Run {run} attempt {attempt} has not closed: GitHub reports it {info.get('status')!r}.")
     selection.files[ATTEMPT_INFO] = Path(attempt_info)
     units = record.get("units")
     for uid, unit in sorted(units.items()) if isinstance(units, dict) else ():
@@ -415,6 +467,7 @@ def main(argv=None, out=sys.stdout):
     attempt.add_argument("--attempt", required=True, type=int)
     attempt.add_argument("--artifact", required=True)
     attempt.add_argument("--attempt-info", required=True)
+    attempt.add_argument("--artifact-list", required=True)
     version = commands.add_parser("release")
     version.add_argument("--tag", required=True)
     version.add_argument("--dist", required=True)
@@ -438,9 +491,11 @@ def main(argv=None, out=sys.stdout):
         if args.command == "preflight":
             preflight(settings, args.probe, out)
         elif args.command == "run":
-            with_retries(lambda: select_run(args.artifact, args.attempt_info, args.run, args.attempt), settings,
-                         f"{settings.repository}/runs/{args.run}/{args.attempt}/", missing, args.tries,
-                         args.retry_delay, out)
+            with tempfile.TemporaryDirectory() as work:
+                with_retries(lambda: select_run(args.artifact, args.attempt_info, args.artifact_list, args.run,
+                                                args.attempt, work),
+                             settings, f"{settings.repository}/runs/{args.run}/{args.attempt}/", missing, args.tries,
+                             args.retry_delay, out)
         else:
             with_retries(lambda: select_release(args.dist, args.list, args.tag), settings,
                          f"{settings.repository}/releases/{args.tag}/", missing, args.tries, args.retry_delay, out)
