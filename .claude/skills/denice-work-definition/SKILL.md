@@ -96,7 +96,7 @@ The fields `featured:`, `headline:` and `introduction:` are public and covered b
 
 ### 7. Agree the demonstration in the same review (`feature-demonstration`)
 
-- A Diagnostics script is the default. Set `demonstration: {kind: script, script: <path>, viewers-see: <what the viewer should see>}`. An existing script may be reused or extended.
+- A Diagnostics script is the default. Set `demonstration: {kind: script, script: <path>, viewers-see: <what the viewer should see>}`. An existing script may be reused or extended. Its recording is what a maintainer or administrator approves as the Feature's UAT sign-off before the Feature can finish.
 - If a recording would add little or cannot meaningfully show the result, propose an exception: `kind: exception` with `limitation:` (why a recording would add little) and `evidence:` (the specific alternative evidence). Spec 2.3 shows an example.
 - The developer decides on the exception during the requirements review. Their decision is the approval comment that covers these fields.
 

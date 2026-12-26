@@ -18,7 +18,7 @@ The rules come from the specification, `docs/feature-release-tracking-spec.html`
 ## Reserved for a person
 
 - The merge approval rules already in force. This skill changes none of them.
-- Everything the other two skills reserve: approving public wording (except an in-scope Task description), approving a separate Task pull request, accepting a demonstration exception, resolving a challenge.
+- Everything the other two skills reserve: approving public wording (except an in-scope Task description), approving a separate Task pull request, accepting a demonstration exception, resolving a challenge, and UAT sign-off on a Feature's recording.
 
 ## Records it leaves
 
@@ -95,7 +95,7 @@ Read the run's result. When `work-check` fails, its message names the issue, the
 
 ### 6. Merge under the rules already in force
 
-This skill adds no merge rule. CI's `work-check` repeats its checks in the merge queue.
+This skill adds no merge rule. CI's `work-check` repeats its checks in the merge queue, UAT included: the merge that finishes a Feature waits for a maintainer's or administrator's approval of its recording (denice-development skill, step 5).
 
 ### 7. Close each issue after the record that justifies it (`pr-content`, `non-release-work`)
 

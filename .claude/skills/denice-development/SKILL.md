@@ -18,7 +18,7 @@ The rules come from the specification, `docs/feature-release-tracking-spec.html`
 
 - Approving a separate Task pull request: the developer posts `/denice approve task-pr <request-id> sha256:<hash>` (step 6). The agent never posts it, even though it works under the same GitHub account.
 - Everything the denice-work-definition skill reserves: approving public wording (except an in-scope Task description), accepting a demonstration exception and resolving a challenge.
-- Judging whether a recording shows the agreed behavior (step 5): a reviewer with Maintain or Admin access to denice-aios/denice approves or rejects that exact recording on Denice.ai.
+- UAT sign-off (step 5): a reviewer with Maintain or Admin access to denice-aios/denice watches the Feature's recording on Denice.ai and approves or rejects that exact recording.
 
 ## Records it leaves
 
@@ -92,15 +92,16 @@ Every job it runs has a reason: the plan, the version and the Linux build the te
 - When the Feature is complete, every requirement needs a linked check or the approved alternative evidence; otherwise the merge check fails.
 - When renaming a test, record its previous name with `RenamedFrom`, so its history keeps pointing to the build and work item that introduced it. The previous name must match exactly one former test (`test-origin`).
 
-### 5. Record the demonstration on a build that contains the change (`feature-demonstration`)
+### 5. Record the demonstration and get UAT sign-off (`feature-demonstration`)
 
 - Run the Diagnostics script agreed in the issue's `demonstration:` against a build containing the new implementation, from this branch's pull request run or a probe on its head. A previous script may run again; a previous recording never substitutes for this run.
 - Put the Features the script demonstrates at the top of the script: `features: [410]`. An existing script may be reused or extended.
 - When the issue has an approved exception instead, produce the agreed alternative evidence.
-- CI checks only that the evidence exists. A reviewer watches the recording on the Feature's page on Denice.ai and approves or rejects that exact recording there. Denice.ai stores the decision as a comment on the Feature issue, written by the reviewer's own GitHub account: `/denice demonstration approved sha256:<recording hash>` or `/denice demonstration rejected sha256:<recording hash>: <reason>`.
+- Approving the recording is UAT sign-off for the Feature. A reviewer watches it on the Feature's page on Denice.ai and approves or rejects that exact recording. Denice.ai stores the decision as a comment on the Feature issue, written by the reviewer's own GitHub account: `/denice demonstration approved sha256:<recording hash>` or `/denice demonstration rejected sha256:<recording hash>: <reason>`.
 - Only accounts with Maintain or Admin access to denice-aios/denice decide. Accounts with Write access can watch the recording but cannot approve or reject it.
-- Tell the developer that the recording is ready for review, with the Feature number, the recording's sha256 and its run. Never post a demonstration decision comment: agents work under a person's GitHub account, so a comment they post would carry that person's access.
-- The decision is not required for the merge or the release, and nothing in CI waits for Denice.ai.
+- `work-check` blocks the merge that finishes the Feature on working, whether that is the Feature's pull request or its last required Task's, until GitHub records approval of a recording of that pull request's head. A missing, pending or rejected recording fails. A new head needs a new recording and its own approval. CI reads the decision from GitHub, never from Denice.ai, and a promotion needs no new approval.
+- Tell the developer that the recording is ready for review, with the Feature number, the recording's sha256 and its run. After the approval, run `work-check` again. Never post a demonstration decision comment: agents work under a person's GitHub account, so a comment they post would carry that person's access.
+- With an approved exception, the exception stands in for the recording.
 
 ### 6. A separate Task pull request needs approval before it opens (`task-pr-exception`)
 
