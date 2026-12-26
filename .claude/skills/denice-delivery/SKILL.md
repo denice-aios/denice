@@ -123,3 +123,5 @@ Qualifying pushes to fast, dev and main publish Alpha, Beta and Stable. After a 
 ## Before reporting the delivery done
 
 Every named issue passed `--require-approval` before the pull request opened, the pull request carries a valid `Work:` block, CI's runs for its head have been read, and every closed issue has the record that justifies its closure.
+
+When reviewing the change, or when another agent's review runs, check every renamed or moved test method: a C# test must carry `[RenamedFrom("<old full name>")]` and a Rust test a `/// RenamedFrom: <old test path>` comment immediately above it, naming exactly one former test. A rename without its marker is a defect the review fixes before reporting; it needs no separate human approval.

@@ -90,7 +90,7 @@ Every job it runs has a reason: the plan, the version and the Linux build the te
 
 - A requirement passes only through a test that carries its moniker and has an outcome from the test runner. A probe step's name, a test found in the source, or a passing build is not a result.
 - When the Feature is complete, every requirement needs a linked check or the approved alternative evidence; otherwise the merge check fails.
-- When renaming a test, record its previous name with `RenamedFrom`, so its history keeps pointing to the build and work item that introduced it. The previous name must match exactly one former test (`test-origin`).
+- When renaming a test, record its previous name, so its history keeps pointing to the build and work item that introduced it. In C# add `[RenamedFrom("Namespace.Class.OldMethod")]`; in Rust add a `/// RenamedFrom: <old test path>` comment immediately above the test. The previous name must match exactly one former test (`test-origin`); a wrong or ambiguous reference is rejected. The marker may stay on later builds. A rename without its marker cannot be inferred and loses the test's history, so never rename a test without it.
 
 ### 5. Record the demonstration and get UAT sign-off (`feature-demonstration`)
 
