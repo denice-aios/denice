@@ -25,6 +25,13 @@ inputs:
       .github/actions/ci-test-reuse). A run that reuses the proof gets them with the manifest, so no separate artifact.
     required: false
     default: ''
+  reruns:
+    description: >
+      A directory whose contents the proof carries under reruns/ (the retry reports of a test project's failures
+      that eng/rerun-unstable-tests.py reran, with their reruns' TRX: .github/actions/ci-test-reuse/reruns.py). Empty
+      for none.
+    required: false
+    default: ''
   learned:
     description: >
       JSON {files: {path: git object id}, env: {name: value}}: inputs outside the unit's key that its run read; the plan
@@ -43,16 +50,20 @@ runs:
         OUTPUTS: ${{ inputs.outputs }}
         LEARNED: ${{ inputs.learned }}
         FILES: ${{ inputs.files }}
+        RERUNS: ${{ inputs.reruns }}
       run: |
         set -euo pipefail
         key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
         [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the plan has no proof key for $UNIT ('$key')"; exit 1; }
         dir="$RUNNER_TEMP/ci-proof-save"
         rm -rf "$dir" && mkdir -p "$dir"
-        if [ -n "$FILES" ]; then
-          [ -d "$FILES" ] || { echo "::error::$UNIT: the proof's files directory $FILES does not exist"; exit 1; }
-          mkdir "$dir/files" && cp -R "$FILES/." "$dir/files/"
-        fi
+        # carry <directory> <folder>: the proof holds the directory's contents under <folder>/.
+        carry() {
+          [ -d "$1" ] || { echo "::error::$UNIT: the proof's $2 directory $1 does not exist"; exit 1; }
+          mkdir "$dir/$2" && cp -R "$1/." "$dir/$2/"
+        }
+        if [ -n "$FILES" ]; then carry "$FILES" files; fi
+        if [ -n "$RERUNS" ]; then carry "$RERUNS" reruns; fi
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
           --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --arg probe "${CI_PROBE:-false}" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \

@@ -5,7 +5,8 @@ description: >
   the leg's job definition, matrix and test filter, the runner image and the repository files outside the compiled
   sources (the plan job's test_inputs). A project with a passing proof for its key (the plan job's lookup,
   .github/actions/ci-proof-plan/proofs.py) is reused: its results (TRX, coverage) are restored to
-  TestResults/<rid>/<project>/ with origin.json (the run, attempt and commit that produced them), its always-run
+  TestResults/<rid>/<project>/ with origin.json (the run, attempt and commit that produced them), the retry reports of
+  its failures into evidence/unstable-reruns/ as reused.<project>.<label> (reruns.py), its always-run
   classes run against this build, and the leg's `dotnet test` runs the
   `solution` output, which leaves it out. Save the projects that ran with ./.github/actions/ci-test-reuse/save.
 inputs:
@@ -45,7 +46,7 @@ outputs:
     description: JSON object, test unit id -> proof key, for the projects that run here.
     value: ${{ steps.reuse.outputs.keys }}
   save:
-    description: JSON list of {unit, files} for the projects that run here (the save action's input).
+    description: JSON list of {unit, files, rid, project} for the projects that run here (the save action's input).
     value: ${{ steps.reuse.outputs.save }}
 runs:
   using: composite
@@ -74,7 +75,7 @@ runs:
         OUTPUTS: ${{ runner.temp }}/ci-test-reuse/outputs.json
       run: |
         set -euo pipefail
-        "$PYTHON" -I "$GITHUB_ACTION_PATH/reuse.py"
+        "$PYTHON" -IB "$GITHUB_ACTION_PATH/reuse.py"
     - name: Run the always-run classes of the reused test projects against this build
       if: steps.reuse.outputs.always != '[]'
       shell: bash

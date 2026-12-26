@@ -2502,11 +2502,12 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: eng/test-devsetup.sh
-      - name: CI planning, probe launcher, rerun command, unstable-test rerun, work-item rule, coverage record, test results and recording identity fixture tests (OS-independent, Linux only)
+      - name: CI planning, probe launcher, rerun command, unstable-test rerun, reused retry reports, work-item rule, coverage record, test results and recording identity fixture tests (OS-independent, Linux only)
         if: runner.os == 'Linux'
         run: |
           bash eng/devsetup.sh install probe
           python3 -IB .github/actions/ci-proof-plan/test_probe.py
+          python3 -IB .github/actions/ci-test-reuse/test_reuse_reruns.py
           python3 -IB eng/test-rerun-unstable-tests.py
           python3 -IB eng/work/test_workitem.py
           python3 -IB eng/work/test_validate.py
