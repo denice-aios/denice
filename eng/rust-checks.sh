@@ -38,7 +38,7 @@ write_crate_coverage() {
   summary="$(mktemp)"
   record="$(dirname "$LCOV")/rust-coverage-$DENICE_EXPECT_RID.json"
   "$CARGO" llvm-cov report --ignore-filename-regex "$IGNORE" --json --summary-only --output-path "$summary"
-  PYTHONPATH="$REPO_ROOT/eng" "$python" - "$summary" "$record" "$DENICE_EXPECT_RID" "$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}')" <<'PY'
+  PYTHONPATH="$REPO_ROOT/eng" "$python" -B - "$summary" "$record" "$DENICE_EXPECT_RID" "$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}')" <<'PY'
 import json, re, sys
 from coverage_record import run_block, write
 

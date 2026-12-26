@@ -654,6 +654,57 @@ class Promotions(unittest.TestCase):
         self.assertIn("PR #500: #411: the public text has no approval.", out)
         self.assertNotIn("PR #482: #411", out, "the carried pull request passed when it merged into working")
 
+    def test_a_promotion_reports_a_commit_pushed_without_a_pull_request_after_enforcement_started(self):
+        with History() as history:
+            history.git("checkout", "-q", "working")
+            old = history.commit("pushed straight to working before the rules")
+            Path(history.root, "eng/work").mkdir(parents=True)
+            Path(history.root, "eng/work/enforcement.json").write_text('{"start": "2026-12-01T00:00:00Z"}')
+            history.git("add", "eng")
+            history.commit("Start enforcement")
+            history.merge("fast", history.tip("working"), merged(499, "Promote working to fast", base="fast"))
+            history.git("checkout", "-q", "working")
+            late = history.commit("pushed straight to working after the rules started")
+            github = history.github()
+            github.pulls[500] = {"number": 500, "body": "Promote working to fast", "createdAt": OPENED, "baseRefName": "fast",
+                                 "headRefName": "x", "baseRefOid": history.tip("fast"), "headRefOid": history.tip("working")}
+            with history.published(), patch.object(validate, "read_enforcement", return_value={"start": "2026-12-01T00:00:00Z"}), \
+                    rules()[1]:
+                code, out = run(github, "pr", "--number", "500", "--base", "origin/fast")
+        self.assertEqual(code, 1)
+        self.assertIn(f"Commit {late[:12]} reached a protected branch without a pull request", out)
+        self.assertNotIn(old[:12], out, "history the rules started on is left alone")
+
+    def test_a_clean_back_merge_that_changes_content_in_its_merge_commit_has_changes_of_its_own(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            history.merge("fast", history.head(history.tip("fast"), "urgent fix"), merged(600, GOOD_BODY, base="fast"))
+            history.git("checkout", "-q", "--detach", history.tip("working"))
+            history.git("merge", "-q", "--no-ff", "--no-commit", history.tip("fast"))
+            Path(history.root, "added-in-the-merge.txt").write_text("a change no pull request names\n")
+            history.git("add", "added-in-the-merge.txt")
+            history.git("commit", "-q", "-m", "Back-merge fast into working")
+            back = history.git("rev-parse", "HEAD")
+            with history.published():
+                self.assertFalse(validate.clean_merge(back, history.git("rev-parse", f"{back}^1"),
+                                                      history.git("rev-parse", f"{back}^2")))
+                self.assertEqual(validate.moved_from(back, "working", history.tip("working"))[0::3], ("fast", True))
+
+    def test_the_merge_queue_rechecks_a_move_that_names_work_in_its_own_block(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            github = history.github(*feature_and_task(approve_task=False))
+            github.queue["fast"] = [merged(500, GOOD_BODY, merged_at=None, base="fast") | {"head_sha": history.tip("working")}]
+            history.git("checkout", "-q", "fast")
+            history.git("merge", "-q", "--no-ff", "-m", "Merge pull request #500 (queue)", history.tip("working"))
+            group = history.git("rev-parse", "HEAD")
+            history.git("reset", "-q", "--hard", "HEAD^")
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "range", "--base-sha", history.tip("fast"), "--head-sha", group,
+                                "--base", "origin/fast", "--branch", "fast", "--queue")
+        self.assertEqual(code, 1)
+        self.assertIn("PR #500: #411: the public text has no approval.", out)
+
     def test_a_commit_no_pull_request_brought_is_reported(self):
         with History() as history:
             before = history.tip("working")
@@ -664,7 +715,7 @@ class Promotions(unittest.TestCase):
                                 "--base", "origin/working", "--branch", "working", "--record", f"{history.root}/work.json")
                 record = json.loads(Path(history.root, "work.json").read_text())
         self.assertEqual(code, 1)
-        self.assertIn(f"Commit {direct[:12]} reached the branch without a pull request", out)
+        self.assertIn(f"Commit {direct[:12]} reached a protected branch without a pull request", out)
         self.assertEqual(record["pull_requests"], [])
 
     def test_merge_queue_rechecks_each_pull_request(self):

@@ -13,7 +13,7 @@ The rules come from the specification, `docs/feature-release-tracking-spec.html`
 
 - The branch.
 - The issues the pull request addresses.
-- CI records: the pull request's runs, completion records on the issues and, after a release, its `release-record.json`.
+- CI records: the pull request's runs, completion records on the issues and, after a release, its `release-record.json` (not published yet; see step 9).
 
 ## Reserved for a person
 

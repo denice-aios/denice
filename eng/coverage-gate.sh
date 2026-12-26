@@ -571,7 +571,7 @@ PY
 
 # The coverage record (--json), once the gate has counted every module (see the header).
 if [ -n "$JSON_OUT" ] && [ -f "$WORK/modules.json" ]; then
-  PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" - "$WORK" "$JSON_OUT" "$TARGET" "$TREE" "${HARDWARE_DIR:+$HARDWARE_DIR/binding.json}" "$REPO_ROOT/eng/obj/binary-categories.yaml" <<'PY'
+  PYTHONPATH="$REPO_ROOT/eng" "$PYTHON" -B - "$WORK" "$JSON_OUT" "$TARGET" "$TREE" "${HARDWARE_DIR:+$HARDWARE_DIR/binding.json}" "$REPO_ROOT/eng/obj/binary-categories.yaml" <<'PY'
 import json, os, re, sys
 from coverage_record import number, run_block, write
 
