@@ -84,12 +84,19 @@
   artifacts:
     - {name: coverage-linux-x64, for: coverage/linux-x64}
     - {name: evidence-linux-x64, for: none}
-- {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64]}
-- {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-x64]}
-- {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows]}
-- {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64]}
-- {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
-- {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
+# Each coverage leg's record (coverage-<rid>.json) goes with a release, restored from the proof when the leg is reused.
+- {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64],
+   artifacts: [{name: coverage-json-osx-arm64, for: release}]}
+- {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-x64],
+   artifacts: [{name: coverage-json-osx-x64, for: release}]}
+- {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows],
+   artifacts: [{name: coverage-json-win-x64, for: release}]}
+- {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64],
+   artifacts: [{name: coverage-json-win-arm64, for: release}]}
+- {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64],
+   artifacts: [{name: coverage-json-linux-x64, for: release}]}
+- {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux],
+   artifacts: [{name: coverage-json-linux-arm64, for: release}]}
 - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
 # The types file (eng/types.targets): one Linux job builds every OS's production projects and joins their facts. Not in
 # the gate, upstream of nothing, and it saves no proof, so every run of every stage writes a current file.

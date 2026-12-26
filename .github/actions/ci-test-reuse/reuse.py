@@ -8,7 +8,7 @@ import json, os, shutil, sys
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], ".github", "actions", "ci-proof-plan"))
-from proofs import Lookup, sha  # noqa: E402
+from proofs import Lookup, origin, sha  # noqa: E402
 
 # Never reused, so they run in every leg that tests:
 # - the analyzer tests read the repository itself (RepositoryFiles: the .csproj files, the source tree, ci.yml), so
@@ -70,6 +70,9 @@ for project in sorted(outputs):
         target = f"{results}/{project}"
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(files, target)
+        # The restored results name the run, attempt and commit that produced them.
+        with open(f"{target}/origin.json", "w", newline="\n") as f:
+            json.dump(origin(hit), f)
         hits[uid] = hit
 
 reused = {uid.rsplit("/", 1)[1] for uid in hits}

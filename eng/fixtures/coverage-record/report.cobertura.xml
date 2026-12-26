@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One small report used as every ordinary and every hardware report in eng/test-coverage-gate.sh. The gate reads its
+     packages only to compare a per-OS assembly's coverable lines between the ordinary and the hardware reports, so the
+     Linux implementation and its native owner list the same lines in both; the numbers come from the Summary.json
+     fixtures. -->
+<coverage line-rate="0.5" branch-rate="0" version="1.9" timestamp="1797656829" lines-covered="2" lines-valid="4" branches-covered="0" branches-valid="0">
+  <sources>
+    <source>/</source>
+  </sources>
+  <packages>
+    <package name="Denice.CrossPlatform.Linux" line-rate="0.5" branch-rate="0" complexity="1">
+      <classes>
+        <class name="Denice.CrossPlatform.Linux.LinuxPlatform" filename="home/runner/work/denice/denice/src/Denice.CrossPlatform.Linux/LinuxPlatform.cs" line-rate="0.5" branch-rate="0" complexity="1">
+          <methods />
+          <lines>
+            <line number="10" hits="1" branch="False" />
+            <line number="11" hits="0" branch="False" />
+          </lines>
+        </class>
+      </classes>
+    </package>
+    <package name="Denice.CrossPlatform.Linux.Native" line-rate="0.5" branch-rate="0" complexity="1">
+      <classes>
+        <class name="Denice.CrossPlatform.Linux.Native.X11Display" filename="home/runner/work/denice/denice/src/Denice.CrossPlatform.Linux.Native/X11Display.cs" line-rate="0.5" branch-rate="0" complexity="1">
+          <methods />
+          <lines>
+            <line number="20" hits="1" branch="False" />
+            <line number="21" hits="0" branch="False" />
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

@@ -11,7 +11,8 @@ description: >
   event, PR number, attempt, commit metadata, other jobs, comments and the pull request's CI line never change it.
   Which units the run considers: the stage's defaults (a unit's `stages:` in .github/ci-units.yml), plus, on a pull
   request, the systems its description's `CI: +name ...` line adds. Outputs the run plan: which units run, the matrices
-  of the matrix jobs, which outputs to restore and every unit's result for the gate.
+  of the matrix jobs, which outputs to restore and every unit's result for the gate. Every run also keeps the plan as
+  plan.json in the ci-plan-<attempt> artifact.
 inputs:
   probe-request:
     description: The authored YAML from the dispatch.
@@ -120,6 +121,15 @@ runs:
         set -euo pipefail
         command -v yq > /dev/null || { echo "::error::yq is not on this runner"; exit 1; }
         python3 -IB "$GITHUB_ACTION_PATH/plan.py"
+    - name: Retain this run's plan (eng/ci-record.py reads it)
+      # One per attempt that plans: a later attempt never replaces an earlier attempt's plan.
+      if: always() && steps.plan.outcome == 'success'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-plan-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/ci-plan/plan.json
+        if-no-files-found: error
+        retention-days: 90
     - name: Retain the original request and resolved plan
       if: always() && steps.probe-input.outcome == 'success'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -8,13 +8,17 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from probe import (CATALOG, RequestError, Source, in_stage, read_ci_line, read_request, resolve,  # noqa: E402
                    system_units)
-from proofs import Definitions, Lookup, load_yaml, obj, run, sha, tree_hash  # noqa: E402
+from proofs import Definitions, Lookup, load_yaml, obj, origin, run, sha, tree_hash  # noqa: E402
 
 
 env = os.environ
 
 # The folders that hold no code: a change only there (or only to *.md files) builds nothing again.
 NO_CODE = ("docs/", "design/")
+# Under RUNNER_TEMP: every run's plan.json (the ci-plan artifact), and a probe's request, resolved plan and plan.json (the
+# probe-request artifact).
+PLAN_DIRECTORY = "ci-plan"
+PROBE_DIRECTORY = "ci-probe"
 
 
 def outputs(values):
@@ -105,16 +109,20 @@ def run_plan(probe=None):
     for uid in sorted(scheduled):
         scheduled.update(by_id[uid].get("forces", []))
 
-    restore = []
+    # Each restored artifact with the unit and the proof's run, attempt and commit it comes from (plan.json); the restore
+    # job's matrix takes the name and run only.
+    restored = []
     for uid, hit in hits.items():
         if probe:
             # Retain evidence as well as any artifact another job consumes.
-            restore.extend({"name": name, "run_id": hit["run_id"]} for name in by_id[uid]["artifacts"])
+            artifact_names = by_id[uid]["artifacts"]
         elif uid not in scheduled or by_id[uid].get("signs"):
-            for artifact in by_id[uid].get("artifacts", []):
-                target = artifact["for"]
-                if (target == "release" and releasing) or target in scheduled:
-                    restore.append({"name": artifact["name"], "run_id": hit["run_id"]})
+            artifact_names = [artifact["name"] for artifact in by_id[uid].get("artifacts", [])
+                     if (artifact["for"] == "release" and releasing) or artifact["for"] in scheduled]
+        else:
+            artifact_names = []
+        restored.extend({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit)} for name in artifact_names)
+    restore = [{"name": entry["name"], "run_id": entry["run_id"]} for entry in restored]
 
     matrices, jobs_run = {}, []
     for uid, unit in by_id.items():
@@ -157,13 +165,27 @@ def run_plan(probe=None):
 
     }
     outputs(out)
+    # Every run keeps its plan (the ci-plan artifact, .github/actions/ci-proof-plan/action.yml): the units it considered,
+    # which ran here, which reused a proof and from where, the restored artifacts and the units left out with the reason.
+    # A probe also keeps it with its request.
     if probe:
-        directory = Path(env["RUNNER_TEMP"], "ci-probe")
-        (directory / "plan.json").write_text(json.dumps({
-            "source_sha": probe["commit"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"], "version": env["PROBE_VERSION"],
-            "mode": probe["run_type"], "systems": probe["systems"], "omitted": probe["omitted"],
-            "units": unit_results, "restore": restore,
-        }, indent=2) + "\n", encoding="utf-8")
+        omitted = probe["omitted"]
+    else:
+        reason = "a legacy fixture dispatch plans gpu-windows only" if legacy else f"not in stage {stage}"
+        omitted = {uid: reason for uid in by_id if uid not in relevant}
+    document = json.dumps({
+        "run_id": env["GITHUB_RUN_ID"], "run_attempt": env.get("GITHUB_RUN_ATTEMPT"),
+        "source_sha": probe["commit"] if probe else env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"],
+        "version": env["PROBE_VERSION"] if probe else None, "mode": probe["run_type"] if probe else out["mode"],
+        "stage": stage, "systems": probe["systems"] if probe else None, "ci_line": names,
+        "work": probe["work"] if probe else None, "omitted": omitted,
+        # A matrix unit's values name its job leg (GitHub names a leg `<job> (<values>)`).
+        "units": {uid: {**result, "matrix": by_id[uid].get("matrix")} for uid, result in unit_results.items()},
+        "restore": restored,
+    }, indent=2) + "\n"
+    for directory in [PLAN_DIRECTORY] + ([PROBE_DIRECTORY] if probe else []):
+        Path(env["RUNNER_TEMP"], directory).mkdir(parents=True, exist_ok=True)
+        Path(env["RUNNER_TEMP"], directory, "plan.json").write_text(document, encoding="utf-8")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         if probe:
             f.write(f"### Probe source and workflow\n\n`{probe['commit']}` · {probe['run_type']} · {env['PROBE_VERSION']}\n\n")
@@ -183,7 +205,7 @@ def run_plan(probe=None):
 
 
 if __name__ == "__main__":
-    folder = Path(env["RUNNER_TEMP"], "ci-probe")
+    folder = Path(env["RUNNER_TEMP"], PROBE_DIRECTORY)
     try:
         if sys.argv[1:] == ["--prepare-request"]:
             prepare_request(folder)

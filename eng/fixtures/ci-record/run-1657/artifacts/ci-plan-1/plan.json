@@ -1,0 +1,287 @@
+{
+ "run_id": "51094888603",
+ "run_attempt": "1",
+ "source_sha": "e70729f2f4f900527a8cdbdd178b6b0c769f3216",
+ "workflow_sha": "e70729f2f4f900527a8cdbdd178b6b0c769f3216",
+ "version": null,
+ "mode": "normal",
+ "stage": "working",
+ "systems": null,
+ "ci_line": [
+  "osx-arm64",
+  "osx-x64",
+  "win-arm64",
+  "linux-arm64",
+  "gpu-windows"
+ ],
+ "work": null,
+ "omitted": {},
+ "units": {
+  "macos/osx-arm64": {
+   "job": "macos",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "rid": "osx-arm64",
+    "runner": "\"macos-latest\"",
+    "arch": "Arm64",
+    "filter": "Category!=SoftwareGraphics"
+   }
+  },
+  "macos/osx-x64": {
+   "job": "macos",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "rid": "osx-x64",
+    "runner": "\"macos-15-intel\"",
+    "arch": "X64",
+    "filter": "Category!=GpuHardware&Category!=Proof"
+   }
+  },
+  "windows": {
+   "job": "windows",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "linux-media/linux-x64": {
+   "job": "linux-media",
+   "gate": false,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "rid": "linux-x64",
+    "runner": "ubuntu-24.04"
+   }
+  },
+  "linux-media/linux-arm64": {
+   "job": "linux-media",
+   "gate": false,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "rid": "linux-arm64",
+    "runner": "ubuntu-24.04-arm"
+   }
+  },
+  "linux": {
+   "job": "linux",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "target-tests/win-arm64": {
+   "job": "target-tests",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "rid": "win-arm64",
+    "runner": "windows-11-arm",
+    "arch": "Arm64",
+    "filter": "Category!=GpuHardware&Category!=Proof"
+   }
+  },
+  "target-tests/linux-x64": {
+   "job": "target-tests",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "rid": "linux-x64",
+    "runner": "ubuntu-24.04",
+    "arch": "X64",
+    "filter": "Category!=GpuHardware&Category!=Proof"
+   }
+  },
+  "coverage/osx-arm64": {
+   "job": "coverage",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "target": "osx-arm64"
+   }
+  },
+  "coverage/osx-x64": {
+   "job": "coverage",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "target": "osx-x64"
+   }
+  },
+  "coverage/win-x64": {
+   "job": "coverage",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "target": "win-x64"
+   }
+  },
+  "coverage/win-arm64": {
+   "job": "coverage",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "target": "win-arm64"
+   }
+  },
+  "coverage/linux-x64": {
+   "job": "coverage",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "target": "linux-x64"
+   }
+  },
+  "coverage/linux-arm64": {
+   "job": "coverage",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "target": "linux-arm64"
+   }
+  },
+  "requirements": {
+   "job": "requirements",
+   "gate": false,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "types": {
+   "job": "types",
+   "gate": false,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "release-checks": {
+   "job": "release-checks",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "backmerge-checks": {
+   "job": "backmerge-checks",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "devsetup-checks/macOS": {
+   "job": "devsetup-checks",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "os": "macOS",
+    "runner": "macos-latest"
+   }
+  },
+  "devsetup-checks/Linux": {
+   "job": "devsetup-checks",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "os": "Linux",
+    "runner": "ubuntu-latest"
+   }
+  },
+  "devsetup-checks/Windows": {
+   "job": "devsetup-checks",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": {
+    "os": "Windows",
+    "runner": "windows-latest"
+   }
+  },
+  "rust-gate/macOS": {
+   "job": "rust-gate",
+   "gate": true,
+   "scheduled": false,
+   "hit": {
+    "run_id": "50472690240",
+    "attempt": "1",
+    "sha": "09b56a2614f29213e0bc539ead7109aa76d7f118",
+    "result": "success",
+    "outputs": {},
+    "artifacts": [
+     "evidence-rust-macOS"
+    ]
+   },
+   "matrix": {
+    "os": "macOS",
+    "runner": "macos-latest"
+   }
+  },
+  "rust-gate/Windows": {
+   "job": "rust-gate",
+   "gate": true,
+   "scheduled": false,
+   "hit": {
+    "run_id": "50472690240",
+    "attempt": "1",
+    "sha": "09b56a2614f29213e0bc539ead7109aa76d7f118",
+    "result": "success",
+    "outputs": {},
+    "artifacts": [
+     "evidence-rust-Windows"
+    ]
+   },
+   "matrix": {
+    "os": "Windows",
+    "runner": "windows-latest"
+   }
+  },
+  "rust-gate/Linux": {
+   "job": "rust-gate",
+   "gate": true,
+   "scheduled": false,
+   "hit": {
+    "run_id": "50472690240",
+    "attempt": "1",
+    "sha": "09b56a2614f29213e0bc539ead7109aa76d7f118",
+    "result": "success",
+    "outputs": {},
+    "artifacts": [
+     "evidence-rust-Linux"
+    ]
+   },
+   "matrix": {
+    "os": "Linux",
+    "runner": "ubuntu-24.04-arm"
+   }
+  },
+  "gpu-linux": {
+   "job": "gpu-linux",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  },
+  "gpu-windows": {
+   "job": "gpu-windows",
+   "gate": true,
+   "scheduled": true,
+   "hit": null,
+   "matrix": null
+  }
+ },
+ "restore": []
+}

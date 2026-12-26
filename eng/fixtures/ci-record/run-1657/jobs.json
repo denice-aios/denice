@@ -1,0 +1,4801 @@
+[
+ {
+  "id": 157774303839,
+  "name": "plan",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:23:42Z",
+  "completed_at": "2026-12-22T15:24:04Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:23:43Z",
+    "completed_at": "2026-12-22T15:23:44Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:23:44Z",
+    "completed_at": "2026-12-22T15:23:47Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/ci-proof-plan",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:23:47Z",
+    "completed_at": "2026-12-22T15:24:01Z"
+   },
+   {
+    "number": 5,
+    "name": "Post Run ./.github/actions/ci-proof-plan",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:01Z",
+    "completed_at": "2026-12-22T15:24:01Z"
+   },
+   {
+    "number": 6,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:01Z",
+    "completed_at": "2026-12-22T15:24:01Z"
+   },
+   {
+    "number": 7,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:01Z",
+    "completed_at": "2026-12-22T15:24:01Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720076,
+  "name": "release-checks",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:11Z",
+  "completed_at": "2026-12-22T15:27:56Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:11Z",
+    "completed_at": "2026-12-22T15:24:12Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:12Z",
+    "completed_at": "2026-12-22T15:24:15Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:15Z",
+    "completed_at": "2026-12-22T15:24:22Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:22Z",
+    "completed_at": "2026-12-22T15:24:24Z"
+   },
+   {
+    "number": 5,
+    "name": "The release check refuses a release its own channel's users would not get, naming both versions",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:24Z",
+    "completed_at": "2026-12-22T15:27:47Z"
+   },
+   {
+    "number": 6,
+    "name": "The release proofs run each release on its own users' channel (bash and PowerShell, one table)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:47Z",
+    "completed_at": "2026-12-22T15:27:52Z"
+   },
+   {
+    "number": 7,
+    "name": "The located-types list's hash, to compare with the build legs'",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:52Z",
+    "completed_at": "2026-12-22T15:27:52Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this job's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:52Z",
+    "completed_at": "2026-12-22T15:27:53Z"
+   },
+   {
+    "number": 15,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:53Z",
+    "completed_at": "2026-12-22T15:27:54Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:54Z",
+    "completed_at": "2026-12-22T15:27:54Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:54Z",
+    "completed_at": "2026-12-22T15:27:54Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720101,
+  "name": "types",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:07Z",
+  "completed_at": "2026-12-22T15:29:49Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:08Z",
+    "completed_at": "2026-12-22T15:24:09Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:09Z",
+    "completed_at": "2026-12-22T15:24:15Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:15Z",
+    "completed_at": "2026-12-22T15:24:23Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:23Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 5,
+    "name": "Restore the strong-name public key",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:56Z"
+   },
+   {
+    "number": 7,
+    "name": "Build the production projects for osx-arm64, win-x64 and linux-x64 (each compile writes its facts)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:56Z",
+    "completed_at": "2026-12-22T15:29:42Z"
+   },
+   {
+    "number": 8,
+    "name": "Join every OS's facts and the decisions into the types file (fails unless complete)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:42Z",
+    "completed_at": "2026-12-22T15:29:44Z"
+   },
+   {
+    "number": 9,
+    "name": "Keep the types file",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:44Z",
+    "completed_at": "2026-12-22T15:29:45Z"
+   },
+   {
+    "number": 17,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:45Z",
+    "completed_at": "2026-12-22T15:29:45Z"
+   },
+   {
+    "number": 18,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:45Z",
+    "completed_at": "2026-12-22T15:29:46Z"
+   },
+   {
+    "number": 19,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:46Z",
+    "completed_at": "2026-12-22T15:29:46Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720104,
+  "name": "devsetup-checks (macOS, macos-latest)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:15Z",
+  "completed_at": "2026-12-22T15:26:53Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:15Z",
+    "completed_at": "2026-12-22T15:24:16Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:16Z",
+    "completed_at": "2026-12-22T15:24:19Z"
+   },
+   {
+    "number": 3,
+    "name": "devsetup finds, checks, installs and runs as designed (macOS and Linux)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:19Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 4,
+    "name": "CI planning, probe launcher, rerun command and unstable-test rerun fixture tests (OS-independent, Linux only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 5,
+    "name": "devsetup finds, checks, installs and runs as designed (Windows)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 6,
+    "name": "Exercise the probe launcher on Windows",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 7,
+    "name": "Exercise the CI rerun command on Windows",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:40Z"
+   },
+   {
+    "number": 9,
+    "name": "Build slots end to end (eng/test-build-slots.sh)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:40Z",
+    "completed_at": "2026-12-22T15:24:50Z"
+   },
+   {
+    "number": 10,
+    "name": "Build slots end to end catches a broken limit (eng/test-build-slots.sh 2 must fail)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:50Z",
+    "completed_at": "2026-12-22T15:24:54Z"
+   },
+   {
+    "number": 11,
+    "name": "Located-types pass loads from source and fails the build on a project that loads for no OS (eng/test-located-types.sh)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:54Z",
+    "completed_at": "2026-12-22T15:26:41Z"
+   },
+   {
+    "number": 12,
+    "name": "Save this job's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:41Z",
+    "completed_at": "2026-12-22T15:26:43Z"
+   },
+   {
+    "number": 24,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:43Z",
+    "completed_at": "2026-12-22T15:26:44Z"
+   },
+   {
+    "number": 25,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:44Z",
+    "completed_at": "2026-12-22T15:26:51Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720168,
+  "name": "devsetup-checks (Linux, ubuntu-latest)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:10Z",
+  "completed_at": "2026-12-22T15:25:43Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:10Z",
+    "completed_at": "2026-12-22T15:24:11Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:11Z",
+    "completed_at": "2026-12-22T15:24:12Z"
+   },
+   {
+    "number": 3,
+    "name": "devsetup finds, checks, installs and runs as designed (macOS and Linux)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:12Z",
+    "completed_at": "2026-12-22T15:24:17Z"
+   },
+   {
+    "number": 4,
+    "name": "CI planning, probe launcher, rerun command and unstable-test rerun fixture tests (OS-independent, Linux only)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:17Z",
+    "completed_at": "2026-12-22T15:24:21Z"
+   },
+   {
+    "number": 5,
+    "name": "devsetup finds, checks, installs and runs as designed (Windows)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:21Z",
+    "completed_at": "2026-12-22T15:24:21Z"
+   },
+   {
+    "number": 6,
+    "name": "Exercise the probe launcher on Windows",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:21Z",
+    "completed_at": "2026-12-22T15:24:21Z"
+   },
+   {
+    "number": 7,
+    "name": "Exercise the CI rerun command on Windows",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:21Z",
+    "completed_at": "2026-12-22T15:24:21Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:21Z",
+    "completed_at": "2026-12-22T15:24:28Z"
+   },
+   {
+    "number": 9,
+    "name": "Build slots end to end (eng/test-build-slots.sh)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:28Z",
+    "completed_at": "2026-12-22T15:24:35Z"
+   },
+   {
+    "number": 10,
+    "name": "Build slots end to end catches a broken limit (eng/test-build-slots.sh 2 must fail)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:35Z",
+    "completed_at": "2026-12-22T15:24:37Z"
+   },
+   {
+    "number": 11,
+    "name": "Located-types pass loads from source and fails the build on a project that loads for no OS (eng/test-located-types.sh)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:37Z",
+    "completed_at": "2026-12-22T15:25:40Z"
+   },
+   {
+    "number": 12,
+    "name": "Save this job's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:40Z",
+    "completed_at": "2026-12-22T15:25:42Z"
+   },
+   {
+    "number": 24,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:42Z",
+    "completed_at": "2026-12-22T15:25:42Z"
+   },
+   {
+    "number": 25,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:42Z",
+    "completed_at": "2026-12-22T15:25:42Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720226,
+  "name": "devsetup-checks (Windows, windows-latest)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:07Z",
+  "completed_at": "2026-12-22T15:27:00Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:08Z",
+    "completed_at": "2026-12-22T15:24:08Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:08Z",
+    "completed_at": "2026-12-22T15:24:15Z"
+   },
+   {
+    "number": 3,
+    "name": "devsetup finds, checks, installs and runs as designed (macOS and Linux)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:15Z",
+    "completed_at": "2026-12-22T15:24:15Z"
+   },
+   {
+    "number": 4,
+    "name": "CI planning, probe launcher, rerun command and unstable-test rerun fixture tests (OS-independent, Linux only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:15Z",
+    "completed_at": "2026-12-22T15:24:15Z"
+   },
+   {
+    "number": 5,
+    "name": "devsetup finds, checks, installs and runs as designed (Windows)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:15Z",
+    "completed_at": "2026-12-22T15:24:25Z"
+   },
+   {
+    "number": 6,
+    "name": "Exercise the probe launcher on Windows",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:25Z",
+    "completed_at": "2026-12-22T15:24:27Z"
+   },
+   {
+    "number": 7,
+    "name": "Exercise the CI rerun command on Windows",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:27Z",
+    "completed_at": "2026-12-22T15:24:27Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:27Z",
+    "completed_at": "2026-12-22T15:24:52Z"
+   },
+   {
+    "number": 9,
+    "name": "Build slots end to end (eng/test-build-slots.sh)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:52Z",
+    "completed_at": "2026-12-22T15:25:04Z"
+   },
+   {
+    "number": 10,
+    "name": "Build slots end to end catches a broken limit (eng/test-build-slots.sh 2 must fail)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:04Z",
+    "completed_at": "2026-12-22T15:25:09Z"
+   },
+   {
+    "number": 11,
+    "name": "Located-types pass loads from source and fails the build on a project that loads for no OS (eng/test-located-types.sh)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:09Z",
+    "completed_at": "2026-12-22T15:26:55Z"
+   },
+   {
+    "number": 12,
+    "name": "Save this job's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:55Z",
+    "completed_at": "2026-12-22T15:26:57Z"
+   },
+   {
+    "number": 24,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:57Z",
+    "completed_at": "2026-12-22T15:26:58Z"
+   },
+   {
+    "number": 25,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:58Z",
+    "completed_at": "2026-12-22T15:26:58Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720306,
+  "name": "requirements",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:11Z",
+  "completed_at": "2026-12-22T15:24:23Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:12Z",
+    "completed_at": "2026-12-22T15:24:13Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:13Z",
+    "completed_at": "2026-12-22T15:24:17Z"
+   },
+   {
+    "number": 3,
+    "name": "Every loader requirement has a valid status; open ones are listed in the run summary (rust/REQUIREMENTS.md)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:17Z",
+    "completed_at": "2026-12-22T15:24:18Z"
+   },
+   {
+    "number": 4,
+    "name": "Save this job's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:18Z",
+    "completed_at": "2026-12-22T15:24:20Z"
+   },
+   {
+    "number": 8,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:20Z",
+    "completed_at": "2026-12-22T15:24:20Z"
+   },
+   {
+    "number": 9,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:20Z",
+    "completed_at": "2026-12-22T15:24:20Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720409,
+  "name": "version",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:15Z",
+  "completed_at": "2026-12-22T15:24:38Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:16Z",
+    "completed_at": "2026-12-22T15:24:17Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:17Z",
+    "completed_at": "2026-12-22T15:24:20Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ship=true",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:20Z",
+    "completed_at": "2026-12-22T15:24:20Z"
+   },
+   {
+    "number": 4,
+    "name": "Test the version (the height; a second run of a commit keeps its number and changes only the channel)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:20Z",
+    "completed_at": "2026-12-22T15:24:26Z"
+   },
+   {
+    "number": 5,
+    "name": "Run ./.github/actions/ci-version-file",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:26Z",
+    "completed_at": "2026-12-22T15:24:32Z"
+   },
+   {
+    "number": 6,
+    "name": "Test the checkout's base (read from the merge commit, not the pull request event)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:32Z",
+    "completed_at": "2026-12-22T15:24:32Z"
+   },
+   {
+    "number": 7,
+    "name": "Capture immutable ordinary CI checkout provenance",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:32Z",
+    "completed_at": "2026-12-22T15:24:33Z"
+   },
+   {
+    "number": 8,
+    "name": "Retain immutable ordinary CI source provenance",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:33Z",
+    "completed_at": "2026-12-22T15:24:34Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:34Z",
+    "completed_at": "2026-12-22T15:24:34Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:34Z",
+    "completed_at": "2026-12-22T15:24:34Z"
+   }
+  ]
+ },
+ {
+  "id": 157774720564,
+  "name": "backmerge-checks",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:11Z",
+  "completed_at": "2026-12-22T15:24:18Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:12Z",
+    "completed_at": "2026-12-22T15:24:13Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:13Z",
+    "completed_at": "2026-12-22T15:24:14Z"
+   },
+   {
+    "number": 3,
+    "name": "The back-merge goes one level down, stops when nothing is missing, merges what is and names conflicts",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:14Z",
+    "completed_at": "2026-12-22T15:24:14Z"
+   },
+   {
+    "number": 4,
+    "name": "Save this job's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:14Z",
+    "completed_at": "2026-12-22T15:24:16Z"
+   },
+   {
+    "number": 8,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:16Z",
+    "completed_at": "2026-12-22T15:24:16Z"
+   },
+   {
+    "number": 9,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:16Z",
+    "completed_at": "2026-12-22T15:24:16Z"
+   }
+  ]
+ },
+ {
+  "id": 157774723877,
+  "name": "rust-gate",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T15:24:05Z",
+  "completed_at": "2026-12-22T15:24:04Z",
+  "steps": []
+ },
+ {
+  "id": 157774724538,
+  "name": "restore",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T15:24:05Z",
+  "completed_at": "2026-12-22T15:24:04Z",
+  "steps": []
+ },
+ {
+  "id": 157775178100,
+  "name": "windows",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:41Z",
+  "completed_at": "2026-12-22T15:45:46Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:41Z",
+    "completed_at": "2026-12-22T15:24:42Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:42Z",
+    "completed_at": "2026-12-22T15:24:47Z"
+   },
+   {
+    "number": 3,
+    "name": "Restore the selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:47Z",
+    "completed_at": "2026-12-22T15:24:47Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:47Z",
+    "completed_at": "2026-12-22T15:25:13Z"
+   },
+   {
+    "number": 5,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:13Z",
+    "completed_at": "2026-12-22T15:25:18Z"
+   },
+   {
+    "number": 6,
+    "name": "Patched CefGlue restore prerequisite on Windows (clean built, stale and tampered rebuilt, valid kept)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:18Z",
+    "completed_at": "2026-12-22T15:26:40Z"
+   },
+   {
+    "number": 7,
+    "name": "Restore the strong-name keys (public key on every build; private key on push only)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:40Z",
+    "completed_at": "2026-12-22T15:26:40Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:40Z",
+    "completed_at": "2026-12-22T15:27:03Z"
+   },
+   {
+    "number": 9,
+    "name": "Build (the lint/analyzer gate too)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:27:03Z",
+    "completed_at": "2026-12-22T15:30:13Z"
+   },
+   {
+    "number": 10,
+    "name": "Run ./.github/actions/build-fingerprint",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:13Z",
+    "completed_at": "2026-12-22T15:30:39Z"
+   },
+   {
+    "number": 11,
+    "name": "Build both windows install layouts (loader + versioned entry + Denice Runtime)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:39Z",
+    "completed_at": "2026-12-22T15:32:23Z"
+   },
+   {
+    "number": 12,
+    "name": "Pack the win-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:23Z",
+    "completed_at": "2026-12-22T15:32:23Z"
+   },
+   {
+    "number": 13,
+    "name": "Upload the win-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:23Z",
+    "completed_at": "2026-12-22T15:32:39Z"
+   },
+   {
+    "number": 14,
+    "name": "Retain the exact selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:32:39Z",
+    "completed_at": "2026-12-22T15:32:39Z"
+   },
+   {
+    "number": 15,
+    "name": "Reuse the test projects whose build output has a passing proof (layer 4 of",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:39Z",
+    "completed_at": "2026-12-22T15:32:41Z"
+   },
+   {
+    "number": 16,
+    "name": "Test win-x64 (win-arm64 runs in the target-tests job)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:41Z",
+    "completed_at": "2026-12-22T15:37:09Z"
+   },
+   {
+    "number": 17,
+    "name": "Require results for the selected tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:37:09Z",
+    "completed_at": "2026-12-22T15:37:09Z"
+   },
+   {
+    "number": 18,
+    "name": "Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:37:09Z",
+    "completed_at": "2026-12-22T15:37:17Z"
+   },
+   {
+    "number": 19,
+    "name": "Retain win-x64 coverage for the per-target gate",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:37:17Z",
+    "completed_at": "2026-12-22T15:37:19Z"
+   },
+   {
+    "number": 20,
+    "name": "End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:37:19Z",
+    "completed_at": "2026-12-22T15:39:01Z"
+   },
+   {
+    "number": 21,
+    "name": "Signing hand-off 1 of 2 \u2014 collect Denice's unsigned files from both layouts",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:39:01Z",
+    "completed_at": "2026-12-22T15:39:01Z"
+   },
+   {
+    "number": 22,
+    "name": "Signing hand-off 1 of 2 \u2014 sign Denice's files and put them back into the layouts",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:39:01Z",
+    "completed_at": "2026-12-22T15:39:01Z"
+   },
+   {
+    "number": 23,
+    "name": "Carry the signed root loader into each version folder (ci-stage-layout.sh requires them equal)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:39:01Z",
+    "completed_at": "2026-12-22T15:39:01Z"
+   },
+   {
+    "number": 24,
+    "name": "Build both per-user Inno Setup installers (pkg-494745156d56 windows-install; rust/REQUIREMENTS.md I2)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:39:01Z",
+    "completed_at": "2026-12-22T15:44:27Z"
+   },
+   {
+    "number": 25,
+    "name": "Signing hand-off 2 of 2 \u2014 collect the setup programs (built above from the signed layouts)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:44:27Z",
+    "completed_at": "2026-12-22T15:44:27Z"
+   },
+   {
+    "number": 26,
+    "name": "Signing hand-off 2 of 2 \u2014 sign the setup programs and put them back",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:44:27Z",
+    "completed_at": "2026-12-22T15:44:27Z"
+   },
+   {
+    "number": 27,
+    "name": "Install, run and uninstall the win-x64 setup silently as this user (no admin; user PATH per pkg-d4e90c3ce176; rust/REQUIREMENTS.md I1 I2)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:27Z",
+    "completed_at": "2026-12-22T15:44:49Z"
+   },
+   {
+    "number": 28,
+    "name": "Install and run the win-x64 setup as a standard (non-administrator) user (rust/REQUIREMENTS.md I1 I10)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:49Z",
+    "completed_at": "2026-12-22T15:45:32Z"
+   },
+   {
+    "number": 29,
+    "name": "Upload build evidence (coverage + test results + binlog)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:32Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 30,
+    "name": "Install cosign (keyless signing)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:38Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 31,
+    "name": "TEST CERTIFICATE ONLY \u2014 trust the self-signed cert on this runner so `signtool verify /pa` chains",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:38Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 32,
+    "name": "Checksum, cosign and verify the installers (push only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:38Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 33,
+    "name": "Stage, checksum, and cosign the windows layouts",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:38Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 34,
+    "name": "Verify windows signatures + record result artifact (verify-sigs-before-publish)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:38Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 35,
+    "name": "Upload signed windows binaries",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:38Z",
+    "completed_at": "2026-12-22T15:45:38Z"
+   },
+   {
+    "number": 36,
+    "name": "Upload windows verify result",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:40Z",
+    "completed_at": "2026-12-22T15:45:40Z"
+   },
+   {
+    "number": 37,
+    "name": "Retain the selected test results",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:45:40Z",
+    "completed_at": "2026-12-22T15:45:40Z"
+   },
+   {
+    "number": 38,
+    "name": "Save this job's proof (it passed; signing is never reused)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:40Z",
+    "completed_at": "2026-12-22T15:45:42Z"
+   },
+   {
+    "number": 74,
+    "name": "Post Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:42Z",
+    "completed_at": "2026-12-22T15:45:42Z"
+   },
+   {
+    "number": 75,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:42Z",
+    "completed_at": "2026-12-22T15:45:42Z"
+   },
+   {
+    "number": 76,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:42Z",
+    "completed_at": "2026-12-22T15:45:44Z"
+   },
+   {
+    "number": 77,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:44Z",
+    "completed_at": "2026-12-22T15:45:44Z"
+   }
+  ]
+ },
+ {
+  "id": 157775178219,
+  "name": "target-tests (linux-x64, ubuntu-24.04, X64, Category!=GpuHardware&Category!=Proof)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:40Z",
+  "completed_at": "2026-12-22T15:44:33Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:41Z",
+    "completed_at": "2026-12-22T15:24:42Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:42Z",
+    "completed_at": "2026-12-22T15:24:44Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:44Z",
+    "completed_at": "2026-12-22T15:24:52Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:52Z",
+    "completed_at": "2026-12-22T15:24:54Z"
+   },
+   {
+    "number": 5,
+    "name": "Restore the strong-name public key",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:54Z",
+    "completed_at": "2026-12-22T15:24:54Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:54Z",
+    "completed_at": "2026-12-22T15:25:23Z"
+   },
+   {
+    "number": 7,
+    "name": "Build (fingerprinted before the tests write into bin/)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:23Z",
+    "completed_at": "2026-12-22T15:29:45Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/build-fingerprint",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:45Z",
+    "completed_at": "2026-12-22T15:30:06Z"
+   },
+   {
+    "number": 9,
+    "name": "Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:06Z",
+    "completed_at": "2026-12-22T15:30:40Z"
+   },
+   {
+    "number": 10,
+    "name": "Reuse the test projects whose build output has a passing proof (layer 4 of",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:40Z",
+    "completed_at": "2026-12-22T15:30:41Z"
+   },
+   {
+    "number": 11,
+    "name": "Test linux-x64 (must run as X64)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:41Z",
+    "completed_at": "2026-12-22T15:44:23Z"
+   },
+   {
+    "number": 12,
+    "name": "Require results for the selected tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:44:23Z",
+    "completed_at": "2026-12-22T15:44:23Z"
+   },
+   {
+    "number": 13,
+    "name": "Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:23Z",
+    "completed_at": "2026-12-22T15:44:27Z"
+   },
+   {
+    "number": 14,
+    "name": "Retain linux-x64 coverage for the per-target gate",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:27Z",
+    "completed_at": "2026-12-22T15:44:28Z"
+   },
+   {
+    "number": 15,
+    "name": "Upload test evidence (coverage + test results + VSTest diagnostic logs)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:28Z",
+    "completed_at": "2026-12-22T15:44:30Z"
+   },
+   {
+    "number": 16,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:30Z",
+    "completed_at": "2026-12-22T15:44:31Z"
+   },
+   {
+    "number": 30,
+    "name": "Post Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:31Z",
+    "completed_at": "2026-12-22T15:44:31Z"
+   },
+   {
+    "number": 31,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:31Z",
+    "completed_at": "2026-12-22T15:44:31Z"
+   },
+   {
+    "number": 32,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:31Z",
+    "completed_at": "2026-12-22T15:44:31Z"
+   },
+   {
+    "number": 33,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:44:31Z",
+    "completed_at": "2026-12-22T15:44:31Z"
+   }
+  ]
+ },
+ {
+  "id": 157775178230,
+  "name": "macos (osx-x64, \"macos-15-intel\", X64, Category!=GpuHardware&Category!=Proof)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:44Z",
+  "completed_at": "2026-12-22T16:08:56Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:48Z",
+    "completed_at": "2026-12-22T15:24:51Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:51Z",
+    "completed_at": "2026-12-22T15:24:56Z"
+   },
+   {
+    "number": 3,
+    "name": "Restore the selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:56Z",
+    "completed_at": "2026-12-22T15:24:56Z"
+   },
+   {
+    "number": 4,
+    "name": "Turn off Reduce Motion",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:56Z",
+    "completed_at": "2026-12-22T15:24:56Z"
+   },
+   {
+    "number": 5,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:56Z",
+    "completed_at": "2026-12-22T15:25:29Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:29Z",
+    "completed_at": "2026-12-22T15:26:28Z"
+   },
+   {
+    "number": 7,
+    "name": "Restore the strong-name keys (public key on every build; private key on push only)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:28Z",
+    "completed_at": "2026-12-22T15:26:28Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:26:28Z",
+    "completed_at": "2026-12-22T15:26:28Z"
+   },
+   {
+    "number": 9,
+    "name": "Build (the lint/analyzer gate too)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:28Z",
+    "completed_at": "2026-12-22T15:40:16Z"
+   },
+   {
+    "number": 10,
+    "name": "Run ./.github/actions/build-fingerprint",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:40:16Z",
+    "completed_at": "2026-12-22T15:40:56Z"
+   },
+   {
+    "number": 11,
+    "name": "Build both mac install layouts (loader + versioned entry + Denice Runtime)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:40:56Z",
+    "completed_at": "2026-12-22T15:42:09Z"
+   },
+   {
+    "number": 12,
+    "name": "Retain the exact selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:09Z",
+    "completed_at": "2026-12-22T15:42:09Z"
+   },
+   {
+    "number": 13,
+    "name": "Cross-RID selects exactly one platform library (host != target)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:09Z",
+    "completed_at": "2026-12-22T15:42:09Z"
+   },
+   {
+    "number": 14,
+    "name": "Record this Mac's graphics hardware (evidence for the native CEF fixtures)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:09Z",
+    "completed_at": "2026-12-22T15:42:10Z"
+   },
+   {
+    "number": 15,
+    "name": "Reuse the test projects whose build output has a passing proof (layer 4 of",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:10Z",
+    "completed_at": "2026-12-22T15:42:13Z"
+   },
+   {
+    "number": 16,
+    "name": "Test osx-x64 (native, must run as X64)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:13Z",
+    "completed_at": "2026-12-22T15:58:11Z"
+   },
+   {
+    "number": 17,
+    "name": "Require results for the selected tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:58:11Z",
+    "completed_at": "2026-12-22T15:58:11Z"
+   },
+   {
+    "number": 18,
+    "name": "Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:11Z",
+    "completed_at": "2026-12-22T15:58:26Z"
+   },
+   {
+    "number": 19,
+    "name": "Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:58:26Z",
+    "completed_at": "2026-12-22T15:58:26Z"
+   },
+   {
+    "number": 20,
+    "name": "Retain osx-x64 coverage for the per-target gate",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:26Z",
+    "completed_at": "2026-12-22T15:58:29Z"
+   },
+   {
+    "number": 21,
+    "name": "End-to-end loader test on osx-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:29Z",
+    "completed_at": "2026-12-22T16:04:39Z"
+   },
+   {
+    "number": 22,
+    "name": "Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:04:39Z",
+    "completed_at": "2026-12-22T16:04:39Z"
+   },
+   {
+    "number": 23,
+    "name": "Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:04:39Z",
+    "completed_at": "2026-12-22T16:04:39Z"
+   },
+   {
+    "number": 24,
+    "name": "Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:04:39Z",
+    "completed_at": "2026-12-22T16:07:04Z"
+   },
+   {
+    "number": 25,
+    "name": "Install the real osx-x64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:07:04Z",
+    "completed_at": "2026-12-22T16:08:31Z"
+   },
+   {
+    "number": 26,
+    "name": "Upload build evidence (coverage + test results + binlog)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:31Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 27,
+    "name": "Upload the screen recordings (None, Diagnostics into Golden Right and back; Diagnostics driven by the core)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 28,
+    "name": "Retain the selected test results",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 29,
+    "name": "Decide whether this leg records the diagnostics run",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 30,
+    "name": "The diagnostics log rules fail a wrong run and pass a right one",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 31,
+    "name": "The diagnostics run keeps a hung teardown's stacks",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 32,
+    "name": "Diagnostics run through the real loader (this build's script, recorded)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 33,
+    "name": "Upload the diagnostics recording and result",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 34,
+    "name": "Retain the selected diagnostics results",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 35,
+    "name": "Install cosign (keyless signing)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 36,
+    "name": "Sign mac binaries (codesign, hardened runtime + entitlements)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 37,
+    "name": "Notarize and staple Denice.app (developer-id only; skipped with a notice on the test certificate)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 38,
+    "name": "Build and sign the drag-to-Applications DMGs; notarize and staple them (developer-id only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 39,
+    "name": "Upload the notarized DMGs (developer-id only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 40,
+    "name": "Launch the codesigned mac layout (proves hardened runtime lets the loader, entry and .NET run)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 41,
+    "name": "Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 42,
+    "name": "Stage, checksum, and cosign the mac layouts",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 43,
+    "name": "Verify mac signatures + record result artifact (verify-sigs-before-publish)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 44,
+    "name": "Upload signed mac binaries",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 45,
+    "name": "Upload mac verify result",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:46Z"
+   },
+   {
+    "number": 46,
+    "name": "Save this leg's proof (it passed; signing is never reused)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:46Z",
+    "completed_at": "2026-12-22T16:08:48Z"
+   },
+   {
+    "number": 90,
+    "name": "Post Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:48Z",
+    "completed_at": "2026-12-22T16:08:48Z"
+   },
+   {
+    "number": 91,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:48Z",
+    "completed_at": "2026-12-22T16:08:49Z"
+   },
+   {
+    "number": 92,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:49Z",
+    "completed_at": "2026-12-22T16:08:50Z"
+   },
+   {
+    "number": 93,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:50Z",
+    "completed_at": "2026-12-22T16:08:52Z"
+   }
+  ]
+ },
+ {
+  "id": 157775178242,
+  "name": "linux-media (linux-arm64, ubuntu-24.04-arm)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:43Z",
+  "completed_at": "2026-12-22T15:24:54Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:43Z",
+    "completed_at": "2026-12-22T15:24:45Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:45Z",
+    "completed_at": "2026-12-22T15:24:45Z"
+   },
+   {
+    "number": 3,
+    "name": "Obtain ordinary CI source provenance",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:45Z",
+    "completed_at": "2026-12-22T15:24:46Z"
+   },
+   {
+    "number": 4,
+    "name": "Bind media bytes to the captured checkout",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:46Z",
+    "completed_at": "2026-12-22T15:24:46Z"
+   },
+   {
+    "number": 5,
+    "name": "Take the stored media bundle for this script",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:46Z",
+    "completed_at": "2026-12-22T15:24:48Z"
+   },
+   {
+    "number": 6,
+    "name": "Build selected stock media dependencies on their native architecture (no bundle stored for this script)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:48Z",
+    "completed_at": "2026-12-22T15:24:48Z"
+   },
+   {
+    "number": 7,
+    "name": "Store the built bundle for every later run (not from a fork's pull request)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:48Z",
+    "completed_at": "2026-12-22T15:24:48Z"
+   },
+   {
+    "number": 8,
+    "name": "Verify the stored or built media bundle",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:48Z",
+    "completed_at": "2026-12-22T15:24:48Z"
+   },
+   {
+    "number": 9,
+    "name": "Pass native dependencies to the existing Linux packaging job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:48Z",
+    "completed_at": "2026-12-22T15:24:50Z"
+   },
+   {
+    "number": 10,
+    "name": "Retain exact native-media source provenance",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:50Z",
+    "completed_at": "2026-12-22T15:24:51Z"
+   },
+   {
+    "number": 11,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:51Z",
+    "completed_at": "2026-12-22T15:24:53Z"
+   },
+   {
+    "number": 22,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:53Z",
+    "completed_at": "2026-12-22T15:24:53Z"
+   },
+   {
+    "number": 23,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:53Z",
+    "completed_at": "2026-12-22T15:24:53Z"
+   }
+  ]
+ },
+ {
+  "id": 157775178262,
+  "name": "target-tests (win-arm64, windows-11-arm, Arm64, Category!=GpuHardware&Category!=Proof)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:41Z",
+  "completed_at": "2026-12-22T15:38:59Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:42Z",
+    "completed_at": "2026-12-22T15:24:43Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:43Z",
+    "completed_at": "2026-12-22T15:24:52Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:52Z",
+    "completed_at": "2026-12-22T15:25:55Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:55Z",
+    "completed_at": "2026-12-22T15:26:10Z"
+   },
+   {
+    "number": 5,
+    "name": "Restore the strong-name public key",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:10Z",
+    "completed_at": "2026-12-22T15:26:11Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:11Z",
+    "completed_at": "2026-12-22T15:26:34Z"
+   },
+   {
+    "number": 7,
+    "name": "Build (fingerprinted before the tests write into bin/)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:26:34Z",
+    "completed_at": "2026-12-22T15:32:01Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/build-fingerprint",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:01Z",
+    "completed_at": "2026-12-22T15:32:49Z"
+   },
+   {
+    "number": 9,
+    "name": "Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:32:49Z",
+    "completed_at": "2026-12-22T15:32:49Z"
+   },
+   {
+    "number": 10,
+    "name": "Reuse the test projects whose build output has a passing proof (layer 4 of",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:49Z",
+    "completed_at": "2026-12-22T15:32:52Z"
+   },
+   {
+    "number": 11,
+    "name": "Test win-arm64 (must run as Arm64)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:52Z",
+    "completed_at": "2026-12-22T15:38:28Z"
+   },
+   {
+    "number": 12,
+    "name": "Require results for the selected tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:38:28Z",
+    "completed_at": "2026-12-22T15:38:28Z"
+   },
+   {
+    "number": 13,
+    "name": "Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:28Z",
+    "completed_at": "2026-12-22T15:38:43Z"
+   },
+   {
+    "number": 14,
+    "name": "Retain win-arm64 coverage for the per-target gate",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:43Z",
+    "completed_at": "2026-12-22T15:38:45Z"
+   },
+   {
+    "number": 15,
+    "name": "Upload test evidence (coverage + test results + VSTest diagnostic logs)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:45Z",
+    "completed_at": "2026-12-22T15:38:48Z"
+   },
+   {
+    "number": 16,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:48Z",
+    "completed_at": "2026-12-22T15:38:51Z"
+   },
+   {
+    "number": 30,
+    "name": "Post Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:51Z",
+    "completed_at": "2026-12-22T15:38:51Z"
+   },
+   {
+    "number": 31,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:51Z",
+    "completed_at": "2026-12-22T15:38:51Z"
+   },
+   {
+    "number": 32,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:51Z",
+    "completed_at": "2026-12-22T15:38:56Z"
+   },
+   {
+    "number": 33,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:38:56Z",
+    "completed_at": "2026-12-22T15:38:57Z"
+   }
+  ]
+ },
+ {
+  "id": 157775178429,
+  "name": "linux-media (linux-x64, ubuntu-24.04)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:41Z",
+  "completed_at": "2026-12-22T15:24:56Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:41Z",
+    "completed_at": "2026-12-22T15:24:43Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:43Z",
+    "completed_at": "2026-12-22T15:24:44Z"
+   },
+   {
+    "number": 3,
+    "name": "Obtain ordinary CI source provenance",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:44Z",
+    "completed_at": "2026-12-22T15:24:45Z"
+   },
+   {
+    "number": 4,
+    "name": "Bind media bytes to the captured checkout",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:45Z",
+    "completed_at": "2026-12-22T15:24:45Z"
+   },
+   {
+    "number": 5,
+    "name": "Take the stored media bundle for this script",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:45Z",
+    "completed_at": "2026-12-22T15:24:47Z"
+   },
+   {
+    "number": 6,
+    "name": "Build selected stock media dependencies on their native architecture (no bundle stored for this script)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:47Z",
+    "completed_at": "2026-12-22T15:24:47Z"
+   },
+   {
+    "number": 7,
+    "name": "Store the built bundle for every later run (not from a fork's pull request)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:47Z",
+    "completed_at": "2026-12-22T15:24:47Z"
+   },
+   {
+    "number": 8,
+    "name": "Verify the stored or built media bundle",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:47Z",
+    "completed_at": "2026-12-22T15:24:47Z"
+   },
+   {
+    "number": 9,
+    "name": "Pass native dependencies to the existing Linux packaging job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:47Z",
+    "completed_at": "2026-12-22T15:24:50Z"
+   },
+   {
+    "number": 10,
+    "name": "Retain exact native-media source provenance",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:50Z",
+    "completed_at": "2026-12-22T15:24:52Z"
+   },
+   {
+    "number": 11,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:52Z",
+    "completed_at": "2026-12-22T15:24:53Z"
+   },
+   {
+    "number": 22,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:53Z",
+    "completed_at": "2026-12-22T15:24:54Z"
+   },
+   {
+    "number": 23,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:54Z",
+    "completed_at": "2026-12-22T15:24:54Z"
+   }
+  ]
+ },
+ {
+  "id": 157775178447,
+  "name": "macos (osx-arm64, \"macos-latest\", Arm64, Category!=SoftwareGraphics)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:24:41Z",
+  "completed_at": "2026-12-22T15:55:34Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:42Z",
+    "completed_at": "2026-12-22T15:24:43Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:43Z",
+    "completed_at": "2026-12-22T15:24:46Z"
+   },
+   {
+    "number": 3,
+    "name": "Restore the selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:24:46Z",
+    "completed_at": "2026-12-22T15:24:46Z"
+   },
+   {
+    "number": 4,
+    "name": "Turn off Reduce Motion",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:46Z",
+    "completed_at": "2026-12-22T15:24:46Z"
+   },
+   {
+    "number": 5,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:46Z",
+    "completed_at": "2026-12-22T15:24:59Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:24:59Z",
+    "completed_at": "2026-12-22T15:25:15Z"
+   },
+   {
+    "number": 7,
+    "name": "Restore the strong-name keys (public key on every build; private key on push only)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:15Z",
+    "completed_at": "2026-12-22T15:25:15Z"
+   },
+   {
+    "number": 8,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:15Z",
+    "completed_at": "2026-12-22T15:25:33Z"
+   },
+   {
+    "number": 9,
+    "name": "Build (the lint/analyzer gate too)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:33Z",
+    "completed_at": "2026-12-22T15:30:18Z"
+   },
+   {
+    "number": 10,
+    "name": "Run ./.github/actions/build-fingerprint",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:18Z",
+    "completed_at": "2026-12-22T15:30:58Z"
+   },
+   {
+    "number": 11,
+    "name": "Build both mac install layouts (loader + versioned entry + Denice Runtime)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:30:58Z",
+    "completed_at": "2026-12-22T15:32:54Z"
+   },
+   {
+    "number": 12,
+    "name": "Retain the exact selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:32:54Z",
+    "completed_at": "2026-12-22T15:32:54Z"
+   },
+   {
+    "number": 13,
+    "name": "Cross-RID selects exactly one platform library (host != target)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:54Z",
+    "completed_at": "2026-12-22T15:33:58Z"
+   },
+   {
+    "number": 14,
+    "name": "Record this Mac's graphics hardware (evidence for the native CEF fixtures)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:33:58Z",
+    "completed_at": "2026-12-22T15:33:58Z"
+   },
+   {
+    "number": 15,
+    "name": "Reuse the test projects whose build output has a passing proof (layer 4 of",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:33:58Z",
+    "completed_at": "2026-12-22T15:34:01Z"
+   },
+   {
+    "number": 16,
+    "name": "Test osx-arm64 (native, must run as Arm64)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:34:01Z",
+    "completed_at": "2026-12-22T15:48:08Z"
+   },
+   {
+    "number": 17,
+    "name": "Require results for the selected tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:48:08Z",
+    "completed_at": "2026-12-22T15:48:08Z"
+   },
+   {
+    "number": 18,
+    "name": "Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:08Z",
+    "completed_at": "2026-12-22T15:48:19Z"
+   },
+   {
+    "number": 19,
+    "name": "Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:19Z",
+    "completed_at": "2026-12-22T15:48:22Z"
+   },
+   {
+    "number": 20,
+    "name": "Retain osx-arm64 coverage for the per-target gate",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:23Z",
+    "completed_at": "2026-12-22T15:48:25Z"
+   },
+   {
+    "number": 21,
+    "name": "End-to-end loader test on osx-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:25Z",
+    "completed_at": "2026-12-22T15:51:23Z"
+   },
+   {
+    "number": 22,
+    "name": "Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:51:23Z",
+    "completed_at": "2026-12-22T15:51:29Z"
+   },
+   {
+    "number": 23,
+    "name": "Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:51:29Z",
+    "completed_at": "2026-12-22T15:51:59Z"
+   },
+   {
+    "number": 24,
+    "name": "Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:51:59Z",
+    "completed_at": "2026-12-22T15:52:59Z"
+   },
+   {
+    "number": 25,
+    "name": "Install the real osx-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:59Z",
+    "completed_at": "2026-12-22T15:53:31Z"
+   },
+   {
+    "number": 26,
+    "name": "Upload build evidence (coverage + test results + binlog)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:31Z",
+    "completed_at": "2026-12-22T15:53:37Z"
+   },
+   {
+    "number": 27,
+    "name": "Upload the screen recordings (None, Diagnostics into Golden Right and back; Diagnostics driven by the core)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:37Z",
+    "completed_at": "2026-12-22T15:53:42Z"
+   },
+   {
+    "number": 28,
+    "name": "Retain the selected test results",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:53:42Z",
+    "completed_at": "2026-12-22T15:53:42Z"
+   },
+   {
+    "number": 29,
+    "name": "Decide whether this leg records the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:42Z",
+    "completed_at": "2026-12-22T15:53:42Z"
+   },
+   {
+    "number": 30,
+    "name": "The diagnostics log rules fail a wrong run and pass a right one",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:42Z",
+    "completed_at": "2026-12-22T15:53:43Z"
+   },
+   {
+    "number": 31,
+    "name": "The diagnostics run keeps a hung teardown's stacks",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:43Z",
+    "completed_at": "2026-12-22T15:54:07Z"
+   },
+   {
+    "number": 32,
+    "name": "Diagnostics run through the real loader (this build's script, recorded)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:54:07Z",
+    "completed_at": "2026-12-22T15:54:29Z"
+   },
+   {
+    "number": 33,
+    "name": "Upload the diagnostics recording and result",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:54:29Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 34,
+    "name": "Retain the selected diagnostics results",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 35,
+    "name": "Install cosign (keyless signing)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 36,
+    "name": "Sign mac binaries (codesign, hardened runtime + entitlements)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 37,
+    "name": "Notarize and staple Denice.app (developer-id only; skipped with a notice on the test certificate)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 38,
+    "name": "Build and sign the drag-to-Applications DMGs; notarize and staple them (developer-id only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 39,
+    "name": "Upload the notarized DMGs (developer-id only)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 40,
+    "name": "Launch the codesigned mac layout (proves hardened runtime lets the loader, entry and .NET run)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:54:33Z"
+   },
+   {
+    "number": 41,
+    "name": "Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:54:33Z",
+    "completed_at": "2026-12-22T15:55:23Z"
+   },
+   {
+    "number": 42,
+    "name": "Stage, checksum, and cosign the mac layouts",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:55:23Z",
+    "completed_at": "2026-12-22T15:55:23Z"
+   },
+   {
+    "number": 43,
+    "name": "Verify mac signatures + record result artifact (verify-sigs-before-publish)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:55:23Z",
+    "completed_at": "2026-12-22T15:55:23Z"
+   },
+   {
+    "number": 44,
+    "name": "Upload signed mac binaries",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:55:23Z",
+    "completed_at": "2026-12-22T15:55:23Z"
+   },
+   {
+    "number": 45,
+    "name": "Upload mac verify result",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:55:23Z",
+    "completed_at": "2026-12-22T15:55:23Z"
+   },
+   {
+    "number": 46,
+    "name": "Save this leg's proof (it passed; signing is never reused)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:55:23Z",
+    "completed_at": "2026-12-22T15:55:25Z"
+   },
+   {
+    "number": 90,
+    "name": "Post Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:55:25Z",
+    "completed_at": "2026-12-22T15:55:25Z"
+   },
+   {
+    "number": 91,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:55:25Z",
+    "completed_at": "2026-12-22T15:55:26Z"
+   },
+   {
+    "number": 92,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:55:26Z",
+    "completed_at": "2026-12-22T15:55:27Z"
+   },
+   {
+    "number": 93,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:55:27Z",
+    "completed_at": "2026-12-22T15:55:30Z"
+   }
+  ]
+ },
+ {
+  "id": 157775422553,
+  "name": "linux",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:25:02Z",
+  "completed_at": "2026-12-22T15:42:10Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:03Z",
+    "completed_at": "2026-12-22T15:25:04Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:04Z",
+    "completed_at": "2026-12-22T15:25:06Z"
+   },
+   {
+    "number": 3,
+    "name": "Restore the selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:25:06Z",
+    "completed_at": "2026-12-22T15:25:06Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain native x64 media dependencies",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:06Z",
+    "completed_at": "2026-12-22T15:25:09Z"
+   },
+   {
+    "number": 5,
+    "name": "Obtain native ARM64 media dependencies",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:09Z",
+    "completed_at": "2026-12-22T15:25:12Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:12Z",
+    "completed_at": "2026-12-22T15:25:19Z"
+   },
+   {
+    "number": 7,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:19Z",
+    "completed_at": "2026-12-22T15:25:21Z"
+   },
+   {
+    "number": 8,
+    "name": "Restore the strong-name keys (public key on every build; private key on push only)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:21Z",
+    "completed_at": "2026-12-22T15:25:21Z"
+   },
+   {
+    "number": 9,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:21Z",
+    "completed_at": "2026-12-22T15:25:40Z"
+   },
+   {
+    "number": 10,
+    "name": "Build (the lint/analyzer gate too)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:25:40Z",
+    "completed_at": "2026-12-22T15:29:19Z"
+   },
+   {
+    "number": 11,
+    "name": "Run ./.github/actions/build-fingerprint",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:19Z",
+    "completed_at": "2026-12-22T15:29:30Z"
+   },
+   {
+    "number": 12,
+    "name": "Compile the dev-key generator (build only)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:30Z",
+    "completed_at": "2026-12-22T15:29:33Z"
+   },
+   {
+    "number": 13,
+    "name": "Build both linux install layouts (loader + versioned entry + Denice Runtime)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:29:33Z",
+    "completed_at": "2026-12-22T15:31:02Z"
+   },
+   {
+    "number": 14,
+    "name": "Pack the linux-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:31:02Z",
+    "completed_at": "2026-12-22T15:31:03Z"
+   },
+   {
+    "number": 15,
+    "name": "Upload the linux-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:31:03Z",
+    "completed_at": "2026-12-22T15:31:17Z"
+   },
+   {
+    "number": 16,
+    "name": "Retain the exact selected build",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:31:17Z",
+    "completed_at": "2026-12-22T15:31:17Z"
+   },
+   {
+    "number": 17,
+    "name": "The Linux Rust programs need no newer glibc than Denice Runtime's .NET (rust/REQUIREMENTS.md F12)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:31:17Z",
+    "completed_at": "2026-12-22T15:31:40Z"
+   },
+   {
+    "number": 18,
+    "name": "Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:31:40Z",
+    "completed_at": "2026-12-22T15:32:01Z"
+   },
+   {
+    "number": 19,
+    "name": "Reuse the test projects whose build output has a passing proof (layer 4 of",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:01Z",
+    "completed_at": "2026-12-22T15:32:02Z"
+   },
+   {
+    "number": 20,
+    "name": "Test linux-arm64 (linux-x64 runs in the target-tests job)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:32:02Z",
+    "completed_at": "2026-12-22T15:36:57Z"
+   },
+   {
+    "number": 21,
+    "name": "Require results for the selected tests",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:36:57Z",
+    "completed_at": "2026-12-22T15:36:57Z"
+   },
+   {
+    "number": 22,
+    "name": "Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:36:57Z",
+    "completed_at": "2026-12-22T15:37:06Z"
+   },
+   {
+    "number": 23,
+    "name": "Retain linux-arm64 coverage for the per-target gate",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:37:06Z",
+    "completed_at": "2026-12-22T15:37:08Z"
+   },
+   {
+    "number": 24,
+    "name": "End-to-end loader test on linux-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:37:08Z",
+    "completed_at": "2026-12-22T15:39:25Z"
+   },
+   {
+    "number": 25,
+    "name": "Install script tests on Linux (temporary HOME, no network; rust/REQUIREMENTS.md I4 I6)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:39:25Z",
+    "completed_at": "2026-12-22T15:39:33Z"
+   },
+   {
+    "number": 26,
+    "name": "Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:39:33Z",
+    "completed_at": "2026-12-22T15:40:41Z"
+   },
+   {
+    "number": 27,
+    "name": "Install the real linux-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I4 I5)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:40:41Z",
+    "completed_at": "2026-12-22T15:41:08Z"
+   },
+   {
+    "number": 28,
+    "name": "Install as a new standard (non-administrator) user, check the menu entry and PATH from a new login shell, uninstall (rust/REQUIREMENTS.md I10)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:41:08Z",
+    "completed_at": "2026-12-22T15:41:59Z"
+   },
+   {
+    "number": 29,
+    "name": "Upload build evidence (coverage + test results + binlog)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:41:59Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 30,
+    "name": "Install cosign (keyless signing)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 31,
+    "name": "Stage, checksum, and cosign the linux layouts (no native code-signing on Linux)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 32,
+    "name": "Verify linux signatures + record result artifact (verify-sigs-before-publish)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 33,
+    "name": "Upload signed linux binaries",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 34,
+    "name": "Upload linux verify result",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 35,
+    "name": "Retain the selected test results",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:03Z"
+   },
+   {
+    "number": 36,
+    "name": "Save this job's proof (it passed; signing is never reused)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:03Z",
+    "completed_at": "2026-12-22T15:42:06Z"
+   },
+   {
+    "number": 70,
+    "name": "Post Save a proof for each test project that ran here",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:06Z",
+    "completed_at": "2026-12-22T15:42:06Z"
+   },
+   {
+    "number": 71,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:06Z",
+    "completed_at": "2026-12-22T15:42:06Z"
+   },
+   {
+    "number": 72,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:06Z",
+    "completed_at": "2026-12-22T15:42:06Z"
+   },
+   {
+    "number": 73,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:06Z",
+    "completed_at": "2026-12-22T15:42:06Z"
+   }
+  ]
+ },
+ {
+  "id": 157789306420,
+  "name": "linux-start / linux-start",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:42:17Z",
+  "completed_at": "2026-12-22T15:46:21Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:18Z",
+    "completed_at": "2026-12-22T15:42:19Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:19Z",
+    "completed_at": "2026-12-22T15:42:21Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:42:21Z",
+    "completed_at": "2026-12-22T15:46:18Z"
+   },
+   {
+    "number": 5,
+    "name": "Post Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:18Z",
+    "completed_at": "2026-12-22T15:46:19Z"
+   },
+   {
+    "number": 6,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:19Z",
+    "completed_at": "2026-12-22T15:46:19Z"
+   },
+   {
+    "number": 7,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:19Z",
+    "completed_at": "2026-12-22T15:46:19Z"
+   }
+  ]
+ },
+ {
+  "id": 157792205725,
+  "name": "windows-start / windows-start",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:45:54Z",
+  "completed_at": "2026-12-22T15:48:24Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:55Z",
+    "completed_at": "2026-12-22T15:45:55Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:55Z",
+    "completed_at": "2026-12-22T15:45:57Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:45:57Z",
+    "completed_at": "2026-12-22T15:48:21Z"
+   },
+   {
+    "number": 5,
+    "name": "Post Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:21Z",
+    "completed_at": "2026-12-22T15:48:22Z"
+   },
+   {
+    "number": 6,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:22Z",
+    "completed_at": "2026-12-22T15:48:22Z"
+   },
+   {
+    "number": 7,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:48:22Z",
+    "completed_at": "2026-12-22T15:48:22Z"
+   }
+  ]
+ },
+ {
+  "id": 157792685427,
+  "name": "gpu-linux / prepare",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:46:29Z",
+  "completed_at": "2026-12-22T15:46:37Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:30Z",
+    "completed_at": "2026-12-22T15:46:30Z"
+   },
+   {
+    "number": 2,
+    "name": "Validate configured runners and selected build",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:30Z",
+    "completed_at": "2026-12-22T15:46:35Z"
+   },
+   {
+    "number": 3,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:35Z",
+    "completed_at": "2026-12-22T15:46:35Z"
+   }
+  ]
+ },
+ {
+  "id": 157792892028,
+  "name": "gpu-linux / linux-fixtures",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:46:40Z",
+  "completed_at": "2026-12-22T15:52:04Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:41Z",
+    "completed_at": "2026-12-22T15:46:42Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:42Z",
+    "completed_at": "2026-12-22T15:46:46Z"
+   },
+   {
+    "number": 3,
+    "name": "Reuse native media from the selected successful CI revision",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:46Z",
+    "completed_at": "2026-12-22T15:46:48Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:48Z",
+    "completed_at": "2026-12-22T15:46:57Z"
+   },
+   {
+    "number": 5,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:57Z",
+    "completed_at": "2026-12-22T15:46:59Z"
+   },
+   {
+    "number": 6,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:46:59Z",
+    "completed_at": "2026-12-22T15:47:27Z"
+   },
+   {
+    "number": 7,
+    "name": "Build offline linux-x64 fixtures with the ordinary CI media closure",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:47:27Z",
+    "completed_at": "2026-12-22T15:50:58Z"
+   },
+   {
+    "number": 8,
+    "name": "Discover and seal the exact offline fixture payload",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:50:58Z",
+    "completed_at": "2026-12-22T15:51:55Z"
+   },
+   {
+    "number": 9,
+    "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:51:55Z",
+    "completed_at": "2026-12-22T15:52:01Z"
+   },
+   {
+    "number": 10,
+    "name": "Preserve Linux fixture build diagnostics",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:01Z",
+    "completed_at": "2026-12-22T15:52:02Z"
+   },
+   {
+    "number": 19,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:02Z",
+    "completed_at": "2026-12-22T15:52:02Z"
+   },
+   {
+    "number": 20,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:02Z",
+    "completed_at": "2026-12-22T15:52:03Z"
+   },
+   {
+    "number": 21,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:03Z",
+    "completed_at": "2026-12-22T15:52:03Z"
+   }
+  ]
+ },
+ {
+  "id": 157792895882,
+  "name": "gpu-linux / windows-fixtures",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T15:46:38Z",
+  "completed_at": "2026-12-22T15:46:37Z",
+  "steps": []
+ },
+ {
+  "id": 157792897762,
+  "name": "gpu-linux / windows",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T15:46:38Z",
+  "completed_at": "2026-12-22T15:46:37Z",
+  "steps": []
+ },
+ {
+  "id": 157794340325,
+  "name": "gpu-windows / prepare",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:58:24Z",
+  "completed_at": "2026-12-22T15:58:29Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:25Z",
+    "completed_at": "2026-12-22T15:58:25Z"
+   },
+   {
+    "number": 2,
+    "name": "Validate configured runners and selected build",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:25Z",
+    "completed_at": "2026-12-22T15:58:28Z"
+   },
+   {
+    "number": 3,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:28Z",
+    "completed_at": "2026-12-22T15:58:28Z"
+   }
+  ]
+ },
+ {
+  "id": 157797261024,
+  "name": "gpu-linux / linux",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "failure",
+  "started_at": "2026-12-22T15:52:07Z",
+  "completed_at": "2026-12-22T15:58:16Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:08Z",
+    "completed_at": "2026-12-22T15:52:11Z"
+   },
+   {
+    "number": 2,
+    "name": "Require the fixture build when hardware fixtures were requested",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:11Z",
+    "completed_at": "2026-12-22T15:52:11Z"
+   },
+   {
+    "number": 3,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:11Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 4,
+    "name": "Record application and test source identities",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 5,
+    "name": "Inspect Linux graphics devices and display session",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 6,
+    "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 7,
+    "name": "Extract exact CI install layout",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 8,
+    "name": "Obtain the exact release verifier used to build the application",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 9,
+    "name": "Verify native dependencies using the release layout checker",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 10,
+    "name": "Execute application on hosted Linux GPU runner",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:52:23Z"
+   },
+   {
+    "number": 11,
+    "name": "Download offline Linux hardware fixtures",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:52:23Z",
+    "completed_at": "2026-12-22T15:53:03Z"
+   },
+   {
+    "number": 12,
+    "name": "Verify and extract exact fixture payload",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:03Z",
+    "completed_at": "2026-12-22T15:53:17Z"
+   },
+   {
+    "number": 13,
+    "name": "Download the linux-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:17Z",
+    "completed_at": "2026-12-22T15:53:33Z"
+   },
+   {
+    "number": 14,
+    "name": "Unpack the linux-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:33Z",
+    "completed_at": "2026-12-22T15:53:33Z"
+   },
+   {
+    "number": 15,
+    "name": "Require the test tools eng/setup-linux-gpu-vm.sh puts on the VM",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:33Z",
+    "completed_at": "2026-12-22T15:53:33Z"
+   },
+   {
+    "number": 16,
+    "name": "Key the cached .debs for this job's packages",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:33Z",
+    "completed_at": "2026-12-22T15:53:33Z"
+   },
+   {
+    "number": 17,
+    "name": "Restore the cached .debs",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:33Z",
+    "completed_at": "2026-12-22T15:53:34Z"
+   },
+   {
+    "number": 18,
+    "name": "Install the Ubuntu 24.04 system libraries CEF and the desktop need, then require every CEF dependency to resolve",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:34Z",
+    "completed_at": "2026-12-22T15:53:51Z"
+   },
+   {
+    "number": 19,
+    "name": "Save the downloaded .debs for the next run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:51Z",
+    "completed_at": "2026-12-22T15:53:52Z"
+   },
+   {
+    "number": 20,
+    "name": "Let the fixture user open the GPU's DRM nodes, and record the GBM prerequisites",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:52Z",
+    "completed_at": "2026-12-22T15:53:52Z"
+   },
+   {
+    "number": 21,
+    "name": "Start ephemeral Xorg on the NVIDIA GPU (probes first; installs nothing; never Xvfb)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:52Z",
+    "completed_at": "2026-12-22T15:53:54Z"
+   },
+   {
+    "number": 22,
+    "name": "Start a PulseAudio null sink for the fixtures (test host only; nothing reaches a device)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:54Z",
+    "completed_at": "2026-12-22T15:53:55Z"
+   },
+   {
+    "number": 23,
+    "name": "Prepare native crash backtraces for the fixtures",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:53:55Z",
+    "completed_at": "2026-12-22T15:54:05Z"
+   },
+   {
+    "number": 24,
+    "name": "Execute isolated linux-x64 hardware fixtures",
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-12-22T15:54:05Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 25,
+    "name": "Record native crash backtraces",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 26,
+    "name": "Summarize the Linux start's timeline",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 27,
+    "name": "Require the NVIDIA hardware renderer in fixture evidence",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 28,
+    "name": "Run the linux-x64 hardware fixtures again with coverage, in batches",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 29,
+    "name": "Bind linux-x64 hardware coverage to the exact source tree",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 30,
+    "name": "Publish tree-bound linux-x64 hardware coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:57:41Z"
+   },
+   {
+    "number": 31,
+    "name": "Diagnostics run through the real loader (this build's script, recorded)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:57:41Z",
+    "completed_at": "2026-12-22T15:58:00Z"
+   },
+   {
+    "number": 32,
+    "name": "Upload the diagnostics recording and result",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:00Z",
+    "completed_at": "2026-12-22T15:58:03Z"
+   },
+   {
+    "number": 33,
+    "name": "Stop ephemeral Xorg",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:03Z",
+    "completed_at": "2026-12-22T15:58:04Z"
+   },
+   {
+    "number": 34,
+    "name": "Preserve evidence even after failure",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:04Z",
+    "completed_at": "2026-12-22T15:58:13Z"
+   },
+   {
+    "number": 68,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:13Z",
+    "completed_at": "2026-12-22T15:58:13Z"
+   },
+   {
+    "number": 69,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:13Z",
+    "completed_at": "2026-12-22T15:58:14Z"
+   }
+  ]
+ },
+ {
+  "id": 157802146958,
+  "name": "linux-stop / linux-stop",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:58:24Z",
+  "completed_at": "2026-12-22T15:59:43Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:24Z",
+    "completed_at": "2026-12-22T15:58:25Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:25Z",
+    "completed_at": "2026-12-22T15:58:26Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:26Z",
+    "completed_at": "2026-12-22T15:59:41Z"
+   },
+   {
+    "number": 5,
+    "name": "Post Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:41Z",
+    "completed_at": "2026-12-22T15:59:41Z"
+   },
+   {
+    "number": 6,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:41Z",
+    "completed_at": "2026-12-22T15:59:42Z"
+   },
+   {
+    "number": 7,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:42Z",
+    "completed_at": "2026-12-22T15:59:42Z"
+   }
+  ]
+ },
+ {
+  "id": 157802318404,
+  "name": "gpu-windows / windows-fixtures",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T15:58:32Z",
+  "completed_at": "2026-12-22T16:06:01Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:34Z",
+    "completed_at": "2026-12-22T15:58:34Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:34Z",
+    "completed_at": "2026-12-22T15:58:45Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:58:45Z",
+    "completed_at": "2026-12-22T15:59:15Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:15Z",
+    "completed_at": "2026-12-22T15:59:21Z"
+   },
+   {
+    "number": 5,
+    "name": "Run ./.github/actions/install-pinned-rust",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:21Z",
+    "completed_at": "2026-12-22T15:59:45Z"
+   },
+   {
+    "number": 6,
+    "name": "Download the pinned dotnet-install.ps1 (eng/dev-tools.json; our copy first)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:45Z",
+    "completed_at": "2026-12-22T15:59:46Z"
+   },
+   {
+    "number": 7,
+    "name": "Build offline win-x64 fixture payload on ordinary runner",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T15:59:46Z",
+    "completed_at": "2026-12-22T16:05:03Z"
+   },
+   {
+    "number": 8,
+    "name": "Verify fixture native payload architecture",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:03Z",
+    "completed_at": "2026-12-22T16:05:06Z"
+   },
+   {
+    "number": 9,
+    "name": "Discover hardware fixtures from the published offline payload",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:06Z",
+    "completed_at": "2026-12-22T16:05:09Z"
+   },
+   {
+    "number": 10,
+    "name": "Seal the constructed offline fixture payload",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:09Z",
+    "completed_at": "2026-12-22T16:05:34Z"
+   },
+   {
+    "number": 11,
+    "name": "Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:34Z",
+    "completed_at": "2026-12-22T16:05:54Z"
+   },
+   {
+    "number": 12,
+    "name": "Preserve fixture build diagnostics",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:54Z",
+    "completed_at": "2026-12-22T16:05:56Z"
+   },
+   {
+    "number": 23,
+    "name": "Post Run ./.github/actions/build-patched-cefglue",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:56Z",
+    "completed_at": "2026-12-22T16:05:56Z"
+   },
+   {
+    "number": 24,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:56Z",
+    "completed_at": "2026-12-22T16:05:59Z"
+   },
+   {
+    "number": 25,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:05:59Z",
+    "completed_at": "2026-12-22T16:05:59Z"
+   }
+  ]
+ },
+ {
+  "id": 157802322736,
+  "name": "gpu-windows / linux-fixtures",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T15:58:30Z",
+  "completed_at": "2026-12-22T15:58:29Z",
+  "steps": []
+ },
+ {
+  "id": 157808429473,
+  "name": "gpu-windows / windows",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:06:03Z",
+  "completed_at": "2026-12-22T16:14:24Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:04Z",
+    "completed_at": "2026-12-22T16:06:09Z"
+   },
+   {
+    "number": 2,
+    "name": "Require the fixture build when hardware fixtures were requested",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:09Z",
+    "completed_at": "2026-12-22T16:06:10Z"
+   },
+   {
+    "number": 3,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:10Z",
+    "completed_at": "2026-12-22T16:06:51Z"
+   },
+   {
+    "number": 4,
+    "name": "Validate controller completion handling without launching a guest",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:51Z",
+    "completed_at": "2026-12-22T16:06:53Z"
+   },
+   {
+    "number": 5,
+    "name": "Put Git for Windows Bash ahead of the WSL launcher",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:53Z",
+    "completed_at": "2026-12-22T16:06:54Z"
+   },
+   {
+    "number": 6,
+    "name": "Fetch the pinned Python for the unstable-test reruns",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:54Z",
+    "completed_at": "2026-12-22T16:06:55Z"
+   },
+   {
+    "number": 7,
+    "name": "Require the pinned Python for the unstable-test reruns",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:55Z",
+    "completed_at": "2026-12-22T16:06:56Z"
+   },
+   {
+    "number": 8,
+    "name": "Record application and test source identities",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:56Z",
+    "completed_at": "2026-12-22T16:06:56Z"
+   },
+   {
+    "number": 9,
+    "name": "Request WDDM and record the NVIDIA driver model (diagnostic)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:06:56Z",
+    "completed_at": "2026-12-22T16:06:56Z"
+   },
+   {
+    "number": 10,
+    "name": "Inspect Windows graphics and desktop session",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:06:56Z",
+    "completed_at": "2026-12-22T16:07:10Z"
+   },
+   {
+    "number": 11,
+    "name": "Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:07:10Z",
+    "completed_at": "2026-12-22T16:07:10Z"
+   },
+   {
+    "number": 12,
+    "name": "Extract exact CI install layout",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:07:10Z",
+    "completed_at": "2026-12-22T16:07:10Z"
+   },
+   {
+    "number": 13,
+    "name": "Obtain the exact release verifier used to build the application",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:07:10Z",
+    "completed_at": "2026-12-22T16:07:10Z"
+   },
+   {
+    "number": 14,
+    "name": "Verify native dependencies using the release layout checker",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:07:10Z",
+    "completed_at": "2026-12-22T16:07:10Z"
+   },
+   {
+    "number": 15,
+    "name": "Download offline Windows hardware fixtures",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:07:10Z",
+    "completed_at": "2026-12-22T16:08:00Z"
+   },
+   {
+    "number": 16,
+    "name": "Verify exact fixture payload and source identity",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:00Z",
+    "completed_at": "2026-12-22T16:08:13Z"
+   },
+   {
+    "number": 17,
+    "name": "Wait until the Windows GPU VM is idle",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:13Z",
+    "completed_at": "2026-12-22T16:08:38Z"
+   },
+   {
+    "number": 18,
+    "name": "Execute isolated Windows hardware fixtures",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:08:38Z",
+    "completed_at": "2026-12-22T16:11:46Z"
+   },
+   {
+    "number": 19,
+    "name": "Count the GpuHardware tests this run executed",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:11:46Z",
+    "completed_at": "2026-12-22T16:11:47Z"
+   },
+   {
+    "number": 20,
+    "name": "Run the win-x64 hardware fixtures again with coverage, in batches",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:11:47Z",
+    "completed_at": "2026-12-22T16:13:23Z"
+   },
+   {
+    "number": 21,
+    "name": "Bind win-x64 hardware coverage to the exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:13:23Z",
+    "completed_at": "2026-12-22T16:13:23Z"
+   },
+   {
+    "number": 22,
+    "name": "Publish tree-bound win-x64 hardware coverage",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:13:23Z",
+    "completed_at": "2026-12-22T16:13:25Z"
+   },
+   {
+    "number": 23,
+    "name": "Download the win-x64 layout for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:13:25Z",
+    "completed_at": "2026-12-22T16:13:33Z"
+   },
+   {
+    "number": 24,
+    "name": "Turn on Windows animation for the diagnostics run",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:13:33Z",
+    "completed_at": "2026-12-22T16:13:37Z"
+   },
+   {
+    "number": 25,
+    "name": "Diagnostics run through the real loader (this build's script, recorded)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:13:37Z",
+    "completed_at": "2026-12-22T16:14:13Z"
+   },
+   {
+    "number": 26,
+    "name": "Upload the diagnostics recording and result",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:13Z",
+    "completed_at": "2026-12-22T16:14:15Z"
+   },
+   {
+    "number": 27,
+    "name": "Execute application directly on hosted GPU runner",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:15Z",
+    "completed_at": "2026-12-22T16:14:15Z"
+   },
+   {
+    "number": 28,
+    "name": "Execute application in fresh Windows Sandbox",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:15Z",
+    "completed_at": "2026-12-22T16:14:15Z"
+   },
+   {
+    "number": 29,
+    "name": "Preserve evidence even after failure",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:15Z",
+    "completed_at": "2026-12-22T16:14:21Z"
+   },
+   {
+    "number": 30,
+    "name": "Preserve Sandbox outputs outside the disposable checkout",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:21Z",
+    "completed_at": "2026-12-22T16:14:21Z"
+   },
+   {
+    "number": 60,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:21Z",
+    "completed_at": "2026-12-22T16:14:22Z"
+   },
+   {
+    "number": 61,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:22Z",
+    "completed_at": "2026-12-22T16:14:23Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291365,
+  "name": "gpu-proof-save",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:32Z",
+  "completed_at": "2026-12-22T16:14:37Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:33Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:34Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/ci-proof-save",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:34Z"
+   },
+   {
+    "number": 4,
+    "name": "Run ./.github/actions/ci-proof-save",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 5,
+    "name": "Retain the Linux GPU diagnostics proof",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 6,
+    "name": "Retain the Windows GPU diagnostics proof",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 12,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:36Z"
+   },
+   {
+    "number": 13,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:36Z",
+    "completed_at": "2026-12-22T16:14:36Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291593,
+  "name": "coverage (osx-arm64)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:31Z",
+  "completed_at": "2026-12-22T16:14:54Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:32Z",
+    "completed_at": "2026-12-22T16:14:33Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:44Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain osx-arm64 coverage (only this target's reports)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:44Z",
+    "completed_at": "2026-12-22T16:14:46Z"
+   },
+   {
+    "number": 5,
+    "name": "Report a target whose tests produced no coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:46Z",
+    "completed_at": "2026-12-22T16:14:46Z"
+   },
+   {
+    "number": 6,
+    "name": "Find approved hardware coverage for osx-arm64 and this exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:46Z",
+    "completed_at": "2026-12-22T16:14:46Z"
+   },
+   {
+    "number": 7,
+    "name": "Gate osx-arm64 (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:46Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:52Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:52Z",
+    "completed_at": "2026-12-22T16:14:52Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:52Z",
+    "completed_at": "2026-12-22T16:14:52Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291634,
+  "name": "coverage (linux-arm64)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:31Z",
+  "completed_at": "2026-12-22T16:14:52Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:32Z",
+    "completed_at": "2026-12-22T16:14:33Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:34Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:42Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain linux-arm64 coverage (only this target's reports)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:42Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 5,
+    "name": "Report a target whose tests produced no coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 6,
+    "name": "Find approved hardware coverage for linux-arm64 and this exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 7,
+    "name": "Gate linux-arm64 (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:48Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:48Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291679,
+  "name": "coverage (linux-x64)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:33Z",
+  "completed_at": "2026-12-22T16:14:52Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:42Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain linux-x64 coverage (only this target's reports)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:42Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 5,
+    "name": "Report a target whose tests produced no coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 6,
+    "name": "Find approved hardware coverage for linux-x64 and this exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:44Z"
+   },
+   {
+    "number": 7,
+    "name": "Gate linux-x64 (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:44Z",
+    "completed_at": "2026-12-22T16:14:48Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:48Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291683,
+  "name": "windows-stop / windows-stop",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:33Z",
+  "completed_at": "2026-12-22T16:15:23Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:36Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:36Z",
+    "completed_at": "2026-12-22T16:15:21Z"
+   },
+   {
+    "number": 5,
+    "name": "Post Run ./.github/actions/gpu-vm",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:21Z",
+    "completed_at": "2026-12-22T16:15:21Z"
+   },
+   {
+    "number": 6,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:21Z",
+    "completed_at": "2026-12-22T16:15:22Z"
+   },
+   {
+    "number": 7,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:22Z",
+    "completed_at": "2026-12-22T16:15:22Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291713,
+  "name": "coverage (win-x64)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:31Z",
+  "completed_at": "2026-12-22T16:15:01Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:32Z",
+    "completed_at": "2026-12-22T16:14:33Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:34Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:42Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain win-x64 coverage (only this target's reports)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:42Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 5,
+    "name": "Report a target whose tests produced no coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 6,
+    "name": "Find approved hardware coverage for win-x64 and this exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:51Z"
+   },
+   {
+    "number": 7,
+    "name": "Gate win-x64 (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:51Z",
+    "completed_at": "2026-12-22T16:14:59Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:59Z",
+    "completed_at": "2026-12-22T16:15:00Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:00Z",
+    "completed_at": "2026-12-22T16:15:00Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:00Z",
+    "completed_at": "2026-12-22T16:15:00Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291727,
+  "name": "coverage (win-arm64)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:31Z",
+  "completed_at": "2026-12-22T16:14:53Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:32Z",
+    "completed_at": "2026-12-22T16:14:33Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:35Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:35Z",
+    "completed_at": "2026-12-22T16:14:42Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain win-arm64 coverage (only this target's reports)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:42Z",
+    "completed_at": "2026-12-22T16:14:44Z"
+   },
+   {
+    "number": 5,
+    "name": "Report a target whose tests produced no coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:44Z",
+    "completed_at": "2026-12-22T16:14:44Z"
+   },
+   {
+    "number": 6,
+    "name": "Find approved hardware coverage for win-arm64 and this exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:44Z",
+    "completed_at": "2026-12-22T16:14:44Z"
+   },
+   {
+    "number": 7,
+    "name": "Gate win-arm64 (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:44Z",
+    "completed_at": "2026-12-22T16:14:48Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:48Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:50Z",
+    "completed_at": "2026-12-22T16:14:50Z"
+   }
+  ]
+ },
+ {
+  "id": 157815291806,
+  "name": "coverage (osx-x64)",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "started_at": "2026-12-22T16:14:31Z",
+  "completed_at": "2026-12-22T16:14:50Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:32Z",
+    "completed_at": "2026-12-22T16:14:33Z"
+   },
+   {
+    "number": 2,
+    "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:33Z",
+    "completed_at": "2026-12-22T16:14:34Z"
+   },
+   {
+    "number": 3,
+    "name": "Run ./.github/actions/install-pinned-dotnet",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:34Z",
+    "completed_at": "2026-12-22T16:14:42Z"
+   },
+   {
+    "number": 4,
+    "name": "Obtain osx-x64 coverage (only this target's reports)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:42Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 5,
+    "name": "Report a target whose tests produced no coverage",
+    "status": "completed",
+    "conclusion": "skipped",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 6,
+    "name": "Find approved hardware coverage for osx-x64 and this exact source tree",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:43Z"
+   },
+   {
+    "number": 7,
+    "name": "Gate osx-x64 (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:43Z",
+    "completed_at": "2026-12-22T16:14:46Z"
+   },
+   {
+    "number": 8,
+    "name": "Save this leg's proof",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:46Z",
+    "completed_at": "2026-12-22T16:14:48Z"
+   },
+   {
+    "number": 16,
+    "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:48Z",
+    "completed_at": "2026-12-22T16:14:48Z"
+   },
+   {
+    "number": 17,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:14:48Z",
+    "completed_at": "2026-12-22T16:14:48Z"
+   }
+  ]
+ },
+ {
+  "id": 157815292300,
+  "name": "gpu-windows / linux",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T16:14:25Z",
+  "completed_at": "2026-12-22T16:14:24Z",
+  "steps": []
+ },
+ {
+  "id": 157815794756,
+  "name": "gate",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "failure",
+  "started_at": "2026-12-22T16:15:09Z",
+  "completed_at": "2026-12-22T16:15:12Z",
+  "steps": [
+   {
+    "number": 1,
+    "name": "Set up job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:10Z",
+    "completed_at": "2026-12-22T16:15:10Z"
+   },
+   {
+    "number": 2,
+    "name": "Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks",
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-12-22T16:15:10Z",
+    "completed_at": "2026-12-22T16:15:10Z"
+   },
+   {
+    "number": 3,
+    "name": "Complete job",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-12-22T16:15:10Z",
+    "completed_at": "2026-12-22T16:15:10Z"
+   }
+  ]
+ },
+ {
+  "id": 157815942100,
+  "name": "release",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T16:15:12Z",
+  "completed_at": "2026-12-22T16:15:12Z",
+  "steps": []
+ },
+ {
+  "id": 157815947066,
+  "name": "release-proof-linux",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T16:15:13Z",
+  "completed_at": "2026-12-22T16:15:12Z",
+  "steps": []
+ },
+ {
+  "id": 157815947969,
+  "name": "release-proof-macos",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T16:15:13Z",
+  "completed_at": "2026-12-22T16:15:12Z",
+  "steps": []
+ },
+ {
+  "id": 157815948150,
+  "name": "release-proof-windows",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T16:15:13Z",
+  "completed_at": "2026-12-22T16:15:12Z",
+  "steps": []
+ },
+ {
+  "id": 157816098931,
+  "name": "probe-outcome",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "skipped",
+  "started_at": "2026-12-22T16:15:24Z",
+  "completed_at": "2026-12-22T16:15:24Z",
+  "steps": []
+ }
+]

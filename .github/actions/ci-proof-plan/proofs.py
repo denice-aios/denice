@@ -79,6 +79,24 @@ class Definitions:
         return {**(self.wf.get("env") or {}), **(self.wf["jobs"][job].get("env") or {})}
 
 
+def gh_api(path):
+    """Every page of a GitHub REST answer (`gh api --paginate --slurp`), or None when GitHub did not answer readably."""
+    r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def origin(hit):
+    """Where a reused proof's result was produced: {run, attempt, sha} from its manifest. A field an older manifest
+    does not record is None."""
+    attempt = str(hit.get("attempt") or "")
+    return {"run": int(hit["run_id"]), "attempt": int(attempt) if attempt.isdigit() else None, "sha": hit.get("sha")}
+
+
 def proof_prefix(probe):
     return "probe-proof-" if probe else "proof-"
 
@@ -97,13 +115,7 @@ class Lookup:
         self.runs, self.run_artifacts = {}, {}
 
     def api(self, path):
-        r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
-        if r.returncode:
-            return None
-        try:
-            return json.loads(r.stdout)
-        except ValueError:
-            return None
+        return gh_api(path)
 
     def ci_run(self, run_id):
         if run_id not in self.runs:
@@ -118,7 +130,8 @@ class Lookup:
         return self.run_artifacts[run_id]
 
     def find(self, uid, key, *, probe_commit=None, required_artifacts=()):
-        """(hit, note): hit is {run_id, result, outputs, artifacts, dir} (dir: the downloaded proof) or None."""
+        """(hit, note): hit is {run_id, attempt, sha, result, outputs, artifacts, dir} (dir: the downloaded proof) or
+        None."""
         name = proof_prefix(probe_commit is not None) + key
         listing = self.api(f"repos/{self.repo}/actions/artifacts?name={name}&per_page=100")
         if listing is None:
@@ -184,6 +197,6 @@ class Lookup:
             if missing:
                 print(f"{uid}: run {run_id}: its artifacts {missing} are gone")
                 continue
-            return {"run_id": str(run_id), "result": m["result"], "outputs": m.get("outputs", {}),
-                    "artifacts": artifacts, "dir": dest}, "matching passing proof"
+            return {"run_id": str(run_id), "attempt": m.get("run_attempt"), "sha": m.get("sha"), "result": m["result"],
+                    "outputs": m.get("outputs", {}), "artifacts": artifacts, "dir": dest}, "matching passing proof"
         return None, note

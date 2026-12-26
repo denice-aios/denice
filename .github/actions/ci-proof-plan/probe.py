@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from proofs import run
+import yaml_tool
 from yaml_tool import pinned_yq
 
 
@@ -45,29 +46,7 @@ class RequestError(ValueError):
 
 
 def read_yaml(text, name):
-    def pairs(items):
-        value = {}
-        for key, item in items:
-            if key in value:
-                raise RequestError(f"{name}: duplicate YAML key {key!r}")
-            value[key] = item
-        return value
-
-    try:
-        yq = pinned_yq()
-    except ValueError as error:
-        raise RequestError(str(error)) from error
-    allowed = ("!!map", "!!seq", "!!str", "!!int", "!!bool", "!!null")
-    try:
-        # Inspect keys as well as values before yq expands aliases or merges on JSON export.
-        tags = run(yq, "-o=json", "-I=0", '... | [kind, tag, anchor]', "-", stdin=text)
-        for line in tags.splitlines():
-            kind, tag, anchor = json.loads(line)
-            if kind == "alias" or tag not in allowed or anchor:
-                raise RequestError(f"{name}: YAML aliases, anchors, custom tags and merge keys are not supported")
-        return json.loads(run(yq, "-o=json", "-I=0", ".", "-", stdin=text), object_pairs_hook=pairs)
-    except (json.JSONDecodeError, subprocess.CalledProcessError) as error:
-        raise RequestError(f"{name}: expected one valid YAML document") from error
+    return yaml_tool.read_yaml(text, name, RequestError)
 
 
 def mapping(value, fields, name):
@@ -110,7 +89,7 @@ def set_mode(value, key, name):
 
 def read_request(text):
     request = mapping(read_yaml(text, "request"), {
-        "version", "source", "run-type", "systems", "tests", "diagnostics", "jobs", "results",
+        "version", "source", "run-type", "systems", "tests", "diagnostics", "jobs", "results", "work",
     }, "request")
     schema_version(request, "request")
     source = mapping(request.get("source"), {"ref"}, "source")
@@ -142,6 +121,13 @@ def read_request(text):
     directory = results.get("directory")
     if directory is not None:
         string(directory, "results.directory")
+    # The issue this probe works on (`work: {issue: <n>}`), kept in plan.json and probe-outcome.json.
+    work = request.get("work")
+    if work is not None:
+        issue = mapping(work, {"issue"}, "work").get("issue")
+        if type(issue) is not int or issue < 1:
+            raise RequestError("work.issue: expected a positive integer issue number")
+        work = {"issue": issue}
     # Naming a GPU system selects its work: its hardware tests, its diagnostics recording, or both.
     if run_type == "selected" and (systems == "default" or not (
         any(spec.get("selection") == "include" for spec in overrides.values())
@@ -152,7 +138,7 @@ def read_request(text):
     return {
         "source_ref": source_ref, "run_type": run_type, "systems": systems, "tests": tests,
         "diagnostics": diagnostics, "policy": policy, "overrides": overrides,
-        "results": {"wait": wait, "directory": directory},
+        "results": {"wait": wait, "directory": directory}, "work": work,
     }
 
 
@@ -417,7 +403,7 @@ def resolve(request, catalog, source):
         "channel": {"fast": "fast", "dev": "dev", "main": "", "all": ""}.get(run_type, "pr-0"),
         "units": list(units.values()), "systems": sorted(selected), "test_mode": test_mode,
         "omitted": omitted, "gpu_proof_save": overrides.get("gpu-proof-save", {}).get("execution", request["policy"]) if save_gpu else "",
-        "version_tests": bool(tests) and (baseline or selection("tests") == "include"),
+        "version_tests": bool(tests) and (baseline or selection("tests") == "include"), "work": request["work"],
     }
 
 

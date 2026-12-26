@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,8 @@ import outcome  # noqa: E402
 import plan  # noqa: E402
 from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
                    read_request, resolve, system_units)
-from proofs import Lookup, load_yaml  # noqa: E402
+import proofs  # noqa: E402
+from proofs import Lookup, load_yaml, origin  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 SHA = "a" * 40
@@ -61,6 +63,16 @@ class Requests(unittest.TestCase):
         ):
             with self.subTest(body=body), self.assertRaises(RequestError):
                 self.resolve(body)
+
+    def test_the_work_issue_is_read_and_kept_in_the_resolved_plan(self):
+        self.assertIsNone(self.read("run-type: pr")["work"])
+        self.assertEqual(self.read("run-type: pr\nwork: {issue: 410}")["work"], {"issue": 410})
+        self.assertEqual(self.resolve("run-type: pr\nwork: {issue: 410}")["work"], {"issue": 410})
+        self.assertIsNone(self.resolve("run-type: pr")["work"])
+        for body in ("work: 410", "work: {issue: '410'}", "work: {issue: 0}", "work: {issue: true}",
+                     "work: {issue: 410, role: completes}", "work: {}"):
+            with self.subTest(body=body), self.assertRaisesRegex(RequestError, "work"):
+                self.read("run-type: pr\n" + body)
 
     def test_stage_graphics_defaults(self):
         for stage, expected in (
@@ -148,14 +160,16 @@ class Planning(unittest.TestCase):
     @contextlib.contextmanager
     def planning(self, directory):
         env = dict(EVENT="workflow_dispatch", GITHUB_REPOSITORY="test/repo", GITHUB_REPOSITORY_ID="1",
-                   GITHUB_RUN_ID="123", GITHUB_WORKFLOW_SHA=SHA, GITHUB_SHA=SHA, PROBE_VERSION="0.1.1+abc",
+                   GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_WORKFLOW_SHA=SHA, GITHUB_SHA=SHA,
+                   PROBE_VERSION="0.1.1+abc",
                    GITHUB_REF="refs/heads/probe/foo", BASE_REF="", MERGE_GROUP_BASE="", WORKFLOW=".github/workflows/ci.yml",
                    RUNNER_TEMP=directory, GITHUB_OUTPUT=f"{directory}/output", GITHUB_STEP_SUMMARY=f"{directory}/summary")
         with patch.dict(os.environ, env, clear=False), patch.object(plan, "tree_hash", return_value="tree"), \
                 patch.object(plan, "Definitions") as definition, patch.object(plan.Lookup, "find") as find, \
                 contextlib.redirect_stdout(io.StringIO()):
             definition.return_value.return_value = "definition"
-            find.return_value = ({"run_id": "9", "result": "success", "outputs": {}, "artifacts": ["report"]}, "hit")
+            find.return_value = ({"run_id": "9", "attempt": "3", "sha": "c" * 40, "result": "success", "outputs": {},
+                                  "artifacts": ["report"]}, "hit")
             Path(directory, "ci-probe").mkdir(exist_ok=True)
             Path(env["GITHUB_OUTPUT"]).write_text("")
             yield find
@@ -164,12 +178,16 @@ class Planning(unittest.TestCase):
         unit = dict(self.selected, execution=execution, scope=inputs or {})
         with self.planning(directory) as find:
             plan.run_plan({"units": [unit], "commit": SHA, "stage": "working", "run_type": mode,
-                           "systems": [MAC], "gpu_proof_save": "", "omitted": {}})
+                           "systems": [MAC], "gpu_proof_save": "", "omitted": {}, "work": {"issue": 410}})
             if execution == "fresh":
                 find.assert_not_called()
             else:
                 self.assertEqual(find.call_args.kwargs["probe_commit"], SHA)
-            return json.loads(Path(directory, "ci-probe/plan.json").read_text())
+            written = Path(directory, "ci-probe/plan.json").read_text()
+            # The probe keeps its plan with its request, and the same plan.json as every run.
+            self.assertEqual(written, Path(directory, "ci-plan/plan.json").read_text())
+            self.output = dict(line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())
+            return json.loads(written)
 
     def test_a_recording_only_graphics_machine_still_runs_its_job(self):
         # ci.yml starts gpu-linux / gpu-windows when the plan runs their job, and asks desktop-capability.yml for the
@@ -196,9 +214,19 @@ class Planning(unittest.TestCase):
             changed = self.do_plan(directory, execution="fresh", inputs={"filter": "changed"})
         self.assertEqual(reused["units"]["requirements"]["key"], fresh["units"]["requirements"]["key"])
         self.assertNotEqual(fresh["units"]["requirements"]["key"], changed["units"]["requirements"]["key"])
-        self.assertEqual(reused["restore"], [{"name": "report", "run_id": "9"}])
+        self.assertEqual(reused["restore"], [{"name": "report", "run_id": "9", "unit": "requirements",
+                                              "from": {"run": 9, "attempt": 3, "sha": "c" * 40}}])
         self.assertFalse(reused["units"]["requirements"]["scheduled"])
         self.assertTrue(fresh["units"]["requirements"]["scheduled"])
+
+    def test_the_probe_plan_records_its_run_work_and_restore_origins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            written = self.do_plan(directory, execution="reuse")
+        self.assertEqual((written["run_id"], written["run_attempt"], written["work"], written["mode"], written["stage"]),
+                         ("123", "2", {"issue": 410}, "selected", "working"))
+        self.assertEqual(written["units"]["requirements"]["hit"]["attempt"], "3")
+        # The restore job's matrix keeps the name and run only.
+        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9"}])
 
 
 class PullRequestLine(unittest.TestCase):
@@ -237,6 +265,7 @@ class PullRequestLine(unittest.TestCase):
         directory = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, directory)
         env = dict(EVENT="pull_request", GITHUB_REPOSITORY="test/repo", GITHUB_REPOSITORY_ID="1", GITHUB_RUN_ID="123",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=SHA, GITHUB_WORKFLOW_SHA=SHA,
                    GITHUB_REF="refs/pull/1/merge", BASE_REF="working", MERGE_GROUP_BASE="", PR_BODY="",
                    WORKFLOW=".github/workflows/ci.yml", RUNNER_TEMP=directory,
                    GITHUB_OUTPUT=f"{directory}/output", GITHUB_STEP_SUMMARY=f"{directory}/summary")
@@ -245,15 +274,55 @@ class PullRequestLine(unittest.TestCase):
                 patch.object(plan, "Definitions") as definition, patch.object(plan.Lookup, "find") as find, \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.chdir(ROOT):
             definition.return_value.side_effect = lambda job: "definition-" + job
-            find.return_value = (None, "no proof")
+            find.side_effect = lambda uid, key, **options: self.hits.get(uid, (None, "no proof"))
             Path(env["GITHUB_OUTPUT"]).write_text("")
             yield directory
+
+    hits = {}
 
     def plan(self, **values):
         with self.planning(**values) as directory:
             plan.run_plan()
+            self.written = json.loads(Path(directory, "ci-plan/plan.json").read_text())
+            self.assertFalse(Path(directory, "ci-probe/plan.json").exists())
             return {name: value if name in ("mode", "stage", "need_version", "gpu_proof_save") else json.loads(value)
                     for name, value in (line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())}
+
+    def test_every_run_keeps_its_plan(self):
+        for event in (dict(), dict(EVENT="push", GITHUB_REF="refs/heads/working", BASE_REF=""),
+                      dict(EVENT="merge_group", BASE_REF="", MERGE_GROUP_BASE="refs/heads/working")):
+            with self.subTest(event=event.get("EVENT", "pull_request")):
+                result = self.plan(**event)
+                written = self.written
+                self.assertEqual((written["run_id"], written["run_attempt"], written["source_sha"], written["mode"],
+                                  written["stage"], written["work"]), ("123", "1", SHA, "normal", "working", None))
+                self.assertEqual(set(written["units"]), set(result["units"]))
+                self.assertEqual(written["omitted"], {uid: "not in stage working" for uid in
+                                                      self.MAC_UNITS | {"macos/osx-x64", "coverage/osx-x64", "gpu-windows"}})
+                matrix = next(unit["matrix"] for unit in self.catalog if unit["id"] == "target-tests/linux-x64")
+                self.assertEqual(written["units"]["target-tests/linux-x64"], {
+                    "job": "target-tests", "gate": True, "scheduled": True, "hit": None, "matrix": matrix})
+                self.assertIsNone(written["units"]["windows"]["matrix"])
+        added = self.plan(PR_BODY="CI: +osx-arm64")
+        self.assertEqual(self.written["ci_line"], ["osx-arm64"])
+        self.assertNotIn("macos/osx-arm64", self.written["omitted"])
+        self.assertIn("macos/osx-arm64", added["units"])
+
+    def test_a_releasing_push_restores_with_the_proofs_origin(self):
+        hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        self.hits = {"rust-gate/Linux": (hit, "matching passing proof")}
+        result = self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")
+        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77"}, result["restore"])
+        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "unit": "rust-gate/Linux",
+                       "from": {"run": 77, "attempt": 2, "sha": "d" * 40}}, self.written["restore"])
+        self.assertEqual(len(result["restore"]), len(self.written["restore"]))
+
+    def test_restored_artifacts_leave_the_ci_line_in_the_plan(self):
+        hit = {"run_id": "77", "attempt": "1", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        self.hits = {"linux": (hit, "matching passing proof")}
+        result = self.plan(PR_BODY="CI: +osx-arm64")
+        self.assertTrue(result["restore"], "the reused linux unit restores the artifacts its consumers need")
+        self.assertEqual(self.written["ci_line"], ["osx-arm64"])
 
     def test_working_defaults_have_no_mac_and_no_windows_gpu(self):
         for event in (dict(), dict(EVENT="push", GITHUB_REF="refs/heads/working", BASE_REF=""),
@@ -361,9 +430,30 @@ class ProbeOutcome(unittest.TestCase):
             "PROBE_UNITS": json.dumps(units), "PROBE_NEEDS": json.dumps(needs), "GITHUB_REPOSITORY": "test/repo",
             "GITHUB_RUN_ID": "1", "GITHUB_SHA": SHA, "GITHUB_WORKFLOW_SHA": SHA, "RUNNER_TEMP": directory,
             "GITHUB_STEP_SUMMARY": f"{directory}/summary",
-        }), patch.object(outcome, "run", return_value=listing), contextlib.redirect_stdout(io.StringIO()):
+        }), patch.object(outcome, "run", side_effect=lambda *args, **_: self.answer(args, listing)), \
+                contextlib.redirect_stdout(io.StringIO()):
             code = outcome.main()
             return code, json.loads(Path(directory, "probe-outcome.json").read_text())
+
+    plan = {"work": {"issue": 410}}
+
+    def answer(self, args, listing):
+        # gh api lists this run's artifacts; gh run download fetches its probe-request (plan.json), when it exists.
+        if args[:3] == ("gh", "run", "download"):
+            if self.plan is None:
+                raise subprocess.CalledProcessError(1, args)
+            Path(args[-1], "plan.json").write_text(json.dumps(self.plan))
+            return ""
+        return listing
+
+    def test_the_requested_work_is_kept_with_the_outcome(self):
+        self.assertEqual(self.check("success", gpu_passed="true", diagnostics_passed="true")[1]["work"], {"issue": 410})
+        self.plan = {"work": None}
+        self.assertIsNone(self.check("success", gpu_passed="true", diagnostics_passed="true")[1]["work"])
+        self.plan = None
+        code, result = self.check("success", gpu_passed="true", diagnostics_passed="true")
+        self.assertEqual(result["work"], "unavailable")
+        self.assertEqual(code, 0, result["failures"])
 
     def test_empty_selection_with_a_passing_recording_passes(self):
         code, result = self.check("success", gpu_passed="false", hardware_selection_empty="true", diagnostics_passed="true")
@@ -385,7 +475,7 @@ class ProbeOutcome(unittest.TestCase):
 
 class ProofLookup(unittest.TestCase):
     def do_lookup(self, *, head_sha=SHA, present=None, **changes):
-        expected = dict(unit="requirements", key=KEY, result="success", run_id="9", sha=SHA,
+        expected = dict(unit="requirements", key=KEY, result="success", run_id="9", run_attempt="2", sha=SHA,
                         event="workflow_dispatch", probe_scope_key=KEY, artifacts=["report"])
         expected.update(changes)
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
@@ -411,6 +501,13 @@ class ProofLookup(unittest.TestCase):
                 self.assertIn(f"name=probe-proof-{KEY}", api.call_args.args[0])
                 return hit
 
+    def test_a_hit_carries_the_proofs_run_attempt_and_commit(self):
+        hit = self.do_lookup()
+        self.assertEqual((hit["run_id"], hit["attempt"], hit["sha"]), ("9", "2", SHA))
+        self.assertEqual(origin(hit), {"run": 9, "attempt": 2, "sha": SHA})
+        # A manifest written before run_attempt was recorded has no attempt.
+        self.assertEqual(origin(self.do_lookup(run_attempt=None)), {"run": 9, "attempt": None, "sha": SHA})
+
     def test_scope_commit_and_declared_artifacts(self):
         self.assertEqual(self.do_lookup()["run_id"], "9")
         self.assertIsNone(self.do_lookup(probe_scope_key=None))
@@ -421,6 +518,36 @@ class ProofLookup(unittest.TestCase):
         self.assertIsNone(self.do_lookup(head_sha="b" * 40))
         self.assertIsNone(self.do_lookup(present=set()))
         self.assertIsNone(self.do_lookup(event="push"))
+
+
+class TestReuse(unittest.TestCase):
+    """ci-test-reuse/reuse.py: a reused test project's restored results carry origin.json."""
+
+    def test_restored_results_name_the_run_attempt_and_commit_that_produced_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            projects = ("Denice.Analyzers.Tests", "Denice.Tests", "Denice.Engine.Tests")
+            (work / "Denice.slnx").write_text("<Solution>" + "".join(
+                f'<Project Path="tests/{name}/{name}.csproj" />' for name in projects) + "</Solution>")
+            (work / "outputs.json").write_text(json.dumps({name: name for name in projects}))
+            proof = work / "proof"
+            (proof / "files").mkdir(parents=True)
+            (proof / "files" / "results.trx").write_text("<TestRun />")
+            hit = {"run_id": "9", "attempt": "2", "sha": SHA, "result": "success", "outputs": {}, "artifacts": [],
+                   "dir": str(proof)}
+            env = dict(UNIT="windows", JOB="windows", RID="win-x64", FILTER="", MATRIX="null", OUTPUTS=str(work / "outputs.json"),
+                       TEST_INPUTS=json.dumps({"support": "s", "definitions": {"windows": "d"}}), RUNNER_TEMP=directory,
+                       GITHUB_OUTPUT=str(work / "output"), GITHUB_STEP_SUMMARY=str(work / "summary"),
+                       WORKFLOW=".github/workflows/ci.yml", GITHUB_WORKSPACE=str(ROOT), GITHUB_REPOSITORY="test/repo",
+                       GITHUB_REPOSITORY_ID="1", GITHUB_RUN_ID="123")
+            found = lambda uid, key, **options: (hit, "matching passing proof") if uid.endswith("/Denice.Engine.Tests") else (None, "no proof")
+            with patch.dict(os.environ, env), patch.object(proofs.Lookup, "find", side_effect=found), \
+                    contextlib.chdir(directory), contextlib.redirect_stdout(io.StringIO()):
+                runpy.run_path(str(ROOT / ".github/actions/ci-test-reuse/reuse.py"))
+            restored = work / "TestResults/win-x64/Denice.Engine.Tests"
+            self.assertEqual(json.loads((restored / "origin.json").read_text()), {"run": 9, "attempt": 2, "sha": SHA})
+            self.assertTrue((restored / "results.trx").is_file())
+            self.assertFalse((work / "TestResults/win-x64/Denice.Tests").exists())
 
 
 class Launcher(unittest.TestCase):

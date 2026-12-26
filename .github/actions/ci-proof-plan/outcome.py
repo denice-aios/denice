@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proofs import run  # noqa: E402
@@ -11,6 +13,17 @@ from proofs import run  # noqa: E402
 # (its diagnostics recording) decides its result.
 EMPTY_SELECTION = "no hardware tests selected by the requested filters"
 PASSED = {"success", "reused", EMPTY_SELECTION}
+
+
+def requested_work(repo, run_id):
+    """The probe request's `work` from this run's plan.json (the probe-request artifact), or "unavailable" when the
+    plan cannot be read."""
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            run("gh", "run", "download", run_id, "--repo", repo, "-n", "probe-request", "-D", directory)
+            return json.loads(Path(directory, "plan.json").read_text(encoding="utf-8"))["work"]
+        except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+            return "unavailable"
 
 
 def main():
@@ -61,7 +74,7 @@ def main():
             failures.append(f"{os_name}-stop did not complete successfully after {os_name}-start")
     Path(env["RUNNER_TEMP"], "probe-outcome.json").write_text(json.dumps({
         "sha": env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"], "run": run_url,
-        "units": outcomes, "failures": failures,
+        "work": requested_work(repo, run_id), "units": outcomes, "failures": failures,
     }, indent=2) + "\n", encoding="utf-8")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("### Probe outcomes\n\n| Unit | Result | Evidence |\n|---|---|---|\n")

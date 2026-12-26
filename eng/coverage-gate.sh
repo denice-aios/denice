@@ -92,9 +92,19 @@
 # The gate FAILS loudly when a required assembly is absent from the merged report, so an un-instrumented assembly can
 # never be silently dropped from the number.
 #
-# Exit codes: 0 every check passed; 1 a check failed or an input was refused; 2 usage.
+# Coverage record (optional, --json <file>): once the numbers exist, the gate also writes them to <file>
+# (coverage-<rid>.json, docs/feature-release-tracking-spec.html "How much code ran on each system?"), whatever the
+# verdict, so a failed build's coverage is still kept. It changes no floor, line or verdict. The file holds the target and
+# source tree; each module's covered and testable lines as the gate counted them, its set, whether it counts, its floor
+# and its result; the total of the counted modules; the .runsettings Exclude filters; the production .NET assemblies
+# (eng/obj/binary-categories.yaml, written by the build) that the .runsettings Include does not instrument, or null when
+# that file is absent; the hardware binding when hardware coverage was merged; the GitHub run, attempt and job that
+# wrote it; and, per test project, the origin.json a reused result carries (null: produced in its own test job).
 #
-# Usage: eng/coverage-gate.sh --target <rid> [--hardware <dir>] <report-dir>
+# Exit codes: 0 every check passed; 1 a check failed, an input was refused or the coverage record could not be written;
+# 2 usage.
+#
+# Usage: eng/coverage-gate.sh --target <rid> [--hardware <dir>] [--json <file>] <report-dir>
 set -euo pipefail
 
 # The floors are HARD, with NO environment override (decisions threshold-75-hard-gate,
@@ -103,15 +113,16 @@ set -euo pipefail
 MIN=75
 
 usage() {
-  echo "usage: eng/coverage-gate.sh --target <osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64> [--hardware <dir>] <report-dir>" >&2
+  echo "usage: eng/coverage-gate.sh --target <osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64> [--hardware <dir>] [--json <file>] <report-dir>" >&2
   exit 2
 }
 
-TARGET="" HARDWARE_DIR="" REPORT_ARG=""
+TARGET="" HARDWARE_DIR="" JSON_OUT="" REPORT_ARG=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --target) [ "$#" -ge 2 ] || usage; TARGET="$2"; shift 2 ;;
     --hardware) [ "$#" -ge 2 ] && [ -z "$HARDWARE_DIR" ] || usage; HARDWARE_DIR="$2"; shift 2 ;;
+    --json) [ "$#" -ge 2 ] && [ -z "$JSON_OUT" ] || usage; JSON_OUT="$2"; shift 2 ;;
     -*) usage ;;
     *) [ -z "$REPORT_ARG" ] || usage; REPORT_ARG="$1"; shift ;;
   esac
@@ -164,6 +175,7 @@ HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}" "$WINDOWS_
 # the working directory.
 REPORT_DIR="$(cd "$REPORT_ARG" && pwd)"
 [ -z "$HARDWARE_DIR" ] || HARDWARE_DIR="$(cd "$HARDWARE_DIR" && pwd)"
+[ -z "$JSON_OUT" ] || JSON_OUT="$(mkdir -p "$(dirname "$JSON_OUT")" && cd "$(dirname "$JSON_OUT")" && pwd)/$(basename "$JSON_OUT")"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -178,6 +190,10 @@ AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Deni
 PYTHON="python3"
 command -v python3 >/dev/null 2>&1 || PYTHON="python"
 
+# Working files: the normalized reports, ReportGenerator's summaries and what the coverage record (--json) is made from.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
 # Counted-set consistency self-check (decision counted-set-consistency-check). Every instrumented product assembly must
 # be gated SOMEWHERE, or it is measured and then silently ignored (under-measured). Parse the .runsettings <Include>
 # set, split it into the per-OS implementations (the .MacOS/.Linux/.Windows suffix, each gated on its own targets), the
@@ -187,22 +203,29 @@ command -v python3 >/dev/null 2>&1 || PYTHON="python"
 # no coverage run needed. This is the direction the report-presence check does NOT catch (that one fails on a gated but
 # un-instrumented assembly; this fails on an instrumented but un-gated one).
 RUNSETTINGS="$REPO_ROOT/.runsettings"
-"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" "$POSIX_SHARED" "$LOOKUP" <<'PY'
-import re, sys
+"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" "$POSIX_SHARED" "$LOOKUP" "$WORK/runsettings.json" <<'PY'
+import json, re, sys
 
-runsettings_path, aggregate_joined, hardware_joined, posix_joined, lookup = sys.argv[1:6]
+runsettings_path, aggregate_joined, hardware_joined, posix_joined, lookup, filters_path = sys.argv[1:7]
 aggregate = set(aggregate_joined.split())
 hardware_gated = set(hardware_joined.split())
 posix_shared = set(posix_joined.split())
 
 text = open(runsettings_path).read()
-match = re.search(r"<Include>(.*?)</Include>", text, re.DOTALL)
-if not match:
+
+def assemblies(element):
+    """The assemblies one coverlet filter element names, each as `[Name]*`; None when the element is absent."""
+    found = re.search(r"<%s>(.*?)</%s>" % (element, element), text, re.DOTALL)
+    return set(re.findall(r"\[([^\]]+)\]\*", found.group(1))) if found else None
+
+included = assemblies("Include")
+if included is None:
     sys.stderr.write("::error::counted-set: could not find <Include> in %s.\n" % runsettings_path)
     sys.exit(1)
+# The filters, for the coverage record (--json): which assemblies are instrumented, and which are excluded on purpose.
+with open(filters_path, "w") as out:
+    json.dump({"include": sorted(included), "exclude": sorted(assemblies("Exclude") or set())}, out)
 
-# Each instrumented assembly appears as `[Name]*`.
-included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
 # The shared desktop core's native owner (Denice.Desktop.Native) is the same on every OS, so it is aggregate, not
 # device-backed.
 hardware = {name for name in included if name.endswith((".Hardware", ".Native"))} - posix_shared - aggregate
@@ -238,9 +261,6 @@ sys.stderr.write(
     "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s; POSIX == %s; lookup == %s).\n"
     % (sorted(aggregate), sorted(per_os), sorted(hardware), sorted(posix_shared), lookup))
 PY
-
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 
 # Select this target's ordinary reports; refuse untagged and other-target reports. Every test project
 # (tests/*/*.Tests.csproj) must have contributed one: a test run that passed but wrote no coverage report (seen on
@@ -395,7 +415,9 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$OWNER_NATIVE_NO_GPU_MIN" "$POSIX" "$LOOKUP" <<'PY'
+# The verdict's exit code, kept so the coverage record below is written whatever the verdict; the script exits with it.
+GATE_EXIT=0
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$OWNER_NATIVE_NO_GPU_MIN" "$POSIX" "$LOOKUP" <<'PY' || GATE_EXIT=$?
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
@@ -417,16 +439,29 @@ def numbers(asm, names):
 def pct(c, t):
     return f"{c}/{t} = {100.0 * c / t:.2f}%" if t else f"{c}/{t}"
 
-def gate(label, asm, names, floor):
+# The coverage record (--json): each module as the gate counted it. It only records; no verdict reads it.
+modules = {}
+
+def record(names, set_name, asm, floor, result, counted=True, hardware=False):
+    """Records each of names with its lines in asm (the report the gate used for it), its set, floor and result."""
+    for n in names:
+        covered, testable = asm.get(n, (0, 0))
+        modules[n] = {"covered": covered, "testable": testable, "set": set_name, "counted": counted,
+                      "floor": None if floor is None else (int(floor) if floor == int(floor) else float(floor)),
+                      "result": result, "hardware": hardware}
+
+def gate(label, asm, names, floor, set_name, hardware=False):
     global failed
     covered, coverable = numbers(asm, names)
     if coverable == 0:
         print(f"::error::per-target {target} {label}: no coverable lines (assemblies {names} absent from the report).")
+        record(names, set_name, asm, floor, "fail", hardware=hardware)
         failed = True
         return
     # Exact comparison for ">= min%" (integers, or Decimal for a fractional floor): covered/coverable >= min/100.
     ok = covered * 100 >= floor * coverable
     print(f"{'PASS' if ok else 'FAIL'} per-target {target} {label}: {pct(covered, coverable)} (min {floor}%)")
+    record(names, set_name, asm, floor, "pass" if ok else "fail", hardware=hardware)
     if not ok:
         print(f"::error::per-target {target} {label} is below {floor}% line coverage.")
         failed = True
@@ -451,40 +486,44 @@ if missing:
     # No PASS line for a set that was not fully measured.
     print(f"FAIL per-target {target} aggregate: required assemblies absent from the merged report: {missing}.")
     print(f"::error::per-target {target} aggregate: required assemblies absent from the merged report: {missing}.")
+    record(AGGREGATE, "aggregate", ordinary, min_pct, "fail")
     failed = True
 else:
-    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop+Yaml+Scripting)", ordinary, AGGREGATE, min_pct)
+    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop+Yaml+Scripting)", ordinary, AGGREGATE, min_pct, "aggregate")
 
-def gate_per_os(name, floor):
+def gate_per_os(name, floor, set_name):
     """One per-OS assembly at its floor: from the ordinary reports, or merged with the same-target, same-tree hardware
     report when one was supplied (which must have measured the same coverable lines)."""
     global failed
     if name not in ordinary:
         print(f"::error::per-target {target} {name}: absent from the merged report (it was not instrumented).")
+        record([name], set_name, ordinary, floor, "fail")
         failed = True
     elif use_hardware != 'yes':
-        gate(name, ordinary, [name], floor)
+        gate(name, ordinary, [name], floor, set_name)
     else:
         n = sorted(glob.glob(os.path.join(work, 'n', '*.xml')))
         h = sorted(glob.glob(os.path.join(work, 'h', '*.xml')))
         base, hw = lines(n, name), lines(h, name)
         if not hw:
             print(f"::error::per-target {target} {name}: the hardware report does not contain it (not instrumented on the GPU run).")
+            record([name], set_name, ordinary, floor, "fail")
             failed = True
         elif hw != base:
             print(f"::error::per-target {target} {name}: hardware coverage was measured on different code "
                   f"(coverable lines differ: {len(hw - base)} only in hardware, {len(base - hw)} only in ordinary).")
+            record([name], set_name, ordinary, floor, "fail")
             failed = True
         else:
             print(f"coverage-gate: {name} ordinary tests alone: {pct(*numbers(ordinary, [name]))}; merging the same-target, same-tree hardware report.")
-            gate(f"{name} (ordinary + hardware)", load('merged'), [name], floor)
+            gate(f"{name} (ordinary + hardware)", load('merged'), [name], floor, set_name, hardware=True)
 
 # The per-OS implementation, at its floor on every branch.
-gate_per_os(per_os, per_os_min)
+gate_per_os(per_os, per_os_min, "per-os")
 
 # The OS's native owners that are not device-backed (Windows), at 75% on every run of the target.
 for native_owner in owner_native.split():
-    gate_per_os(native_owner, min_pct if use_hardware == 'yes' else Decimal(owner_native_no_gpu_min))
+    gate_per_os(native_owner, min_pct if use_hardware == 'yes' else Decimal(owner_native_no_gpu_min), "native-owner")
 
 # The OS's device-backed assemblies: each counted only where the run has GPU hardware; otherwise named, measured, and
 # left out.
@@ -492,28 +531,107 @@ counted = hardware_counted == 'yes' or (hardware_counted == 'with-hardware-repor
 reason = "no GPU hardware coverage merged for this target and tree" if hardware_counted == 'with-hardware-report' else "no GPU hardware on this target"
 for device_backed in hardware.split():
     if counted:
-        gate_per_os(device_backed, hardware_floors.get(device_backed, hardware_min))
+        gate_per_os(device_backed, hardware_floors.get(device_backed, hardware_min), "device-backed")
     else:
         covered, coverable = numbers(ordinary, [device_backed])
         measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
         print(f"NOT COUNTED ({reason}) per-target {target} {device_backed}: {measured}")
+        record([device_backed], "device-backed", ordinary, None, "not-counted", counted=False)
 
-def gate_own(name):
+def gate_own(name, set_name):
     """One assembly gated on its own at the minimum, from the ordinary reports; absent means it was not measured."""
     global failed
     if name not in ordinary:
         print(f"FAIL per-target {target} {name}: absent from the merged report (it was not instrumented).")
         print(f"::error::per-target {target} {name}: absent from the merged report (it was not instrumented).")
+        record([name], set_name, ordinary, min_pct, "fail")
         failed = True
     else:
-        gate(name, ordinary, [name], min_pct)
+        gate(name, ordinary, [name], min_pct, set_name)
 
 # The shared POSIX implementation and its native owner assembly, on the POSIX targets, from the ordinary reports.
 for name in posix.split():
-    gate_own(name)
+    gate_own(name, "posix")
 
 # The central service lookup, on every target, from the ordinary reports.
-gate_own(lookup)
+gate_own(lookup, "lookup")
+
+# Measured on this target but in no set the gate checks here: kept visible, never counted.
+record(sorted(set(ordinary) - set(modules)), None, ordinary, None, "not-gated", counted=False)
+# The total: every counted module's lines as the gate counted them (each line once: ReportGenerator merged by file and
+# line, and no file belongs to two assemblies). Modules not counted on this target stay out of it.
+total_covered = sum(m["covered"] for m in modules.values() if m["counted"])
+total_testable = sum(m["testable"] for m in modules.values() if m["counted"])
+sys.stderr.write(f"coverage-gate: {target} counted modules: {pct(total_covered, total_testable)}\n")
+with open(os.path.join(work, 'modules.json'), 'w') as out:
+    json.dump({"covered": total_covered, "testable": total_testable, "modules": modules}, out)
 
 sys.exit(1 if failed else 0)
 PY
+
+# The coverage record (--json), once the gate has counted every module (see the header).
+if [ -n "$JSON_OUT" ] && [ -f "$WORK/modules.json" ]; then
+  "$PYTHON" - "$WORK" "$JSON_OUT" "$TARGET" "$TREE" "${HARDWARE_DIR:+$HARDWARE_DIR/binding.json}" "$REPO_ROOT/eng/obj/binary-categories.yaml" <<'PY'
+import json, os, re, sys
+
+work, out_path, target, tree, binding_path, categories_path = sys.argv[1:7]
+counted = json.load(open(os.path.join(work, 'modules.json')))
+filters = json.load(open(os.path.join(work, 'runsettings.json')))
+
+def number(value):
+    """A GitHub run id or attempt as a number; None where it is not set (a local run)."""
+    return int(value) if value else None
+
+def not_instrumented():
+    """The production .NET assemblies the build lists that the .runsettings Include does not instrument; None (unknown,
+    never 'none') when the build's categories file is absent."""
+    if not os.path.isfile(categories_path):
+        sys.stderr.write("coverage-gate: %s is absent (the build writes it), so the coverage record cannot list the "
+                         "production assemblies that are not instrumented: not-instrumented is null.\n" % categories_path)
+        return None
+    # eng/binary-categories.targets writes each binary as `  - name: N`, then `    type: T`, then `    language: L`.
+    binaries = re.findall(r"^  - name: (\S+)\n    type: (\S+)\n    language: (\S+)$", open(categories_path).read(), re.M)
+    if not binaries:
+        sys.exit("::error::coverage-gate: %s lists no binaries in the shape eng/binary-categories.targets writes." % categories_path)
+    include = set(filters["include"])
+    return sorted(name for name, kind, language in binaries
+                  if kind == "production" and language == "dotnet" and name not in include)
+
+def hardware():
+    if not binding_path:
+        return {"merged": False}
+    b = json.load(open(binding_path))
+    return {"merged": True, "gpu_run": number(b["gpu_run_id"]), "attempt": number(b["run_attempt"]),
+            "tree_sha": b["tree_sha"], "build_run": number(b["build_run_id"]), "checkout_sha": b["checkout_sha"],
+            "event": b["event"]}
+
+def project_dir(report):
+    """A merged report's test project results directory: TestResults/RID/PROJECT/GUID/coverage.cobertura.xml."""
+    return os.path.dirname(os.path.dirname(report))
+
+def origin(report):
+    """The origin.json beside a restored test project's results (TestResults/RID/PROJECT/origin.json), as written."""
+    path = os.path.join(project_dir(report), "origin.json")
+    return json.load(open(path)) if os.path.isfile(path) else None
+
+reports = [line for line in open(os.path.join(work, 'reports.txt')).read().splitlines() if line]
+document = {
+    "target": target,
+    "tree": tree,
+    "covered": counted["covered"],
+    "testable": counted["testable"],
+    "modules": dict(sorted(counted["modules"].items())),
+    "excluded": filters["exclude"],
+    "not-instrumented": not_instrumented(),
+    "hardware": hardware(),
+    "run": {"id": number(os.environ.get("GITHUB_RUN_ID")), "attempt": number(os.environ.get("GITHUB_RUN_ATTEMPT")),
+            "job": os.environ.get("GITHUB_JOB") or None},
+    "reports": {os.path.basename(project_dir(r)): origin(r) for r in reports},
+}
+with open(out_path, "w") as out:
+    json.dump(document, out, indent=2)
+    out.write("\n")
+sys.stderr.write("coverage-gate: wrote the coverage record %s.\n" % out_path)
+PY
+fi
+exit "$GATE_EXIT"
