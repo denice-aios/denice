@@ -474,8 +474,17 @@ def completion_record(issue, block, commit, run, attempt):
     return f"/denice development #{issue.number}\n{head}\nlocked {locked}"
 
 
+@dataclass
+class Record:
+    """A completion record CI posted: its kind (development or completed), the requirement hashes a Development record
+    locks, and the commit it was earned by."""
+    kind: str
+    locked: dict
+    commit: str
+
+
 def records(issue, trusted=lambda run, commit, attempt: True):
-    """The issue's completion records posted by CI: (kind, {name: hash} locked by a Development record). `trusted` is
+    """The issue's completion records posted by CI, each a Record. `trusted` is
     asked whether the run a record names is CI's push run on working or main for the record's commit, with its gate
     passed in that attempt; any other workflow run could post a comment as github-actions, so a record from it proves
     nothing."""
@@ -491,9 +500,10 @@ def records(issue, trusted=lambda run, commit, attempt: True):
             continue
         if match.re is DEVELOPMENT:
             pairs = match.group(5).split()
-            found.append(("development", {pairs[i]: pairs[i + 1][len("sha256:"):] for i in range(0, len(pairs), 2)}))
+            found.append(Record("development", {pairs[i]: pairs[i + 1][len("sha256:"):] for i in range(0, len(pairs), 2)},
+                                match.group(2)))
         else:
-            found.append(("completed", {}))
+            found.append(Record("completed", {}, match.group(2)))
     return found
 
 
@@ -520,8 +530,8 @@ def check_locked(issue, block, trusted=lambda run, commit, attempt: True):
     lock-at-development); a later change needs a new Feature that corrects this one (requirement revert-work)."""
     problems = []
     current = {e.get("id"): e for e in block.get("requirements") or [] if isinstance(e, dict)}
-    for kind, locked in records(issue, trusted):
-        for name, digest in locked.items():
+    for found in records(issue, trusted):
+        for name, digest in found.locked.items():
             entry = current.get(name)
             if entry is None or requirement_hash(entry) != digest:
                 problems.append(f"#{issue.number}: requirement {name} of #{issue.number} is locked; open a new Feature "

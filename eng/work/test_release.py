@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Tests for eng/work/release.py: the release record of a publishing push, written against a real git history with
+GitHub replaced by eng/work/test_validate.py's FakeGitHub, and the record's check with the local cosign and a throwaway
+key (nothing is uploaded to a transparency log).
+Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, and cosign on PATH)."""
+import importlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+# Python started with -I does not search the script's folder.
+sys.path.insert(0, str(HERE))
+release = importlib.import_module("release")
+test_validate = importlib.import_module("test_validate")
+test_workitem = importlib.import_module("test_workitem")
+validate = importlib.import_module("validate")
+workitem = importlib.import_module("workitem")
+History, merged, node, approved, rules, GOOD_BODY = (test_validate.History, test_validate.merged, test_validate.node,
+                                                     test_validate.approved, test_validate.rules, test_validate.GOOD_BODY)
+TABS, TASK, BUG = test_workitem.TABS, test_workitem.TASK, test_workitem.BUG
+
+RUN, ATTEMPT = 5170123456, 2
+ENFORCED = {"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}
+TASK_BODY = """Save the tab order
+
+Work:
+- #411 completes
+
+Impact: The order of the open tabs is saved.
+Verification: TabOrderTests on all targets.
+"""
+FEATURE_BODY = """Restore all browser tabs
+
+Work:
+- #410 completes  tabs-r1 tabs-r3
+
+Impact: Every tab, including duplicates, reopens after a crash.
+Verification: RestoreTabsTests on all targets.
+"""
+FIX_BODY = """The Windows ARM64 installer starts again
+
+Work:
+- #450 completes
+
+Impact: denice-setup starts on Windows 11 ARM64.
+Verification: The release-proof job runs the installer on win-arm64.
+"""
+
+
+def tabs():
+    """Feature #410 with its Task #411, both approved."""
+    feature = approved(node(410, "Feature", TABS, title="Restore all browser tabs", children=[(411, "Task")],
+                            work_approval="Approved"))
+    task = approved(node(411, "Task", TASK, title="Save the tab order", parent=(410, "Feature"), work_approval="Approved"))
+    return feature, task
+
+
+def fix():
+    return approved(node(450, "Bug", BUG, title="The Windows ARM64 installer starts again", work_approval="Approved"))
+
+
+def approval_of(raw):
+    """The release record's approval value for an issue node: the hash of its approved public text."""
+    item = validate.issue_from_graphql(raw)
+    return f"sha256:{workitem.fingerprint(workitem.public_text(item, workitem.read_block(item)))}"
+
+
+class Evidence:
+    """The release job's folders for one version: dist with the six install zips, evidence.zip and the macOS recording
+    with its sidecar; one folder per coverage-json-<rid> artifact; one per evidence-rust-<OS> artifact."""
+
+    def __init__(self, version):
+        self.root = Path(tempfile.mkdtemp())
+        self.dist, self.coverage, self.evidence = (self.root / name for name in ("dist", "coverage", "evidence"))
+        self.dist.mkdir()
+        dotnet, rust = release.release_targets()
+        for rid, artifact in dotnet.items():
+            (self.dist / f"denice-v{version}-{rid}.zip").write_bytes(f"install layout for {rid}".encode())
+            self.coverage_record(self.coverage / artifact / f"coverage-{rid}.json", rid)
+        for rid, artifact in rust.items():
+            (self.evidence / artifact).mkdir(parents=True)
+            (self.evidence / artifact / "rust-coverage-Linux.lcov").write_text("TN:\n")
+            self.coverage_record(self.evidence / artifact / f"rust-coverage-{rid}.json", rid)
+        (self.dist / "evidence.zip").write_bytes(b"evidence")
+        (self.dist / "diagnostics-macos.mp4").write_bytes(b"a recording")
+        (self.dist / "diagnostics-macos.json").write_text(json.dumps({
+            "os": "macos", "rid": "osx-arm64", "script": "diagnostics/restore-tabs.yaml", "script_blob": "b" * 40,
+            "features": [410], "version": version, "run_id": RUN - 1, "run_attempt": 1, "event": "pull_request",
+            "head_sha": "c" * 40, "checkout_sha": "d" * 40,
+            "recording_sha256": release.file_sha256(self.dist / "diagnostics-macos.mp4"), "result": "PASS"}))
+
+    @staticmethod
+    def coverage_record(path, rid):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"target": rid, "tree": "e" * 40, "covered": 11597, "testable": 12056,
+                                    "run": {"id": RUN, "attempt": ATTEMPT, "job": "coverage"}}))
+
+    def args(self, commit):
+        return ["--dist", str(self.dist), "--coverage", str(self.coverage), "--evidence", str(self.evidence),
+                "--commit", commit, "--run", str(RUN), "--attempt", str(ATTEMPT)]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *failure):
+        shutil.rmtree(self.root)
+
+
+def record(history, github, branch, tag, evidence, enforcement=ENFORCED):
+    """Runs the record step for the push of the branch's tip; (exit code, output, record or None)."""
+    out = io.StringIO()
+    enforced, files = rules(enforcement)
+    with history.published(), enforced, files:
+        code = release.main(["record", "--branch", branch, "--tag", tag, "--version", f"{tag}+abc1234",
+                             *evidence.args(history.tip(branch))], github=github, out=out)
+    path = evidence.dist / release.RECORD
+    return code, out.getvalue(), json.loads(path.read_text()) if path.exists() else None
+
+
+def alpha(history, *nodes):
+    """fast's first Alpha after 0.2.100-internal: Task #411's separate pull request #470 and the Feature's #482 merge into
+    working, and the promotion #500 brings them to fast."""
+    history.git("tag", "0.2.100-internal", history.base)
+    test_validate.working_with(history, merged(470, TASK_BODY), merged(482, FEATURE_BODY))
+    history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+    return history.github(*nodes)
+
+
+class Record(unittest.TestCase):
+    def test_the_feature_is_delivered_and_its_task_is_history(self):
+        """The specification's acceptance case: the record lists #410 under delivered and #411 under history."""
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            commit, tree = history.tip("fast"), history.git("rev-parse", "fast^{tree}")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Previous alpha release: 0.2.100-internal", out)
+        self.assertEqual(document["delivered"], [{
+            "issue": 410, "type": "Feature", "title": "Restore all browser tabs",
+            "summary": "Denice reopens every browser tab after a crash, in its original order.",
+            "requirements": [{"id": "tabs-r1", "text": "Reopen every tab that was open when the browser stopped."},
+                             {"id": "tabs-r3", "text": "Preserve separate tabs containing the same address."}],
+            "approval": approval_of(tabs()[0]), "prs": [470, 482]}])
+        self.assertEqual(document["history"], [{"issue": 411, "type": "Task", "parent": 410}])
+        self.assertEqual((document["schema"], document["version"], document["channel"], document["tag"]),
+                         (1, "0.2.104-internal", "alpha", "0.2.104-internal"))
+        self.assertEqual(document["build"], {"commit": commit, "run": RUN, "attempt": ATTEMPT, "tree": tree})
+        self.assertNotIn("published", document, "the publication date is outside the signed evidence")
+        self.assertEqual(sorted(document["targets"]), ["linux-arm64", "linux-x64", "osx-arm64", "osx-x64", "win-arm64", "win-x64"])
+        self.assertEqual(document["targets"]["win-x64"]["asset"], "denice-v0.2.104-internal+abc1234-win-x64.zip")
+        self.assertEqual(sorted(document["tests"]), sorted(document["targets"]))
+        self.assertEqual(document["tests"]["linux-x64"], {
+            "file": None, "result": "unavailable",
+            "reason": "No tests-linux-x64.json is produced yet, so this release records no test result for linux-x64."})
+        self.assertEqual(document["recordings"], [{
+            "os": "macos", "asset": "diagnostics-macos.mp4", "sha256": document["recordings"][0]["sha256"],
+            "features": [410], "source": {"run": RUN - 1, "attempt": 1, "head": "c" * 40}}])
+        self.assertEqual(document["evidence"]["asset"], "evidence.zip")
+        self.assertEqual(sorted(document["rust_coverage"]), ["linux-arm64", "osx-arm64", "win-x64"])
+
+    def test_a_promotion_carries_the_work_and_delivers_its_own_fix(self):
+        """dev's Beta after 0.2.100-pre-release: the promotion #501 from fast brings #482 (carried from working through
+        fast's Alpha 0.2.104-internal) and adds its own fix for Bug #450, which its Work: block names."""
+        with History() as history, Evidence("0.2.117-pre-release+abc1234") as evidence:
+            history.git("tag", "0.2.100-pre-release", history.base)
+            test_validate.working_with(history, merged(482, GOOD_BODY))
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            history.git("tag", "0.2.104-internal", history.tip("fast"))
+            own = history.head(history.tip("fast"), "the installer fix made during the promotion")
+            history.merge("dev", own, merged(501, FIX_BODY, base="dev"))
+            code, out, document = record(history, history.github(*tabs(), fix()), "dev", "0.2.117-pre-release", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Previous beta release: 0.2.100-pre-release", out, "an Alpha tag is never a Beta's previous release")
+        self.assertEqual([(entry["issue"], entry["prs"]) for entry in document["delivered"]], [(410, [482]), (450, [501])])
+        self.assertEqual(document["history"], [{"issue": 411, "type": "Task", "parent": 410}])
+        self.assertEqual(document["channel"], "beta")
+
+    def test_a_stable_fix_straight_into_main_is_delivered(self):
+        """Bug #450's fix merges into main; the Stable release lists it before CI's completion record exists."""
+        with History() as history, Evidence("0.1.1+abc1234") as evidence:
+            history.git("tag", "0.1.0", history.base)
+            history.git("tag", "0.1.0-internal", history.base)
+            history.merge("main", history.head(history.tip("main"), "the installer fix"), merged(600, FIX_BODY, base="main"))
+            code, out, document = record(history, history.github(fix()), "main", "0.1.1", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["delivered"], [{
+            "issue": 450, "type": "Bug", "title": "The Windows ARM64 installer starts again",
+            "summary": "The Windows ARM64 installer starts again.", "requirements": [], "approval": approval_of(fix()),
+            "prs": [600]}])
+        self.assertEqual((document["history"], document["channel"]), ([], "stable"))
+
+    def test_a_task_merged_alone_leaves_its_feature_in_progress(self):
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            history.git("tag", "0.2.100-internal", history.base)
+            test_validate.working_with(history, merged(470, TASK_BODY))
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            feature, task = tabs()
+            feature["subIssues"]["nodes"].append({"number": 412, "issueType": {"name": "Task"}})
+            other = approved(node(412, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+            code, out, document = record(history, history.github(feature, task, other), "fast", "0.2.104-internal", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((document["delivered"], document["history"]), ([], [{"issue": 411, "type": "Task", "parent": 410}]))
+
+    def test_cancelled_work_is_never_delivered(self):
+        cancelled = approved(node(450, "Bug", BUG + "cancellation: The installer is replaced.\n", state="CLOSED",
+                                  stateReason="NOT_PLANNED", work_approval="Approved"))
+        with History() as history, Evidence("0.1.1+abc1234") as evidence:
+            history.git("tag", "0.1.0", history.base)
+            history.merge("main", history.head(history.tip("main"), "a change"), merged(600, FIX_BODY, base="main"))
+            code, out, document = record(history, history.github(cancelled), "main", "0.1.1", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((document["delivered"], document["history"]), ([], [{"issue": 450, "type": "Bug"}]))
+
+    def test_an_edit_awaiting_approval_leaves_the_approved_text_in_the_record(self):
+        """The release copies only approved text: a title edited after the approval is a draft, never used."""
+        feature, task = tabs()
+        feature["title"] = "Restore the browser tabs"
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            code, out, document = record(history, alpha(history, feature, task), "fast", "0.2.104-internal", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((document["delivered"][0]["title"], document["delivered"][0]["approval"]),
+                         ("Restore all browser tabs", approval_of(tabs()[0])))
+        self.assertIn("NOTE #410: the public text changed after its approval; the release copies the approved text", out)
+
+    def test_a_delivered_feature_never_approved_fails(self):
+        feature = node(410, "Feature", TABS, title="Restore all browser tabs", children=[(411, "Task")],
+                       work_approval="Approved")
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            code, out, document = record(history, alpha(history, feature, tabs()[1]), "fast", "0.2.104-internal", evidence)
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM #410: this release delivers the Feature, and its public text has no approval.", out)
+        self.assertIsNone(document, "no record is written")
+
+    def test_work_the_previous_release_delivered_is_not_delivered_again(self):
+        """#410 reached Development on working before 0.2.104-internal shipped it; a later pull request naming it brings
+        it into the next Alpha's range again, and it stays out of delivered (once per channel)."""
+        with History() as history, Evidence("0.2.110-internal+abc1234") as evidence:
+            history.git("tag", "0.2.100-internal", history.base)
+            test_validate.working_with(history, merged(482, GOOD_BODY))
+            finished = history.tip("working")
+            history.merge("fast", finished, merged(500, "Promote working to fast", base="fast"))
+            history.git("tag", "0.2.104-internal", history.tip("fast"))
+            test_validate.working_with(history, merged(490, GOOD_BODY.replace("completes  tabs-r1 tabs-r3", "contributes")))
+            history.merge("fast", history.tip("working"), merged(501, "Promote working to fast", base="fast"))
+            feature, task = tabs()
+            item = validate.issue_from_graphql(feature)
+            test_validate.ci_record(feature, workitem.completion_record(item, workitem.read_block(item), finished,
+                                                                        51234567890, 1))
+            code, out, document = record(history, history.github(feature, task), "fast", "0.2.110-internal", evidence)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Previous alpha release: 0.2.104-internal", out)
+        self.assertEqual(document["delivered"], [])
+        self.assertIn({"issue": 410, "type": "Feature"}, document["history"])
+
+    def test_a_missing_coverage_target_fails(self):
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            shutil.rmtree(evidence.coverage / "coverage-json-win-arm64")
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM coverage-json-win-arm64 has no coverage-win-arm64.json, so the release would have no coverage "
+                      "for win-arm64. Never publish an incomplete release.", out)
+        self.assertIsNone(document)
+
+    def test_a_restored_coverage_artifact_keeps_its_origin_and_a_fresh_one_names_this_run(self):
+        restored = {"run": 5169000001, "attempt": 3, "sha": "f" * 40}
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            (evidence.coverage / "coverage-json-linux-x64" / "origin.json").write_text(json.dumps(restored))
+            (evidence.evidence / "evidence-rust-Windows" / "origin.json").write_text(json.dumps(restored))
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            commit = history.tip("fast")
+            copied = sorted(path.name for path in evidence.dist.glob("*coverage-*.json"))
+            copy = evidence.dist / "coverage-linux-x64.json"
+            copy_hash = release.file_sha256(copy)
+        self.assertEqual(code, 0, out)
+        this_run = {"run": RUN, "attempt": ATTEMPT, "sha": commit}
+        self.assertEqual(document["coverage"]["linux-x64"], {"covered": 11597, "testable": 12056, "file": "coverage-linux-x64.json",
+                                                             "sha256": copy_hash, "origin": restored})
+        self.assertEqual(document["coverage"]["osx-arm64"]["origin"], this_run)
+        self.assertEqual(document["rust_coverage"]["win-x64"]["origin"], restored)
+        self.assertEqual(document["rust_coverage"]["linux-arm64"]["origin"], this_run)
+        self.assertEqual(len(copied), 9, f"the six coverage records and three Rust records are copied for the release: {copied}")
+
+    def test_no_earlier_release_in_the_channel_fails(self):
+        with History() as history, Evidence("0.2.117-pre-release+abc1234") as evidence:
+            history.git("tag", "0.2.100-internal", history.base)
+            history.merge("dev", history.head(history.tip("dev"), "a change"), merged(501, FIX_BODY, base="dev"))
+            code, out, _ = record(history, history.github(fix()), "dev", "0.2.117-pre-release", evidence)
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM No earlier beta release is an ancestor of", out)
+
+    def test_a_broken_work_block_merged_after_enforcement_fails_and_before_it_is_a_note(self):
+        broken = FEATURE_BODY.replace("Impact:", "Effect:")
+        for enforcement, code_wanted, prefix in ((ENFORCED, 1, "PROBLEM"), (None, 0, "NOTE")):
+            with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                history.git("tag", "0.2.100-internal", history.base)
+                test_validate.working_with(history, merged(482, broken.replace("- #410 completes  tabs-r1 tabs-r3",
+                                                                               "- #410 completes  tabs-r1 tabs-r3\n- #411 completes")))
+                history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+                code, out, _ = record(history, history.github(*tabs()), "fast", "0.2.104-internal", evidence, enforcement)
+            self.assertEqual(code, code_wanted, out)
+            self.assertIn(f"{prefix} PR #482: The description needs an \"Impact:\" line", out)
+
+
+COSIGN = shutil.which("cosign")
+
+
+class Verify(unittest.TestCase):
+    """The signed record checked as the release job checks it, with a throwaway key in place of the workflow identity."""
+
+    def setUp(self):
+        if COSIGN is None:
+            self.fail("cosign is not on PATH; the signature check cannot be tested without it")
+        self.keys = Path(tempfile.mkdtemp())
+        self.env = dict(os.environ, COSIGN_PASSWORD="")
+        subprocess.run([COSIGN, "generate-key-pair"], cwd=self.keys, env=self.env, check=True, capture_output=True)
+        self.evidence = Evidence("0.1.1+abc1234")
+        with History() as history:
+            history.git("tag", "0.1.0", history.base)
+            history.merge("main", history.head(history.tip("main"), "the installer fix"), merged(600, FIX_BODY, base="main"))
+            code, out, _ = record(history, history.github(fix()), "main", "0.1.1", self.evidence)
+            self.commit = history.tip("main")
+        self.assertEqual(code, 0, out)
+        self.record = self.evidence.dist / release.RECORD
+        self.bundle = self.evidence.dist / release.BUNDLE
+        subprocess.run([COSIGN, "sign-blob", "--key", str(self.keys / "cosign.key"), "--bundle", str(self.bundle),
+                        "--tlog-upload=false", "--yes", str(self.record)], env=self.env, check=True, capture_output=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.keys)
+        shutil.rmtree(self.evidence.root)
+
+    def verify(self, commit=None, run=RUN, attempt=ATTEMPT):
+        out = io.StringIO()
+        code = release.main(["verify", "--record", str(self.record), "--bundle", str(self.bundle), "--dist",
+                             str(self.evidence.dist), "--commit", commit or self.commit, "--run", str(run), "--attempt",
+                             str(attempt), "--cosign", COSIGN, "--", "--key", str(self.keys / "cosign.pub"),
+                             "--insecure-ignore-tlog=true"], out=out)
+        return code, out.getvalue()
+
+    def test_a_correct_record_verifies(self):
+        code, out = self.verify()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Verified OK", out)
+        self.assertIn("every listed file matches", out)
+
+    def test_a_changed_file_fails(self):
+        (self.evidence.dist / "denice-v0.1.1+abc1234-linux-x64.zip").write_bytes(b"another layout")
+        code, out = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM denice-v0.1.1+abc1234-linux-x64.zip does not match the record", out)
+        (self.evidence.dist / "coverage-osx-x64.json").unlink()
+        self.assertIn("PROBLEM coverage-osx-x64.json, which the record lists, is not in", self.verify()[1])
+
+    def test_another_build_run_or_attempt_fails(self):
+        code, out = self.verify(commit="0" * 40, run=RUN + 1, attempt=ATTEMPT + 1)
+        self.assertEqual(code, 1)
+        for name, wanted in (("commit", repr("0" * 40)), ("run", RUN + 1), ("attempt", ATTEMPT + 1)):
+            self.assertIn(f"PROBLEM The record's build {name} is", out)
+            self.assertIn(f"the publishing push's is {wanted}.", out)
+
+    def test_a_changed_record_fails_its_signature(self):
+        document = json.loads(self.record.read_text())
+        document["delivered"][0]["title"] = "Something else"
+        self.record.write_text(json.dumps(document, sort_keys=True, indent=1) + "\n")
+        code, out = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM cosign verify-blob refused", out)
+
+    def test_a_missing_bundle_cannot_be_read(self):
+        self.bundle.unlink()
+        self.assertEqual(self.verify()[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
