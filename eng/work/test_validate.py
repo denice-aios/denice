@@ -172,12 +172,47 @@ class IssueCommand(unittest.TestCase):
         self.assertGreater(out.count("PROBLEM #410"), 3, out)
 
 
+class MergingPulls(unittest.TestCase):
+    """Which pull requests brought a commit to a branch: each condition on its own."""
+
+    def setUp(self):
+        self.github = FakeGitHub()
+
+    def found(self, pr, second="h2", queue=False, branch="working"):
+        self.github.commits = {"m": [pr]}
+        self.github.queue = {"working": [pr]}
+        return [p["number"] for p in validate.merging_pulls(self.github, "m", second, branch, queue)]
+
+    def test_the_pull_request_that_merged_the_commit_into_the_branch(self):
+        self.assertEqual(self.found(merged(482, GOOD_BODY) | {"head_sha": "h2"}), [482])
+        self.assertEqual(self.found(merged(482, GOOD_BODY), second=None), [482], "a commit that is not a merge")
+
+    def test_not_an_open_pull_request(self):
+        self.assertEqual(self.found(merged(482, GOOD_BODY, merged_at=None) | {"head_sha": "h2"}), [])
+
+    def test_not_one_merged_into_another_branch(self):
+        self.assertEqual(self.found(merged(482, GOOD_BODY, base="fast") | {"head_sha": "h2"}), [])
+
+    def test_not_one_whose_head_is_not_the_merge_s_second_parent(self):
+        self.assertEqual(self.found(merged(482, GOOD_BODY) | {"head_sha": "other"}), [])
+
+    def test_in_the_queue_only_the_entry_whose_head_is_the_second_parent(self):
+        self.assertEqual(self.found(merged(482, GOOD_BODY, merged_at=None) | {"head_sha": "h2"}, queue=True), [482])
+        self.assertEqual(self.found(merged(482, GOOD_BODY, merged_at=None) | {"head_sha": "other"}, queue=True), [])
+        self.assertEqual(self.found(merged(482, GOOD_BODY, merged_at=None) | {"head_sha": "h2"}, second=None, queue=True), [])
+
+
 class PullsCommand(unittest.TestCase):
-    def test_prints_the_pull_requests_of_a_commit(self):
-        github = FakeGitHub()
-        github.commits = {"m1": [merged(482, GOOD_BODY)]}
-        self.assertEqual(run(github, "pulls", "--commit", "m1"), (0, "[482]\n"))
-        self.assertEqual(run(github, "pulls", "--commit", "other"), (0, "[]\n"))
+    def test_prints_the_pull_requests_that_brought_a_pushed_commit(self):
+        with History() as history:
+            head = history.head(history.tip("working"), "change")
+            history.merge("working", head, merged(482, GOOD_BODY))
+            github = history.github()
+            pushed = history.tip("working")
+            github.commits[pushed] += [merged(600, GOOD_BODY, merged_at=None) | {"head_sha": pushed}]
+            with history.published():
+                self.assertEqual(run(github, "pulls", "--commit", pushed, "--branch", "working"), (0, "[482]\n"))
+                self.assertEqual(run(github, "pulls", "--commit", pushed, "--branch", "fast"), (0, "[]\n"))
 
 
 class RequestCommand(unittest.TestCase):
@@ -717,13 +752,23 @@ class Promotions(unittest.TestCase):
             with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
                 code, out = run(github, "range", "--base-sha", before, "--head-sha", pushed, "--base", "origin/fast",
                                 "--branch", "fast")
-                complete_code, complete_out = run(github, "complete", "--base-sha", before, "--head-sha", pushed,
-                                                  "--base", "origin/fast", "--branch", "main", "--run", "1", "--attempt", "1")
         self.assertEqual(code, 1)
         self.assertIn(f"Commit {pushed[:12]} reached a protected branch without a pull request", out)
         self.assertNotIn("PR #600", out)
-        self.assertEqual(complete_code, 0, complete_out)
-        self.assertNotIn("/denice", complete_out, "an open pull request delivered nothing")
+
+    def test_a_push_to_working_earns_no_completion_record_from_an_open_pull_request_into_working(self):
+        # work-complete runs on a push to working: the pushed commit is the head of open PR #600 into working.
+        with History() as history:
+            before = history.tip("working")
+            pushed = history.head(before, "pushed straight to working")
+            history.git("update-ref", "refs/heads/working", pushed)
+            github = history.github(*feature_and_task())
+            github.commits[pushed] = [{**merged(600, GOOD_BODY, merged_at=None), "head_sha": pushed}]
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "complete", "--base-sha", before, "--head-sha", pushed, "--base", "origin/working",
+                                "--branch", "working", "--run", "1", "--attempt", "1")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("/denice", out, "an open pull request delivered nothing")
 
     def test_a_merge_pushed_straight_to_a_branch_is_not_taken_for_its_queue_entry(self):
         with History() as history:

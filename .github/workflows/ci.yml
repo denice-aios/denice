@@ -241,13 +241,13 @@ jobs:
             branch="origin/$GITHUB_BASE_REF"
           fi
           SOURCE_BASE="$(eng/checkout-base.sh "$SOURCE_HEAD" HEAD "$branch")"
-          # A push names no pull request in its event: the pull requests GitHub associates with the pushed commit (the
-          # merged one for a merge commit). Other events record none here; a pull request's own number is `pr`. The list
+          # A push names no pull request in its event: the pull requests that brought the pushed commit to this branch,
+          # by the work rules' own reading (validate.py pulls). Other events record none here; a pull request's own number is `pr`. The list
           # is a record, not an input to the build: when GitHub cannot answer it is recorded as unavailable, with the
           # reason as a warning, and the build goes on.
           pulls='[]'
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if ! pulls="$(python3 -IB eng/work/validate.py pulls --commit "$GITHUB_SHA" 2> "$RUNNER_TEMP/pulls.err")"; then
+            if ! pulls="$(python3 -IB eng/work/validate.py pulls --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME" 2> "$RUNNER_TEMP/pulls.err")"; then
               echo "::warning::ci-source.json records the push's pull requests as unavailable: $(cat "$RUNNER_TEMP/pulls.err")"
               pulls='"unavailable"'
             fi
