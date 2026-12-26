@@ -113,7 +113,7 @@ Write the cancellation reason in `cancellation:` in clean prose and get it appro
 
 ### 9. Report what a release delivered (`release-contents`, `availability`, `channel-independence`)
 
-Qualifying pushes to fast, dev and main publish Alpha, Beta and Stable. After a release publishes, read its signed `release-record.json` and post the release-report comment on each issue it lists under `delivered`.
+Qualifying pushes to fast, dev and main publish Alpha, Beta and Stable. After a release publishes, read its signed `release-record.json` and post the release-report comment on each issue it lists under `delivered`. Releases do not publish `release-record.json` yet (specification section 11 is not built); until one does, there is no release report to post, so say that in the delivery report instead of reconstructing the list.
 
 - **What a release delivered** (`release-contents`): the completed Features and fixes in its `delivered` list. Tasks and other partial work appear only under `history` and never mark a Feature as delivered.
 - **Where a Feature is available** (`availability`): in a channel only from the first published version in that channel whose record lists it. Before that, it is planned there, not installable.

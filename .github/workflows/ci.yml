@@ -242,9 +242,16 @@ jobs:
           fi
           SOURCE_BASE="$(eng/checkout-base.sh "$SOURCE_HEAD" HEAD "$branch")"
           # A push names no pull request in its event: the pull requests GitHub associates with the pushed commit (the
-          # merged one for a merge commit). Other events record none here; a pull request's own number is `pr`.
+          # merged one for a merge commit). Other events record none here; a pull request's own number is `pr`. The list
+          # is a record, not an input to the build: when GitHub cannot answer it is recorded as unavailable, with the
+          # reason as a warning, and the build goes on.
           pulls='[]'
-          if [ "$GITHUB_EVENT_NAME" = push ]; then pulls="$(python3 -IB eng/work/validate.py pulls --commit "$GITHUB_SHA")"; fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if ! pulls="$(python3 -IB eng/work/validate.py pulls --commit "$GITHUB_SHA" 2> "$RUNNER_TEMP/pulls.err")"; then
+              echo "::warning::ci-source.json records the push's pull requests as unavailable: $(cat "$RUNNER_TEMP/pulls.err")"
+              pulls='"unavailable"'
+            fi
+          fi
           mkdir -p "$RUNNER_TEMP/denice-media-source"
           jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg pr "$SOURCE_PR" --argjson pulls "$pulls" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,run_attempt:$attempt,pr:$pr,pull_requests:$pulls,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
       - name: Retain immutable ordinary CI source provenance

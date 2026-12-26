@@ -599,6 +599,61 @@ class Promotions(unittest.TestCase):
         self.assertIn('PR #700: The description has no "Work:" block', out)
         self.assertIn("brought: PR #600 completes #410", out)
 
+    def test_a_back_merge_resolved_inside_its_merge_commit_has_changes_of_its_own(self):
+        with History() as history:
+            Path(history.root, "file.txt").write_text("base\n")
+            history.git("checkout", "-q", "working")
+            history.git("add", "file.txt")
+            history.commit("a file")
+            for branch in validate.PROTECTED_BRANCHES[1:]:
+                history.git("branch", "-f", branch, "working")
+            for branch, text in (("working", "working\n"), ("fast", "fast\n")):
+                history.git("checkout", "-q", branch)
+                Path(history.root, "file.txt").write_text(text)
+                history.git("commit", "-q", "-am", f"change on {branch}")
+            # The conflict, resolved by a person inside the back-merge's merge commit, with new content.
+            history.git("checkout", "-q", "--detach", history.tip("working"))
+            subprocess.run(["git", "-C", history.root, "merge", "-q", "--no-ff", history.tip("fast")], capture_output=True)
+            Path(history.root, "file.txt").write_text("resolved, with a new line\n")
+            history.git("add", "file.txt")
+            history.git("commit", "-q", "-m", "Back-merge fast into working")
+            resolved = history.git("rev-parse", "HEAD")
+            # A clean back-merge of the same two commits as git would make it has none.
+            history.git("checkout", "-q", "--detach", history.tip("working"))
+            history.git("merge", "-q", "--no-ff", "-s", "ours", "-m", "ours", history.tip("fast"))
+            altered = history.git("rev-parse", "HEAD")
+            with history.published():
+                self.assertEqual(validate.moved_from(resolved, "working", history.tip("working"))[0::3], ("fast", True))
+                self.assertEqual(validate.moved_from(altered, "working", history.tip("working"))[0::3], ("fast", True),
+                                 "a merge that drops the other side's change is not git's merge either")
+
+    def test_a_clean_back_merge_has_no_changes_of_its_own(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            history.merge("fast", history.head(history.tip("fast"), "urgent fix"), merged(600, GOOD_BODY, base="fast"))
+            history.git("checkout", "-q", "--detach", history.tip("working"))
+            history.git("merge", "-q", "--no-ff", "-m", "Back-merge fast into working", history.tip("fast"))
+            back = history.git("rev-parse", "HEAD")
+            with history.published():
+                self.assertEqual(validate.moved_from(back, "working", history.tip("working"))[0::3], ("fast", False))
+
+    def test_the_merge_queue_rechecks_a_move_with_changes_of_its_own_in_full(self):
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            fix = history.head(history.tip("working"), "a fix made during the promotion")
+            github = history.github(*feature_and_task(approve_task=False))
+            github.queue["fast"] = [merged(500, GOOD_BODY, merged_at=None, base="fast") | {"head_sha": fix}]
+            history.git("checkout", "-q", "fast")
+            history.git("merge", "-q", "--no-ff", "-m", "Merge pull request #500 (queue)", fix)
+            group = history.git("rev-parse", "HEAD")
+            history.git("reset", "-q", "--hard", "HEAD^")
+            with history.published(), rules({"start": "2026-12-01T00:00:00Z", "exempt-prs": []})[0], rules()[1]:
+                code, out = run(github, "range", "--base-sha", history.tip("fast"), "--head-sha", group,
+                                "--base", "origin/fast", "--branch", "fast", "--queue")
+        self.assertEqual(code, 1)
+        self.assertIn("PR #500: #411: the public text has no approval.", out)
+        self.assertNotIn("PR #482: #411", out, "the carried pull request passed when it merged into working")
+
     def test_a_commit_no_pull_request_brought_is_reported(self):
         with History() as history:
             before = history.tip("working")
