@@ -5,7 +5,6 @@ or failed.
 
     python3 -IB eng/test-results.py <rid> <TestResults/rid> <tests-rid.json> --pass <report name> ... [--reruns <folder>]
         [--catalog <file> ... --selection <report name>=<filter> ... [--always-filter <filter>]]
-    python3 -IB eng/test-results.py catalogs <TestResults/rid> <folder>
 
 Reports. Each test project writes its TRX reports into TestResults/<rid>/<project>/ (Directory.Build.props), one for
 each test run of the job: the macOS legs run two (macos-<rid>.trx, every test with coverage, and
@@ -38,10 +37,9 @@ joined to its first-run result by that run's TRX report, the method and the name
 only when the retry report says so, and its own TRX must then hold that pass.
 
 Catalogs. Each test project's entry point writes its test catalog when started with `test-catalog`
-(Denice.TestHelpers TestCatalog): {"assembly", "schema": 1, "tests": [{"method", "monikers", "traits", ...}]}. The
-`catalogs` mode writes one for each test assembly the target's reports name (a result's codeBase, the assembly
-eng/rerun-unstable-tests.py starts with `unstable-tests`; for a project whose filter selected none of its tests, the one
-assembly it built), as <folder>/<assembly>.json; each --catalog is one such file.
+(Denice.TestHelpers TestCatalog): {"assembly", "schema": 1, "tests": [{"method", "monikers", "traits", ...}]}.
+eng/test-catalogs.py writes one for each test assembly the target's reports name, as <folder>/<assembly>.json; each
+--catalog is one such file.
 A method's monikers are joined by its project and method (class and method, which its results carry too); a project's
 always-run classes (<project>.always) take the project's catalog.
 
@@ -72,7 +70,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
 
@@ -87,16 +84,12 @@ _spec.loader.exec_module(rerun_unstable_tests)
 NS = rerun_unstable_tests.NS
 
 SCHEMA = 1
-# The test catalog's format this script reads (Denice.TestHelpers TestCatalog.SchemaVersion), and the test assembly's
-# argument that writes it (TestCatalog.Argument).
+# The test catalog's format this script reads (Denice.TestHelpers TestCatalog.SchemaVersion).
 CATALOG_SCHEMA = 1
-CATALOG_ARGUMENT = "test-catalog"
 # The folder suffix of a reused project's always-run classes (ci-test-reuse), which run from the project's own assembly.
 ALWAYS = ".always"
 # Where ci-test-reuse names the always-run classes of each reused project (ALWAYS_RUN_CLASSES), its one owner.
 REUSE = HERE.parent / ".github" / "actions" / "ci-test-reuse" / "reuse.py"
-# The seconds a test assembly may take to write its catalog, as eng/rerun-unstable-tests.py allows its listing.
-CATALOG_SECONDS = 120
 # The outcomes the vstest TRX logger writes for one result, as this file names them. Any other is refused.
 OUTCOMES = {"Passed": "passed", "Failed": "failed", "NotExecuted": "skipped"}
 # The worst first: over several results, the first of these that any result has is the outcome.
@@ -381,51 +374,6 @@ def selections_of(folders_and_passes, given, always):
     return filters
 
 
-def built_assembly(project, repository):
-    """The test assembly a project built in this checkout (<folder>/<project>/bin/Release/.../<project>.dll), for a
-    project whose reports hold no result to name it; None unless there is exactly one."""
-    found = [path for path in Path(repository).glob(f"*/{project}/bin/Release/**/{project}.dll") if "ref" not in path.parts]
-    return str(found[0]) if len(found) == 1 else None
-
-
-def write_catalogs(results, folder, dotnet="dotnet", repository=HERE.parent):
-    """The `catalogs` mode: writes <folder>/<assembly>.json for each test assembly the target's reports name (a result's
-    codeBase), or, for a project whose reports hold no result, the one it built, from the assembly's own `test-catalog`
-    listing; returns the files written."""
-    assemblies = {}
-    for (project, _), path in sorted(select_reports(results).items()):
-        root = ElementTree.parse(path).getroot()
-        named = assemblies.setdefault(project.removesuffix(ALWAYS), set())
-        named.update(method.get("codeBase") for method in root.iter(NS + "TestMethod"))
-    for project, paths in assemblies.items():
-        if not paths:
-            paths.add(built_assembly(project, repository))
-    written = []
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    for project, paths in sorted(assemblies.items()):
-        if paths == {None}:
-            raise Refused(f"{project} reported no result to name its test assembly, and its build output under "
-                          f"{repository} holds no one {project}.dll")
-        if len(paths) != 1 or None in paths:
-            raise Refused(f"the reports of {project} name {sorted(map(str, paths))} as its test assembly, not one")
-        assembly = paths.pop()
-        try:
-            run = subprocess.run([dotnet, assembly, CATALOG_ARGUMENT], capture_output=True, text=True,
-                                 timeout=CATALOG_SECONDS, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise Refused(f"the catalog of {assembly} cannot be written: {error!r}") from error
-        if run.returncode != 0:
-            raise Refused(f"the catalog of {assembly} exited {run.returncode}: {run.stderr.strip()[:400]}")
-        try:
-            name = json.loads(run.stdout)["assembly"]
-        except (ValueError, KeyError, TypeError) as error:
-            raise Refused(f"the catalog of {assembly} is not a catalog: {error!r}") from error
-        target = Path(folder) / f"{name}.json"
-        target.write_text(run.stdout, encoding="utf-8")
-        written.append(str(target))
-    return written
-
-
 def worst(outcomes):
     return min(outcomes, key=SEVERITY.index)
 
@@ -548,27 +496,7 @@ def selection_arguments(values):
     return selections
 
 
-def catalogs_main(argv):
-    parser = argparse.ArgumentParser(prog="test-results.py catalogs", description="Writes each test assembly's catalog.")
-    parser.add_argument("results", help="the target's TestResults/<rid> folder, whose reports name the test assemblies")
-    parser.add_argument("folder", help="the folder to write <assembly>.json into")
-    parser.add_argument("--dotnet", default="dotnet", help="the dotnet that starts each test assembly")
-    parser.add_argument("--repository", default=str(HERE.parent),
-                        help="the checkout whose build output holds a test assembly no result names")
-    args = parser.parse_args(argv)
-    try:
-        written = write_catalogs(args.results, args.folder, args.dotnet, args.repository)
-    except Refused as error:
-        sys.exit(f"::error::test-results catalogs: {error}")
-    for path in written:
-        print(f"test-results: wrote {path}", file=sys.stderr)
-    return 0
-
-
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["catalogs"]:
-        return catalogs_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("rid", help="the target the tests ran on")
     parser.add_argument("results", help="the target's TestResults/<rid> folder")
