@@ -110,7 +110,11 @@ def run_plan(probe=None):
         scheduled.update(by_id[uid].get("forces", []))
 
     # Each restored artifact with the unit and the proof's run, attempt and commit it comes from (plan.json); the restore
-    # job's matrix takes the name, the run to download from and that origin, which it writes into the artifact.
+    # job's matrix takes the name and the run to download from, and, for an artifact the catalog marks `origin: true`,
+    # that origin, which it writes into the artifact as origin.json. A probe's units name their artifacts only, so the
+    # marks come from the catalog either way.
+    marked = {artifact["name"] for unit in load_yaml(Path(__file__).resolve().parents[3] / CATALOG)
+              for artifact in unit.get("artifacts", []) if artifact.get("origin")}
     restored = []
     for uid, hit in hits.items():
         if probe:
@@ -122,7 +126,8 @@ def run_plan(probe=None):
         else:
             artifact_names = []
         restored.extend({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit)} for name in artifact_names)
-    restore = [{"name": entry["name"], "run_id": entry["run_id"], "from": entry["from"]} for entry in restored]
+    restore = [{"name": entry["name"], "run_id": entry["run_id"], **({"from": entry["from"]} if entry["name"] in marked else {})}
+               for entry in restored]
 
     matrices, jobs_run = {}, []
     for uid, unit in by_id.items():

@@ -15,6 +15,11 @@
 # to fast also so we are consistent and acheiving the objective.") and gpu-windows join from fast (fast, dev, main);
 # later stages reuse the proofs. A pull request adds systems to its own run with a `CI: +name ...` line in its description (the probe's
 # system names, .github/actions/ci-proof-plan/probe.py); the line is never part of a proof key.
+#
+# An artifact marked `origin: true` is one whose readers expect origin.json: when the plan restores it from the proof
+# that recorded it, the restore job writes the producing run, attempt and commit into it as origin.json
+# (.github/actions/ci-proof-restore). The others are read file by file and must stay exactly as produced: the Linux media
+# check refuses any file not in its checksum list, and an install layout ships what it holds.
 - id: macos/osx-arm64
   job: macos
   matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
@@ -23,9 +28,9 @@
   signs: true
   version: true
   artifacts:
-    - {name: coverage-osx-arm64, for: coverage/osx-arm64}
-    - {name: evidence-macos-osx-arm64, for: release}
-    - {name: diagnostics-macos, for: release}
+    - {name: coverage-osx-arm64, for: coverage/osx-arm64, origin: true}
+    - {name: evidence-macos-osx-arm64, for: release, origin: true}
+    - {name: diagnostics-macos, for: release, origin: true}
 - id: macos/osx-x64
   job: macos
   matrix: {rid: osx-x64, runner: '"macos-15-intel"', arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
@@ -33,16 +38,16 @@
   stages: [fast, dev, main]
   version: true
   artifacts:
-    - {name: coverage-osx-x64, for: coverage/osx-x64}
-    - {name: evidence-macos-osx-x64, for: release}
+    - {name: coverage-osx-x64, for: coverage/osx-x64, origin: true}
+    - {name: evidence-macos-osx-x64, for: release, origin: true}
 - id: windows
   job: windows
   gate: true
   signs: true
   version: true
   artifacts:
-    - {name: coverage-win-x64, for: coverage/win-x64}
-    - {name: evidence-windows, for: release}
+    - {name: coverage-win-x64, for: coverage/win-x64, origin: true}
+    - {name: evidence-windows, for: release, origin: true}
     - {name: diagnostics-layout-win-x64, for: gpu-windows}
 - id: linux-media/linux-x64
   job: linux-media
@@ -65,8 +70,8 @@
   version: true
   upstream: [linux-media/linux-x64, linux-media/linux-arm64]
   artifacts:
-    - {name: coverage-linux-arm64, for: coverage/linux-arm64}
-    - {name: evidence-linux, for: release}
+    - {name: coverage-linux-arm64, for: coverage/linux-arm64, origin: true}
+    - {name: evidence-linux, for: release, origin: true}
     - {name: diagnostics-layout-linux-x64, for: gpu-linux}
 - id: target-tests/win-arm64
   job: target-tests
@@ -74,29 +79,29 @@
   gate: true
   version: true
   artifacts:
-    - {name: coverage-win-arm64, for: coverage/win-arm64}
-    - {name: evidence-win-arm64, for: none}
+    - {name: coverage-win-arm64, for: coverage/win-arm64, origin: true}
+    - {name: evidence-win-arm64, for: none, origin: true}
 - id: target-tests/linux-x64
   job: target-tests
   matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
   artifacts:
-    - {name: coverage-linux-x64, for: coverage/linux-x64}
-    - {name: evidence-linux-x64, for: none}
+    - {name: coverage-linux-x64, for: coverage/linux-x64, origin: true}
+    - {name: evidence-linux-x64, for: none, origin: true}
 # Each coverage leg's record (coverage-<rid>.json) goes with a release, restored from the proof when the leg is reused.
 - {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64],
-   artifacts: [{name: coverage-json-osx-arm64, for: release}]}
+   artifacts: [{name: coverage-json-osx-arm64, for: release, origin: true}]}
 - {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-x64],
-   artifacts: [{name: coverage-json-osx-x64, for: release}]}
+   artifacts: [{name: coverage-json-osx-x64, for: release, origin: true}]}
 - {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows],
-   artifacts: [{name: coverage-json-win-x64, for: release}]}
+   artifacts: [{name: coverage-json-win-x64, for: release, origin: true}]}
 - {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64],
-   artifacts: [{name: coverage-json-win-arm64, for: release}]}
+   artifacts: [{name: coverage-json-win-arm64, for: release, origin: true}]}
 - {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64],
-   artifacts: [{name: coverage-json-linux-x64, for: release}]}
+   artifacts: [{name: coverage-json-linux-x64, for: release, origin: true}]}
 - {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux],
-   artifacts: [{name: coverage-json-linux-arm64, for: release}]}
+   artifacts: [{name: coverage-json-linux-arm64, for: release, origin: true}]}
 - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
 # The types file (eng/types.targets): one Linux job builds every OS's production projects and joins their facts. Not in
 # the gate, upstream of nothing, and it saves no proof, so every run of every stage writes a current file.
@@ -118,7 +123,7 @@
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-macOS, for: release}
+    - {name: evidence-rust-macOS, for: release, origin: true}
 - id: rust-gate/Windows
   job: rust-gate
   matrix: {os: Windows, runner: windows-latest, rid: win-x64}
@@ -126,7 +131,7 @@
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-Windows, for: release}
+    - {name: evidence-rust-Windows, for: release, origin: true}
 - id: rust-gate/Linux
   job: rust-gate
   matrix: {os: Linux, runner: ubuntu-24.04-arm, rid: linux-arm64}
@@ -134,7 +139,7 @@
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-Linux, for: release}
+    - {name: evidence-rust-Linux, for: release, origin: true}
 # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
 - id: gpu-linux
   job: gpu-linux
@@ -143,11 +148,11 @@
   upstream: [linux-media/linux-x64]
   forces: [linux-media/linux-x64]
   artifacts:
-    - {name: diagnostics-linux, for: release}
+    - {name: diagnostics-linux, for: release, origin: true}
 - id: gpu-windows
   job: gpu-windows
   gate: true
   stages: [fast, dev, main]
   version: true
   artifacts:
-    - {name: diagnostics-windows, for: release}
+    - {name: diagnostics-windows, for: release, origin: true}

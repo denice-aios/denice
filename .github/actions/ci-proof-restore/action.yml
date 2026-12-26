@@ -14,7 +14,8 @@ inputs:
     required: true
   origin:
     description: >-
-      JSON {run, attempt, sha} of the run that produced the artifact (the proof's), from the plan's restore list.
+      JSON {run, attempt, sha} of the run that produced the artifact (the proof's), from the plan's restore list, for an
+      artifact .github/ci-units.yml marks `origin: true`; null for the others, which stay exactly as produced.
     required: true
 runs:
   using: composite
@@ -25,16 +26,16 @@ runs:
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
         path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
-    # origin.json at the artifact's root names the run, attempt and commit that produced its files, so every reader (the
-    # run record, the release record, evidence.zip) can tell a restored artifact from one this run made. An artifact
-    # restored again keeps the origin.json it already carries: that names the run that first produced it.
+    # origin.json at the artifact's root names the run, attempt and commit that produced its files, so its readers (the
+    # coverage record, the release record, evidence.zip) can tell a restored artifact from one this run made. An
+    # artifact restored again keeps the origin.json it already carries: that names the run that first produced it.
     - shell: bash
       env:
         ORIGIN: ${{ inputs.origin }}
         TARGET: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
       run: |
         set -euo pipefail
-        if [ ! -f "$TARGET/origin.json" ]; then
+        if [ "$ORIGIN" != null ] && [ ! -f "$TARGET/origin.json" ]; then
           jq -ce 'if (.run|type) == "number" then {run, attempt, sha} else error("the origin names no run: \(.)") end' \
             <<< "$ORIGIN" > "$TARGET/origin.json"
         fi

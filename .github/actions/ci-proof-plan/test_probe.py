@@ -224,9 +224,9 @@ class Planning(unittest.TestCase):
         self.assertEqual((written["run_id"], written["run_attempt"], written["work"], written["mode"], written["stage"]),
                          ("123", "2", {"issue": 410}, "selected", "working"))
         self.assertEqual(written["units"]["requirements"]["hit"]["attempt"], "3")
-        # The restore job's matrix carries the origin it writes into the restored artifact.
-        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9",
-                                                               "from": {"run": 9, "attempt": 3, "sha": "c" * 40}}])
+        # The plan records every restored artifact's origin; the restore job's matrix carries it only for an artifact
+        # the catalog marks `origin: true` ("report" is not one), so the others stay exactly as produced.
+        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9"}])
 
 
 class PullRequestLine(unittest.TestCase):
@@ -317,6 +317,11 @@ class PullRequestLine(unittest.TestCase):
         self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "unit": "rust-gate/Linux",
                        "from": {"run": 77, "attempt": 2, "sha": "d" * 40}}, self.written["restore"])
         self.assertEqual(len(result["restore"]), len(self.written["restore"]))
+        # The Linux media artifacts are checked file by file against their checksum list, so none gets an origin.json.
+        media = {"run_id": "78", "attempt": "1", "sha": "e" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        self.hits = {"linux-media/linux-x64": (media, "matching passing proof")}
+        for entry in self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")["restore"]:
+            self.assertNotIn("from", entry, entry["name"])
 
     def test_restored_artifacts_leave_the_ci_line_in_the_plan(self):
         hit = {"run_id": "77", "attempt": "1", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
