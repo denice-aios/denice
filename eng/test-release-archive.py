@@ -500,9 +500,11 @@ class AttemptTests(ArchiveTests):
         write_json(self.listing, {"total_count": int(listed), "artifacts": artifacts if listed else []})
 
     def answer(self, **more):
-        """GitHub's completed answer for the attempt, as ci-archive.yml keeps it (attempt.json)."""
+        """GitHub's completed answer for the attempt, as ci-archive.yml keeps it (attempt.json): a run of CI's own
+        workflow file."""
         write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
-                               "created_at": CREATED, "run_started_at": STARTED, **more})
+                               "path": ".github/workflows/ci.yml", "created_at": CREATED, "run_started_at": STARTED,
+                               **more})
 
     def close(self, conclusion):
         self.answer(conclusion=conclusion)
@@ -664,8 +666,15 @@ class AttemptTests(ArchiveTests):
                                                                  "test-ledger.json, which the record names, is not in"),
             "a ledger of the wrong shape": (lambda: write_json(self.artifact / "results" / "test-ledger.json", [1]),
                                             "test-ledger.json is not a schema 1 test ledger."),
-            "an attempt still running": (lambda: write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "in_progress"}),
+            "an attempt still running": (lambda: self.answer(status="in_progress"),
                                          f"Run {RUN} attempt {ATTEMPT} has not closed"),
+            # The workflow_run event matches CI by its workflow's name, which another workflow file can share.
+            "a run of another workflow file": (lambda: self.answer(path=".github/workflows/ci-copy.yml"),
+                                               f"Run {RUN} attempt {ATTEMPT} is a run of '.github/workflows/ci-copy.yml', "
+                                               "not of .github/workflows/ci.yml, so it is not archived as a CI attempt."),
+            "a run naming no workflow file": (lambda: self.answer(path=None),
+                                              f"Run {RUN} attempt {ATTEMPT} is a run of None, not of "
+                                              ".github/workflows/ci.yml"),
         }
         for case, (spoil, problem) in cases.items():
             with self.subTest(case=case):

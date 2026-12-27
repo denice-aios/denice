@@ -61,7 +61,8 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
                                writes it): every file must be an allowed name, within the size caps, the shape its name
                                says, and named by the record, whose run and attempt must be the ones given. The folder is
                                named by --run and --attempt only, which the caller takes from GitHub's workflow_run event;
-                               --attempt-info is GitHub's answer for that attempt, which must be completed, and
+                               --attempt-info is GitHub's answer for that attempt, which must be completed and a run
+                               of .github/workflows/ci.yml (its path), and
                                --artifact-list is GitHub's list of the run's artifacts named ci-record-<attempt>. Both come
                                from GitHub's API and are trusted. They tell a missing record from an attempt that has none:
                                  ci-record-<attempt> listed and not expired: the record must be in --artifact; when it was
@@ -313,10 +314,15 @@ def listed_results(record):
 
 def closed_attempt(attempt_info, artifact_list, run, attempt):
     """GitHub's completed answer for the attempt and its ci-record artifact's entry in GitHub's artifact list (None when
-    GitHub lists none); an ArchiveError when the answer is for another attempt or the attempt has not closed."""
+    GitHub lists none); an ArchiveError when the answer is for another attempt, the attempt is not a run of CI's own
+    workflow file (its path, history.CI_WORKFLOW: the workflow_run event matches a workflow by its name, which another
+    workflow file can share), or the attempt has not closed."""
     info, listing = read_json(attempt_info), read_json(artifact_list)
     if not isinstance(info, dict) or (info.get("id"), info.get("run_attempt")) != (run, attempt):
         raise ArchiveError([f"{attempt_info} is not GitHub's answer for run {run} attempt {attempt}."])
+    if info.get("path") != history.CI_WORKFLOW:
+        raise ArchiveError([f"Run {run} attempt {attempt} is a run of {info.get('path')!r}, not of "
+                            f"{history.CI_WORKFLOW}, so it is not archived as a CI attempt."])
     if info.get("status") != "completed":
         raise ArchiveError([f"Run {run} attempt {attempt} has not closed: GitHub reports it {info.get('status')!r}."])
     artifacts = listing.get("artifacts") if isinstance(listing, dict) else None
