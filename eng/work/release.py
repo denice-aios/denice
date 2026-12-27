@@ -276,17 +276,17 @@ def asset(dist, name, findings, what):
     return {"asset": name, "sha256": file_sha256(path)}
 
 
-# The files the release publishes beside a file it lists, each {asset, sha256} inside that file's entry (PROVISIONAL
-# field names, awaiting a decision): its <name>.sha256 checksum, the cosign bundle <name>.cosign.bundle of a setup .exe,
-# a Windows target's setup .exe itself (denice-setup-v<version>-<rid>.exe, the windows job's installers) inside the
-# target's entry, and a test certificate's tester trust script. Revision 118: "Verify every listed supporting file by
-# its hash. Exclude the record itself and its signature from its own hash list"; listed_files walks every nested
-# object, so verify and the release step's upload list (the files the record lists) cover each of them.
+# The files the release publishes beside a file it lists, each {asset, sha256} inside that file's entry (field names
+# approved for this integration candidate): its <name>.sha256 checksum, the cosign bundle <name>.cosign.bundle of a
+# setup .exe, a Windows target's setup .exe itself (denice-setup-v<version>-<rid>.exe, the windows job's installers)
+# inside the target's entry, and a test certificate's tester trust script. Revision 118: "Verify every listed
+# supporting file by its hash. Exclude the record itself and its signature from its own hash list"; listed_files walks
+# every nested object, so verify and the release step's upload list (the files the record lists) cover each of them.
 CHECKSUM_FIELD, BUNDLE_FIELD, SETUP_FIELD, TRUST_FIELD = "checksum", "bundle", "setup", "trust"
-# The macOS and Linux install script, PROVISIONAL section name {asset, sha256} (eng/install/install.sh, staged in dist).
+# The macOS and Linux install script, section install {asset, sha256} (eng/install/install.sh, staged in dist).
 INSTALL = "install.sh"
 # Each system's public test certificate and tester trust script, which the release job stages in dist only while that
-# system is still on its test certificate (docs/signing-switchover.md), PROVISIONAL section name test_certificates.
+# system is still on its test certificate (docs/signing-switchover.md), section test_certificates.
 TEST_CERTIFICATES = {"macos": ("denice-macos-public.cer", "trust-cert.sh"),
                      "windows": ("denice-windows-public.cer", "trust-cert.ps1")}
 
