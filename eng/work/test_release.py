@@ -2,7 +2,8 @@
 """Tests for eng/work/release.py: the release record of a publishing push, written against a real git history with
 GitHub replaced by eng/work/test_validate.py's FakeGitHub, and the record's check with the local cosign and a throwaway
 key (nothing is uploaded to a transparency log).
-Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, and cosign on PATH)."""
+Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, cosign on PATH, and,
+for eng/check-release.sh's record check, bash, unzip and a POSIX system)."""
 import hashlib
 import importlib
 import io
@@ -1137,8 +1138,10 @@ class Branch(unittest.TestCase):
         self.assertIn('release.py" branch "$TAG"', (workitem.ROOT / "eng" / "check-release.sh").read_text(encoding="utf-8"))
 
 
-class Verify(unittest.TestCase):
-    """The signed record checked as the release job checks it, with a throwaway key in place of the workflow identity."""
+class SignedRecord:
+    """A main release's record written into its dist folder and signed with a throwaway key in place of the workflow
+    identity (nothing is uploaded to a transparency log): the record the release job checks (Verify) and the one
+    eng/check-release.sh checks once it is published (CheckReleaseRecord)."""
 
     def setUp(self):
         if COSIGN is None:
@@ -1161,6 +1164,10 @@ class Verify(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.keys)
         shutil.rmtree(self.evidence.root)
+
+
+class Verify(SignedRecord, unittest.TestCase):
+    """The signed record checked as the release job checks it, with a throwaway key in place of the workflow identity."""
 
     def verify(self, commit=None, run=RUN, attempt=ATTEMPT):
         out = io.StringIO()
@@ -1218,6 +1225,96 @@ class Verify(unittest.TestCase):
     def test_a_missing_bundle_cannot_be_read(self):
         self.bundle.unlink()
         self.assertEqual(self.verify()[0], 2)
+
+
+# eng/check-release.sh's stand-ins, on PATH ahead of the real tools. gh: the download of the published release copies the
+# signed record's dist folder, and the release's target commit is the record's commit. cosign: logs each call's
+# arguments, one JSON list a line, then runs the real cosign with the throwaway key in place of the identity arguments,
+# so the signature is still checked and the identity check-release.sh asks for is read from the log.
+GH_STAND_IN = """import os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:3] == ["release", "download", os.environ["STAND_IN_TAG"]]:
+    for path in Path(os.environ["STAND_IN_ASSETS"]).iterdir():
+        shutil.copy(path, args[args.index("--dir") + 1])
+elif args[:3] == ["release", "view", os.environ["STAND_IN_TAG"]]:
+    print(os.environ["STAND_IN_COMMIT"] if args[args.index("--jq") + 1] == ".targetCommitish" else "release: stand-in")
+else:
+    sys.exit(f"gh stand-in: unexpected gh {args}")
+"""
+COSIGN_STAND_IN = """import json, os, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["STAND_IN_COSIGN_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+kept, value = [], False
+for arg in args:
+    if value:
+        value = False
+    elif arg.startswith("--certificate-"):
+        value = "=" not in arg
+    else:
+        kept.append(arg)
+sys.exit(subprocess.run([os.environ["STAND_IN_COSIGN"], *kept[:1], "--key", os.environ["STAND_IN_COSIGN_KEY"],
+                         "--insecure-ignore-tlog=true", *kept[1:]]).returncode)
+"""
+
+
+class CheckReleaseRecord(SignedRecord, unittest.TestCase):
+    """eng/check-release.sh's check of a published release's signed record, run on the signed record's dist folder as
+    the release's download (GH_STAND_IN): it passes only when release.py verify passes with the identity the record is
+    checked with (validate.release_identity: ci.yml on the tag's publishing branch at the release's target commit).
+    The dist's install zips are stand-ins, so the script's other checks fail; these tests read only the record's."""
+
+    TAG = "0.1.1"
+    SIGNED = "PASS: release-record.json is signed by main's release workflow at {commit} and every file it lists matches"
+    REFUSED = "FAIL: release-record.json: its signature, its build commit or a file it lists does not match (above)"
+
+    def check(self):
+        """(check-release.txt, the cosign calls that checked the record) of eng/check-release.sh on the dist folder."""
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        tools = work / "bin"
+        tools.mkdir()
+        for name, program in (("gh", GH_STAND_IN), ("cosign", COSIGN_STAND_IN)):
+            (tools / name).write_text(f"#!{sys.executable} -I\n{program}", encoding="utf-8")
+            (tools / name).chmod(0o755)
+        log = work / "cosign.log"
+        env = dict(self.env, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", STAND_IN_TAG=self.TAG,
+                   STAND_IN_ASSETS=str(self.evidence.dist), STAND_IN_COMMIT=self.commit, STAND_IN_COSIGN_LOG=str(log),
+                   STAND_IN_COSIGN=COSIGN, STAND_IN_COSIGN_KEY=str(self.keys / "cosign.pub"))
+        subprocess.run(["bash", str(workitem.ROOT / "eng" / "check-release.sh"), self.TAG, str(work / "check")], env=env,
+                       capture_output=True, text=True, timeout=600)
+        calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        return ((work / "check" / "check-release.txt").read_text(encoding="utf-8"),
+                [call for call in calls if release.BUNDLE in call])
+
+    def test_a_matching_record_passes_with_the_release_identity(self):
+        result, calls = self.check()
+        self.assertIn(self.SIGNED.format(commit=self.commit), result)
+        self.assertNotIn(self.REFUSED, result)
+        self.assertEqual(calls, [["verify-blob", "--bundle", release.BUNDLE, *validate.release_identity(self.commit, "main"),
+                                  release.RECORD]])
+
+    def test_a_missing_record_or_bundle_fails(self):
+        for name in (release.RECORD, release.BUNDLE):
+            with self.subTest(name):
+                path = self.evidence.dist / name
+                kept = path.read_bytes()
+                path.unlink()
+                result, calls = self.check()
+                path.write_bytes(kept)
+                self.assertIn(f"FAIL: asset missing: {name}", result)
+                self.assertNotIn(self.SIGNED.format(commit=self.commit), result)
+                self.assertEqual(calls, [], "no record is checked without its record and bundle")
+                self.assertIn("RESULT: FAIL", result)
+
+    def test_a_changed_listed_file_fails(self):
+        (self.evidence.dist / "denice-v0.1.1+abc1234-linux-x64.zip").write_bytes(b"another layout")
+        result, calls = self.check()
+        self.assertIn("PROBLEM denice-v0.1.1+abc1234-linux-x64.zip does not match the record", result)
+        self.assertIn(self.REFUSED, result)
+        self.assertNotIn(self.SIGNED.format(commit=self.commit), result)
+        self.assertEqual(len(calls), 1, "the signature itself is checked and holds")
 
 
 class HardwareResults(unittest.TestCase):
