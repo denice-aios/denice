@@ -2176,6 +2176,14 @@ jobs:
           # ledger reads it for its results' first runs (eng/ledger-history.py artifact_origin).
           args=(--ci-record "$RUNNER_TEMP/ci-record-source.json" --candidates "$history/candidates.json" --artifacts "$inputs")
           [ -f "$history/archive-candidates.json" ] && args+=(--candidates "$history/archive-candidates.json")
+          # The one second read (eng/ledger-history.py reread): only when Prepare's history found an ancestor's attempt in
+          # progress, that attempt alone is read once more from GitHub, with no wait and no loop, and reread.json is
+          # written only then. Its ledger closes that gap only when the attempt has finished (not cancelled) and the
+          # ledger verifies; a queued, cancelled, still running or unreadable attempt keeps its gap, and the step fails.
+          reread="$RUNNER_TEMP/ledger-reread/reread.json"
+          python3 -IB eng/ledger-history.py reread --gaps "$history/gaps.json" --repository "$GITHUB_REPOSITORY" \
+            --out "$reread" --work "$RUNNER_TEMP/ledger-reread-work"
+          [ -f "$reread" ] && args+=(--candidates "$reread")
           while IFS= read -r catalog; do
             rid=$(basename "$(dirname "$catalog")")
             args+=(--catalog "$rid" "$catalog")

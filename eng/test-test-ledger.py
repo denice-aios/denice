@@ -78,12 +78,13 @@ class History(story.Story):
 
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
               out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None, oldest=None,
-              deleted=(), artifacts=None):
+              deleted=(), artifacts=None, extra=()):
         """Runs `build` for one of the story's builds; (exit code, ledger or None, error output). monikers is True for
         the fixture workspace's report, a path for another report, or False for none; rust_list replaces the build's
         own nextest list; oldest names the build of the oldest push run GitHub still lists, and deleted the run
         numbers missing since the nearest ancestor's run (runs deleted on their own); artifacts is the folder the
-        results' artifacts were downloaded into (by default the results' own folder: each file its own artifact)."""
+        results' artifacts were downloaded into (by default the results' own folder: each file its own artifact);
+        extra names more candidates files (the reread's)."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
         listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1,
@@ -94,6 +95,8 @@ class History(story.Story):
             out.unlink()  # a build that writes nothing must not show an earlier build's file
         arguments = ["build", "--ci-record", str(record or self.record(name, attempt)), "--candidates", str(listing),
                      "--out", str(out), "--git", str(git or self.git_dir)]
+        for path in extra:
+            arguments += ["--candidates", str(path)]
         if archive is not None:
             answer = self.work / f"archive-{name}-{attempt}.json"
             answer.write_text(json.dumps(archive))
@@ -802,6 +805,41 @@ class UnfinishedBuilds(unittest.TestCase):
         self.assertEqual(test(document, P, REUSED)["introduced"], facts_c, "C's test keeps C's date")
         self.assertEqual(test(document, P, SEL)["introduced"], facts_d)
 
+    def reread(self, history, status, conclusion):
+        """The ledger job's reread for D, with C's run 300 attempt 1 as GitHub now has it; its candidates file."""
+        gaps = history.work / "gaps.json"
+        story.history.write_json(gaps, {"branch": "working", "gaps": [story.history.unfinished_gap(history.unfinished("C"))],
+                                        "head": history.commits["D"], "history": ledger.GAP, "schema": 1})
+        run = story.github_run(RUNS["C"], history.commits["C"], number=4, status=status, conclusion=conclusion)
+        folder = story.record_artifact(history.work / "artifact-C-1", RUNS["C"], 1, history.work / "ledger-C-1.json")
+        github = story.FakeGitHub({RUNS["C"]: {"run": run, "artifacts": [{"name": "ci-record-1", "expired": False}],
+                                               "folders": {"ci-record-1": folder}}}, attempts={(RUNS["C"], 1): run})
+        out = history.work / "reread" / "reread.json"
+        story.history.reread(github, gaps, out, io.StringIO())
+        return out
+
+    def test_the_reread_finds_c_finished_and_dates_its_test_from_c(self):
+        """D's run started while C's was running; by D's ledger job C has finished with its ledger: one second read of
+        that attempt fills the gap, C's test is dated from C and D's from D."""
+        with History() as history:
+            history.chain("C")
+            reread = self.reread(history, "completed", "success")
+            code, document, err = history.build("D", [history.unfinished("C"), history.candidate("B")], oldest="A",
+                                                extra=[reread])
+            facts_c, facts_d = history.facts("C"), history.facts("D")
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (0, "ancestor", 300), err)
+        self.assertEqual(test(document, P, REUSED)["introduced"], facts_c)
+        self.assertEqual(test(document, P, SEL)["introduced"], facts_d)
+
+    def test_a_reread_that_finds_c_still_running_keeps_the_gap(self):
+        with History() as history:
+            history.chain("C")
+            reread = self.reread(history, "in_progress", None)
+            code, document, err = history.build("D", [history.unfinished("C"), history.candidate("B")], oldest="A",
+                                                extra=[reread], recovered=True)
+        self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
+        self.assertEqual(test(document, P, REUSED)["introduced-unknown"], ledger.GAP, "never D's date")
+
     def test_cancellation_c_cancelled_before_its_ledger_is_a_gap_never_a_build(self):
         with History() as history:
             history.chain("B")
@@ -810,6 +848,52 @@ class UnfinishedBuilds(unittest.TestCase):
             self.assert_gap_never_ds_date(history, cancelled,
                                           "GAP unfinished run=300 number=4 attempt=1 status=completed "
                                           "conclusion=cancelled commit={commit} :: ")
+
+
+class CancelledNeverBackdates(unittest.TestCase):
+    """A cancelled attempt that left no ledger gives no date to anything: between the nearest ancestor and the build it
+    is a gap (no date), older than the nearest ancestor it is no gap and the nearest ancestor's ledger dates what came
+    before; for a push run and for a pull request's own run alike. Every introduction comes from a verified ledger or the
+    build itself, never from the cancelled attempt."""
+
+    def cancelled(self, history, name, attempt=1):
+        return history.unfinished(name, why=ledger.CANCELLED, github_status="completed", conclusion="cancelled",
+                                  attempt=attempt)
+
+    def introductions(self, document):
+        return {(entry["introduced"]["run"], entry["introduced"]["attempt"]) for entry in document["tests"]
+                if entry["introduced"] is not None}
+
+    def build(self, history, candidates, pull_request, recovered=False):
+        record = history.record("D", run=777000, pr=777) if pull_request else None
+        out = history.work / ("pr.json" if pull_request else "ledger-D-1.json")
+        return history.build("D", candidates, oldest="A", record=record, out=out, recovered=recovered)
+
+    def test_on_the_ancestor_chain_it_is_a_gap_and_dates_nothing(self):
+        for pull_request in (False, True):
+            with self.subTest(pull_request=pull_request), History() as history:
+                history.chain("B")
+                code, document, err = self.build(history, [self.cancelled(history, "C"), history.candidate("B")],
+                                                 pull_request, recovered=True)
+                self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
+                for method in (REUSED, SEL):
+                    self.assertIsNone(test(document, P, method)["introduced"], method)
+                self.assertNotIn((300, 1), self.introductions(document))
+                self.assertLessEqual(self.introductions(document), {(200, 1)}, "only B's verified ledger dates anything")
+
+    def test_older_than_the_nearest_ancestor_it_is_no_gap_and_dates_nothing(self):
+        for pull_request in (False, True):
+            with self.subTest(pull_request=pull_request), History() as history:
+                history.chain("C")
+                own = (777000, 1) if pull_request else (400, 1)
+                code, document, err = self.build(history, [history.candidate("C"), self.cancelled(history, "B", 2)],
+                                                 pull_request)
+                self.assertEqual((code, document["history"], document["ancestor"]["run"]), (0, "ancestor", 300), err)
+                self.assertEqual(test(document, P, REUSED)["introduced"], history.facts("C"))
+                self.assertEqual((test(document, P, SEL)["introduced"]["run"],
+                                  test(document, P, SEL)["introduced"]["attempt"]), own)
+                self.assertNotIn((200, 2), self.introductions(document))
+                self.assertLessEqual(self.introductions(document), {(200, 1), (300, 1), own})
 
 
 class IncompleteBaseline(unittest.TestCase):

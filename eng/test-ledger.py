@@ -25,8 +25,9 @@ Commands:
       Writes test-ledger.json for this build from its catalogs (each C# test assembly's `test-catalog` JSON per target,
       tests/Denice.TestHelpers/TestCatalog.cs; each target's `cargo nextest list --message-format json`; the Checks doc
       lines eng/rust-test-monikers.py reads), its results (tests-<rid>.json, eng/test-results.py; rust-tests-<rid>.json,
-      eng/rust-test-results.py), the candidates (GitHub's, and after a gap the archive's, from eng/release-archive.py
-      ledgers), and the source facts of its ci-record.json (eng/ci-record.py, whole or --parts run,source): commit
+      eng/rust-test-results.py), the candidates (GitHub's, after a gap the archive's, from eng/release-archive.py
+      ledgers, and the ledger job's one reread of an attempt Prepare found in progress: eng/ledger-history.py reread),
+      and the source facts of its ci-record.json (eng/ci-record.py, whole or --parts run,source): commit
       (source.checkout), date (run.created: when the CI run was created, never the commit's date), run (run.id),
       attempt (run.attempt), pr (source.pr) and work (source.work).
 

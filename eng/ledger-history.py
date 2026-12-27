@@ -55,6 +55,15 @@ Commands:
                          "history-gap" as the ledger would read it before any recovery.
       Exit 0 when the files are written, whether or not there is a gap; 2 when GitHub does not answer.
 
+  reread --gaps <gaps.json> --repository <owner/name> --out <file> [--work <folder>]
+      The ledger job's one second read (reread), after the build: each ancestor attempt Prepare's gaps.json names as an
+      unfinished gap GitHub had "in_progress" is read once more from GitHub (that attempt alone, gh api and gh run
+      download), with no wait and no loop. --out is written only when there is such an attempt: a candidates file
+      holding each one GitHub now reports completed and not cancelled, on the same commit, as a trusted push run, with a
+      readable ledger (copied to reread-ledgers/ beside it). With no such gap nothing is read and nothing written. A
+      queued or cancelled attempt, any other gap, and an attempt still running or not readable keep their gap. Exit 0;
+      2 when the gaps file cannot be read.
+
   fetch (--gaps <gaps.json> | --attempt <run>:<attempt>...) --out <file> --repository <owner/name>
         --account <account> --container <container> [--branch <branch>] [--head <sha>] [--commit-index]
         [--git <checkout>] [--az <az>] [--tries <n>] [--retry-delay <s>]
@@ -91,8 +100,10 @@ existing-working-history. A commit the clone does not hold is a gap, never "no s
 The unfinished build. An ancestor's push run that is still queued or running when this run lists its history, or whose
 latest attempt was cancelled before it left a ledger, between the nearest ancestor and HEAD, makes its commit a gap of
 kind "unfinished" naming the run, its number, the attempt and GitHub's status and conclusion: never "no build ran" there,
-and never this build's date for what that commit added. Nothing waits for it or fetches it (no wait, retry or archive
-read is approved): a build that lists the history after the run has finished reads its ledger as any other.
+and never this build's date for what that commit added. Nothing waits for it or fetches it from the archive: the
+ledger job reads an attempt Prepare found in progress once more after the build (reread), and its ledger fills the gap
+when that attempt has finished with one; a build that lists the history after the run has finished reads it as any
+other.
 
 The incomplete ledger. A ledger that records a gap it never resolved ("history": "history-gap") is not evidence that
 the history before it was complete, so it is never the nearest ancestor: the walk goes on past it to an older ledger,
@@ -130,9 +141,9 @@ ANCESTOR, EXISTING, GAP = "ancestor", "existing-working-history", "history-gap"
 # A candidate's status (the candidates file).
 READABLE, NO_LEDGER, NO_RECORD, LOST = "ledger", "no-ledger", "no-record", "lost"
 STATUSES = (READABLE, NO_LEDGER, NO_RECORD, LOST)
-# GitHub's words for a run (its status and conclusion, which describe the run's latest attempt): a finished run, and an
-# attempt cancelled before it finished.
-COMPLETED, CANCELLED = "completed", "cancelled"
+# GitHub's words for a run (its status and conclusion, which describe the run's latest attempt): a finished run, one
+# running now, and an attempt cancelled before it finished.
+COMPLETED, IN_PROGRESS, CANCELLED = "completed", "in_progress", "cancelled"
 # A candidate's "unfinished" (null for an attempt that finished): why its attempt gave its commit no build. RUNNING:
 # GitHub's status for it is not "completed" (queued, in_progress, waiting, requested, pending, or none given), so it has
 # no ledger yet; CANCELLED: GitHub's conclusion for it is "cancelled" and it left no ledger; UNRECORDED: it left no
@@ -150,8 +161,8 @@ GITHUB, ARCHIVE = "github", "archive"
 # directly from the archive's runs/<run>/<attempt>/; "commits", ancestor commits that hold the script and that GitHub
 # lists no run for; "history", what only a deeper fetch of the history can settle, or two lines of history, which the
 # archive cannot recover; "unfinished", an ancestor's attempt that has not finished (queued or running) or was
-# cancelled before it left a ledger, which nothing can recover now: no archive holds a ledger it never wrote, so it is
-# never fetched, and a later build reads the attempt once it has finished; "incomplete", an ancestor's ledger that
+# cancelled before it left a ledger: no archive holds a ledger it never wrote, so it is never fetched; only an attempt
+# in progress is read once more, by the ledger job after the build (reread), and a later build reads it once finished; "incomplete", an ancestor's ledger that
 # records a gap it never resolved (its "history" is "history-gap"), which is no baseline: only a successful rerun of
 # that build replaces it. PROVISIONAL names.
 GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, GAP_UNFINISHED, GAP_INCOMPLETE = ("attempt", "commits", "history", "unfinished",
@@ -759,6 +770,12 @@ class GitHub:
                        f"?created=%3E%3D{created}&per_page=100")
         return None if pages is None else [run for page in pages for run in page["workflow_runs"]]
 
+    def attempt(self, run_id, attempt):
+        """GitHub's description of one attempt of a run (its status, conclusion and head_sha are that attempt's), or
+        None when GitHub does not answer."""
+        pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/attempts/{attempt}")
+        return pages[0] if isinstance(pages, list) and pages and isinstance(pages[0], dict) else None
+
     def artifact_entries(self, run_id):
         pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
         return None if pages is None else [a for page in pages for a in page["artifacts"]]
@@ -948,6 +965,82 @@ def history(github, branch, head, current, git, out):
                "refused": refused, "schema": SCHEMA}
     write_json(out / "gaps.json", summary)
     return summary
+
+
+# --- the second read --------------------------------------------------------------------------------------------------
+
+def in_progress_gaps(pieces):
+    """[(run, attempt, commit)] of each unfinished gap piece whose attempt GitHub had in progress ("status"
+    "in_progress") when Prepare listed the history: the only gap a second read may fill. A queued attempt, a cancelled
+    one, one a Prepare could not describe (no status) and every other kind of gap are never re-read. Refused for such a
+    piece without a positive whole run and attempt and a full commit hash."""
+    found = []
+    for piece in pieces:
+        if piece.get("kind") != GAP_UNFINISHED or piece.get("status") != IN_PROGRESS:
+            continue
+        run, attempt, commit = piece.get("run"), piece.get("attempt"), piece.get("commit")
+        if not (all(type(n) is int and n > 0 for n in (run, attempt)) and isinstance(commit, str)
+                and COMMIT.fullmatch(commit)):
+            raise Refused(f"an unfinished gap names run {run!r} attempt {attempt!r} commit {commit!r}")
+        found.append((run, attempt, commit))
+    return list(dict.fromkeys(found))
+
+
+def reread_attempt(github, branch, run_id, attempt, commit):
+    """(candidate or None, why): one attempt read again from GitHub, once. A candidate only when GitHub now reports that
+    very attempt completed and not cancelled, on the same commit, as a push run of ci.yml on the branch in this
+    repository (provenance), and its ci-record-<attempt> artifact holds its ledger (READABLE); choose then verifies the
+    ledger as any other. Anything else leaves the gap."""
+    answer = github.attempt(run_id, attempt)
+    if not isinstance(answer, dict):
+        return None, "GitHub did not describe the attempt"
+    refused = provenance(answer, github.repo, branch)
+    if refused is not None:
+        return None, f"refused: {refused}"
+    if (answer.get("id"), answer.get("run_attempt"), answer.get("head_sha")) != (run_id, attempt, commit):
+        return None, (f"GitHub's answer names run {answer.get('id')} attempt {answer.get('run_attempt')} commit "
+                      f"{answer.get('head_sha')}")
+    if answer.get("status") != COMPLETED:
+        return None, f"it has still not finished (GitHub's status: {answer.get('status')})"
+    if answer.get("conclusion") == CANCELLED:
+        return None, "it was cancelled, which is never a build"
+    entries = github.artifact_entries(run_id)
+    if entries is None:
+        return None, "GitHub did not list the run's artifacts"
+    found = attempt_candidate(github, answer, attempt, entries)
+    if found["status"] != READABLE:
+        return None, found["reason"]
+    return found, "it has finished and its ledger is readable"
+
+
+def reread(github, gaps_path, out, printed=sys.stdout):
+    """The reread command: the ledger job's one second read, after the build, of each ancestor attempt Prepare's
+    history (gaps.json) found in progress (in_progress_gaps), each read once (reread_attempt), with no wait and no
+    loop. With no such gap it reads nothing from GitHub, writes nothing and returns None. Otherwise it writes the
+    candidates file `out` with each attempt that has since finished with a readable ledger (its ledger copied to
+    reread-ledgers/<run>-<attempt>.json beside it), and returns it. Passed to eng/test-ledger.py build with Prepare's
+    candidates, such a ledger closes that attempt's gap when it verifies; an attempt not in it keeps its gap."""
+    read_gaps(gaps_path)
+    document = read_json(gaps_path, "a gaps file")
+    wanted = in_progress_gaps(document["gaps"])
+    if not wanted:
+        return None
+    branch = document.get("branch")
+    if not isinstance(branch, str) or not branch:
+        raise Refused(f"{gaps_path} names no branch, so no attempt can be checked against it")
+    found = []
+    for run_id, attempt, commit in wanted:
+        candidate_, why = reread_attempt(github, branch, run_id, attempt, commit)
+        print(f"{'REREAD' if candidate_ else 'STILL A GAP'} run {run_id} attempt {attempt} ({commit}): {why}", file=printed)
+        if candidate_ is not None:
+            copy = Path(out).resolve().parent / "reread-ledgers" / f"{run_id}-{attempt}.json"
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(candidate_["ledger"], copy)
+            found.append(dict(candidate_, ledger=str(copy)))
+    reread_document = {"branch": branch, "head": document.get("head"), "runs": found, "schema": SCHEMA, "source": GITHUB,
+                       LISTS_UNFINISHED: True}
+    write_candidates(out, reread_document)
+    return reread_document
 
 
 # --- the archive ------------------------------------------------------------------------------------------------------
@@ -1165,6 +1258,11 @@ def main(argv=None, github=None, out=sys.stdout):
     listing.add_argument("--attempt", required=True, type=int)
     listing.add_argument("--out", required=True, help="the folder to write candidates.json, ledgers/ and gaps.json into")
     listing.add_argument("--work", help="where the ci-record artifacts are downloaded (default: a new folder)")
+    rereading = commands.add_parser("reread", help="read once more each ancestor attempt the history found in progress")
+    rereading.add_argument("--gaps", required=True, help="Prepare's gaps.json (history's)")
+    rereading.add_argument("--repository", required=True, help="the GitHub repository, owner/name")
+    rereading.add_argument("--out", required=True, help="the candidates file to write, only when there is such an attempt")
+    rereading.add_argument("--work", help="where the ci-record artifacts are downloaded (default: a new folder)")
     fetching = commands.add_parser("fetch", help="recover the attempts the gaps name from the archive")
     fetching.add_argument("--gaps", help="history's (or eng/test-ledger.py build's) gaps file: its attempts, after each "
                                          "--attempt, and, with --commit-index, its commits")
@@ -1201,6 +1299,17 @@ def main(argv=None, github=None, out=sys.stdout):
         for piece in summary["gaps"]:
             print(gap_line(piece), file=out)
         print(f"ledger-history: wrote {args.out}: history {summary['history']}, {len(summary['gaps'])} gaps", file=out)
+        return 0
+    if args.command == "reread":
+        try:
+            work = args.work or tempfile.mkdtemp(prefix="ledger-reread-")
+            found = reread(github or GitHub(args.repository, work), args.gaps, args.out, out)
+        except Refused as error:
+            print(f"::error::ledger-history: {error}", file=sys.stderr)
+            return 2
+        print("ledger-history: no ancestor attempt was in progress, nothing read again" if found is None else
+              f"ledger-history: wrote {args.out}: {len(found['runs'])} attempts read again with a readable ledger",
+              file=out)
         return 0
     settings = Archive(args.repository, args.account, args.container, az=args.az)
     try:
