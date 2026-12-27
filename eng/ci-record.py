@@ -188,7 +188,7 @@ def targets_part(plan):
 # GitHub's jobs API gives each job's id, display name and attempt, but not the workflow job it runs, its matrix values or
 # its needs. They are worked out from authoritative data only: the workflow YAML (job keys, `name:`, `uses:` and each
 # called workflow's own jobs, strategy.matrix with include and exclude expanded), the CI units
-# (.github/ci-units.yml) and the plan (plan.json: the matrix legs it scheduled and the artifacts it restored). GitHub
+# (.github/ci-units.yml) and the plan (plan.json `legs`: exactly the legs each matrix job received from it). GitHub
 # names a job `<name>`, a matrix leg `<name> (<values>)` (each value in the leg's key order), a called workflow's job
 # `<caller name> / <callee job name>`, and a job skipped before its matrix or its called workflow is expanded `<name>`
 # alone; <name> is the job's `name:` or its key. Every expected name is computed, and each GitHub job must match exactly
@@ -325,7 +325,7 @@ def leg_display(display, matrix):
     return f"{display} ({', '.join(shown(value) for value in matrix.values())})" if matrix else display
 
 
-def expanded(matrix, plan, marked):
+def expanded(matrix, plan):
     """The legs of strategy.matrix, each {key: value} in GitHub's order: the product of the base keys, less each
     exclude that matches, then each include added to every leg it does not change an original value of, or as a leg of
     its own when it fits none. An include given by an expression is the plan's (plan_legs). Unknown for a base value or
@@ -342,7 +342,7 @@ def expanded(matrix, plan, marked):
     legs = [leg for leg in legs if not any(all(leg.get(k) == v for k, v in entry.items()) for entry in exclude)]
     include = matrix.get("include") or []
     if isinstance(include, str):
-        include = plan_legs(include, plan, marked)
+        include = plan_legs(include, plan)
     originals = [dict(leg) for leg in legs]
     for entry in include:
         fits = [i for i, original in enumerate(originals)
@@ -354,25 +354,27 @@ def expanded(matrix, plan, marked):
     return legs
 
 
-def plan_legs(expression, plan, marked):
-    """The legs an include expression takes from the plan: a job's scheduled legs (plan.py's `matrices`, the matrix of
-    each unit of that job it scheduled, once each), or the restore list (plan.py's `restore`: each restored artifact's
-    name and run, and, for an artifact the CI units mark `origin: true`, the origin it is restored with)."""
+def plan_legs(expression, plan):
+    """The legs an include expression takes from the plan, as plan.json `legs` records them ({job: [leg, ...]}, written
+    by .github/actions/ci-proof-plan/plan.py from the very values it outputs): `matrices.<job>` gives legs[<job>], and
+    `restore` gives legs["restore"]. Unknown when the plan, or its legs (a plan made before plan.py recorded them), or
+    the job's entry is missing."""
     if not available(plan):
         raise Unknown("the plan is unavailable, so the legs it scheduled are not known")
+    legs = plan.get("legs")
+    if not isinstance(legs, dict):
+        raise Unknown("plan.json records no legs, so the legs each job received are not known")
     inner = EXPRESSION.fullmatch(expression.strip())
     inner = inner[1].strip() if inner else ""
     if match := PLAN_MATRICES.fullmatch(inner):
         job = match["dot"] or match["key"]
-        legs = []
-        for unit in plan["units"].values():
-            if unit.get("job") == job and unit.get("scheduled") and unit.get("matrix") and unit["matrix"] not in legs:
-                legs.append(unit["matrix"])
-        return legs
-    if PLAN_RESTORE.fullmatch(inner):
-        return [{"name": entry["name"], "run_id": entry["run_id"], **({"from": entry["from"]} if entry["name"] in marked else {})}
-                for entry in plan.get("restore", [])]
-    raise Unknown(f"the matrix include {expression!r} is not one of the plan's outputs this reader knows")
+    elif PLAN_RESTORE.fullmatch(inner):
+        job = "restore"
+    else:
+        raise Unknown(f"the matrix include {expression!r} is not one of the plan's outputs this reader knows")
+    if not isinstance(legs.get(job), list):
+        raise Unknown(f"plan.json's legs have no list for {job}")
+    return legs[job]
 
 
 @dataclass
@@ -410,7 +412,6 @@ def expected_jobs(workflow, plan):
     "why" for one whose name cannot be computed. "job" is the workflow job key (`<caller>/<callee>` for a called
     workflow's job), "top" its ci.yml job, "needs" the job keys it waits for (a called job: its own needs within the
     called workflow, then its caller's)."""
-    marked = {artifact["name"] for unit in workflow.units for artifact in unit.get("artifacts", []) if artifact.get("origin")}
     found = []
 
     def add(name, job, top, needs, matrix=None, why=None):
@@ -443,7 +444,7 @@ def expected_jobs(workflow, plan):
                     if "uses" in inner:
                         raise Unknown(f"{path} job {callee} calls another workflow")
                     name = f"{display} / {template(inner.get('name', callee), {'inputs': inputs})}"
-                    legs = expanded(inner["strategy"]["matrix"], plan, marked) if "matrix" in (inner.get("strategy") or {}) else [None]
+                    legs = expanded(inner["strategy"]["matrix"], plan) if "matrix" in (inner.get("strategy") or {}) else [None]
                     for leg in legs:
                         try:
                             add(leg_display(name, leg), job, key, own, leg)
@@ -453,7 +454,7 @@ def expected_jobs(workflow, plan):
                     add(None, job, key, own, why=f"{job}: {error}")
         elif "matrix" in (definition.get("strategy") or {}):
             try:
-                legs = expanded(definition["strategy"]["matrix"], plan, marked)
+                legs = expanded(definition["strategy"]["matrix"], plan)
                 if "name" in definition and EXPRESSION.search(definition["name"]):
                     raise Unknown("its matrix job's name holds an expression")
             except Unknown as error:

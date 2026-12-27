@@ -283,5 +283,81 @@
    "matrix": null
   }
  },
- "restore": []
+ "restore": [],
+ "legs": {
+  "macos": [
+   {
+    "rid": "osx-arm64",
+    "runner": "\"macos-latest\"",
+    "arch": "Arm64",
+    "filter": "Category!=SoftwareGraphics"
+   },
+   {
+    "rid": "osx-x64",
+    "runner": "\"macos-15-intel\"",
+    "arch": "X64",
+    "filter": "Category!=GpuHardware&Category!=Proof"
+   }
+  ],
+  "linux-media": [
+   {
+    "rid": "linux-x64",
+    "runner": "ubuntu-24.04"
+   },
+   {
+    "rid": "linux-arm64",
+    "runner": "ubuntu-24.04-arm"
+   }
+  ],
+  "target-tests": [
+   {
+    "rid": "win-arm64",
+    "runner": "windows-11-arm",
+    "arch": "Arm64",
+    "filter": "Category!=GpuHardware&Category!=Proof"
+   },
+   {
+    "rid": "linux-x64",
+    "runner": "ubuntu-24.04",
+    "arch": "X64",
+    "filter": "Category!=GpuHardware&Category!=Proof"
+   }
+  ],
+  "coverage": [
+   {
+    "target": "osx-arm64"
+   },
+   {
+    "target": "osx-x64"
+   },
+   {
+    "target": "win-x64"
+   },
+   {
+    "target": "win-arm64"
+   },
+   {
+    "target": "linux-x64"
+   },
+   {
+    "target": "linux-arm64"
+   }
+  ],
+  "devsetup-checks": [
+   {
+    "os": "macOS",
+    "runner": "macos-latest"
+   },
+   {
+    "os": "Linux",
+    "runner": "ubuntu-latest"
+   },
+   {
+    "os": "Windows",
+    "runner": "windows-latest"
+   }
+  ],
+  "rust-gate": [],
+  "restore": []
+ }
 }

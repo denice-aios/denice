@@ -5,7 +5,9 @@ eng/fixtures/ci-record/run-1657/ replays run 1657 (pull request #308, attempt 1)
 jobs.json are GitHub's attempt and jobs answers trimmed to the fields the record reads; workflows/ is the checkout's
 .github at the run's head (e7f7c0f0: ci.yml, the workflows it calls and the CI units, unchanged by the merge with its
 base, an ancestor), from which each job's workflow job, leg and needs are worked out; artifacts/ci-source is the run's own artifact; artifacts/ci-plan-1/plan.json
-is the plan job's recorded output (its log) with each reused proof's attempt and commit from that proof's manifest;
+is the plan job's recorded output (its log) with each reused proof's attempt and commit from that proof's manifest, and
+`legs` as plan.py now writes it ({**matrices, "restore": restore}), from the `matrices` and `restore` outputs the same
+log printed;
 artifacts/gate-1/gate.json holds the verdicts the gate printed; needs.json is each job's result as the jobs list shows
 it (the gate printed gpu-linux's as "gpu-linux failure")."""
 import contextlib
@@ -474,10 +476,16 @@ SKIPPED = {"restore", "macos", "probe-outcome", "gpu-windows", "windows-start", 
 
 
 def working_plan(units, restore=()):
-    """plan.json of a working push in which every unit of the stage was scheduled (plan.py's units and restore)."""
-    return {"stage": "working", "restore": list(restore), "units": {
-        unit["id"]: {"job": unit["job"], "scheduled": True, "hit": None, "matrix": unit.get("matrix")}
-        for unit in units if "working" in unit.get("stages", ["working"])}}
+    """plan.json of a working push in which every unit of the stage was scheduled: its units, and `legs`, as plan.py
+    writes them: every matrix job, with its scheduled units' matrices in the units' order, and the restore job's given
+    legs."""
+    stage = [unit for unit in units if "working" in unit.get("stages", ["working"])]
+    legs = {}
+    for unit in units:
+        if "matrix" in unit:
+            legs.setdefault(unit["job"], []).extend([unit["matrix"]] if unit in stage else [])
+    return {"stage": "working", "legs": {**legs, "restore": list(restore)}, "units": {
+        unit["id"]: {"job": unit["job"], "scheduled": True, "hit": None, "matrix": unit.get("matrix")} for unit in stage}}
 
 
 def api_jobs(names, first=170000000000):
@@ -578,27 +586,33 @@ class JobMapping(unittest.TestCase):
         self.assertEqual([entry["unavailable"] for entry in twice if entry["name"] == "plan"],
                          [["2 jobs of this attempt are named 'plan'"]] * 2)
 
-    def test_a_restored_artifact_with_an_origin_has_no_name_that_can_be_computed(self):
-        """The restore job's legs: an artifact the units mark `origin: true` carries its origin, an object, whose
-        display in a job name GitHub does not document; it is unavailable, never matched by a prefix."""
-        restore = [{"name": "linux-media-linux-x64", "run_id": "78", "unit": "linux-media/linux-x64", "from": None},
-                   {"name": "coverage-win-x64", "run_id": "77", "unit": "windows",
-                    "from": {"run": 77, "attempt": 1, "sha": "d" * 40}}]
-        names = [name for name in WORKING_PUSH if name != "restore"] + [
-            "restore (linux-media-linux-x64, 78)", "restore (coverage-win-x64, 77, [object Object])"]
+    def test_each_restore_leg_maps_exactly_with_its_origin(self):
+        """The restore job's legs as plan.json `legs` records them (plan.py: name, run, artifact id and digest, and an
+        origin artifact's origin as three plain values): every leg, the origin ones included, is named and mapped."""
+        restore = [{"name": "linux-media-linux-x64", "run_id": "78", "artifact_id": 901, "digest": "sha256:" + "a" * 64},
+                   {"name": "coverage-win-x64", "run_id": "77", "artifact_id": 902, "digest": "sha256:" + "b" * 64,
+                    "origin_run": 77, "origin_attempt": 1, "origin_sha": "d" * 40}]
+        legs = [f"restore (linux-media-linux-x64, 78, 901, sha256:{'a' * 64})",
+                f"restore (coverage-win-x64, 77, 902, sha256:{'b' * 64}, 77, 1, {'d' * 40})"]
+        names = [name for name in WORKING_PUSH if name != "restore"] + legs
         records = mapped_records(names, self.workflow, working_plan(self.workflow.units, restore))
-        problems = dict(record.unmapped(records))
-        self.assertEqual(list(problems), ["restore (coverage-win-x64, 77, [object Object])"])
-        self.assertIn("how GitHub writes it into a job name is not known", problems["restore (coverage-win-x64, 77, [object Object])"][0])
-        media = next(entry for entry in records if entry["name"] == "restore (linux-media-linux-x64, 78)")
-        self.assertEqual(media["job"], "restore")
+        self.assertEqual(record.unmapped(records), [])
+        for name, leg in zip(legs, restore):
+            entry = next(entry for entry in records if entry["name"] == name)
+            self.assertEqual((entry["job"], entry["needs"]), ("restore", [self.find("plan")["id"]]))
+
+    def test_a_plan_without_legs_leaves_its_matrix_jobs_unavailable(self):
+        plan = {key: value for key, value in self.plan.items() if key != "legs"}
+        problems = dict(record.unmapped(mapped_records(WORKING_PUSH, self.workflow, plan)))
+        self.assertIn("plan.json records no legs, so the legs each job received are not known",
+                      problems["coverage (win-x64)"][0])
 
 
 class Names(unittest.TestCase):
     def test_a_static_matrix_expands_with_exclude_and_include(self):
         matrix = {"os": ["linux", "windows"], "node": [18, 20], "exclude": [{"os": "windows", "node": 18}],
                   "include": [{"os": "linux", "experimental": True}, {"os": "macos", "node": 22}]}
-        legs = record.expanded(matrix, None, set())
+        legs = record.expanded(matrix, None)
         self.assertEqual(legs, [{"os": "linux", "node": 18, "experimental": True}, {"os": "linux", "node": 20, "experimental": True},
                                 {"os": "windows", "node": 20}, {"os": "macos", "node": 22}])
         self.assertEqual([record.leg_display("test", leg) for leg in legs],
