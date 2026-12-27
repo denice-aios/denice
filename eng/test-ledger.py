@@ -50,6 +50,10 @@ Commands:
       requirement_names, workitem.owner_from_record): an unknown or retired one is a problem naming its project, method
       and targets. Catalogs that list a moniker with no record, or a record without requirement_names, are a problem
       too: the monikers are never taken as checked.
+      Each Feature the record says the change finishes (`finishing`) needs a linked check, a C# [Checks] or Rust
+      /// Checks: moniker of a test this build lists, for every active requirement of its approved text except those its
+      approved exception names exactly in its verified evidence (linked_check_problems, step 8 of the merge check); before
+      enforcement starts, a note only.
 
 The ancestor. A candidate is verified when its ledger can be read, names the run, attempt and commit the candidate
 names, and git says its commit is an ancestor of this build's commit (git merge-base --is-ancestor, through
@@ -636,6 +640,45 @@ def moniker_problems(catalogs, work):
         for (project, method, name), targets in sorted(cited.items())])
 
 
+def linked_check_problems(present, work, sources):
+    """(problems, notes): step 8's linked checks (docs/feature-release-tracking-spec.html 8.1: "a Feature pull request
+    that completes a Feature fails step 8 of the merge check if a requirement has no linked check and no approved
+    alternative evidence"). For each Feature work-check's record says the change finishes (`work`'s finishing,
+    eng/work/validate.py linked_check_entry), every active requirement id of its approved public text must be a moniker
+    of a test this build lists (`present`, methods: the C# catalogs' [Checks] and the Rust tests' /// Checks: lines),
+    except the ids the entry lists as `exempt`: those the Feature's approved exception names exactly in its evidence,
+    with that evidence verified. A demonstration exception exempts nothing by default (DeniceCloud's ruling: "Approved
+    alternative evidence exempts only the exact requirements explicitly identified and covered by the approved
+    evidence, never all by default. A demonstration exception does not waive required tests."). A Feature with no
+    approved text, or a build without every source (`sources`: whether C# catalogs, a Rust test list and the Rust
+    monikers report were given), cannot be checked and is a problem too, never a pass. Before enforcement starts (the
+    record's enforced is false) each problem is a note only, as work-check reports it."""
+    finishing = work.get("finishing") if isinstance(work, dict) else None
+    if not finishing:
+        return [], []
+    linked = {name for entry in present.values() for name in entry["monikers"]}
+    found = []
+    for item in finishing:
+        n, pr = item.get("feature"), item.get("pr")
+        change = f"PR #{pr}" if pr else "this change"
+        if not isinstance(item.get("requirements"), list):
+            found.append(f"#{n}: {change} completes the Feature, but it has no approved public text, so its requirements' "
+                         "linked checks cannot be checked")
+            continue
+        if not all(sources.values()):
+            missing = ", ".join(name for name, given in sources.items() if not given)
+            found.append(f"#{n}: {change} completes the Feature, but this build has no {missing}, so its requirements' "
+                         "linked checks cannot be checked")
+            continue
+        found += [f"#{n}: {change} completes the Feature, but its requirement {name} has no linked check. Add "
+                  f"[Checks(\"{name}\")] to the C# test that checks it or \"/// Checks: {name}\" above the Rust test, or "
+                  "have the Feature's approved exception name it in its verified alternative evidence"
+                  for name in item["requirements"] if name not in linked and name not in (item.get("exempt") or [])]
+    if work.get("enforced"):
+        return found, []
+    return [], [f"REPORT ONLY (enforcement has not started): {line}" for line in found]
+
+
 def build(args, github=None):
     """The ledger and its problems; `github` reads this run's artifacts for --work-check (eng/ci-record.py GitHub)."""
     if args.discover:
@@ -669,6 +712,12 @@ def build(args, github=None):
                         "C# catalogs' monikers were not checked")
     else:
         problems += moniker_problems([tuple(c) for c in args.catalog], work)
+        linked, notes = linked_check_problems(present, work, {"C# test catalog": bool(args.catalog),
+                                                              "Rust test list": bool(args.rust_list),
+                                                              "Rust monikers report": bool(args.rust_monikers)})
+        problems += linked
+        for note in notes:
+            print(f"NOTE {note}", file=sys.stderr)
     outcomes = results(args.results + hardware, args.artifacts)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
                                            tool_check(args.git), first_parent_walk(args.git), oldest)

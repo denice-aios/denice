@@ -224,6 +224,7 @@ def check_block(issue, block, vocabulary, parent_block=None):
             for name in ("headline", "introduction"):
                 if not _text(block.get(name)):
                     add(f"{n}: a featured Feature needs \"{name}:\".")
+        check_demonstration(n, block.get("demonstration"), add)
     else:
         refuse("classification", "guarantees", "benefits", "without", "with", "capability", "featured", "headline",
                "introduction")
@@ -259,6 +260,85 @@ def check_block(issue, block, vocabulary, parent_block=None):
         add(f"{n}: the issue was closed as not planned without a reason. Add \"cancellation:\" with the approved reason.")
     if _present(reason) and block.get("featured") is True:
         add(f"{n}: cancelled work cannot be featured. Set \"featured: false\".")
+    return problems
+
+
+# The fields each kind of demonstration plan holds (requirement feature-demonstration; spec 2.3: "For a script,
+# viewers-see says what the person watching should see. For an exception, the block holds three separate fields:
+# limitation (why a recording would add little), evidence (the alternative), and the human developer's decision, which
+# is the approval comment covering them").
+# A plan with no kind, or a script plan with no script, is uat_problems' to report, so it is reported once.
+DEMONSTRATION_FIELDS = {"script": (("viewers-see", "what the person watching should see"),),
+                        "exception": (("limitation", "why a recording would add little"),
+                                      ("evidence", "the agreed alternative evidence"))}
+
+
+def check_demonstration(n, plan, add):
+    """The problems with a Feature's demonstration plan of a known kind: each field that kind needs is filled
+    (DEMONSTRATION_FIELDS)."""
+    if not isinstance(plan, dict) or plan.get("kind") not in DEMONSTRATION_FIELDS:
+        return
+    for name, meaning in DEMONSTRATION_FIELDS[plan["kind"]]:
+        if not _text(plan.get(name)):
+            add(f"{n}: the {plan['kind']} demonstration needs \"{name}:\", {meaning}. Agree it in the requirements "
+                "review.")
+
+
+def correction_problems(issue, block, lookup, people, trusted=lambda run, commit, attempt: True):
+    """The problems with what an issue corrects (requirement revert-work: "Once a Feature is complete on working, any
+    correction, replacement or reversal requires a new top-level Feature, even when the change affects only one of its
+    Tasks. Link the new Feature to the original Feature ... If the parent Feature is still in progress and a completed
+    Task has already merged into working, create a new Task under that same Feature. Link it to the locked Task").
+    `lookup(number)` gives an issue, or None when there is no such issue; a Feature is locked once it has its
+    Development record (records). Refused: a Task under a locked Feature that is neither completed nor cancelled (new
+    work on locked work); a "corrects:" entry naming no issue or the issue itself; a Task correcting anything but a Task
+    of its own parent Feature; an issue other than a Feature correcting a locked Feature or one of its Tasks; and a
+    Feature correcting a Task of a locked Feature without linking that Feature."""
+    n = f"#{issue.number}"
+    problems = []
+
+    def locked(feature):
+        return feature is not None and any(found.kind == "development" for found in records(feature, trusted))
+
+    def feature_of(target):
+        if target.type == "Feature":
+            return target
+        if target.type == "Task" and target.parent is not None:
+            return lookup(target.parent.number)
+        return None
+
+    if issue.type == "Task" and issue.parent is not None and issue.parent.type == "Feature":
+        parent = lookup(issue.parent.number)
+        if locked(parent) and not records(issue, trusted) and not cancelled(issue, people):
+            problems.append(f"{n}: its parent Feature #{parent.number} is locked (it has its Development record), so "
+                            f"new work on it is a new top-level Feature that corrects #{parent.number}, never a new Task "
+                            "under it.")
+    corrects = [number for number in block.get("corrects") or [] if isinstance(number, int) and not isinstance(number, bool)]
+    for number in corrects:
+        if number == issue.number:
+            problems.append(f"{n}: an issue cannot correct itself; remove #{number} from \"corrects:\".")
+            continue
+        target = lookup(number)
+        if target is None:
+            problems.append(f"{n}: \"corrects:\" names #{number}, which is not an issue. Correct the number.")
+            continue
+        feature = feature_of(target)
+        if issue.type == "Task":
+            same_parent = (target.type == "Task" and target.parent is not None and issue.parent is not None
+                           and target.parent.number == issue.parent.number)
+            if not same_parent:
+                problems.append(f"{n}: a Task corrects a Task of its own parent Feature; #{number} is not one. To correct "
+                                "other work, open a new top-level Feature that corrects it.")
+        elif issue.type == "Feature":
+            if target.type not in ("Feature", "Task"):
+                problems.append(f"{n}: a Feature corrects a Feature or one of its Tasks; #{number} is a "
+                                f"{target.type or 'issue without a type'}.")
+            elif target.type == "Task" and locked(feature) and feature.number not in corrects:
+                problems.append(f"{n}: it corrects #{number}, a Task of the locked Feature #{feature.number}; link the "
+                                f"original Feature too: \"corrects:\" also names #{feature.number}.")
+        elif locked(feature):
+            problems.append(f"{n}: #{number} is locked work of Feature #{feature.number}; only a new top-level Feature "
+                            f"can correct it. Open one with \"corrects: [{feature.number}]\".")
     return problems
 
 
@@ -329,6 +409,11 @@ def name_owners(issues_blocks, histories=None):
                 continue
             if kind == "active" and not _text(entry.get("text")):
                 problems.append(f"#{number}: requirement {name} has no \"text:\".")
+            if kind == "active" and not _text(entry.get("check")):
+                # requirement acceptance: "For each requirement, describe what a reviewer can observe and the simplest
+                # practical way to check it."
+                problems.append(f"#{number}: requirement {name} has no \"check:\". Add the simplest practical way a "
+                                "reviewer can check it; if it cannot be checked as written, flag the gap for review.")
             claim(number, name, kind)
         approved = histories.get(number) or []
         retired = {name for text in approved for name in held_names(text)[1]}

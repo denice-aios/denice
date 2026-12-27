@@ -1645,6 +1645,71 @@ class CatalogMonikers(unittest.TestCase):
                       "were not checked", err)
 
 
+class LinkedChecks(unittest.TestCase):
+    """Step 8 of the merge check (docs/feature-release-tracking-spec.html 8.1: "a Feature pull request that completes a
+    Feature fails step 8 of the merge check if a requirement has no linked check and no approved alternative
+    evidence"): each Feature work-check's record says the change finishes needs, for every active requirement of its
+    approved text, a test this build lists whose C# [Checks] or Rust /// Checks: names it, unless work-check lists it
+    as exempt: only the ids the Feature's approved exception names exactly in its verified evidence, never all of them.
+    Build B lists DuplicateAddresses (C#, tabs-r3) and hosting's nul_in_an_argument_is_refused
+    (Rust, hosting-r1); hosting-r2 sits on a function that is not a test."""
+    FEATURE = {"feature": 410, "pr": 482, "requirements": ["tabs-r3", "hosting-r1", "hosting-r2", "tabs-r9"], "exempt": []}
+
+    def build_b(self, finishing, enforced=True, **options):
+        with History() as history:
+            history.build("A")
+            return history.build("B", [history.candidate("A")], work=dict(WORK_RECORD, finishing=finishing,
+                                                                           enforced=enforced), **options)
+
+    @staticmethod
+    def missing(name):
+        return f"#410: PR #482 completes the Feature, but its requirement {name} has no linked check."
+
+    def test_each_approved_requirement_needs_a_linked_check_in_csharp_or_rust(self):
+        code, document, err = self.build_b([self.FEATURE])
+        self.assertEqual(code, 1, err)
+        self.assertIsNotNone(document, "the ledger is still written")
+        for name in ("hosting-r2", "tabs-r9"):
+            self.assertIn(f"::error::test-ledger: {self.missing(name)}", err)
+        for name in ("tabs-r3", "hosting-r1"):
+            self.assertNotIn(self.missing(name), err)
+
+    def test_only_the_exempt_ids_need_no_linked_check(self):
+        code, _, err = self.build_b([dict(self.FEATURE, exempt=["tabs-r9"])])
+        self.assertEqual(code, 1, err)
+        self.assertNotIn(self.missing("tabs-r9"), err)
+        self.assertIn(self.missing("hosting-r2"), err, "an id the exception does not name still needs its check")
+        code, _, err = self.build_b([dict(self.FEATURE, exempt=["tabs-r9", "hosting-r2"])])
+        self.assertEqual(code, 0, err)
+
+    def test_a_feature_wide_exception_flag_exempts_nothing(self):
+        code, _, err = self.build_b([dict(self.FEATURE, exception=True)])
+        self.assertEqual(code, 1, err)
+        self.assertIn(self.missing("tabs-r9"), err)
+
+    def test_a_change_that_finishes_no_feature_needs_none(self):
+        for finishing in ([], None):
+            with self.subTest(finishing=finishing):
+                code, _, err = self.build_b(finishing)
+                self.assertEqual(code, 0, err)
+                self.assertNotIn("has no linked check", err)
+
+    def test_before_enforcement_starts_each_is_a_note(self):
+        code, _, err = self.build_b([self.FEATURE], enforced=False)
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"NOTE REPORT ONLY (enforcement has not started): {self.missing('tabs-r9')}", err)
+
+    def test_a_feature_without_approved_text_or_a_build_without_both_sources_is_never_passed(self):
+        code, _, err = self.build_b([dict(self.FEATURE, requirements=None)])
+        self.assertEqual(code, 1, err)
+        self.assertIn("#410: PR #482 completes the Feature, but it has no approved public text, so its requirements' "
+                      "linked checks cannot be checked", err)
+        code, _, err = self.build_b([self.FEATURE], monikers=False)
+        self.assertEqual(code, 1, err)
+        self.assertIn("#410: PR #482 completes the Feature, but this build has no Rust monikers report, so its "
+                      "requirements' linked checks cannot be checked", err)
+
+
 class PerMethodResults(unittest.TestCase):
     """tests-<rid>.json holds one entry per method with each test run under it (eng/test-results.py): every run counts,
     with its own origin, and the first run is the earliest of them."""

@@ -145,6 +145,11 @@ class FakeGitHub:
     def pulls_for_commit(self, sha):
         return self.commits.get(sha, [])
 
+    def last_completed_push(self, branch, before_run):
+        """(commit, run) of the last push to the branch whose completion job succeeded, from self.completed_pushes
+        ({branch: (commit, run)}; none by default)."""
+        return getattr(self, "completed_pushes", {}).get(branch)
+
 
 def approved(raw):
     """The node with an approval request for its current text and the developer's approval of it."""
@@ -246,6 +251,21 @@ class IssueCommand(unittest.TestCase):
         code, out = run(FakeGitHub(), "issue", "999")
         self.assertEqual(code, 2)
         self.assertIn("#999 is not an issue in denice-aios/denice", out)
+
+    def test_a_new_task_under_a_locked_feature_is_refused(self):
+        """Section 6, requirement revert-work: once #410 has its Development record, new work on it is a new top-level
+        Feature that corrects #410, never a new Task under it (workitem.correction_problems)."""
+        feature = node(410, "Feature", TABS, children=[(411, "Task"), (412, "Task")])
+        item = validate.issue_from_graphql(feature)
+        ci_record(feature, workitem.completion_record(item, workitem.read_block(item), "abc1234", 51234567890, 1))
+        github = FakeGitHub(feature, node(412, "Task", TASK, parent=(410, "Feature")))
+        code, out = run(github, "issue", "412")
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM #412: its parent Feature #410 is locked (it has its Development record), so new work on it "
+                      "is a new top-level Feature that corrects #410, never a new Task under it.", out)
+        unlocked = FakeGitHub(node(410, "Feature", TABS, children=[(412, "Task")]),
+                              node(412, "Task", TASK, parent=(410, "Feature")))
+        self.assertNotIn("is locked", run(unlocked, "issue", "412")[1])
 
     def test_missing_block(self):
         raw = node(410, "Feature", TABS)
@@ -414,10 +434,10 @@ def task_pr_comments(raw, approved_at, request_for=None, approve_id=None):
 
 
 def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}, base="origin/working",
-       uat=True, setup=None):
+       uat=True, setup=None, record=None):
     """Checks pull request #number, opened from a feature branch (named x) on the base branch's tip. With `uat`, Feature
     #410's recording of the change is approved, so tests about other rules pass UAT; `setup(github, history, head)`
-    arranges anything else before the check."""
+    arranges anything else before the check; with `record`, the work record is written there (--record)."""
     branch = base.split("/", 1)[1]
     with History() as history:
         head = history.head(history.tip(branch), "the change")
@@ -429,7 +449,7 @@ def pr(github, body, number=482, enforcement={"start": "2026-12-01T00:00:00Z", "
                                 "headRefName": "x", "baseRefOid": history.tip(branch), "headRefOid": head}
         with history.published(), patch.object(validate, "read_enforcement", return_value=enforcement), \
                 patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-            return run(github, "pr", "--number", str(number), "--base", base)
+            return run(github, "pr", "--number", str(number), "--base", base, *(("--record", str(record)) if record else ()))
 
 
 class Enforcement(unittest.TestCase):
@@ -439,6 +459,61 @@ class Enforcement(unittest.TestCase):
     def test_unknown_base_cannot_be_read(self):
         with self.assertRaises(validate.Unreadable):
             validate.read_enforcement("no-such-ref-xyz")
+
+    def test_a_change_adds_enforcement_only_when_its_head_holds_the_file_and_its_base_does_not(self):
+        with History() as history:
+            folder = Path(history.root, "eng", "work")
+            folder.mkdir(parents=True)
+            (folder / "enforcement.json").write_text('{"start": "2026-12-28T00:00:00Z", "exempt-prs": []}\n')
+            history.git("add", "-A")
+            head = history.commit("start enforcement")
+            with history.published():
+                self.assertTrue(validate.adds_enforcement(None, head))
+                self.assertFalse(validate.adds_enforcement(None, history.base), "a head without the file")
+                self.assertFalse(validate.adds_enforcement({"start": "2026-12-01T00:00:00Z"}, head), "already started")
+
+
+class StartingEnforcement(unittest.TestCase):
+    """Requirement review-open-issues: "CI starts enforcing the new rules only when every open issue meets them."
+    The change that adds eng/work/enforcement.json fails work-check, even in report mode, while any open issue fails
+    (validate.py activation_problems); validate.py all-open runs the same check on its own."""
+
+    BROKEN = dict(node(500, "Feature", TABS), body="Just prose.")
+
+    def starting(self, *extra):
+        github = FakeGitHub(*feature_and_task(), *extra)
+        with patch.object(validate, "adds_enforcement", lambda enforcement, head: enforcement is None):
+            return pr(github, GOOD_BODY, enforcement=None)
+
+    def test_the_change_that_starts_enforcement_fails_while_an_open_issue_fails(self):
+        code, out = self.starting(self.BROKEN)
+        self.assertEqual(code, 1, out)
+        self.assertIn("- Enforcement cannot start yet: #500: the issue has no denice-work block", out)
+        self.assertIn("BLOCKED: this change adds eng/work/enforcement.json", out)
+        self.assertNotIn("REPORT ONLY", out)
+
+    def test_it_passes_once_every_open_issue_passes_and_a_closed_issue_does_not_count(self):
+        code, out = self.starting(dict(self.BROKEN, state="CLOSED", stateReason="COMPLETED"))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Enforcement cannot start yet", out)
+
+    def test_any_other_change_before_enforcement_stays_report_only(self):
+        code, out = pr(FakeGitHub(*feature_and_task(), self.BROKEN), GOOD_BODY, enforcement=None)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Enforcement cannot start yet", out)
+
+    def test_all_open_lists_each_open_issue_s_problems(self):
+        code, out = run(FakeGitHub(*feature_and_task(), self.BROKEN), "all-open")
+        self.assertEqual(code, 1, out)
+        self.assertIn("PROBLEM #500: the issue has no denice-work block", out)
+        self.assertIn("enforcement cannot start until every open issue passes", out)
+        github = FakeGitHub(*feature_and_task(), node(501, "Feature", TABS.replace("tabs-r", "pins-r")))
+        before = json.dumps(github.nodes, sort_keys=True)
+        code, out = run(github, "all-open")
+        self.assertEqual(code, 0, out)
+        self.assertIn("every open issue passes the issue rules (this approves no issue)", out)
+        self.assertEqual(json.dumps(github.nodes, sort_keys=True), before, "nothing is written: no comment, no field")
+        self.assertIsNone(github.issue(501).work_approval, "an unapproved open issue passes without being approved")
 
 
 class PullRequestCommand(unittest.TestCase):
@@ -1274,6 +1349,55 @@ class CompleteCommand(unittest.TestCase):
         out = self.complete(FakeGitHub(feature, task, cancelled), merged(482, GOOD_BODY))
         self.assertIn("/denice development #410", out)
 
+    def test_a_feature_whose_last_task_merges_with_a_failing_gate_is_recorded_once_a_later_gate_passes(self):
+        """Section 6's fixture: "a Feature whose last Task merges with a failing gate. Observable result: no Development
+        comment until the gate passes." Push 1 merges #482, which completes #410 and its last Task #411; its gate fails,
+        so its completion job never runs (ci.yml: work-complete needs the gate's success) and nothing is recorded. Push
+        2 merges an unrelated pull request and passes: read from the last push whose completion job succeeded (the
+        base), it records #411 and #410 under its own run and commit, never the failed run's."""
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            failed = history.tip("working")
+            working_with(history, merged(483, "No work: a dependency bump.\n"))
+            tip = history.tip("working")
+            github.commits = history.commits
+            with history.published(), \
+                    patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+                def complete(*more):
+                    return run(github, "complete", "--base-sha", failed, "--head-sha", tip, "--base", "origin/working",
+                               "--branch", "working", "--run", "51234567899", "--attempt", "1", *more)
+                code, out = complete()
+                self.assertEqual(code, 0, out)
+                self.assertIn("No new completion records.", out, "push 2's own range never holds #482")
+                code, out = complete("--since-last-complete")
+                self.assertEqual(code, 0, out)
+                self.assertIn("No new completion records.", out, "GitHub lists no earlier completed push: its own range")
+                self.assertIn("NOTE no earlier push to working with a successful completion job is listed", out)
+                github.completed_pushes = {"working": (history.base, 51234567000)}
+                code, out = complete("--since-last-complete")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"NOTE reading from {history.base[:12]} (run 51234567000", out)
+        self.assertLess(out.index("/denice completed #411"), out.index("/denice development #410"))
+        self.assertIn(f"commit {tip}  run 51234567899  attempt 1", out)
+        self.assertNotIn(f"commit {failed}", out, "the failed push is never credited")
+
+    def test_a_last_completed_push_off_this_branch_s_history_is_not_read_from(self):
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            tip = history.tip("working")
+            stray = history.head(history.base, "a commit not on working")
+            github.commits = history.commits
+            github.completed_pushes = {"working": (stray, 51234567000)}
+            with history.published(), \
+                    patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+                code, out = run(github, "complete", "--base-sha", history.base, "--head-sha", tip, "--base", "origin/working",
+                                "--branch", "working", "--run", "51234567899", "--attempt", "1", "--since-last-complete")
+        self.assertEqual(code, 0, out)
+        self.assertIn("is not an ancestor of", out)
+        self.assertIn("/denice development #410", out, "its own range still records what it brought")
+
 
 class Mainline(unittest.TestCase):
     def test_merge_commits_give_the_brought_head_and_direct_commits_give_themselves(self):
@@ -1745,6 +1869,75 @@ class Uat(unittest.TestCase):
                                      "origin/working", "--branch", "working", "--queue")[0], 0)
 
 
+class LinkedChecks(unittest.TestCase):
+    """Section 8.1: "a Feature pull request that completes a Feature fails step 8 of the merge check if a requirement has
+    no linked check and no approved alternative evidence." Work-check records each Feature the change finishes with the
+    requirement ids of its approved public text and the ids exempt from a linked check; the ledger job, which holds the
+    C# catalogs and the Rust Checks lines, compares them (eng/test-test-ledger.py LinkedChecks). DeniceCloud's ruling:
+    "Approved alternative evidence exempts only the exact requirements explicitly identified and covered by the approved
+    evidence, never all by default. A demonstration exception does not waive required tests." """
+    EVIDENCE_LINE = ("Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json "
+                     f"sha256:{'7' * 64}")
+    EVIDENCE_FILE = {("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007): "7" * 64}
+
+    def finishing(self, github, body=GOOD_BODY, uat=True):
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "work.json"
+            pr(github, body, uat=uat, record=record)
+            return json.loads(record.read_text(encoding="utf-8"))["finishing"]
+
+    def exception(self, evidence, edited=None, line=EVIDENCE_LINE):
+        """The finishing entry of #410 approved with an exception whose evidence text is `evidence` (`edited`, when
+        given, replaces it after the approval), its Evidence: line `line` naming a file CI made."""
+        text = EXCEPTION.replace("The release record's per-target Rust coverage table.", evidence)
+        feature = approved(node(410, "Feature", text, children=[(411, "Task")], work_approval="Approved"))
+        if edited is not None:
+            feature["body"] = body(EXCEPTION.replace("The release record's per-target Rust coverage table.", edited))
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        github = FakeGitHub(feature, task)
+        github.evidence_files = dict(self.EVIDENCE_FILE)
+        return self.finishing(github, GOOD_BODY.replace("Impact:", (line + "\n\n" if line else "") + "Impact:"),
+                              uat=False)[0]
+
+    def test_the_record_names_each_feature_the_change_finishes_with_its_approved_requirements(self):
+        self.assertEqual(self.finishing(FakeGitHub(*feature_and_task())),
+                         [{"feature": 410, "pr": 482, "requirements": ["tabs-r1", "tabs-r3"], "exempt": []}])
+
+    def test_the_requirements_are_the_approved_text_s_never_an_unapproved_edit(self):
+        feature, task = feature_and_task()
+        feature["body"] = body(TABS.replace("  - id: tabs-r3\n", "  - id: tabs-r4\n    text: Keep pinned tabs pinned.\n"
+                                            "    check: Pin a tab, crash; it reopens pinned.\n  - id: tabs-r3\n"))
+        self.assertEqual(self.finishing(FakeGitHub(feature, task))[0]["requirements"], ["tabs-r1", "tabs-r3"])
+        unapproved = node(410, "Feature", TABS, children=[(411, "Task")], work_approval="Approved")
+        self.assertEqual(self.finishing(FakeGitHub(unapproved, task))[0]["requirements"], None,
+                         "no approved text: the ledger cannot check it and says so")
+
+    def test_an_exception_exempts_only_the_ids_its_verified_evidence_names(self):
+        entry = self.exception("The coverage table for tabs-r1, six rows, each at least 75%.")
+        self.assertEqual((entry["requirements"], entry["exempt"]), (["tabs-r1", "tabs-r3"], ["tabs-r1"]),
+                         "tabs-r1 is exempt; tabs-r3 still needs a linked check")
+
+    def test_an_exception_naming_no_id_exempts_nothing(self):
+        self.assertEqual(self.exception("The release record's per-target Rust coverage table.")["exempt"], [])
+
+    def test_an_id_inside_a_longer_id_is_not_named(self):
+        self.assertEqual(self.exception("Covers tabs-r10, xtabs-r3 and tabs-r3x.")["exempt"], [])
+
+    def test_an_unapproved_edit_naming_an_id_does_not_count(self):
+        entry = self.exception("The release record's per-target Rust coverage table.",
+                               edited="The coverage table for tabs-r1 and tabs-r3.")
+        self.assertEqual(entry["exempt"], [])
+
+    def test_evidence_that_fails_its_check_exempts_nothing(self):
+        self.assertEqual(self.exception("The coverage table for tabs-r1.", line=None)["exempt"], [],
+                         "no Evidence: line: the agreed evidence is not verified")
+
+    def test_a_change_that_finishes_no_feature_records_none(self):
+        feature = approved(node(410, "Feature", TABS, children=[(411, "Task"), (412, "Task")], work_approval="Approved"))
+        tasks = [approved(node(n, "Task", TASK, parent=(410, "Feature"), work_approval="Approved")) for n in (411, 412)]
+        self.assertEqual(self.finishing(FakeGitHub(feature, *tasks), TASK_ONLY_BODY, uat=False), [])
+
+
 class GitHubReads(unittest.TestCase):
     """The GitHub calls UAT makes, answered in the shapes GitHub's REST API returns (artifact listings, artifact zips,
     collaborator permission), so the code that reads them runs as it does in CI."""
@@ -1870,11 +2063,14 @@ class GitHubReads(unittest.TestCase):
                                     "cannot be told apart"))
 
     @staticmethod
-    def fields_answer(names, sees=True, more=False):
-        """GitHub's answer to the repository's issue-field query; a field of another type is an empty node."""
+    def fields_answer(names, sees=True, more=False, options=({"name": "In review"}, {"name": "Approved"})):
+        """GitHub's answer to the repository's issue-field query; a field of another type is an empty node, and Work
+        approval offers `options` (In review and Approved unless given)."""
+        def field(n):
+            return {} if not n else {"name": n, "options": list(options) if n == "Work approval" else []}
         return {"data": {"repository": {"viewerCanSeeIssueFields": sees,
                                         "issueFields": {"pageInfo": {"hasNextPage": more},
-                                                        "nodes": [{"name": n} if n else {} for n in names]}}}}
+                                                        "nodes": [field(n) for n in names]}}}}
 
     FIELDS = fields_answer.__func__(["Priority", None, "Work approval"])
 
@@ -1894,6 +2090,14 @@ class GitHubReads(unittest.TestCase):
                 (self.fields_answer(["Priority"], more=True), r"Work approval issue field \(the list continues"),
                 (self.fields_answer(["Work approval"], sees=False), "viewerCanSeeIssueFields is False"),
                 (self.fields_answer(["Work approval"], sees=None), "viewerCanSeeIssueFields is None"),
+                (self.fields_answer(["Work approval"], options=({"name": "Approved"},)),
+                 r"offers Approved, not In review and Approved \(missing In review\)"),
+                (self.fields_answer(["Work approval"], options=({"name": "In review"}, {"name": "Done"})),
+                 "missing Approved"),
+                (self.fields_answer(["Work approval"], options=()), "offers no options this token can read"),
+                ({"data": {"repository": {"viewerCanSeeIssueFields": True, "issueFields": {
+                    "pageInfo": {"hasNextPage": False}, "nodes": [{"name": "Work approval"}]}}}},
+                 "offers no options this token can read"),
                 ({"data": {"repository": {"viewerCanSeeIssueFields": True}}}, "could not read the repository's issue fields"),
                 ({"data": {"repository": {"viewerCanSeeIssueFields": True, "issueFields": None}}},
                  "could not read the repository's issue fields"),
