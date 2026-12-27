@@ -948,15 +948,41 @@ class GatherTests(ArchiveTests):
         (downloads / "diagnostics-linux" / "diagnostics-linux.txt").write_text("log\n")
         (downloads / "evidence-linux" / "build.binlog").write_bytes(b"log")
         target = self.root / "results"
-        code, output = self.archive("gather", "--from", str(downloads), "--to", str(target))
+        code, output = self.archive("gather", "--from", str(downloads), "--to", str(target), "--attempt", "1")
         self.assertEqual(code, 0, output)
         self.assertEqual(sorted(path.name for path in target.iterdir()),
                          ["coverage-linux-x64.json", "diagnostics-linux.json", "rust-coverage-linux-x64.json",
                           "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"])
         write_json(downloads / "evidence-linux-x64" / "tests-linux-x64.json", {"target": "linux-x64", "other": 1})
-        code, output = self.archive("gather", "--from", str(downloads), "--to", str(self.root / "again"))
+        code, output = self.archive("gather", "--from", str(downloads), "--to", str(self.root / "again"), "--attempt", "1")
         self.assertEqual(code, 1, output)
         self.assertIn("differs from another tests-linux-x64.json already gathered", output)
+        self.assertEqual(self.calls(), [])
+
+    def test_gather_takes_each_per_attempt_artifacts_newest_upload_up_to_its_attempt(self):
+        """Each attempt uploads a leg's evidence as <name>-<attempt> and the record job downloads every attempt's:
+        gather takes a rerun leg's from the newest attempt up to its own, a leg not rerun from its earlier attempt, none
+        from a later attempt, evidence-linux-<n> apart from evidence-linux-x64-<n>, and every other folder (a coverage
+        record's) as it is, so two attempts' files of one name never meet. --attempt is required."""
+        downloads = self.root / "downloads"
+        for attempt in (1, 2, 3):
+            write_json(downloads / "evidence" / f"evidence-linux-{attempt}" / "evidence" / "tests-linux-arm64.json",
+                       {"target": "linux-arm64", "attempt": attempt})
+        write_json(downloads / "evidence" / "evidence-linux-x64-1" / "evidence" / "tests-linux-x64.json",
+                   {"target": "linux-x64", "attempt": 1})
+        write_json(downloads / "coverage" / "coverage-json-linux-x64" / "coverage-linux-x64.json", {"target": "linux-x64"})
+        for attempt, wanted in ((2, 2), (1, 1), (5, 3)):
+            with self.subTest(attempt=attempt):
+                target = self.root / f"results-{attempt}"
+                code, output = self.archive("gather", "--from", str(downloads), "--to", str(target), "--attempt", str(attempt))
+                self.assertEqual(code, 0, output)
+                self.assertEqual(sorted(path.name for path in target.iterdir()),
+                                 ["coverage-linux-x64.json", "tests-linux-arm64.json", "tests-linux-x64.json"])
+                self.assertEqual(json.loads((target / "tests-linux-arm64.json").read_text())["attempt"], wanted)
+                self.assertEqual(json.loads((target / "tests-linux-x64.json").read_text())["attempt"], 1)
+        code, output = self.archive("gather", "--from", str(downloads), "--to", str(self.root / "none"))
+        self.assertEqual(code, 2, output)
+        self.assertIn("--attempt", output)
         self.assertEqual(self.calls(), [])
 
     def test_a_probe_of_two_scripts_keeps_each_scripts_sidecar_in_its_numbered_folder(self):
@@ -970,7 +996,7 @@ class GatherTests(ArchiveTests):
         (probe / "scripts.txt").write_text("diagnostics/a.json\ndiagnostics/b.json\n")
         write_json(downloads / "evidence" / "evidence-linux" / "123" / "tests-linux-x64.json", {"target": "linux-x64"})
         target = self.root / "results"
-        code, output = self.archive("gather", "--from", str(downloads), "--to", str(target))
+        code, output = self.archive("gather", "--from", str(downloads), "--to", str(target), "--attempt", "1")
         self.assertEqual(code, 0, output)
         self.assertEqual(sorted(path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()),
                          ["001/diagnostics-linux.json", "002/diagnostics-linux.json", "tests-linux-x64.json"],

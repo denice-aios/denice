@@ -146,7 +146,10 @@ jobs:
           windows-gpu-runner: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
   # Republishes the artifacts of reused units that a job running here reads (the plan's restore list), each exactly the
-  # artifact the plan pinned: its id and digest, made by the proof's own run and attempt.
+  # artifact the plan pinned: its id and digest, made by the proof's own run. One each attempt uploads as
+  # <name>-<attempt> (.github/ci-units.yml `attempt: true`; the plan's leg carries its base) is pinned as the
+  # <base>-<n> the proof records, made in attempt n of its run, and republished as <base>-<this attempt>: <base>-<n>
+  # always names attempt n of the run it is in.
   restore:
     needs: plan
     if: needs.plan.outputs.restore != '[]'
@@ -169,6 +172,7 @@ jobs:
       - uses: ./.github/actions/ci-proof-restore
         with:
           name: ${{ matrix.name }}
+          upload-name: ${{ matrix.base && format('{0}-{1}', matrix.base, github.run_attempt) || '' }}
           run-id: ${{ matrix.run_id }}
           artifact-id: ${{ matrix.artifact_id }}
           digest: ${{ matrix.digest }}
@@ -545,7 +549,7 @@ jobs:
         if: (always()) && env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-macos-${{ matrix.rid }}
+          name: evidence-macos-${{ matrix.rid }}-${{ github.run_attempt }}
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
@@ -594,6 +598,7 @@ jobs:
           unit: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.unit }}
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.artifacts, ' ') }}
+          attempt-artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.attempt_artifacts, ' ') }}
 
       # The one diagnostics test step (Tim, 2026-12-04: "we need a final test that will run the given "diagnostics test
       # script" for that build and output the result"): Denice launched through its real loader from this run's
@@ -809,7 +814,8 @@ jobs:
         with:
           unit: macos/${{ matrix.rid }}
           keys: ${{ needs.plan.outputs.keys }}
-          artifacts: coverage-${{ matrix.rid }} evidence-macos-${{ matrix.rid }}
+          artifacts: coverage-${{ matrix.rid }}
+          attempt-artifacts: evidence-macos-${{ matrix.rid }}
           outputs: '{"gpu_tests_osx_arm64": "${{ steps.gpu.outputs.osx_arm64 }}"}'
 
   windows:
@@ -1168,7 +1174,7 @@ jobs:
         if: (always()) && env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-windows
+          name: evidence-windows-${{ github.run_attempt }}
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
@@ -1267,6 +1273,7 @@ jobs:
           unit: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.unit }}
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].tests.artifacts, ' ') }}
+          attempt-artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].tests.attempt_artifacts, ' ') }}
 
       - name: Save this job's proof (it passed; signing is never reused)
         if: env.CI_PROBE != 'true' && env.TESTS_PROVEN != 'true'
@@ -1274,7 +1281,8 @@ jobs:
         with:
           unit: windows
           keys: ${{ needs.plan.outputs.keys }}
-          artifacts: coverage-win-x64 evidence-windows
+          artifacts: coverage-win-x64
+          attempt-artifacts: evidence-windows
 
   linux-media:
     needs: [version, plan]
@@ -1555,7 +1563,7 @@ jobs:
         if: (always()) && env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-linux
+          name: evidence-linux-${{ github.run_attempt }}
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
@@ -1618,6 +1626,7 @@ jobs:
           unit: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.unit }}
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].tests.artifacts, ' ') }}
+          attempt-artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].tests.attempt_artifacts, ' ') }}
 
       - name: Save this job's proof (it passed; signing is never reused)
         if: env.CI_PROBE != 'true' && env.TESTS_PROVEN != 'true'
@@ -1625,7 +1634,8 @@ jobs:
         with:
           unit: linux
           keys: ${{ needs.plan.outputs.keys }}
-          artifacts: coverage-linux-arm64 evidence-linux
+          artifacts: coverage-linux-arm64
+          attempt-artifacts: evidence-linux
 
   # The two targets the OS jobs build but do not test — win-arm64 and linux-x64 — run the same test projects here, each on
   # a free standard hosted runner of its own architecture (bringing baseline/tests/coverage to completion). Building,
@@ -1725,7 +1735,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-${{ matrix.rid }}
+          name: evidence-${{ matrix.rid }}-${{ github.run_attempt }}
           if-no-files-found: warn
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
@@ -1755,7 +1765,8 @@ jobs:
         with:
           unit: target-tests/${{ matrix.rid }}
           keys: ${{ needs.plan.outputs.keys }}
-          artifacts: ${{ env.PROBE_FILTERED != 'true' && format('coverage-{0} evidence-{0}', matrix.rid) || format('evidence-{0}', matrix.rid) }}
+          artifacts: ${{ env.PROBE_FILTERED != 'true' && format('coverage-{0}', matrix.rid) || '' }}
+          attempt-artifacts: evidence-${{ matrix.rid }}
 
   # The Rust quality gate per target (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
   # coverage >= 75%, custom rules R1-R13), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
@@ -1771,6 +1782,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read              # its proof save names the evidence upload this run holds (ci-proof-save attempt-artifacts)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows), with the Rust gate's tools:
@@ -1793,7 +1805,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: evidence-rust-${{ matrix.rid }}
+          name: evidence-rust-${{ matrix.rid }}-${{ github.run_attempt }}
           path: |
             evidence/rust-coverage-${{ matrix.rid }}.lcov
             evidence/rust-coverage-${{ matrix.rid }}.json
@@ -1873,7 +1885,7 @@ jobs:
         with:
           unit: rust-gate/${{ matrix.rid }}
           keys: ${{ needs.plan.outputs.keys }}
-          artifacts: evidence-rust-${{ matrix.rid }}
+          attempt-artifacts: evidence-rust-${{ matrix.rid }}
           learned: ${{ steps.learn.outputs.learned }}
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
@@ -2230,7 +2242,9 @@ jobs:
         # Each artifact downloaded into a folder of its own: a restored one's origin.json is at its root, where the
         # ledger reads it for its results' first runs (eng/ledger-history.py artifact_origin). The ledger finds its own
         # inputs there (eng/test-ledger.py discover): the C# catalogs, the results files, each Rust gate leg's test lists
-        # under its target, and the one monikers report the legs made.
+        # under its target, and the one monikers report the legs made. Each attempt uploads a leg's evidence as
+        # evidence-<build>-<attempt>, a restored copy too (.github/ci-units.yml `attempt: true`): the ledger reads only
+        # this attempt's newest of each, up to itself (eng/test-ledger.py this_attempts_inputs).
         env:
           PLAN_UNITS: ${{ needs.plan.outputs.units }}
           PLAN_HARDWARE: ${{ needs.plan.outputs.hardware }}
@@ -2445,7 +2459,11 @@ jobs:
       build_run_id: ${{ needs.plan.outputs.mode == 'legacy' && '0' || format('{0}', github.run_id) }}
       stage: ${{ github.event_name != 'workflow_dispatch' && needs.plan.outputs.stage || '' }}
 
-  # The GPU stages are called workflows, so their proofs are saved here, once each passed.
+  # The GPU stages are called workflows, so their proofs are saved here, once each passed. A normal run's GPU proof records
+  # its GPU job's hardware results (hardware-tests-<rid>, .github/ci-units.yml `attempt: true`) under the name the run
+  # holds them by, the newest <name>-<n> up to this attempt (ci-proof-save attempt-artifacts): after "re-run failed jobs"
+  # this job can run in a later attempt than the GPU job that uploaded them. A probe's GPU unit names no hardware results
+  # (its artifacts, probe.py), and its fresh-execution save of a reused proof has none in this run.
   gpu-proof-save:
     needs: [plan, gpu-linux, gpu-windows, restore]
     if: ${{ !cancelled() && (
@@ -2460,11 +2478,16 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read              # each proof names the hardware results upload this run holds (ci-proof-save attempt-artifacts)
     steps:
+      # ci-proof-save, and what its uploaded.py reads: .github/actions/ci-proof-plan/proofs.py and eng/ledger-history.py.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/ci-proof-save
+          sparse-checkout: |
+            .github/actions/ci-proof-save
+            .github/actions/ci-proof-plan
+            eng
       - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-linux.result == 'success') ||
           (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-linux.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
           fromJSON(needs.plan.outputs.units)['gpu-linux'].hit && needs.restore.result == 'success') }}
@@ -2473,6 +2496,7 @@ jobs:
           unit: gpu-linux
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-linux'].artifacts, ' ') }}
+          attempt-artifacts: ${{ needs.plan.outputs.mode == 'normal' && 'hardware-tests-linux-x64' || '' }}
       - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-windows.result == 'success') ||
           (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-windows.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
           fromJSON(needs.plan.outputs.units)['gpu-windows'].hit && needs.restore.result == 'success') }}
@@ -2481,6 +2505,7 @@ jobs:
           unit: gpu-windows
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-windows'].artifacts, ' ') }}
+          attempt-artifacts: ${{ needs.plan.outputs.mode == 'normal' && 'hardware-tests-win-x64' || '' }}
           outputs: >-
             {"gpu_tests_win_x64":"${{ needs.gpu-windows.outputs.gpu_tests_win_x64 || fromJSON(needs.plan.outputs.units)['gpu-windows'].hit.outputs.gpu_tests_win_x64 }}"}
 
@@ -2811,10 +2836,11 @@ jobs:
           path: verify
           merge-multiple: true
       - name: Download the per-OS build evidence (for evidence.zip)
-        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<build>), which the
-        # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout).
-        # The pattern also brings the target-tests evidence (evidence-win-arm64, evidence-linux-x64); the packaging step
-        # takes only the builds the release is built from.
+        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<build>-<attempt>: each
+        # attempt that made it, or restored it, uploads its own, .github/ci-units.yml `attempt: true`), which the
+        # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout), each
+        # build's newest up to this attempt. The pattern also brings the target-tests evidence (evidence-win-arm64-<n>,
+        # evidence-linux-x64-<n>); the packaging step takes only the builds the release is built from.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: evidence-*
@@ -2822,9 +2848,10 @@ jobs:
       - name: Download the GPU hardware runs' test results (each attempt's, and a reused GPU proof's as restored)
         # Each hardware-tests-<rid>-<attempt> artifact lands in its own subdir of evidence-artifacts: this run's, one per
         # attempt that ran the hardware fixtures, and a reused GPU unit's, restored from its proof's run and attempt (the
-        # plan's pinned artifact, with origin.json). release.py record takes those of the GPU units this attempt's plan
-        # ran or reused, each run its own entry in the record (eng/work/release.py hardware_entries). The packaging step
-        # takes only evidence-<build> folders, so these are not packed into evidence.zip.
+        # plan's pinned artifact, with origin.json) and uploaded under the attempt of this run that restored it.
+        # release.py record takes those of the GPU units this attempt's plan ran or reused, each run its own entry in the
+        # record (eng/work/release.py hardware_entries). The packaging step takes only evidence-<build>-<attempt>
+        # folders, so these are not packed into evidence.zip.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: hardware-tests-*
@@ -2944,8 +2971,11 @@ jobs:
         # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
         # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the plan
         # job's units, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
-        # Include each Rust target, even when its proof was restored. The scheduled matrix alone omits reused jobs.
-        # The separate .NET target-tests evidence stays in the run artifacts.
+        # Include each Rust target (evidence-rust-<rid>, packaged as rust-<rid>/), even when its proof was restored: the
+        # list comes from the plan's units, since the scheduled matrix alone omits reused jobs. The separate .NET
+        # target-tests evidence stays in the run artifacts. Each is uploaded as evidence-<build>-<attempt>
+        # (.github/ci-units.yml `attempt: true`); the zip takes each build's newest up to this attempt (eng/ci-record.py
+        # newest) as <build>/. Every expected build must be present, by name.
         env:
           UNITS: ${{ needs.plan.outputs.units }}
           MAC_MATRIX: ${{ needs.plan.outputs.mac_matrix }}
@@ -2956,11 +2986,12 @@ jobs:
           [ -n "$mac_builds" ] || { echo "::error::the version plan's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
           rust_builds="$(jq -er 'keys[] | select(startswith("rust-gate/")) | sub("^rust-gate/"; "rust-")' <<< "$UNITS")"
           for build in $mac_builds windows linux $rust_builds; do
-            src="evidence-artifacts/evidence-$build"
-            if [ ! -d "$src" ]; then
-              echo "::error::missing $src — the release would silently omit $build from evidence.zip" >&2
+            if ! name="$(python3 -IB eng/ci-record.py newest --folder evidence-artifacts --prefix "evidence-$build" \
+                --attempt "$GITHUB_RUN_ATTEMPT")"; then
+              echo "::error::missing evidence-artifacts/evidence-$build-<attempt> up to attempt $GITHUB_RUN_ATTEMPT — the release would silently omit $build from evidence.zip" >&2
               exit 1
             fi
+            src="evidence-artifacts/$name"
             mkdir -p "evidence-zip-root/$build"
             cp -R "$src/." "evidence-zip-root/$build/"
           done
@@ -3344,7 +3375,11 @@ jobs:
           origin-sha: ${{ fromJSON(needs.plan.outputs.hardware)['gpu-windows'].origin_sha }}
           run-block: hardware-tests-win-x64.json
       - name: Gather the result files for the record
-        run: python3 -IB eng/release-archive.py gather --from "$RUNNER_TEMP/result-artifacts" --to "$RUNNER_TEMP/ci-record/results"
+        # Of an artifact each attempt uploads as <name>-<attempt> (.github/ci-units.yml `attempt: true`: the evidence),
+        # only this attempt's newest up to itself is gathered.
+        run: >-
+          python3 -IB eng/release-archive.py gather --from "$RUNNER_TEMP/result-artifacts" --to "$RUNNER_TEMP/ci-record/results"
+          --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Write ci-record.json
         if: ${{ !cancelled() }}
         env:

@@ -14,7 +14,7 @@ inputs:
     description: The run whose proof recorded it.
     required: true
   artifact-id:
-    description: The artifact's id, as the plan pinned it (made by the proof's own run and attempt).
+    description: The artifact's id, as the plan pinned it (made by the proof's own run, in the attempt that uploaded it).
     required: true
   digest:
     description: The artifact's digest as GitHub recorded it at upload (sha256:<hex>), as the plan pinned it.

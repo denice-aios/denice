@@ -13,7 +13,8 @@ cosign, and checked against the push that publishes it.
 
 --coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
 results, the evidence-rust-<rid> artifacts and the one that carries the build's test-ledger.json), one folder per
-artifact. The previous release in the channel is the nearest earlier tag of the same channel that the commit holds.
+artifact; each attempt uploads a target's evidence as <name>-<attempt>, and the record reads the newest up to its own.
+The previous release in the channel is the nearest earlier tag of the same channel that the commit holds.
 Exit 0 when nothing is wrong, 1 when the release breaks a rule, 2 when GitHub, git or a file cannot be read.
 """
 import argparse
@@ -277,13 +278,28 @@ class Provenance:
     actions/runs/<run>/attempts/<attempt> per distinct run and attempt. A refusal is a problem naming the file."""
 
     def __init__(self, github, this_run, findings):
-        self.github, self.this_run, self.findings, self.answers = github, this_run, findings, {}
+        self.github, self.this_run, self.findings, self.answers, self.uploaded = github, this_run, findings, {}, {}
+
+    def newest(self, folder, artifact):
+        """The folder under `folder` this attempt reads of an artifact each attempt uploads as <artifact>-<n> (the CI
+        units' `attempt: true`): the newest n up to this attempt (eng/ci-record.py newest_attempt), so a job a later
+        attempt did not rerun keeps its earlier upload, and a restored copy is the one the attempt that restored it
+        uploaded. Without an origin.json it is attempt n's of this run (of). <artifact>-<this attempt>, which is not
+        there, when there is none."""
+        attempt = self.this_run["attempt"]
+        names = [path.name for path in Path(folder).iterdir() if path.is_dir()] if Path(folder).is_dir() else []
+        name = test_ledger.ci_record.newest_attempt(names, artifact, attempt)
+        if name is None:
+            return f"{artifact}-{attempt}"
+        self.uploaded[Path(folder, name)] = int(name[len(artifact) + 1:])
+        return name
 
     def of(self, folder, what):
         """(the origin of the artifact in `folder`, whether it was restored); `what` names the file read from it."""
         try:
             found = test_ledger.history.read_origin(folder)
-            verified = test_ledger.history.verified_origin(self.this_run if found is None else found)
+            own = {**self.this_run, "attempt": self.uploaded.get(Path(folder), self.this_run["attempt"])}
+            verified = test_ledger.history.verified_origin(own if found is None else found)
         except test_ledger.history.Refused as error:
             raise validate.Unreadable(f"{folder}: {error}") from error
         if found is not None:
@@ -383,7 +399,7 @@ def hardware_entries(folder, plan, provenance, dist, findings):
     for uid, (rid, artifact) in sorted(hardware_units().items()):
         unit = units.get(uid) or {}
         if unit.get("scheduled"):
-            how, sources = "ran here", this_run_hardware(folder, artifact, provenance, findings)
+            how, sources = "ran here", this_run_hardware(folder, artifact, provenance, int(plan["run_attempt"]), findings)
         elif unit.get("hit"):
             how = f"was reused from run {unit['hit'].get('run_id')} attempt {unit['hit'].get('attempt')}"
             sources = restored_hardware(folder, artifact, uid, plan, provenance, findings)
@@ -419,16 +435,24 @@ def hardware_entries(folder, plan, provenance, dist, findings):
     return entries
 
 
-def this_run_hardware(folder, artifact, provenance, findings):
-    """[(artifact folder, origin)] of each attempt of this run, up to this one, that uploaded <artifact>-<attempt>: this
-    run's own, so its folder carries no origin.json."""
+def this_run_hardware(folder, artifact, provenance, planned, findings):
+    """[(artifact folder, origin)] of each attempt of this run, up to this one, that uploaded <artifact>-<attempt> by
+    running the unit: this run's own, so its folder carries no origin.json. A folder with origin.json is a copy a
+    restore uploaded. One from an attempt before `planned` (the attempt whose plan this attempt's jobs ran by,
+    read_plan) was restored under an earlier plan that reused the unit, before a full rerun planned again and ran it:
+    it is no run of this unit here, so it is left out and noted. One from `planned` or later contradicts the plan, which
+    ran the unit, so it is a problem."""
     found = []
     for attempt in range(1, provenance.this_run["attempt"] + 1):
         root = Path(folder) / f"{artifact}-{attempt}"
         if not root.is_dir():
             continue
         if (root / "origin.json").exists():
-            findings.problems.append(f"{root.name} carries an origin.json, but its unit ran in this run.")
+            if attempt < planned:
+                findings.notes.append(f"{root.name}: left out, a copy attempt {attempt} restored under its own plan; "
+                                      f"attempt {planned}'s plan ran the unit, whose own results the release carries.")
+            else:
+                findings.problems.append(f"{root.name} carries an origin.json, but its unit ran in this run.")
             continue
         found.append((root, {**provenance.this_run, "attempt": attempt}))
     return found
@@ -437,14 +461,17 @@ def this_run_hardware(folder, artifact, provenance, findings):
 def restored_hardware(folder, artifact, uid, plan, provenance, findings):
     """[(artifact folder, origin)] of the unit's hardware results the plan restored from its proof's run and attempt
     (.github/actions/ci-proof-plan/plan.py Pins: the artifact's id and digest, checked by the restore job): each folder's
-    origin.json must name exactly the run, attempt and commit the plan restored it from (Provenance)."""
+    origin.json must name exactly the run, attempt and commit the plan restored it from (Provenance). The plan names
+    the proof's artifact (<artifact>-<proof's attempt>); the restore uploads its copy into this run as <artifact>-<n>,
+    n the attempt that restored it, so the copy read is the newest up to this attempt (Provenance.newest)."""
     found = []
     for entry in plan.get("restore") or []:
         if entry.get("unit") != uid or not str(entry.get("name")).startswith(f"{artifact}-"):
             continue
-        root = Path(folder) / entry["name"]
+        root = Path(folder) / provenance.newest(folder, artifact)
         if not root.is_dir():
-            findings.problems.append(f"{entry['name']}, which the plan restored for {uid}, is not among the evidence.")
+            findings.problems.append(f"{entry['name']}, which the plan restored for {uid}, is not among the evidence: no "
+                                     f"{artifact}-<attempt> up to attempt {provenance.this_run['attempt']}.")
             continue
         try:
             expected = test_ledger.history.verified_origin(entry.get("from"))
@@ -452,8 +479,8 @@ def restored_hardware(folder, artifact, uid, plan, provenance, findings):
             raise validate.Unreadable(f"the plan's restore of {entry['name']}: {error}") from error
         source, restored = provenance.of(root, root / f"{artifact}.json")
         if not restored or source != expected:
-            findings.problems.append(f"{entry['name']} names {source if restored else 'no origin'}, not the run, attempt and "
-                                     f"commit the plan restored it from ({expected}).")
+            findings.problems.append(f"{root.name} names {source if restored else 'no origin'}, not the run, attempt and "
+                                     f"commit the plan restored {entry['name']} from ({expected}).")
             continue
         found.append((root, source))
     return found
@@ -800,6 +827,9 @@ def record(args, github, out):
         entries = read_work(github, brought, enforcement, findings)
         delivered, history = work_items(github, entries, people, findings, previous[1], commit)
     found = release_targets()
+
+    def newest(artifacts):
+        return {rid: provenance.newest(args.evidence, artifact) for rid, artifact in artifacts.items()}
     targets = {rid: asset(args.dist, f"denice-v{args.version}-{rid}.zip", findings, f"the {rid} install zip")
                for rid in sorted(found.coverage)}
     document = {
@@ -808,14 +838,15 @@ def record(args, github, out):
         "targets": targets,
         "delivered": delivered,
         "history": history,
-        "tests": test_entries(args.evidence, found.tests, "tests-{rid}.json", provenance, args.dist, findings),
-        "rust_tests": test_entries(args.evidence, found.rust_tests, "rust-tests-{rid}.json", provenance, args.dist, findings),
+        "tests": test_entries(args.evidence, newest(found.tests), "tests-{rid}.json", provenance, args.dist, findings),
+        "rust_tests": test_entries(args.evidence, newest(found.rust_tests), "rust-tests-{rid}.json", provenance, args.dist,
+                                   findings),
         "hardware_tests": hardware_entries(args.evidence, read_plan(args.plan, args.run, args.attempt), provenance,
                                            args.dist, findings),
         "test_ledger": ledger_entry(args.evidence, provenance, args.dist, findings),
         "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", provenance, args.dist, findings),
-        "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", provenance, args.dist,
-                                          findings),
+        "rust_coverage": coverage_entries(args.evidence, newest(found.rust), "rust-coverage-{rid}.json", provenance,
+                                          args.dist, findings),
         "recordings": build_log(args.dist, commit, findings)
                       + uat_recordings(github, delivered, entries, brought, args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),

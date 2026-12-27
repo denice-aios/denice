@@ -49,9 +49,10 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
 <Hot|Cool|Cold|Archive>, with no default tier, and signs in with `az --auth-mode login`, the job's azure/login session):
   preflight [--probe <name>]   the settings are all given and the identity can list the container; with --probe, it can
                                also create a new empty blob, <repository>/preflight/<name>-<random>/probe, every time
-  gather --from <folder> --to <folder>
+  gather --from <folder> --to <folder> --attempt <n>
                                copies the result files found anywhere under --from (downloaded artifacts) into --to, flat
-                               but for a probe script's sidecar, which keeps its numbered folder (001/, 002/, ...)
+                               but for a probe script's sidecar, which keeps its numbered folder (001/, 002/, ...); of an
+                               artifact each attempt uploads as <name>-<attempt>, only attempt <n>'s newest up to it
   run --run <id> --attempt <n> --artifact <folder> --attempt-info <file> --artifact-list <file>
                                archives one closed attempt from its downloaded ci-record artifact: ci-record.json at its
                                root and the result files in results/. The artifact is untrusted (a pull request's own code
@@ -465,14 +466,26 @@ def result_name(path):
     return path.name if RESULT.fullmatch(path.name) else None
 
 
-def gather(source, target, out):
+def gather(source, target, out, attempt):
     """Copies every result file found under the source folder into the target folder, flat but for a probe script's
-    numbered folder (result_name), within the file cap; two different files of one name stop it."""
-    problems, target = [], Path(target)
+    numbered folder (result_name), within the file cap; two different files of one name stop it. A file in a folder
+    attempt `attempt` does not read (eng/ci-record.py entries_read: an earlier upload of a job rerun since, or a later
+    attempt's <name>-<n>) is not gathered."""
+    problems, target, source, read = [], Path(target), Path(source), {}
+
+    def unread(path):
+        for folder in path.relative_to(source).parents[:-1]:
+            parent = (source / folder).parent
+            if parent not in read:
+                read[parent] = release.test_ledger.ci_record.entries_read([entry.name for entry in parent.iterdir()],
+                                                                          attempt)
+            if folder.name not in read[parent]:
+                return True
+        return False
     target.mkdir(parents=True, exist_ok=True)
-    for path in sorted(Path(source).rglob("*")):
+    for path in sorted(source.rglob("*")):
         name = None if path.is_symlink() or not path.is_file() else result_name(path)
-        if name is None:
+        if name is None or unread(path):
             continue
         copy = target / name
         if path.stat().st_size > MAX_FILE:
@@ -667,6 +680,8 @@ def main(argv=None, out=sys.stdout):
     collect = commands.add_parser("gather")
     collect.add_argument("--from", dest="source", required=True)
     collect.add_argument("--to", dest="target", required=True)
+    collect.add_argument("--attempt", required=True, type=int,
+                         help="the attempt whose artifacts are gathered: of a <name>-<attempt> one, the newest up to it")
     attempt = commands.add_parser("run")
     attempt.add_argument("--run", required=True, type=int)
     attempt.add_argument("--attempt", required=True, type=int)
@@ -688,7 +703,7 @@ def main(argv=None, out=sys.stdout):
                "release": lambda: f"{settings.repository} release {args.tag}"}.get(args.command, lambda: None)()
     try:
         if args.command == "gather":
-            return gather(args.source, args.target, out) or 0
+            return gather(args.source, args.target, out, args.attempt) or 0
         problems = settings.problems(writing=True)
         if args.command == "release" and not TAG.fullmatch(args.tag):
             problems.append(f"--tag {args.tag!r} is not a release tag.")

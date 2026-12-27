@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -765,6 +766,74 @@ class ProvenLegs(unittest.TestCase):
                 with contextlib.redirect_stderr(error):
                     self.assertEqual(ledger.main(arguments + more), 2)
                 self.assertIn(wanted, error.getvalue())
+
+
+class AttemptInputs(unittest.TestCase):
+    """Each attempt uploads a leg's evidence as <name>-<attempt> (`attempt: true`, .github/ci-units.yml) and the ledger job
+    downloads every attempt's: the ledger reads, of each, the newest up to its own attempt (eng/ci-record.py
+    entries_read), and credits a kept folder without origin.json to the attempt that uploaded it."""
+
+    @staticmethod
+    def leg(folder, artifact, rid, text="{}"):
+        """(catalog, results) of a leg's evidence artifact downloaded into its own folder."""
+        catalog = Path(folder, artifact, "evidence", "test-catalogs", rid, f"{P}.json")
+        catalog.parent.mkdir(parents=True)
+        catalog.write_text(text)
+        results = Path(folder, artifact, "evidence", f"tests-{rid}.json")
+        results.write_text(text)
+        return [rid, str(catalog)], str(results)
+
+    def test_each_legs_newest_upload_up_to_this_attempt_is_read(self):
+        """A leg rerun in attempt 2 is read from attempt 2 only; one not rerun keeps attempt 1's, credited to attempt 1;
+        a later attempt's is not read; evidence-linux is never evidence-linux-x64; a folder that is no per-attempt
+        artifact, and a catalog outside the artifacts, are kept."""
+        with tempfile.TemporaryDirectory() as folder:
+            linux1, linux2, linux3 = (self.leg(folder, f"evidence-linux-{n}", "linux-arm64") for n in (1, 2, 3))
+            windows = self.leg(folder, "evidence-windows-1", "win-x64")
+            target = self.leg(folder, "evidence-linux-x64-2", "linux-x64")
+            other = self.leg(folder, "tests-osx-x64", "osx-x64")
+            outside = ["osx-arm64", str(FIXTURE / "B" / f"catalog-{P}-linux-x64.json")]
+            inputs = [linux1, linux2, linux3, windows, target, other]
+            args = types.SimpleNamespace(artifacts=folder, catalog=[c for c, _ in inputs] + [outside],
+                                         results=[r for _, r in inputs])
+            catalogs, results, uploaded = ledger.this_attempts_inputs(args, {"run": 500, "attempt": 2, "commit": "c" * 40})
+        kept = [linux2, windows, target, other]
+        self.assertEqual(catalogs, [c for c, _ in kept] + [outside])
+        self.assertEqual(results, [r for _, r in kept])
+        self.assertEqual(uploaded, {"evidence-windows-1": {"run": 500, "attempt": 1, "sha": "c" * 40}})
+
+    def test_without_artifacts_nothing_is_chosen_and_without_an_attempt_the_build_is_refused(self):
+        args = types.SimpleNamespace(artifacts=None, catalog=[["linux-x64", "c.json"]], results=[])
+        self.assertEqual(ledger.this_attempts_inputs(args, {"run": 500, "attempt": 1, "commit": "c" * 40}),
+                         ([["linux-x64", "c.json"]], [], {}))
+        with tempfile.TemporaryDirectory() as folder:
+            args = types.SimpleNamespace(artifacts=folder, catalog=[], results=[])
+            with self.assertRaises(ledger.Refused):
+                ledger.this_attempts_inputs(args, {"run": 500, "attempt": None, "commit": "c" * 40})
+
+    def test_a_rerun_dates_a_leg_it_did_not_rerun_to_its_own_attempt(self):
+        """Through the command line, attempt 2 of B: linux-x64's evidence from attempt 1 (not rerun), win-x64's from
+        attempt 2; attempt 1's win-x64 and a later attempt's linux-x64 hold unreadable files, which would stop the build
+        if they were read."""
+        with History() as history:
+            history.build("A")
+            inputs = history.work / "ledger-inputs"
+            results = []
+            for artifact, rid in (("evidence-linux-x64-1", "linux-x64"), ("evidence-windows-2", "win-x64")):
+                (inputs / artifact).mkdir(parents=True)
+                results.append(Path(shutil.copy(FIXTURE / "B" / f"tests-{rid}.json", inputs / artifact)))
+            for artifact, rid in (("evidence-windows-1", "win-x64"), ("evidence-linux-x64-3", "linux-x64")):
+                (inputs / artifact).mkdir(parents=True)
+                (inputs / artifact / f"tests-{rid}.json").write_text("{}")
+                results.append(inputs / artifact / f"tests-{rid}.json")
+            code, document, err = history.build("B", [history.candidate("A")], attempt=2, results=results,
+                                                artifacts=inputs)
+            run = history.facts("B")["run"]
+        self.assertEqual(code, 0, err)
+        self.assertEqual((test(document, P, DUP)["first-run"]["run"], test(document, P, DUP)["first-run"]["attempt"]),
+                         (run, 1), "linux-x64 ran it in attempt 1, which the rerun kept")
+        self.assertEqual((test(document, P, WIN)["first-run"]["run"], test(document, P, WIN)["first-run"]["attempt"]),
+                         (run, 2), "win-x64 ran it again in attempt 2")
 
 
 class Inputs(unittest.TestCase):

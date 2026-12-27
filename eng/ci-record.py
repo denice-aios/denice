@@ -16,6 +16,7 @@ only when its job reports one. It publishes job and step names, results and time
 
     python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>] [--hardware <folder>]
     python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
+    python3 -IB eng/ci-record.py newest --folder <dir> --prefix <name> --attempt <n>
 
 --results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
 diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
@@ -29,9 +30,14 @@ record job read into --hardware <folder>/<artifact> (.github/actions/ci-proof-re
 --parts run,source writes a partial record, {"schema", "run", "source"}, from the same functions, while the run is still
 going: eng/test-ledger.py --ci-record takes it for its source facts before the record job runs. It reads no gate, jobs
 or results; the whole record still comes from the record job.
+
+newest prints the entry of <dir> that attempt <n> reads of an artifact each attempt uploads as <name>-<attempt>
+(newest_attempt: the highest attempt up to <n>), for a workflow step that takes it from a download of one folder per
+artifact; it exits 1, saying so, when there is none.
 """
 import argparse
 from dataclasses import dataclass
+import functools
 import importlib
 import itertools
 import json
@@ -50,7 +56,7 @@ proofs = importlib.import_module("proofs")
 sys.path.insert(0, str(ROOT / "eng/work"))
 validate = importlib.import_module("validate")
 SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
-gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
+gh_api, load_yaml, newest_attempt, origin = proofs.gh_api, proofs.load_yaml, proofs.newest_attempt, proofs.origin
 
 SCHEMA = 1
 UNAVAILABLE = "unavailable"
@@ -73,11 +79,12 @@ LEDGER_ARTIFACT = "test-ledger"
 # with its sidecar (eng/run-diagnostics.sh).
 COVERAGE_ARTIFACT = re.compile(r"coverage-json-(?P<rid>[a-z0-9]+-[a-z0-9]+)")
 RECORDING_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|linux|windows)")
-# Each Rust gate leg's evidence (evidence-rust-<rid> for the six per-target legs; evidence-rust-<OS> for the three OS
-# legs of runs before them) holds its per-crate coverage record (eng/rust-checks.sh), rust-coverage-<rid>.json, and its
-# test results (eng/rust-test-results.py), rust-tests-<rid>.json, beside the raw files they were made from (each pass's
-# test list and JUnit report, and rust-monikers.json), which the record does not list.
-RUST_ARTIFACT = re.compile(r"evidence-rust-(?:macOS|Windows|Linux|[a-z]+-[a-z0-9]+)")
+# Each Rust gate leg's evidence (evidence-rust-<rid>, one per target leg) holds its per-crate coverage record
+# (eng/rust-checks.sh), rust-coverage-<rid>.json, and its test results (eng/rust-test-results.py), rust-tests-<rid>.json,
+# beside the raw files they were made from (each pass's test list and JUnit report, and rust-monikers.json), which the
+# record does not list. Each attempt that makes it uploads it as <name>-<attempt>; the record reads the newest up to its
+# own attempt (newest_attempt).
+RUST_ARTIFACT = re.compile(r"(?P<base>evidence-rust-[a-z]+-[a-z0-9]+)-\d+")
 RUST_COVERAGE = re.compile(r"rust-coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 RUST_TESTS = re.compile(r"rust-tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 
@@ -134,13 +141,25 @@ def artifact_json(github, run_id, names, name, file):
     return read_json(github.download(run_id, name), file)
 
 
-def newest_attempt(names, prefix, attempt):
-    """The artifact `<prefix>-<n>` with the highest n up to this attempt: a job a later attempt did not rerun keeps the
-    file its own attempt wrote."""
-    found = [int(name[len(prefix) + 1:]) for name in names
-             if name.startswith(prefix + "-") and name[len(prefix) + 1:].isdigit()]
-    found = [n for n in found if n <= attempt]
-    return f"{prefix}-{max(found)}" if found else None
+@functools.lru_cache(maxsize=None)
+def attempt_artifacts(catalog=ROOT / probe.CATALOG):
+    """The names of the artifacts the CI units mark `attempt: true` (.github/ci-units.yml), read once per process
+    (entries_read reads them for each folder; plan.py reads the same marks)."""
+    return proofs.per_attempt(load_yaml(catalog))
+
+
+def entries_read(names, attempt, catalog=ROOT / probe.CATALOG):
+    """{entry: the attempt that uploaded it, or None}: the entries among `names` (a download of one folder per artifact)
+    that an attempt reads. An artifact the CI units mark `attempt: true` (.github/ci-units.yml) is uploaded as
+    <name>-<n> by each attempt n that makes it, a restored copy too: of those, the newest up to this attempt
+    (newest_attempt), with its n, so a job this attempt did not rerun keeps its earlier upload and neither an earlier
+    upload of a rerun job nor a later attempt's is read. Every other entry is read, with None."""
+    bases, names, newest = attempt_artifacts(catalog), list(names), {}
+    for base in bases:
+        if chosen := newest_attempt(names, base, attempt):
+            newest[chosen] = int(chosen[len(base) + 1:])
+    return {name: newest.get(name) for name in names
+            if name in newest or not any(name.startswith(base + "-") and name[len(base) + 1:].isdigit() for base in bases)}
 
 
 def available(part):
@@ -770,13 +789,14 @@ def hardware_part(plan, github, run_id, attempt, names, read, results, commit):
     return part
 
 
-def results_part(folder, github=None, run_id=None, names=None):
+def results_part(folder, github=None, run_id=None, names=None, attempt=None):
     """The result files of this run, by file name: the coverage records and recording sidecars from this run's
-    artifacts, and any result file in the results folder. A target or system without a file has no entry (its job has
-    not written one). An artifact the run holds that cannot be downloaded or read is listed as unavailable, never left
-    out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable. A recording artifact of
-    several scripts lists each script's sidecar (recording_key). `ledger` here says only whether the results hold the
-    ledger (ledger_part decides the record's entry)."""
+    artifacts (each Rust gate leg's evidence, the newest up to `attempt`), and any result file in the results folder. A
+    target or system without a file has no entry (its job has not written one). An artifact the run holds that cannot be
+    downloaded or read is listed as unavailable, never left out; when GitHub cannot list the run's artifacts, coverage
+    and recordings are unavailable. A recording artifact of several scripts lists each script's sidecar
+    (recording_key). `ledger` here says only whether the results hold the ledger (ledger_part decides the record's
+    entry)."""
     parts = {"tests": {}, "rust_tests": {}, "coverage": {}, "rust_coverage": {}, "recordings": {}, "ledger": None}
     if github is not None:
         if names is None:
@@ -793,7 +813,7 @@ def results_part(folder, github=None, run_id=None, names=None):
                         parts["recordings"][recording["os"]] = UNAVAILABLE
                     for key, file in found.items():
                         parts["recordings"][key] = file if available(read_json(downloaded, file)) else UNAVAILABLE
-                elif RUST_ARTIFACT.fullmatch(name):
+                elif (rust := RUST_ARTIFACT.fullmatch(name)) and newest_attempt(names, rust["base"], attempt) == name:
                     folder = github.download(run_id, name)
                     if folder is None:
                         parts["rust_coverage"][name] = parts["rust_tests"][name] = UNAVAILABLE
@@ -849,7 +869,7 @@ def build_record(env, github, workflow, needs, results=None, parts=None, hardwar
         "targets": targets_part(plan),
         "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"], plan),
         "units": units_part(plan, gate, outcome, mapped, needs),
-        **results_part(results, github, run_id, names),
+        **results_part(results, github, run_id, names, attempt),
         "hardware_tests": hardware_part(plan, github, run_id, attempt, names, hardware, results, record["source"]["checkout"]),
     })
     record.update(ledger_part(record["ledger"] == LEDGER, needs, names))
@@ -884,7 +904,27 @@ def read_parts(text):
     return [name for name in PARTS if name in names]
 
 
+def newest_command(argv):
+    """The newest command (the module's docstring): 0 with the entry's name printed, 1 when there is none."""
+    parser = argparse.ArgumentParser(prog="ci-record.py newest", description="the entry of a folder that an attempt "
+                                     "reads of an artifact each attempt uploads as <name>-<attempt>")
+    parser.add_argument("--folder", required=True, help="a download of one folder per artifact")
+    parser.add_argument("--prefix", required=True, help="the artifact's name before -<attempt>")
+    parser.add_argument("--attempt", required=True, type=int, help="the attempt that reads it")
+    args = parser.parse_args(argv)
+    folder = Path(args.folder)
+    name = newest_attempt([path.name for path in folder.iterdir()] if folder.is_dir() else [], args.prefix, args.attempt)
+    if name is None:
+        print(f"ci-record: {folder} holds no {args.prefix}-<attempt> up to attempt {args.attempt}", file=sys.stderr)
+        return 1
+    print(name)
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["newest"]:
+        return newest_command(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", required=True)
     parser.add_argument("--results")

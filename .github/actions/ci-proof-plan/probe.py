@@ -412,13 +412,11 @@ def resolve(request, catalog, source):
         policy = overrides.get(kind, {}).get("execution", overrides.get("tests", {}).get("execution", request["policy"]))
         eligibility = base.get("matrix", {}).get("filter", ELIGIBILITY)
         scope = {"rid": rid, "filter": effective_filter(eligibility, filters), "filter_files": test_ids, "filtered": bool(filters)}
-        artifacts = [f"coverage-{rid}"] if not filters else []
-        if base["job"] == "macos":
-            artifacts.append(f"evidence-macos-{rid}")
-        elif kind == "target-tests":
-            artifacts.append(f"evidence-{rid}")
-        else:
-            artifacts.append(f"evidence-{base['job']}")
+        # Its coverage for the coverage leg, unless filters leave tests out, and its evidence (the leg's test catalogs and
+        # results, `ledger: true`), by the CI units' names: the job uploads the evidence as <name>-<attempt> (`attempt:
+        # true`), which plan.py pins and its proof save records from these names (plan.py made, attempt_artifacts).
+        artifacts = [artifact["name"] for artifact in base["artifacts"]
+                     if artifact.get("ledger") or (not filters and artifact["for"] == f"coverage/{rid}")]
         tests[rid] = add(test_unit, kind, scope, upstream=(build_ids[build_unit],), artifacts=artifacts,
                          extra={"execution": policy})
     if selection("target-tests") == "include" and not any(

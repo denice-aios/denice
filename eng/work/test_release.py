@@ -29,6 +29,13 @@ merged, node, approved, rules, GOOD_BODY = (test_validate.merged, test_validate.
 TABS, TASK, BUG = test_workitem.TABS, test_workitem.TASK, test_workitem.BUG
 
 RUN, ATTEMPT = 5170123456, 2
+
+
+def uploaded(artifact, attempt=ATTEMPT):
+    """An evidence artifact's folder as the release job downloads it: <artifact>-<attempt>, uploaded by that attempt of
+    the run it is in (the CI units' `attempt: true`)."""
+    return f"{artifact}-{attempt}"
+
 ENFORCED = {"start": "2026-12-01T00:00:00Z", "exempt-prs": [266]}
 TASK_BODY = """Save the tab order
 
@@ -150,7 +157,8 @@ class Evidence:
     """The release job's folders for one version: dist with the six install zips, evidence.zip and this build's macOS
     diagnostic recording with its sidecar (written for the release commit, build_log); one folder per coverage-json-<rid>
     artifact; one per evidence artifact holding a target's test results; one per evidence-rust-<rid> artifact, with its
-    per-crate coverage record and, for one the CI units mark `tests: true`, its target's Rust test results."""
+    per-crate coverage record and, for one the CI units mark `tests: true`, its target's Rust test results; each
+    evidence artifact uploaded by this attempt (uploaded)."""
 
     def __init__(self, version):
         self.build_log_fields = {}
@@ -162,13 +170,13 @@ class Evidence:
             (self.dist / f"denice-v{version}-{rid}.zip").write_bytes(f"install layout for {rid}".encode())
             self.coverage_record(self.coverage / artifact / f"coverage-{rid}.json", rid)
         for rid, artifact in found.tests.items():
-            self.test_results(self.evidence / artifact / "evidence" / f"tests-{rid}.json", rid)
+            self.test_results(self.evidence / uploaded(artifact) / "evidence" / f"tests-{rid}.json", rid)
         for rid, artifact in found.rust.items():
-            (self.evidence / artifact).mkdir(parents=True)
-            (self.evidence / artifact / f"rust-coverage-{rid}.lcov").write_text("TN:\n")
-            self.coverage_record(self.evidence / artifact / f"rust-coverage-{rid}.json", rid)
+            (self.evidence / uploaded(artifact)).mkdir(parents=True)
+            (self.evidence / uploaded(artifact) / f"rust-coverage-{rid}.lcov").write_text("TN:\n")
+            self.coverage_record(self.evidence / uploaded(artifact) / f"rust-coverage-{rid}.json", rid)
         for rid, artifact in found.rust_tests.items():
-            self.test_results(self.evidence / artifact / f"rust-tests-{rid}.json", rid)
+            self.test_results(self.evidence / uploaded(artifact) / f"rust-tests-{rid}.json", rid)
         (self.dist / "evidence.zip").write_bytes(b"evidence")
 
     @staticmethod
@@ -240,14 +248,14 @@ RAN_HERE = {"scheduled": True, "hit": None}
 
 
 def hardware_run(evidence, rid="linux-x64", outcomes=("passed", "passed-on-retry"), attempt=ATTEMPT, origin=None):
-    """A GPU unit's hardware run's results as the release job downloads them: hardware-tests-<rid>-<attempt>, holding
-    hardware-tests-<rid>.json made by this run's `attempt`, or, restored from a proof (`origin`: run, attempt, sha),
-    named for the proof's attempt with origin.json at its root and made by that run's attempt."""
-    run, attempt, sha = origin or (RUN, attempt, None)
-    folder = evidence.evidence / f"hardware-tests-{rid}-{attempt}"
-    Evidence.test_results(folder / f"hardware-tests-{rid}.json", rid, outcomes, run=run, attempt=attempt)
+    """A GPU unit's hardware run's results as the release job downloads them: hardware-tests-<rid>-<attempt>, uploaded
+    by this run's `attempt`, holding hardware-tests-<rid>.json that attempt made, or, the copy it restored from a proof
+    (`origin`: run, attempt, sha), with origin.json at its root and made by that run's attempt."""
+    folder = evidence.evidence / uploaded(f"hardware-tests-{rid}", attempt)
+    run, made, sha = origin or (RUN, attempt, None)
+    Evidence.test_results(folder / f"hardware-tests-{rid}.json", rid, outcomes, run=run, attempt=made)
     if origin:
-        (folder / "origin.json").write_text(json.dumps({"run": run, "attempt": attempt, "sha": sha}))
+        (folder / "origin.json").write_text(json.dumps({"run": run, "attempt": made, "sha": sha}))
     return folder / f"hardware-tests-{rid}.json"
 
 
@@ -255,8 +263,9 @@ def restore(evidence, artifact, rid, origin):
     """The target's results artifact as the restore step leaves it: origin.json (run, attempt, sha) at its root, and the
     results made by that run's attempt."""
     run, attempt, sha = origin
-    (evidence.evidence / artifact / "origin.json").write_text(json.dumps({"run": run, "attempt": attempt, "sha": sha}))
-    Evidence.test_results(evidence.evidence / artifact / "evidence" / f"tests-{rid}.json", rid, run=run, attempt=attempt)
+    folder = evidence.evidence / uploaded(artifact)
+    (folder / "origin.json").write_text(json.dumps({"run": run, "attempt": attempt, "sha": sha}))
+    Evidence.test_results(folder / "evidence" / f"tests-{rid}.json", rid, run=run, attempt=attempt)
 
 
 def record(history, github, branch, tag, evidence, enforcement=ENFORCED):
@@ -461,11 +470,11 @@ class Record(unittest.TestCase):
     def test_missing_or_failed_test_results_fail(self):
         found = release.release_targets()
         for name, change, message in (
-                ("missing", lambda root: shutil.rmtree(root / found.tests["win-arm64"]),
-                 "PROBLEM evidence-win-arm64 holds 0 tests-win-arm64.json files, not one, so the release would have no "
+                ("missing", lambda root: shutil.rmtree(root / uploaded(found.tests["win-arm64"])),
+                 f"PROBLEM evidence-win-arm64-{ATTEMPT} holds 0 tests-win-arm64.json files, not one, so the release would have no "
                  "test result for win-arm64. Never publish an incomplete release."),
-                ("failed", lambda root: Evidence.test_results(root / found.tests["osx-x64"] / "evidence" / "tests-osx-x64.json",
-                                                             "osx-x64", ("passed", "failed")),
+                ("failed", lambda root: Evidence.test_results(
+                    root / uploaded(found.tests["osx-x64"]) / "evidence" / "tests-osx-x64.json", "osx-x64", ("passed", "failed")),
                  "records 1 failed and 0 unavailable tests on osx-x64; a release carries only passing results.")):
             with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
                 change(evidence.evidence)
@@ -490,26 +499,27 @@ class Record(unittest.TestCase):
         marked = release.release_targets().rust_tests
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             rid, artifact = sorted(marked.items())[0]
-            (evidence.evidence / artifact / "origin.json").write_text(json.dumps({"run": 51100000000, "attempt": 2,
-                                                                                  "sha": "f" * 40}))
-            Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid, run=51100000000, attempt=2)
+            (evidence.evidence / uploaded(artifact) / "origin.json").write_text(json.dumps({"run": 51100000000,
+                                                                                            "attempt": 2, "sha": "f" * 40}))
+            Evidence.test_results(evidence.evidence / uploaded(artifact) / f"rust-tests-{rid}.json", rid, run=51100000000,
+                                  attempt=2)
             github = alpha(history, *tabs())
             github.attempts[(51100000000, 2)] = "f" * 40
             code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
             self.assertEqual(code, 0, out)
             self.assertEqual(sorted(document["rust_tests"]), sorted(marked))
             self.assertEqual(document["rust_tests"][rid]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
-            Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid, ("passed", "unavailable"),
-                                  run=51100000000, attempt=2)
+            Evidence.test_results(evidence.evidence / uploaded(artifact) / f"rust-tests-{rid}.json", rid,
+                                  ("passed", "unavailable"), run=51100000000, attempt=2)
             (evidence.dist / release.RECORD).unlink()
             code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
         self.assertEqual(code, 1)
         self.assertIn(f"records 0 failed and 1 unavailable tests on {rid}", out)
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
-            (evidence.evidence / marked["win-arm64"] / "rust-tests-win-arm64.json").unlink()
+            (evidence.evidence / uploaded(marked["win-arm64"]) / "rust-tests-win-arm64.json").unlink()
             code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
         self.assertEqual(code, 1)
-        self.assertIn(f"{marked['win-arm64']} holds 0 rust-tests-win-arm64.json files, not one", out)
+        self.assertIn(f"{uploaded(marked['win-arm64'])} holds 0 rust-tests-win-arm64.json files, not one", out)
         self.assertIsNone(document)
 
     def test_reused_test_results_keep_their_origin(self):
@@ -523,6 +533,28 @@ class Record(unittest.TestCase):
         self.assertEqual(document["tests"]["win-x64"]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
         self.assertEqual(document["tests"]["linux-arm64"]["origin"]["run"], RUN)
 
+    def test_each_target_s_newest_evidence_up_to_this_attempt_is_read_as_that_attempt_s(self):
+        """Each attempt uploads a target's evidence as <name>-<attempt>; the release reads the newest up to its own
+        attempt: a job this attempt did not rerun keeps its earlier upload, named for the attempt that made it, an
+        earlier upload of a rerun job is not read, nor one past this attempt, and evidence-linux-<n> is never
+        evidence-linux-x64-<n>."""
+        found = release.release_targets()
+        linux, mac = found.tests["linux-arm64"], found.tests["osx-x64"]
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            shutil.rmtree(evidence.evidence / uploaded(linux))
+            Evidence.test_results(evidence.evidence / uploaded(linux, 1) / "evidence" / "tests-linux-arm64.json",
+                                  "linux-arm64", attempt=1)
+            Evidence.test_results(evidence.evidence / uploaded(linux, ATTEMPT + 1) / "evidence" / "tests-linux-arm64.json",
+                                  "linux-arm64", ("failed",), attempt=ATTEMPT + 1)
+            Evidence.test_results(evidence.evidence / uploaded(mac, 1) / "evidence" / "tests-osx-x64.json", "osx-x64",
+                                  ("failed",), attempt=1)
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            commit = history.tip("fast")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["tests"]["linux-arm64"]["origin"], {"run": RUN, "attempt": 1, "sha": commit})
+        self.assertEqual(document["tests"]["osx-x64"]["origin"], {"run": RUN, "attempt": ATTEMPT, "sha": commit})
+        self.assertEqual(document["tests"]["linux-x64"]["origin"], {"run": RUN, "attempt": ATTEMPT, "sha": commit})
+
     def test_a_reused_result_whose_origin_names_no_attempt_or_full_commit_fails(self):
         """A published result must name the run, attempt and full commit that produced it; an origin.json with a null,
         missing or invalid attempt, or no full commit, fails the release before anything is written."""
@@ -534,7 +566,7 @@ class Record(unittest.TestCase):
                 ("null commit", {"run": 51100000000, "attempt": 2, "sha": None}, "names no full commit: None"),
                 ("short commit", {"run": 51100000000, "attempt": 2, "sha": "abc1234"}, "names no full commit: 'abc1234'")):
             with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
-                (evidence.evidence / found.tests["win-x64"] / "origin.json").write_text(json.dumps(written))
+                (evidence.evidence / uploaded(found.tests["win-x64"]) / "origin.json").write_text(json.dumps(written))
                 code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
                 self.assertNotEqual(code, 0, out)
                 self.assertIn(wanted, out)
@@ -586,7 +618,7 @@ class Record(unittest.TestCase):
         restored = {"run": 5169000001, "attempt": 3, "sha": "f" * 40}
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             (evidence.coverage / "coverage-json-linux-x64" / "origin.json").write_text(json.dumps(restored))
-            restored_rust = evidence.evidence / release.release_targets().rust["win-x64"]
+            restored_rust = evidence.evidence / uploaded(release.release_targets().rust["win-x64"])
             (restored_rust / "origin.json").write_text(json.dumps(restored))
             # A restored artifact's results name the run that made them (Provenance), as the restore copies them.
             Evidence.test_results(restored_rust / "rust-tests-win-x64.json", "win-x64", run=5169000001, attempt=3)
@@ -613,7 +645,7 @@ class Record(unittest.TestCase):
         commit than its origin names, and a results file whose own run block is not its origin's (or this run's, when
         it was not restored), each fail the release, naming the file; nothing is written."""
         found = release.release_targets()
-        win, mac = found.tests["win-x64"], found.tests["osx-x64"]
+        win, mac = found.tests["win-x64"], uploaded(found.tests["osx-x64"])
         origin = (51100000000, 2, "f" * 40)
         for name, change, attempts, wanted in (
                 ("an attempt that never ran", lambda e: restore(e, win, "win-x64", (51100000000, 9, "f" * 40)),
@@ -624,7 +656,8 @@ class Record(unittest.TestCase):
                  {(51100000000, 2): "f" * 40}, "but that attempt ran on " + "f" * 40 + "."),
                 ("a restored file whose run block is another run's",
                  lambda e: (restore(e, win, "win-x64", origin),
-                            Evidence.test_results(e.evidence / win / "evidence/tests-win-x64.json", "win-x64", run=1, attempt=1)),
+                            Evidence.test_results(e.evidence / uploaded(win) / "evidence/tests-win-x64.json", "win-x64",
+                                                  run=1, attempt=1)),
                  {(51100000000, 2): "f" * 40},
                  "tests-win-x64.json names run 1 attempt 1 as its own, but it comes from run 51100000000 attempt 2."),
                 ("a file of this run whose run block is another run's",
@@ -647,14 +680,15 @@ class Record(unittest.TestCase):
         hardware = lambda e, outcomes: (e.plan({"gpu-linux": RAN_HERE}), hardware_run(e, outcomes=outcomes))
         for name, change, wanted in (
                 ("not-run in a target's tests",
-                 lambda e: Evidence.test_results(e.evidence / found.tests["osx-x64"] / "evidence/tests-osx-x64.json",
+                 lambda e: Evidence.test_results(e.evidence / uploaded(found.tests["osx-x64"]) / "evidence/tests-osx-x64.json",
                                                  "osx-x64", ("passed", "not-run")),
                  f"tests-osx-x64.json records Denice.Tests Denice.Tests.T.M1 as not-run in run {RUN} attempt {ATTEMPT} (p): "
                  "it was selected and reported nothing."),
                 ("not-run in a GPU hardware run", lambda e: hardware(e, ("not-run", "passed")),
                  f"hardware-tests-linux-x64.json records Denice.Tests Denice.Tests.T.M0 as not-run in run {RUN}"),
                 ("a method no run selected", lambda e: (hardware(e, ("passed",)), Evidence.test_results(
-                    e.evidence / found.tests["osx-x64"] / "evidence/tests-osx-x64.json", "osx-x64", ("passed", "skipped"))),
+                    e.evidence / uploaded(found.tests["osx-x64"]) / "evidence/tests-osx-x64.json", "osx-x64",
+                    ("passed", "skipped"))),
                  None)):
             with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
                 change(evidence)
@@ -1200,8 +1234,25 @@ class HardwareResults(unittest.TestCase):
             lambda e: (e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}, [other]), hardware_run(e, origin=self.PROOF)),
             lambda github: github.attempts.update({(run, attempt): sha}))
         self.assertEqual(code, 1, out)
-        self.assertIn(f"hardware-tests-linux-x64-{attempt} names", out)
+        self.assertIn(f"hardware-tests-linux-x64-{ATTEMPT} names", out)
         self.assertIsNone(document)
+
+    def test_a_copy_an_earlier_attempt_restored_is_read(self):
+        """The restore uploads its copy as <artifact>-<n>, n the attempt that restored it, whatever the proof's attempt
+        the plan names: a rerun that did not run the restore again reads attempt 1's copy, and its origin.json still
+        names the proof."""
+        run, attempt, sha = self.PROOF
+        restored = {"name": f"hardware-tests-linux-x64-{attempt}", "run_id": str(run), "unit": "gpu-linux",
+                    "from": {"run": run, "attempt": attempt, "sha": sha}, "artifact_id": 17600000001,
+                    "digest": "sha256:" + "1" * 64}
+        hit = {"run_id": str(run), "attempt": str(attempt), "sha": sha}
+        code, out, document, _, _ = self.release(
+            lambda e: (e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}, [restored]),
+                       hardware_run(e, attempt=1, origin=self.PROOF)),
+            lambda github: github.attempts.update({(run, attempt): sha}))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([entry["origin"] for entry in document["hardware_tests"]["linux-x64"]],
+                         [{"run": run, "attempt": attempt, "sha": sha}])
 
     def test_two_attempts_of_one_target_stay_separate_runs(self):
         """A rerun that ran the hardware fixtures again: each attempt's run is its own entry and file, and only the
@@ -1222,6 +1273,29 @@ class HardwareResults(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("records 1 failed and 0 unavailable hardware tests on win-x64", out)
 
+    def test_a_full_rerun_that_runs_the_unit_takes_its_own_results_over_an_earlier_restored_copy(self):
+        """Attempt 1's plan reused gpu-linux and restored its proof's results as hardware-tests-linux-x64-1 (with
+        origin.json); a full rerun planned again and ran the unit in attempt 2. The release carries attempt 2's own run
+        only and notes the copy it left out. A restored copy from the attempt whose plan ran the unit is a problem."""
+        def rerun(e):
+            e.plan({"gpu-linux": {"scheduled": False, "hit": None}}, attempt=1)
+            e.plan({"gpu-linux": RAN_HERE}, attempt=2)
+            hardware_run(e, attempt=1, origin=self.PROOF)
+            hardware_run(e, attempt=2)
+        code, out, document, files, commit = self.release(rerun)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([entry["origin"] for entry in document["hardware_tests"]["linux-x64"]],
+                         [{"run": RUN, "attempt": 2, "sha": commit}])
+        self.assertEqual(sorted(files), [f"hardware-tests-linux-x64-{RUN}-2.json"])
+        self.assertIn("hardware-tests-linux-x64-1: left out, a copy attempt 1 restored under its own plan; attempt 2's "
+                      "plan ran the unit, whose own results the release carries.", out)
+        code, out, document, _, _ = self.release(lambda e: (
+            e.plan({"gpu-linux": RAN_HERE}, attempt=1), hardware_run(e, attempt=1, origin=self.PROOF),
+            hardware_run(e, attempt=2)))
+        self.assertEqual(code, 1, out)
+        self.assertIn("hardware-tests-linux-x64-1 carries an origin.json, but its unit ran in this run.", out)
+        self.assertIsNone(document)
+
     def test_a_used_gpu_leg_without_its_results_fails_the_release(self):
         run, attempt, sha = self.PROOF
         restored = {"name": f"hardware-tests-linux-x64-{attempt}", "run_id": str(run), "unit": "gpu-linux",
@@ -1233,7 +1307,8 @@ class HardwareResults(unittest.TestCase):
                 ("reused, not restored", lambda e: e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}),
                  f"gpu-linux was reused from run {run} attempt {attempt}, but the release has no hardware results"),
                 ("reused, restored but missing", lambda e: e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}, [restored]),
-                 f"hardware-tests-linux-x64-{attempt}, which the plan restored for gpu-linux, is not among the evidence."),
+                 f"hardware-tests-linux-x64-{attempt}, which the plan restored for gpu-linux, is not among the evidence: no "
+                 f"hardware-tests-linux-x64-<attempt> up to attempt {ATTEMPT}."),
                 ("the folder without its file", lambda e: (e.plan({"gpu-linux": RAN_HERE}),
                                                            (e.evidence / f"hardware-tests-linux-x64-{ATTEMPT}").mkdir(parents=True)),
                  f"hardware-tests-linux-x64-{ATTEMPT} holds no hardware-tests-linux-x64.json")):
