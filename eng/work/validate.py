@@ -659,12 +659,16 @@ def current_recordings(github, feature, head, number, script):
     artifact is named for, whose sidecar names the Feature, ran the Feature's declared script (`script`, its approved
     demonstration.script: another script that names the Feature is never its UAT) and whose build contains the change
     (eng/check-recording.py's feature check), whatever its result: a later failed attempt, or one that produced no
-    video, replaces an earlier approved one. An artifact of the change with no readable sidecar is an attempt whose
-    Features and script are unknown, so it is current for every Feature on its system until a later attempt replaces
-    it. Work-check judges UAT by these, and the release publishes the approved ones (eng/work/release.py
-    uat_recordings)."""
+    video, replaces an earlier approved one. Missing or ambiguous identity is never read as another script's: an
+    artifact of the change with no readable sidecar, and a sidecar that names the Feature but no script (missing or
+    blank), are attempts whose script is unknown, so each is current, as unidentified (`unreadable`, with the reason),
+    for the Feature on its system until a later attempt replaces it; an older approved take never stands behind it.
+    Two attempts of one artifact (numbered folders of one probe, uploaded at one time) that are both current candidates
+    are never told apart by their order or time: the system's recording is then unidentified too. A plan without a
+    script authorizes nothing (workitem.uat_problems). Work-check judges UAT by these, and the release publishes the
+    approved ones (eng/work/release.py uat_recordings)."""
     since = git("show", "-s", "--format=%cI", head, what=f"read the date of {head}").strip()
-    current = {}
+    candidates = {}
     for attempt in github.recordings(head, since):
         if attempt.get("unreadable") is None:
             try:
@@ -672,16 +676,26 @@ def current_recordings(github, feature, head, number, script):
                                                                           f"{head}"), "unreadable": None}
                 if check_recording.feature_problems(attempt, feature.number, number or 0, head, workitem.ROOT):
                     continue
-                if attempt.get("script") != script:
+                named = attempt.get("script")
+                if not isinstance(named, str) or not named.strip():
+                    attempt = {**attempt, "unreadable": f"its sidecar names Feature #{feature.number} but no script, so "
+                                                        "which script made it is unknown"}
+                elif named != script:
                     continue
-                if attempt.get("os") != attempt["artifact_os"]:
+                elif attempt.get("os") != attempt["artifact_os"]:
                     attempt = {**attempt, "unreadable": f"its sidecar names system {attempt.get('os')!r}, not "
                                                         f"{attempt['artifact_os']!r}"}
             except check_recording.CheckError as error:
                 attempt = {**attempt, "unreadable": str(error)}
-        held = current.get(attempt["artifact_os"])
-        if held is None or instant(attempt["created_at"]) > instant(held["created_at"]):
-            current[attempt["artifact_os"]] = attempt
+        candidates.setdefault(attempt["artifact_os"], []).append(attempt)
+    current = {}
+    for system, found in candidates.items():
+        newest = max(instant(attempt["created_at"]) for attempt in found)
+        tied = [attempt for attempt in found if instant(attempt["created_at"]) == newest]
+        current[system] = tied[0] if len(tied) == 1 else {
+            **tied[0], "unreadable": f"{len(tied)} recording attempts of run {tied[0].get('run_id')} uploaded at "
+                                     f"{tied[0]['created_at']} may each be Feature #{feature.number}'s, so which is its "
+                                     "UAT is ambiguous"}
     return current
 
 

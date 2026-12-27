@@ -489,11 +489,15 @@ def uat_problems(issue, block, current, decisions, where, alternative=None):
             return [f"{n}: {named.artifact}/{named.path} in run {named.run} has sha256:{(digest or '')[:12]}…, not the "
                     f"named sha256:{named.sha256[:12]}…. Name the file CI made."]
         return []
+    script = plan.get("script")
+    if not isinstance(script, str) or not script.strip():
+        # A plan that names no script can never authorize a recording: which script is the Feature's UAT is unknown.
+        return [f"{n}: its demonstration names no script, so no recording can be its UAT. Add the agreed Diagnostics "
+                "script as demonstration.script and approve it."]
     systems = block.get("systems") or []
     if not systems:
         return [f"{n}: the Feature names no systems, so UAT cannot tell which recordings it needs. Add \"systems:\" to "
                 "its denice-work block and approve it."]
-    script = plan.get("script") or "the agreed Diagnostics script"
     problems = []
     for system in systems:
         recording = current.get(RECORDING_OS.get(system))

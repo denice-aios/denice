@@ -1143,6 +1143,22 @@ EXCEPTION = TABS[:TABS.index("demonstration:")] + """demonstration:
 """ + TABS[TABS.index("release-needed:"):]
 
 
+LINUX_TABS = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+DECLARED = "  script: diagnostics/restore-tabs.yaml\n"
+# A sidecar's script as it may be missing or blank: no key, null, empty, spaces.
+NO_SCRIPTS = {"missing": KeyError, "null": None, "empty": "", "spaces": "  "}
+
+
+def without_script(sidecar_json, how):
+    """The sidecar with its script missing or blank, as NO_SCRIPTS names it."""
+    sidecar = json.loads(sidecar_json)
+    if NO_SCRIPTS[how] is KeyError:
+        del sidecar["script"]
+    else:
+        sidecar["script"] = NO_SCRIPTS[how]
+    return json.dumps(sidecar)
+
+
 class Uat(unittest.TestCase):
     """Section 10: the merge that finishes a Feature on working needs, on every system the Feature supports, a passing
     current recording of the change approved for that exact file by a maintainer or administrator, read from GitHub;
@@ -1259,11 +1275,11 @@ class Uat(unittest.TestCase):
         return json.dumps({"os": os_name, "script": script, "features": list(features), "head_sha": head,
                            "result": "PASS", "recording_sha256": digest, "run_attempt": 1})
 
-    def check_with_artifacts(self, attempts):
-        """Runs work-check for a Linux-only #410 whose diagnostics-linux artifacts GitHub.recordings itself reads, in
-        GitHub's listing and zip shapes: `attempts(head)` gives (run, hour, zip members, workflow path, commit or None
-        for the head) per artifact, oldest first. Recordings d…d and 9…9 are approved."""
-        linux = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+    def check_with_artifacts(self, attempts, block=None):
+        """Runs work-check for a Linux-only #410 (`block` when given) whose diagnostics-linux artifacts GitHub.recordings
+        itself reads, in GitHub's listing and zip shapes: `attempts(head)` gives (run, hour, zip members, workflow path,
+        commit or None for the head) per artifact, oldest first. Recordings d…d and 9…9 are approved."""
+        linux = block or LINUX_TABS
         feature = approved(node(410, "Feature", linux, children=[(411, "Task")], work_approval="Approved"))
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
         real = subprocess.run
@@ -1362,6 +1378,94 @@ class Uat(unittest.TestCase):
                        "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[420],
                                                                        script="diagnostics/keep-scroll.yaml"),
                        "002/diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None)])[0], 0, "(1)")
+
+    AMBIGUOUS = ("#410: the current Linux recording attempt of this change (Linux, run 501) cannot be identified (2 "
+                 "recording attempts of run 501 uploaded at 2026-12-26T11:00:00Z may each be Feature #410's, so which "
+                 "is its UAT is ambiguous), so UAT cannot pass on Linux.")
+
+    def probe(self, *sidecars):
+        """One probe artifact of run 501 holding each sidecar in its numbered folder (001/, 002/, ...), in that order."""
+        members = {"scripts.txt": "".join(f"diagnostics/script-{n}.yaml\n" for n in range(len(sidecars)))}
+        members.update({f"{n:03d}/diagnostics-linux.json": sidecar for n, sidecar in enumerate(sidecars, 1)})
+        return [(501, 11, members, self.CI, None)]
+
+    def test_a_sidecar_naming_the_feature_without_a_script_is_unidentified_never_another_script_s(self):
+        """A sidecar that names #410 but no script (missing or blank) is never read as another script's: newer than an
+        approved take, it is the current attempt and blocks, and the older approval never stands behind it, though its
+        own recording 9…9 is approved; beside the declared script's approved take in one probe it makes the two
+        ambiguous, in either folder order."""
+        for how in NO_SCRIPTS:
+            with self.subTest(how):
+                code, out = self.check_with_artifacts(lambda head: [
+                    (501, 11, {"diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None),
+                    (502, 12, {"diagnostics-linux.json": without_script(self.sidecar_json(head, "9" * 64), how)},
+                     self.CI, None)])
+                self.assertEqual(code, 1, out)
+                self.assertIn("#410: the current Linux recording attempt of this change (Linux, run 502) cannot be "
+                              "identified (its sidecar names Feature #410 but no script, so which script made it is "
+                              "unknown), so UAT cannot pass on Linux.", out)
+                for first in (True, False):
+                    def attempts(head, how=how, first=first):
+                        unknown = without_script(self.sidecar_json(head, "9" * 64), how)
+                        declared = self.sidecar_json(head, "d" * 64)
+                        return self.probe(*((unknown, declared) if first else (declared, unknown)))
+                    code, out = self.check_with_artifacts(attempts)
+                    self.assertEqual(code, 1, f"{how}, unknown first: {first}")
+                    self.assertIn(self.AMBIGUOUS, out)
+
+    def test_a_plan_without_a_script_authorizes_no_recording(self):
+        """#410's demonstration with its script missing or blank: no recording, approved or not and whatever its own
+        script, is its UAT, in either folder order."""
+        for name, plan in (("missing", ""), ("empty", '  script: ""\n'), ("spaces", '  script: "  "\n')):
+            for first in (True, False):
+                with self.subTest(name, first=first):
+                    def attempts(head, first=first):
+                        unknown = without_script(self.sidecar_json(head, "d" * 64), "missing")
+                        declared = self.sidecar_json(head, "9" * 64)
+                        return self.probe(*((unknown, declared) if first else (declared, unknown)))
+                    code, out = self.check_with_artifacts(attempts, LINUX_TABS.replace(DECLARED, plan))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("#410: its demonstration names no script, so no recording can be its UAT. Add the "
+                                  "agreed Diagnostics script as demonstration.script and approve it.", out)
+
+    def test_two_recordings_of_the_declared_script_in_one_attempt_are_ambiguous(self):
+        """Two numbered folders of one probe both hold #410's declared script, each recording approved: neither the
+        folder order nor the shared upload time picks one, in either order."""
+        for first in ("d", "9"):
+            with self.subTest(first=first):
+                second = "9" if first == "d" else "d"
+                code, out = self.check_with_artifacts(lambda head: self.probe(
+                    self.sidecar_json(head, first * 64), self.sidecar_json(head, second * 64)))
+                self.assertEqual(code, 1, out)
+                self.assertIn(self.AMBIGUOUS, out)
+
+    def test_one_declared_recording_among_unrelated_scripts_passes_in_any_folder(self):
+        """The declared script's approved take beside recordings of other scripts (one naming another Feature, one
+        naming #410 with another script) is #410's UAT wherever its folder is."""
+        def unrelated(head):
+            return [self.sidecar_json(head, "1" * 64, features=[420], script="diagnostics/keep-scroll.yaml"),
+                    self.sidecar_json(head, "e" * 64, script="diagnostics/tabs-extra.yaml")]
+        for place in range(3):
+            with self.subTest(folder=place + 1):
+                def attempts(head, place=place):
+                    sidecars = unrelated(head)
+                    sidecars.insert(place, self.sidecar_json(head, "d" * 64))
+                    return self.probe(*sidecars)
+                code, out = self.check_with_artifacts(attempts)
+                self.assertEqual(code, 0, out)
+
+    def test_an_unreadable_sidecar_beside_the_declared_take_is_ambiguous_in_either_folder(self):
+        """An unreadable sidecar is an attempt of unknown script and Features, current for every Feature on its system:
+        beside the declared script's approved take in one probe, the two are ambiguous, whichever folder comes first
+        (before, the declared take won when its folder came first)."""
+        for first in (True, False):
+            with self.subTest(unreadable_first=first):
+                def attempts(head, first=first):
+                    declared = self.sidecar_json(head, "d" * 64)
+                    return self.probe(*(("{not json", declared) if first else (declared, "{not json")))
+                code, out = self.check_with_artifacts(attempts)
+                self.assertEqual(code, 1, out)
+                self.assertIn(self.AMBIGUOUS, out)
 
     def test_a_sidecar_naming_another_system_blocks_instead_of_being_skipped(self):
         code, out = self.check_with_artifacts(lambda head: [
