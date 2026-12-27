@@ -2110,8 +2110,75 @@ jobs:
             --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --post | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
 
+  # Prepare (docs/feature-release-tracking-spec.html, "Prepare and Archive"): working's own copy of ci-prepare.yml works
+  # out this run's test history before the build needs it, reading the Azure archive read-only only for a lost ledger.
+  # It is called by its remote reference so a pull request's code never runs with its identity.
+  prepare:
+    uses: denice-aios/denice/.github/workflows/ci-prepare.yml@working
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+
+  # The test ledger (eng/test-ledger.py, spec 8.2): built once per attempt from this run's catalogs and results and the
+  # history Prepare passed, before the gate, so the release consumes exactly this file and the record job collects it.
+  # It has no Azure identity. A history it cannot complete fails it: a remaining gap is never dated or waived.
+  ledger:
+    needs: [prepare, plan, work-check, version, macos, windows, linux, target-tests, rust-gate]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read              # this run's artifacts and the work-check record (the ledger's source facts)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LEDGER: ${{ runner.temp }}/test-ledger
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0         # ancestry decides which earlier ledger this build compares with
+          filter: blob:none
+          persist-credentials: false
+      - name: Download the history Prepare passed
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ledger-history
+          path: ${{ runner.temp }}/ledger-history
+      - name: Download this attempt's test catalogs and results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: evidence-*
+          path: ${{ runner.temp }}/ledger-inputs
+      - name: Write this run's source facts (run and source parts of ci-record.json)
+        run: python3 -IB eng/ci-record.py --parts run,source --output "$RUNNER_TEMP/ci-record-source.json"
+      - name: Build the test ledger
+        run: |
+          set -euo pipefail
+          history="$RUNNER_TEMP/ledger-history"
+          inputs="$RUNNER_TEMP/ledger-inputs"
+          args=(--ci-record "$RUNNER_TEMP/ci-record-source.json" --candidates "$history/candidates.json")
+          [ -f "$history/archive-candidates.json" ] && args+=(--candidates "$history/archive-candidates.json")
+          while IFS= read -r catalog; do
+            rid=$(basename "$(dirname "$catalog")")
+            args+=(--catalog "$rid" "$catalog")
+          done < <(find "$inputs" -path '*/test-catalogs/*/*.json' | sort)
+          while IFS= read -r results; do
+            args+=(--results "$results")
+          done < <(find "$inputs" \( -name 'tests-*.json' -o -name 'rust-tests-*.json' \) | sort)
+          mkdir -p "$LEDGER"
+          python3 -IB eng/test-ledger.py build "${args[@]}" --recovered --out "$LEDGER/test-ledger.json"
+      - name: Keep the test ledger for the release and the record
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-ledger
+          path: ${{ env.LEDGER }}
+          if-no-files-found: warn
+          retention-days: 90
+
   gate:
-    needs: [plan, work-check, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
+    needs: [plan, work-check, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks, ledger]
     if: always() && github.event_name != 'workflow_dispatch'
     name: gate
     runs-on: ubuntu-latest
@@ -2130,6 +2197,7 @@ jobs:
           STAGE: ${{ needs.plan.outputs.stage }}
           PLAN: ${{ needs.plan.result }}
           WORK_CHECK: ${{ needs.work-check.result }}
+          LEDGER: ${{ needs.ledger.result }}
           # Every unit the plan considered, whether it ran here (scheduled) and its reused proof (hit), and this run's jobs.
           UNITS: ${{ needs.plan.outputs.units }}
           NEEDS: ${{ toJSON(needs) }}
@@ -2151,6 +2219,12 @@ jobs:
           if [ "$WORK_CHECK" = success ]; then verdict unit work-check PASS success "ran here"; else
             verdict unit work-check FAIL "$WORK_CHECK" "ran here"
             echo "::error::work-check did not succeed ($WORK_CHECK): its summary names each issue, the broken rule and the correction"
+            exit 1
+          fi
+          # The test ledger (the ledger job): this build's test history, complete or the run fails; never a warning.
+          if [ "$LEDGER" = success ]; then verdict unit ledger PASS success "ran here"; else
+            verdict unit ledger FAIL "$LEDGER" "ran here"
+            echo "::error::the test ledger did not succeed ($LEDGER): its log names each gap in the test history or problem"
             exit 1
           fi
           # A unit passes when its reused proof passed (if it has one) and its job succeeded here (if it ran here): a
@@ -2574,11 +2648,11 @@ jobs:
   # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
   # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
   release:
-    needs: [version, plan, restore, gate, macos, windows, linux]
+    needs: [version, plan, restore, gate, macos, windows, linux, ledger]
     # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
     # need to have succeeded, and the gate's GPU needs are skipped by design on some stages (gpu-windows outside
     # dev/main), which skipped the release on the first fast push (run 46448742849) though the gate was green.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ledger.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     runs-on: macos-latest
     # The archive's write identity (OIDC, a create-and-read-only role on the archive's container) is reachable only from
     # this environment, whose deployment branches are fast, dev and main. A pull request's code never runs here: the job
@@ -2653,6 +2727,11 @@ jobs:
         with:
           pattern: evidence-*
           path: evidence-artifacts
+      - name: Download the test ledger the ledger job built (the release consumes exactly that file)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-ledger
+          path: evidence-artifacts/test-ledger
       - name: Download the six .NET coverage records (for the release record)
         # No merge-multiple: each coverage-json-<rid> artifact lands in its own subdir, so a restored one keeps the
         # origin.json at its root that names the run which produced it.
@@ -3059,7 +3138,7 @@ jobs:
   # results, and records a part it cannot read as unavailable. It cannot know the attempt's own final outcome: GitHub's
   # completed attempt holds that.
   record:
-    needs: [plan, work-check, work-complete, restore, version, macos, windows, linux-media, linux, target-tests, rust-gate, types, coverage, probe-outcome, gate, gpu-linux, gpu-windows, gpu-proof-save, windows-start, windows-stop, linux-start, linux-stop, requirements, release-checks, backmerge-checks, devsetup-checks, release, release-proof-macos, release-proof-linux, release-proof-windows]
+    needs: [plan, work-check, work-complete, restore, version, macos, windows, linux-media, linux, target-tests, rust-gate, types, coverage, probe-outcome, ledger, gate, gpu-linux, gpu-windows, gpu-proof-save, windows-start, windows-stop, linux-start, linux-stop, requirements, release-checks, backmerge-checks, devsetup-checks, release, release-proof-macos, release-proof-linux, release-proof-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -3094,6 +3173,12 @@ jobs:
         with:
           pattern: diagnostics-{macos,linux,windows}
           path: ${{ runner.temp }}/result-artifacts/diagnostics
+      - name: Download this attempt's test ledger (the ledger job's file, never rebuilt here)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true  # a failed or cancelled ledger job may have left none; the record then names no ledger
+        with:
+          name: test-ledger
+          path: ${{ runner.temp }}/result-artifacts/ledger
       - name: Gather the result files for the record
         run: python3 -IB eng/release-archive.py gather --from "$RUNNER_TEMP/result-artifacts" --to "$RUNNER_TEMP/ci-record/results"
       - name: Write ci-record.json
