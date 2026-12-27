@@ -32,7 +32,8 @@ Layout (provisional), in one container:
                                        GitHub started it (date/<YYYY-MM-DD>, attempt.json run_started_at, else
                                        created_at, as GitHub gives it in UTC), written after the attempt's folder
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
-                                       test ledger, coverage and recording sidecars the release record lists
+                                       test ledger, coverage and recording sidecars the release record lists, each
+                                       matching the hash it lists (a recording's listed log stays out: NEVER)
   <repository>/commits/<sha>/<branch>/<run>-<attempt>/attempt.json
                                        the commit index, only with --commit-index (PENDING): for each archived push
                                        attempt whose record lists a ledger, a copy of its attempt.json under the commit
@@ -193,8 +194,22 @@ def required(folder, name, selection, problems):
         problems.append(f"{name} is not in {folder}; nothing is uploaded.")
 
 
+def unlisted_sidecar(recording):
+    """The problem when a recording entry of the release record does not list its sidecar, the .json beside its video,
+    by hash (eng/work/release.py SIDECAR_FIELD); none when it does. A listed sidecar is copied, like every result file,
+    only by the record's own listing (release.listed_files) and only when it matches the hash listed there."""
+    entry = recording if isinstance(recording, dict) else {}
+    name = Path(str(entry.get("asset"))).with_suffix(".json").name
+    sidecar = entry.get(release.SIDECAR_FIELD)
+    if isinstance(sidecar, dict) and sidecar.get("asset") == name and sidecar.get("sha256"):
+        return []
+    return [f"The record's recording {entry.get('asset')} does not list its sidecar {name} by hash; nothing is uploaded."]
+
+
 def select_release(dist, listing, tag):
-    """A published version's files, all required; an ArchiveError naming every missing or wrong one."""
+    """A published version's files, all required; an ArchiveError naming every missing or wrong one. Every file the
+    record lists is copied only when it matches the hash the record gives it; a listed binary, video or log (a recording's
+    result log diagnostics-<os>.txt, release.LOG_FIELD) stays out (NEVER) and is named as refused (finish)."""
     selection, problems = Selection(), []
     for folder, name in ((dist, release.RECORD), (dist, release.BUNDLE), (listing, LIST), (listing, LIST_BUNDLE)):
         required(folder, name, selection, problems)
@@ -227,7 +242,7 @@ def select_release(dist, listing, tag):
         else:
             selection.files[name] = path
     for recording in record.get("recordings") or []:
-        required(dist, Path(recording["asset"]).with_suffix(".json").name, selection, problems)
+        problems += unlisted_sidecar(recording)
     for name, path in selection.files.items():
         if RESULT.fullmatch(name):
             problems += shape_problems(path, name)

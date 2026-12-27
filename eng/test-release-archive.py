@@ -156,6 +156,9 @@ class ReleaseTests(ArchiveTests):
         # Reused results: the tests and coverage came from an earlier run, which each entry names as its origin.
         reused = {"run": EARLIER_RUN, "attempt": 1, "sha": "a" * 40}
         entry = lambda name, **more: {"file": name, "sha256": sha256(self.dist / name), "origin": reused, **more}
+        # A recording's sidecar and this build's result log, listed by hash inside its entry (eng/work/release.py
+        # SIDECAR_FIELD, LOG_FIELD).
+        listed = lambda name: {"asset": name, "sha256": sha256(self.dist / name)}
         self.record = {"schema": 1, "tag": TAG, "version": TAG,
                        "targets": {"linux-x64": {"asset": "denice-v0.2.117-pre-release+abc1234-linux-x64.zip",
                                                  "sha256": sha256(self.dist / "denice-v0.2.117-pre-release+abc1234-linux-x64.zip")}},
@@ -165,9 +168,11 @@ class ReleaseTests(ArchiveTests):
                        "rust_coverage": {"linux-x64": entry("rust-coverage-linux-x64.json", covered=1, testable=2)},
                        "test_ledger": entry("test-ledger.json"),
                        "recordings": [{"os": "linux", "asset": "diagnostics-linux.mp4",
-                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4")},
+                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4"),
+                                       "sidecar": listed("diagnostics-linux.json"), "log": listed("diagnostics-linux.txt")},
                                       {"os": "linux", "asset": f"{TAKE}.mp4", "sha256": sha256(self.dist / f"{TAKE}.mp4"),
-                                       "features": [410], "source": {"run": EARLIER_RUN, "attempt": 1, "head": "c" * 40}}],
+                                       "features": [410], "source": {"run": EARLIER_RUN, "attempt": 1, "head": "c" * 40},
+                                       "sidecar": listed(f"{TAKE}.json")}],
                        "evidence": {"asset": "evidence.zip", "sha256": sha256(self.dist / "evidence.zip")}}
         write_json(self.dist / "release-record.json", self.record)
         (self.dist / "release-record.json.cosign.bundle").write_text("record bundle\n", encoding="utf-8")
@@ -219,12 +224,63 @@ class ReleaseTests(ArchiveTests):
         (self.dist / f"{TAKE}.json").unlink()
         code, output = self.release()
         self.assertEqual(code, 1, output)
-        self.assertIn(f"PROBLEM {TAKE}.json is not in {self.dist}; nothing is uploaded.", output)
+        self.assertIn(f"PROBLEM {TAKE}.json, which the record lists, is not in {self.dist}; nothing is uploaded.", output)
         write_json(self.dist / f"{TAKE}.json", {"os": "windows"})
+        self.record["recordings"][1]["sidecar"]["sha256"] = sha256(self.dist / f"{TAKE}.json")
+        write_json(self.dist / "release-record.json", self.record)
         code, output = self.release()
         self.assertEqual(code, 1, output)
         self.assertIn(f"PROBLEM {TAKE}.json does not record os linux.", output)
         self.assertEqual(self.calls(), [])
+
+    def test_a_recording_sidecar_unlike_its_listed_hash_uploads_nothing(self):
+        """Revision 118: "Verify every listed supporting file by its hash"; the copy is checked against the signed record."""
+        for name in ("diagnostics-linux.json", f"{TAKE}.json"):
+            with self.subTest(name=name):
+                self.tearDown()
+                self.setUp()
+                write_json(self.dist / name, {**json.loads((self.dist / name).read_text(encoding="utf-8")), "changed": True})
+                code, output = self.release()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {name} does not match the record: sha256 {sha256(self.dist / name)}", output)
+                self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG} is not in the archive", output)
+                self.assertEqual(self.calls(), [])
+
+    def test_a_recording_that_does_not_list_its_sidecar_by_hash_uploads_nothing(self):
+        for case, spoil in (("no sidecar", lambda entry: entry.pop("sidecar")),
+                            ("no hash", lambda entry: entry["sidecar"].pop("sha256")),
+                            ("another file", lambda entry: entry["sidecar"].update(asset="diagnostics-linux.json"))):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                spoil(self.record["recordings"][1])
+                write_json(self.dist / "release-record.json", self.record)
+                code, output = self.release()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM The record's recording {TAKE}.mp4 does not list its sidecar {TAKE}.json by hash; "
+                              "nothing is uploaded.", output)
+                self.assertEqual(self.calls(), [])
+
+    def test_each_uploaded_sidecar_is_the_file_its_listed_hash_names(self):
+        code, output = self.release()
+        self.assertEqual(code, 0, output)
+        for recording in self.record["recordings"]:
+            sidecar = recording["sidecar"]
+            with self.subTest(name=sidecar["asset"]):
+                self.assertEqual(hashlib.sha256(self.contents(RELEASE + sidecar["asset"])).hexdigest(), sidecar["sha256"])
+
+    def test_the_build_log_the_record_lists_by_hash_stays_out_of_azure(self):
+        """The record lists this build's result log diagnostics-<os>.txt by hash (eng/work/release.py LOG_FIELD); the
+        archive's never list keeps every log out of Azure, so it is named as refused and never uploaded."""
+        module = archive_module()
+        self.assertIn(("diagnostics-linux.txt", sha256(self.dist / "diagnostics-linux.txt")),
+                      list(module.release.listed_files(self.record)))
+        self.assertEqual(dict(module.select_release(self.dist, self.listing, TAG).refused)["diagnostics-linux.txt"],
+                         "a binary, video or log, kept out of Azure")
+        code, output = self.release()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(RELEASE + "diagnostics-linux.txt", self.blobs())
+        self.assertIn("REFUSED diagnostics-linux.txt: a binary, video or log, kept out of Azure", output)
 
     def test_a_file_unlike_the_record_a_list_without_the_tag_or_a_result_without_its_origin_uploads_nothing(self):
         (self.dist / "coverage-linux-x64.json").write_text("changed after signing\n", encoding="utf-8")
