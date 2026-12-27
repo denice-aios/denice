@@ -294,6 +294,23 @@ class IssueCommand(unittest.TestCase):
                               node(412, "Task", TASK, parent=(410, "Feature")))
         self.assertNotIn("is locked", run(unlocked, "issue", "412")[1])
 
+    def test_the_issues_correcting_an_issue_are_noted(self):
+        """Section 6, links in both directions: the check finds the issues whose "corrects:" names the issue by
+        searching the blocks it already reads (workitem.corrected_by), and notes them without passing or failing
+        anything."""
+        corrected = [node(410, "Feature", TABS, children=[(411, "Task"), (412, "Task")]),
+                     node(411, "Task", TASK, parent=(410, "Feature"))]
+        correcting = [node(412, "Task", TASK.replace("tabs-r1", "tabs-r3") + "corrects: [411]\n", parent=(410, "Feature")),
+                      node(490, "Feature", OBVIOUS + "corrects: [410]\n")]
+        github = FakeGitHub(*corrected, *correcting)
+        for number, forward in ((410, 490), (411, 412)):
+            with self.subTest(number=number):
+                code, out = run(github, "issue", str(number))
+                self.assertIn(f"NOTE #{number} is corrected by #{forward} (\"corrects:\" names #{number}).", out)
+                self.assertEqual(code, run(FakeGitHub(*corrected), "issue", str(number))[0],
+                                 "the note passes or fails nothing")
+        self.assertNotIn("is corrected by", run(github, "issue", "490")[1])
+
     def test_missing_block(self):
         raw = node(410, "Feature", TABS)
         raw["body"] = "Just prose."

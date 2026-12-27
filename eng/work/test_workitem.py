@@ -666,6 +666,20 @@ class Corrections(unittest.TestCase):
         self.assertEqual(self.problems(self.feature_490("[450]")),
                          ["#490: a Feature corrects a Feature or one of its Tasks; #450 is a Bug."])
 
+    def test_the_issues_correcting_an_issue_are_found_by_searching_the_blocks(self):
+        """Links in both directions: "corrects points back; the website and the validator find the forward links by
+        searching blocks for corrects naming the issue, so several later changes can all refer to #411"."""
+        self.arrange(locked=False)
+        self.add(self.task_412())
+        self.add(self.feature_490("[410]"))
+        blocks = {number: workitem.read_block(item) for number, item in self.issues.items()}
+        self.assertEqual(workitem.corrected_by(411, blocks), [412])
+        self.assertEqual(workitem.corrected_by(410, blocks), [490])
+        self.assertEqual(workitem.corrected_by(490, blocks), [])
+        blocks[490] = {"corrects": [410, 411]}
+        blocks[491] = {"corrects": 411}
+        self.assertEqual(workitem.corrected_by(411, blocks), [412, 490], "a \"corrects:\" that is not a list names nothing")
+
 
 class SeparateTaskPullRequest(unittest.TestCase):
     """Section 4.2: a separate Task pull request's dated request and prior approval (requirement task-pr-exception).

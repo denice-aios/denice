@@ -284,6 +284,23 @@ def check_demonstration(n, plan, add):
                 "review.")
 
 
+def correction_targets(block):
+    """The issue numbers a block's "corrects:" names. An entry that is not a number, or a "corrects:" that is not a list,
+    names nothing here; check_block reports it."""
+    corrects = block.get("corrects")
+    if not isinstance(corrects, list):
+        return []
+    return [number for number in corrects if isinstance(number, int) and not isinstance(number, bool)]
+
+
+def corrected_by(number, blocks):
+    """The forward links of issue `number`: the other issues whose "corrects:" names it, in number order, found by
+    searching `blocks` ({issue number: denice-work block}). Only the back link is written ("Links in both directions:
+    corrects points back; the website and the validator find the forward links by searching blocks for corrects naming
+    the issue, so several later changes can all refer to #411")."""
+    return sorted(other for other, block in blocks.items() if other != number and number in correction_targets(block))
+
+
 def correction_problems(issue, block, lookup, people, trusted=lambda run, commit, attempt: True):
     """The problems with what an issue corrects (requirement revert-work: "Once a Feature is complete on working, any
     correction, replacement or reversal requires a new top-level Feature, even when the change affects only one of its
@@ -315,7 +332,7 @@ def correction_problems(issue, block, lookup, people, trusted=lambda run, commit
             problems.append(f"{n}: its parent Feature #{parent.number} is locked (it has its Development record), so "
                             f"new work on it is a new top-level Feature that corrects #{parent.number}, never a new Task "
                             "under it.")
-    corrects = [number for number in block.get("corrects") or [] if isinstance(number, int) and not isinstance(number, bool)]
+    corrects = correction_targets(block)
     for number in corrects:
         if number == issue.number:
             problems.append(f"{n}: an issue cannot correct itself; remove #{number} from \"corrects:\".")

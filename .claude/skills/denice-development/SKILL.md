@@ -130,6 +130,7 @@ Where a correction goes depends on how far the work has come. Using the spec's e
 
 - A Feature reaches Development when all its required work has merged into working and the required checks pass; CI then posts the `/denice development` comment, and the Feature's completed requirements are locked (`lock-at-development`). A published Alpha release already counts as shipped.
 - An edit to a locked requirement fails the validator; open a new Feature that corrects the old one instead.
+- Only the back link is written: `corrects:` on the new issue. `python3 eng/work/validate.py issue <n>` notes the issues whose `corrects:` names #<n>, found by searching the blocks; the note passes or fails nothing.
 - Define the correcting Task or Feature with the denice-work-definition skill, including its approval, before changing code.
 
 ## Before handing over

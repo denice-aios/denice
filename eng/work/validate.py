@@ -787,12 +787,13 @@ def blocks_by_number(issues):
     return blocks
 
 
-def requirement_owners(github, people, replace=None):
+def requirement_owners(github, people, replace=None, blocks=None):
     """workitem.name_owners over every issue (each one's readable block and approved texts) and every published release
     record (each delivered issue's requirement ids, held as that issue's though the issue is gone): (owner, problems).
-    `replace` is (issue, block) for an issue whose fresh copy and block the caller already holds."""
+    `replace` is (issue, block) for an issue whose fresh copy and block the caller already holds; `blocks` is
+    blocks_by_number of github.all_issues() when the caller has already read them."""
     issues = {issue.number: issue for issue in github.all_issues()}
-    blocks = blocks_by_number(issues.values())
+    blocks = dict(blocks) if blocks is not None else blocks_by_number(issues.values())
     if replace is not None:
         issues[replace[0].number], blocks[replace[0].number] = replace
     histories = {n: workitem.approved_history(issue, people) for n, issue in issues.items()}
@@ -835,7 +836,8 @@ def existing_issue(github, number):
 
 
 def check_issue(github, number, vocabulary, people, require_approval=False):
-    """(problems, notes) for one issue. Problems break a rule; notes explain ignored comments and the approval state."""
+    """(problems, notes) for one issue. Problems break a rule; notes explain ignored comments, the approval state and
+    the issues that correct this one (its forward links, workitem.corrected_by; they pass or fail nothing)."""
     issue = github.issue(number)
     try:
         block = workitem.read_block(issue)
@@ -850,7 +852,8 @@ def check_issue(github, number, vocabulary, people, require_approval=False):
         except WorkError:
             parent_block = None
     problems = workitem.check_block(issue, block, vocabulary, parent_block)
-    names = requirement_owners(github, people, replace=(issue, block))[1]
+    blocks = blocks_by_number(github.all_issues())
+    names = requirement_owners(github, people, replace=(issue, block), blocks=blocks)[1]
     problems += [p for p in names if p.startswith(f"#{number}:")]
     problems += workitem.check_locked(issue, block, github.ci_push_run)
     problems += workitem.correction_problems(issue, block, lambda n: existing_issue(github, n), people,
@@ -865,6 +868,10 @@ def check_issue(github, number, vocabulary, people, require_approval=False):
     else:
         notes.append(f"#{number}: the approved text is sha256:{approval.approved_hash}; the issue now reads "
                      f"sha256:{approval.current_hash}, awaiting approval.")
+    forward = workitem.corrected_by(number, blocks)
+    if forward:
+        notes.append(f"#{number} is corrected by {', '.join(f'#{other}' for other in forward)} (\"corrects:\" names "
+                     f"#{number}).")
     if require_approval:
         parent_approval = None
         if parent is not None and parent_block is not None:
