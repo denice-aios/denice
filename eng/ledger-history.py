@@ -24,17 +24,23 @@ Commands:
       GITHUB_REF_NAME. Exit 2, printing nothing, when it cannot be decided or is not a plain branch name (only
       A-Z a-z 0-9 . _ / -, no "..", no leading "-"), since Prepare fetches refs/heads/<branch> with it.
 
-  count-gaps --kind attempt|commits|history <gaps.json>
+  count-gaps --kind attempt|commits|history|unfinished <gaps.json>
       Prints how many gaps of that kind the file holds (0 for none), after fetch's shape check; exit 2 for a file
       that is not a gaps file. Prepare signs in to the archive only when the count of attempts is not 0.
 
   history --repository <owner/name> [--branch <branch>] --head <sha> --run <id> --attempt <n> --out <folder>
           [--git <checkout>] [--work <folder>]
       Lists the ledgers this run may compare with and works out its history, writing into --out:
-        candidates.json  every completed push run of .github/workflows/ci.yml on the branch in this repository (event,
-                         head_branch, path and repository: provenance), newest first, every attempt of each, read
-                         only through GitHub's API (gh api, gh run download) by its ci-record-<attempt> artifact, until
-                         the first readable ledger whose commit is an ancestor of --head. The commit of each run is
+        candidates.json  every push run of .github/workflows/ci.yml on the branch in this repository (event,
+                         head_branch, path and repository: provenance), in any state, newest first, every attempt of
+                         each but this one, read only through GitHub's API (gh api, gh run download) by its
+                         ci-record-<attempt> artifact, until the first readable ledger whose commit is an ancestor of
+                         --head and that records no unresolved gap. Each candidate carries GitHub's status and
+                         conclusion for the run's latest attempt ("github-status", "github-conclusion"; null for an
+                         earlier attempt) and "unfinished": "running" for the latest attempt of a run GitHub has not
+                         finished, "cancelled" for an attempt cancelled before it left a ledger (both with the status
+                         "lost"), else null; "lists-unfinished": true says the file is written so. The commit of
+                         each run is
                          GitHub's head_sha for it, never the artifact's word. "oldest" names the oldest of those push
                          runs GitHub still lists. The branch is by default base_branch: a
                          pull request's GITHUB_BASE_REF, a merge queue group's target branch, else the run's own branch.
@@ -81,6 +87,23 @@ the oldest push run GitHub still lists (at or after it, GitHub's listing is comp
 no gap; unless a run number is missing since the nearest ancestor's run, a run deleted on its own, which could have
 built any of them: then all of them are a gap), with a nearest or without; when no gap exists and there is no nearest, the run is the first to keep a ledger,
 existing-working-history. A commit the clone does not hold is a gap, never "no script".
+
+The unfinished build. An ancestor's push run that is still queued or running when this run lists its history, or whose
+latest attempt was cancelled before it left a ledger, between the nearest ancestor and HEAD, makes its commit a gap of
+kind "unfinished" naming the run, its number, the attempt and GitHub's status and conclusion: never "no build ran" there,
+and never this build's date for what that commit added. Nothing waits for it or fetches it (no wait, retry or archive
+read is approved): a build that lists the history after the run has finished reads its ledger as any other.
+
+The incomplete ledger. A ledger that records a gap it never resolved ("history": "history-gap") is not evidence that
+the history before it was complete, so it is never the nearest ancestor: the walk goes on past it to an older ledger,
+and when it lies between that ledger and HEAD it is a gap of kind "incomplete" naming its run and attempt, which fails
+the build (no date for anything added since the older ledger) until a successful rerun of that build writes a ledger on
+the same commit that records no gap. A rerun of the incomplete build itself (HEAD's own commit) is not stopped by it.
+
+Rollout. Prepare runs working's copy of this file and the ledger job its own run's, so the two may differ. An
+unfinished attempt is written with the status "lost", which an older ledger job reads as a gap too; and GitHub's
+candidates file from a Prepare without "lists-unfinished" is never taken as a complete listing, and its attempts that
+left no ledger are taken as possibly cancelled (read_candidates), so a run it missed is a gap, never "no build ran".
 """
 import argparse
 import base64
@@ -107,13 +130,33 @@ ANCESTOR, EXISTING, GAP = "ancestor", "existing-working-history", "history-gap"
 # A candidate's status (the candidates file).
 READABLE, NO_LEDGER, NO_RECORD, LOST = "ledger", "no-ledger", "no-record", "lost"
 STATUSES = (READABLE, NO_LEDGER, NO_RECORD, LOST)
+# GitHub's words for a run (its status and conclusion, which describe the run's latest attempt): a finished run, and an
+# attempt cancelled before it finished.
+COMPLETED, CANCELLED = "completed", "cancelled"
+# A candidate's "unfinished" (null for an attempt that finished): why its attempt gave its commit no build. RUNNING:
+# GitHub's status for it is not "completed" (queued, in_progress, waiting, requested, pending, or none given), so it has
+# no ledger yet; CANCELLED: GitHub's conclusion for it is "cancelled" and it left no ledger; UNRECORDED: it left no
+# ledger and its candidates file comes from a Prepare that recorded neither (one without LISTS_UNFINISHED), so it may
+# have been cancelled. An unfinished attempt's status is "lost", so a ledger job that predates "unfinished" reads it
+# as a gap too, never as an attempt that built nothing.
+RUNNING, UNRECORDED = "running", "unrecorded"
+UNFINISHED = (RUNNING, CANCELLED, UNRECORDED)
+# GitHub's candidates file says with this key (true) that it lists runs in any state and marks unfinished attempts; a
+# file without it lists completed runs only, so its listing is never taken as complete (read_candidates).
+LISTS_UNFINISHED = "lists-unfinished"
 # Where a candidates file comes from: GitHub's artifacts (history) or the Azure archive (fetch).
 GITHUB, ARCHIVE = "github", "archive"
 # The kinds of gap, by how CI recovers each: "attempt", an attempt GitHub lists whose ledger cannot be read, fetched
 # directly from the archive's runs/<run>/<attempt>/; "commits", ancestor commits that hold the script and that GitHub
 # lists no run for; "history", what only a deeper fetch of the history can settle, or two lines of history, which the
-# archive cannot recover. PROVISIONAL names.
-GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY = "attempt", "commits", "history"
+# archive cannot recover; "unfinished", an ancestor's attempt that has not finished (queued or running) or was
+# cancelled before it left a ledger, which nothing can recover now: no archive holds a ledger it never wrote, so it is
+# never fetched, and a later build reads the attempt once it has finished; "incomplete", an ancestor's ledger that
+# records a gap it never resolved (its "history" is "history-gap"), which is no baseline: only a successful rerun of
+# that build replaces it. PROVISIONAL names.
+GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, GAP_UNFINISHED, GAP_INCOMPLETE = ("attempt", "commits", "history", "unfinished",
+                                                                         "incomplete")
+GAP_KINDS = (GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, GAP_UNFINISHED, GAP_INCOMPLETE)
 # How many first-parent ancestors of HEAD the commit walk looks at, at most (PROVISIONAL): past it, nothing is looked up,
 # and what it could not reach stays a gap, never a first ledger.
 WALK_CAP = 500
@@ -259,26 +302,45 @@ def write_candidates(path, document):
 
 
 def known_status(candidate, where):
-    """Refused for a candidate whose status is not one of STATUSES: a misspelt status is never read as a ledger that
-    was not read."""
+    """Refused for a candidate whose status is not one of STATUSES, or whose "unfinished" is neither null nor one of
+    UNFINISHED or is set on a readable ledger: a misspelt status is never read as a ledger that was not read, nor a
+    misspelt unfinished as a finished build."""
     if candidate.get("status") not in STATUSES:
         raise Refused(f"{where}: run {candidate.get('run')} attempt {candidate.get('attempt')} has the status "
                       f"{candidate.get('status')!r}, not one of {', '.join(STATUSES)}")
+    unfinished = candidate.get("unfinished")
+    if unfinished is not None and (unfinished not in UNFINISHED or candidate["status"] == READABLE):
+        raise Refused(f"{where}: run {candidate.get('run')} attempt {candidate.get('attempt')} has the status "
+                      f"{candidate['status']!r} and unfinished {unfinished!r}, not null or one of "
+                      f"{', '.join(UNFINISHED)} on an attempt without a readable ledger")
+
+
+def as_listed(found, lists_unfinished):
+    """A candidate of GitHub's candidates file as this ledger reads it. A file from a Prepare that predates
+    LISTS_UNFINISHED did not say whether an attempt that left no ledger was cancelled: such an attempt is UNRECORDED, a
+    gap between the nearest ancestor and HEAD, never a build."""
+    if lists_unfinished or found.get("status") not in (NO_RECORD, NO_LEDGER) or found.get("unfinished") is not None:
+        return found
+    return dict(found, unfinished=UNRECORDED)
 
 
 def read_candidates(paths):
     """(every candidate of the candidates files, GitHub's and the archive's alike, each relative ledger path read
     against its file's folder; the commit of the oldest push run GitHub still lists, from GitHub's file, when its run
-    numbers show no deleted run since (run_numbers), or None)."""
+    numbers show no deleted run since (run_numbers), or None). GitHub's file ("source" "github") without
+    LISTS_UNFINISHED comes from a Prepare that listed completed runs only: a run still running is missing from it, so
+    its listing is never complete (no oldest), and its attempts that left no ledger are read through as_listed."""
     runs, oldest = [], None
     for path in paths:
         document = read_json(path, "the candidate ledgers")
         try:
+            lists_unfinished = document.get("source") != GITHUB or document.get(LISTS_UNFINISHED) is True
             numbers = document.get("run-numbers")
             if (isinstance(document.get("oldest"), dict) and oldest is None and isinstance(numbers, dict)
-                    and numbers.get("missing") == []):
+                    and numbers.get("missing") == [] and lists_unfinished):
                 oldest = document["oldest"]["commit"]
             for found in document["runs"]:
+                found = as_listed(found, lists_unfinished)
                 known_status(found, path)
                 ledger = found.get("ledger")
                 if ledger is not None and not Path(ledger).is_absolute():
@@ -293,7 +355,8 @@ def read_candidates(paths):
 
 def gap(kind, text, **where):
     """One piece of a gap: its kind (GAP_ATTEMPT with run, attempt and commit; GAP_COMMITS with commits, nearest first;
-    GAP_HISTORY) and its sentence."""
+    GAP_HISTORY; GAP_UNFINISHED with run, number, attempt, commit and GitHub's status and conclusion; GAP_INCOMPLETE
+    with run, attempt and commit) and its sentence."""
     return {"kind": kind, "text": text, **where}
 
 
@@ -301,9 +364,14 @@ def gap_line(piece):
     """A gap's GAP line, machine-readable up to " :: ": its kind and what to recover, then the sentence.
       GAP attempt run=<id> attempt=<n> commit=<sha> :: <sentence>
       GAP commits count=<n> nearest=<sha> :: <sentence>      (the commits are in the --gaps file)
-      GAP history :: <sentence>"""
-    if piece["kind"] == GAP_ATTEMPT:
+      GAP history :: <sentence>
+      GAP unfinished run=<id> number=<n> attempt=<n> status=<status> conclusion=<conclusion> commit=<sha> :: <sentence>
+      GAP incomplete run=<id> attempt=<n> commit=<sha> :: <sentence>"""
+    if piece["kind"] in (GAP_ATTEMPT, GAP_INCOMPLETE):
         where = f" run={piece['run']} attempt={piece['attempt']} commit={piece['commit']}"
+    elif piece["kind"] == GAP_UNFINISHED:
+        where = (f" run={piece['run']} number={piece['number']} attempt={piece['attempt']} status={piece['status']} "
+                 f"conclusion={piece['conclusion']} commit={piece['commit']}")
     elif piece["kind"] == GAP_COMMITS:
         where = f" count={len(piece['commits'])} nearest={piece['commits'][0]}"
     else:
@@ -314,7 +382,8 @@ def gap_line(piece):
 def read_gaps(path, limit=WALK_CAP):
     """(attempts [(run, attempt)], commits [sha]) to recover, in order, from a --gaps file. The file may come from a
     pull request's own run, so nothing in it is trusted beyond its shape: positive whole run and attempt numbers, full
-    commit hashes, and no more than `limit` of each; what the archive then holds is checked as always."""
+    commit hashes, and no more than `limit` of each; what the archive then holds is checked as always. A history or
+    unfinished piece names nothing to recover."""
     document = read_json(path, "a gaps file")
     attempts, commits = [], []
     try:
@@ -330,7 +399,7 @@ def read_gaps(path, limit=WALK_CAP):
                 if not all(isinstance(c, str) and COMMIT.fullmatch(c) for c in piece["commits"]):
                     raise ValueError("a commit that is not a full hash")
                 commits += [c for c in piece["commits"] if c not in commits]
-            elif piece["kind"] != GAP_HISTORY:
+            elif piece["kind"] not in GAP_KINDS:
                 raise ValueError(f"kind {piece['kind']!r}")
     except (KeyError, TypeError, ValueError) as error:
         raise Refused(f"{path} is not a gaps file: {error!r}") from error
@@ -444,15 +513,44 @@ def note(candidate, reason):
     return {"attempt": candidate["attempt"], "commit": candidate["commit"], "reason": reason, "run": candidate["run"]}
 
 
+def unfinished_gap(candidate):
+    """The GAP_UNFINISHED piece for an attempt whose "unfinished" is set, naming its run, number, attempt and GitHub's
+    status and conclusion for it."""
+    run, attempt, commit = candidate["run"], candidate["attempt"], candidate["commit"]
+    number, status, conclusion = (candidate.get("number"), candidate.get("github-status"),
+                                  candidate.get("github-conclusion"))
+    which = f"run {run} (number {number}) attempt {attempt} on {commit}, an ancestor of this build,"
+    why = {RUNNING: f"has not finished (GitHub's status: {status}): what that commit added has no build yet to date it",
+           CANCELLED: f"was cancelled before it left a ledger ({candidate.get('reason') or 'no reason given'}): it is "
+                      "no build of that commit, so what that commit added cannot be dated",
+           UNRECORDED: f"left no ledger ({candidate.get('reason') or 'no reason given'}) and the Prepare that listed it "
+                       "does not record whether it was cancelled: it is no build of that commit, so what that commit "
+                       "added cannot be dated"}[candidate["unfinished"]]
+    return gap(GAP_UNFINISHED, f"{which} {why}", run=run, number=number, attempt=attempt, commit=commit, status=status,
+               conclusion=conclusion)
+
+
+def incomplete_gap(candidate):
+    """The GAP_INCOMPLETE piece for an ancestor's verified ledger that records a gap it never resolved."""
+    run, attempt, commit = candidate["run"], candidate["attempt"], candidate["commit"]
+    return gap(GAP_INCOMPLETE, f"the ledger of run {run} attempt {attempt} ({commit}) records a gap it never resolved "
+                               f"({GAP}), so it is no baseline and what that build added cannot be dated from it: a "
+                               f"successful rerun of run {run} is required", run=run, attempt=attempt, commit=commit)
+
+
 def choose(candidates, head, current, is_ancestor, has_tool, first_parents, complete_from=None):
     """(nearest {candidate, ledger} or None, refused, lost, gap pieces): every candidate checked against HEAD. A
     candidate whose commit does not hold this script (has_tool False) never wrote a ledger: whatever became of its
     artifacts, it is no gap. A lost ledger is a gap only between the nearest ancestor and HEAD: the nearest ancestor's
     ledger carries everything before it. With no nearest, every ancestor candidate whose commit holds the script and has
-    no verified ledger is a gap (its run wrote a ledger, or should have). With a nearest or without, so are the
-    first-parent ancestors of HEAD since it that hold the script, that no candidate names, and that are older than the
-    oldest push run GitHub still lists (complete_from, its commit; unlisted_commits)."""
-    verified, refused, lost, unknown, unread = [], [], [], [], []
+    no verified ledger is a gap (its run wrote a ledger, or should have). A verified ledger that records an unresolved
+    gap is never the nearest. An unfinished attempt ("unfinished" set: queued or running, or cancelled or possibly
+    cancelled before it left a ledger) on an ancestor whose commit holds the script is a GAP_UNFINISHED gap between the
+    nearest ancestor and HEAD, and such an incomplete ledger a GAP_INCOMPLETE gap, with a nearest or without, unless it
+    is on HEAD's commit or the nearest's. With a nearest or without, the first-parent ancestors of HEAD since it that
+    hold the script, that no candidate names, and that are older than the oldest push run GitHub still lists
+    (complete_from, its commit; unlisted_commits) are a gap too."""
+    verified, incomplete, refused, lost, unknown, unread, unfinished = [], [], [], [], [], [], []
     for candidate in candidates:
         known_status(candidate, "a candidate")
         if (candidate["run"], candidate["attempt"]) == current:
@@ -469,7 +567,10 @@ def choose(candidates, head, current, is_ancestor, has_tool, first_parents, comp
             if ledger is None:
                 lost.append(dict(candidate, reason=why))
             else:
-                verified.append({"candidate": candidate, "ledger": ledger})
+                (incomplete if ledger.get("history") == GAP else verified).append({"candidate": candidate,
+                                                                                    "ledger": ledger})
+        elif candidate.get("unfinished") is not None:
+            unfinished.append(candidate)
         elif candidate["status"] == LOST:
             lost.append(candidate)
         else:
@@ -484,7 +585,8 @@ def choose(candidates, head, current, is_ancestor, has_tool, first_parents, comp
         else:
             gaps.append(gap(GAP_HISTORY, "the verified ancestor ledgers are on different lines of history ("
                             + ", ".join(sorted({v["candidate"]["commit"] for v in verified})) + "), so none is nearest"))
-    recovered = {(v["candidate"]["run"], v["candidate"]["attempt"]) for v in verified}
+    # An archived copy of an attempt's ledger that verifies stands in for its lost listing, whether complete or not.
+    recovered = {(v["candidate"]["run"], v["candidate"]["attempt"]) for v in verified + incomplete}
 
     def wrote_one(candidate):
         """Whether the candidate's commit holds the script; False adds nothing, None (not in the clone) is a gap."""
@@ -499,25 +601,51 @@ def choose(candidates, head, current, is_ancestor, has_tool, first_parents, comp
         gaps.append(gap(GAP_ATTEMPT, text, run=candidate["run"], attempt=candidate["attempt"],
                         commit=candidate["commit"]))
 
+    def since_nearest(candidate):
+        """Whether the candidate's attempt comes after the nearest ancestor (True when there is none), so the nearest's
+        ledger does not carry it; False when it is older, whose history the nearest's ledger carries; None, with a gap
+        of history, when the shallow clone cannot place it."""
+        if nearest is None:
+            return True
+        near = nearest["candidate"]
+        later = is_ancestor(near["commit"], candidate["commit"])
+        if later is None:
+            gaps.append(gap(GAP_HISTORY, f"the shallow clone cannot place {candidate['commit']} against "
+                                         f"{near['commit']}: fetch the history"))
+            return None
+        same = candidate["commit"] == near["commit"]
+        return later and not (same and (candidate["run"], candidate["attempt"]) < (near["run"], near["attempt"]))
+
     # Nearest first: recovery fetches them in this order and may stop at the first one it recovers.
     for candidate in sorted(lost, key=lambda c: (c["run"], c["attempt"]), reverse=True):
         if (candidate["run"], candidate["attempt"]) in recovered:
             continue  # an archived copy of the same attempt's ledger was added and verified
-        if nearest is not None:
-            near = nearest["candidate"]
-            same = candidate["commit"] == near["commit"]
-            later = is_ancestor(near["commit"], candidate["commit"])
-            if later is None:
-                gaps.append(gap(GAP_HISTORY, f"the shallow clone cannot place {candidate['commit']} against "
-                                             f"{near['commit']}: fetch the history"))
-                continue
-            if not later or (same and (candidate["run"], candidate["attempt"]) < (near["run"], near["attempt"])):
-                continue  # older than the nearest ancestor, whose ledger carries everything before it: no gap
-        if not wrote_one(candidate):
+        if not since_nearest(candidate) or not wrote_one(candidate):
             continue
         attempt_gap(candidate, f"the ledger of run {candidate['run']} attempt {candidate['attempt']} "
                                f"({candidate['commit']}) is lost: {candidate.get('reason') or 'unreadable'}; recover it "
                                "from the archive")
+
+    def undated(candidate):
+        """Whether what the candidate's commit added is undated for this build: it is between the nearest ancestor and
+        HEAD and holds the script. One on HEAD's commit or the nearest's builds the same tests as they do, and hides
+        nothing."""
+        if candidate["commit"] == head or (nearest is not None and candidate["commit"] == nearest["candidate"]["commit"]):
+            return False
+        return bool(since_nearest(candidate)) and wrote_one(candidate)
+
+    # An ancestor's attempt that is still queued or running, or left no ledger and was (or may have been) cancelled:
+    # what its commit added is undated, never "no build ran" and never this build's date.
+    for candidate in sorted(unfinished, key=lambda c: (c["run"], c["attempt"]), reverse=True):
+        if (candidate["run"], candidate["attempt"]) not in recovered and undated(candidate):
+            gaps.append(unfinished_gap(candidate))
+    # An ancestor's ledger that records an unresolved gap is no baseline (never nearest): it carries no evidence that
+    # the history before it was complete, and walking past it to an older ledger would give HEAD's date to what it
+    # added. So it is a gap naming its run and attempt, and only a successful rerun of that build (a ledger on the same
+    # commit that records no gap) replaces it.
+    for found in sorted(incomplete, key=lambda v: (v["candidate"]["run"], v["candidate"]["attempt"]), reverse=True):
+        if undated(found["candidate"]):
+            gaps.append(incomplete_gap(found["candidate"]))
     if nearest is None and not verified:
         for candidate in sorted(unread, key=lambda c: (c["run"], c["attempt"]), reverse=True):
             # An earlier attempt of this very commit that left no ledger hides no history: it built the same tests.
@@ -620,8 +748,9 @@ class GitHub:
         self.repo, self.work = repo, Path(work)
 
     def runs(self, branch):
+        """Every push run of ci.yml on the branch, in any state: finished, queued or running."""
         pages = gh_api(f"repos/{self.repo}/actions/workflows/{Path(CI_WORKFLOW).name}/runs"
-                       f"?branch={branch}&event=push&status=completed&per_page=100")
+                       f"?branch={branch}&event=push&per_page=100")
         return None if pages is None else [run for page in pages for run in page["workflow_runs"]]
 
     def runs_since(self, created):
@@ -650,12 +779,36 @@ def artifact_json(folder, name):
         return None
 
 
-def candidate(run, status, ledger_path=None, reason=None, attempt=None):
+def candidate(run, status, ledger_path=None, reason=None, attempt=None, unfinished=None):
     """One candidate: an attempt of a run as GitHub describes it (its id, run_number, head_sha and created_at; the
-    attempt is the run's run_attempt unless given), with what became of its ledger."""
-    return {"attempt": int(attempt or run["run_attempt"]), "commit": run["head_sha"], "created": run.get("created_at"),
+    attempt is the run's run_attempt unless given), with what became of its ledger, and why it gave its commit no build
+    when it did not finish (unfinished, one of UNFINISHED, or None). GitHub's status and conclusion describe the run's
+    latest attempt only, so an earlier attempt has neither (None)."""
+    attempt = int(attempt or run["run_attempt"])
+    latest = attempt == int(run.get("run_attempt") or 1)
+    return {"attempt": attempt, "commit": run["head_sha"], "created": run.get("created_at"),
+            "github-conclusion": run.get("conclusion") if latest else None,
+            "github-status": run.get("status") if latest else None,
             "ledger": None if ledger_path is None else str(ledger_path), "number": run.get("run_number"),
-            "reason": reason, "run": run["id"], "status": status}
+            "reason": reason, "run": run["id"], "status": status, "unfinished": unfinished}
+
+
+def finished_or_cancelled(found):
+    """The candidate as listed: one that left no ledger (no record, or a record that lists none) on an attempt GitHub
+    concludes "cancelled" becomes lost and CANCELLED, keeping why in its reason; any other stays as it is."""
+    if found["status"] not in (NO_RECORD, NO_LEDGER) or found["github-conclusion"] != CANCELLED:
+        return found
+    return dict(found, reason=f"cancelled ({found['status']}: {found['reason']})", status=LOST, unfinished=CANCELLED)
+
+
+def records_gap(path):
+    """Whether the ledger at path reads as one that records a gap it never resolved ("history" "history-gap"); a
+    ledger that does not read is left to choose, which finds it lost."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(document, dict) and document.get("history") == GAP
 
 
 def attempt_candidate(github, run, attempt, entries):
@@ -709,9 +862,13 @@ def base_branch(environ=os.environ):
 
 
 def list_candidates(github, branch, head, current, is_ancestor):
-    """The candidates file: the branch's completed push runs of ci.yml in this repository (provenance), newest first,
-    every attempt of each, until the first readable ledger whose commit is an ancestor of HEAD; and the oldest of those
-    push runs GitHub still lists ("oldest": its commit and run), from which on its listing is complete."""
+    """The candidates file: the branch's push runs of ci.yml in this repository (provenance), in any state, newest
+    first, every attempt of each but this one (`current`), until the first readable ledger whose commit is an ancestor
+    of HEAD and records no unresolved gap (records_gap: a ledger that does is no baseline, so the walk goes on past it);
+    and the oldest of those push runs GitHub still lists ("oldest": its commit and run), from which on its listing is
+    complete. A run GitHub has not finished (its status is not "completed") gives its latest attempt as lost and
+    RUNNING, read no further: it has no ledger yet; its earlier attempts finished and are read as any other. An attempt
+    GitHub concludes "cancelled" that left no ledger is lost and CANCELLED (finished_or_cancelled)."""
     runs = github.runs(branch)
     if runs is None:
         raise Refused(f"GitHub did not list the push runs of {branch}")
@@ -719,24 +876,30 @@ def list_candidates(github, branch, head, current, is_ancestor):
     oldest = min(trusted, key=lambda r: r["id"]) if trusted else None
     found = []
     for run in sorted(trusted, key=lambda r: r["id"], reverse=True):
+        latest = int(run.get("run_attempt") or 1)
+        attempts = [n for n in range(latest, 0, -1) if (run["id"], n) != current]
+        if attempts[:1] == [latest] and run.get("status") != COMPLETED:
+            found.append(candidate(run, LOST, reason=f"GitHub's status for it is {run.get('status')}, not {COMPLETED}",
+                                   attempt=latest, unfinished=RUNNING))
+            attempts = attempts[1:]
+        if not attempts:
+            continue
         entries = github.artifact_entries(run["id"])
         if entries is None:
-            found += [candidate(run, LOST, reason="GitHub did not list the run's artifacts", attempt=n)
-                      for n in range(int(run.get("run_attempt") or 1), 0, -1) if (run["id"], n) != current]
+            found += [candidate(run, LOST, reason="GitHub did not list the run's artifacts", attempt=n) for n in attempts]
             continue
         stop = False
-        for attempt in range(int(run.get("run_attempt") or 1), 0, -1):
-            if (run["id"], attempt) == current:
-                continue
-            candidate = attempt_candidate(github, run, attempt, entries)
-            found.append(candidate)
-            stop = stop or (candidate["status"] == READABLE and is_ancestor(candidate["commit"], head) is True)
+        for attempt in attempts:
+            read = finished_or_cancelled(attempt_candidate(github, run, attempt, entries))
+            found.append(read)
+            stop = stop or (read["status"] == READABLE and is_ancestor(read["commit"], head) is True
+                            and not records_gap(read["ledger"]))
         if stop:
             break
     return {"branch": branch, "head": head,
             "oldest": {"commit": oldest["head_sha"], "created": oldest.get("created_at"), "number": oldest.get("run_number"),
                        "run": oldest["id"]} if oldest else None,
-            "runs": found, "schema": SCHEMA, "source": GITHUB}
+            "runs": found, "schema": SCHEMA, "source": GITHUB, LISTS_UNFINISHED: True}
 
 
 def run_numbers(github, start, run_id):
@@ -991,7 +1154,7 @@ def main(argv=None, github=None, out=sys.stdout):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("base-branch", help="print the branch whose push runs hold this run's history")
     counting = commands.add_parser("count-gaps", help="print how many gaps of a kind a gaps file holds")
-    counting.add_argument("--kind", required=True, choices=(GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY))
+    counting.add_argument("--kind", required=True, choices=GAP_KINDS)
     counting.add_argument("gaps", help="history's gaps.json")
     listing = commands.add_parser("history", help="list the candidate ledgers and work out the history")
     listing.add_argument("--repository", required=True, help="the GitHub repository, owner/name")

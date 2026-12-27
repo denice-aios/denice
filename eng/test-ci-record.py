@@ -18,6 +18,7 @@ import json
 import shutil
 from pathlib import Path
 import tempfile
+import types
 import unittest
 
 _spec = importlib.util.spec_from_file_location("ci_record", Path(__file__).resolve().parent / "ci-record.py")
@@ -674,6 +675,22 @@ class ProbeBuildTargets(unittest.TestCase):
         expected = {"job": "linux", "top": "linux", "matrix": None, "needs": []}
         plan["units"]["build/linux"]["scope"]["rids"] = ["linux-x64", "linux-riscv64"]
         self.assertEqual(record.placed(expected, self.workflow.units, plan), ("linux", None))
+
+    def test_a_probe_s_rust_gate_leg_is_placed_on_its_runner_s_target(self):
+        """Only linux-x64 selected: the probe runs rust-gate/linux-x64's leg, rid linux-x64 on ubuntu-24.04
+        (.github/actions/ci-proof-plan/probe.py resolve), GitHub names the leg by those values, and the record places it
+        on linux-x64, not linux-arm64."""
+        request = record.probe.read_request("version: 1\nsource: {ref: HEAD}\nrun-type: pr\nsystems: [linux-x64]\n"
+                                            "diagnostics: none")
+        resolved = record.probe.resolve(request, record.load_yaml(ROOT / record.probe.CATALOG),
+                                        types.SimpleNamespace(commit="a" * 40))
+        plan = json.loads((PROBE_1674 / "plan.json").read_text(encoding="utf-8"))
+        plan["legs"]["rust-gate"] = [unit["matrix"] for unit in resolved["units"] if unit["job"] == "rust-gate"]
+        name = "rust-gate (linux-x64, ubuntu-24.04)"
+        names = [job for job in json.loads((PROBE_1674 / "jobs.json").read_text(encoding="utf-8")) if job != "rust-gate"]
+        found = {entry["name"]: entry for entry in mapped_records(names + [name], self.workflow, plan)}
+        self.assertEqual((found[name]["job"], found[name]["system"], found[name]["target"]),
+                         ("rust-gate", "linux", "linux-x64"))
 
     def test_an_ordinary_run_s_jobs_keep_the_ci_units_targets(self):
         """An ordinary plan's units record no scope, so the linux job keeps linux-arm64, the target it tests."""

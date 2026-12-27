@@ -365,6 +365,11 @@ def resolve(request, catalog, source):
         else:
             for rid, test_unit in tests.items():
                 add(f"coverage/{rid}", "coverage", upstream=(test_unit,))
+    # A per-target check leg (a matrix of its own rid and runner, no os: rust-gate's, one per target) runs when its
+    # target is selected, on its own runner. A per-OS check leg (os: devsetup-checks') runs on the runner of a selected
+    # system of its OS (CHECK_RUNNERS), and one whose matrix also names a target (rid) takes that runner's target with
+    # it, so its matrix values, DENICE_EXPECT_RID, the rust-coverage-<rid>.json it writes and the record's place() all
+    # name the system it ran on.
     runners = {os: select_runner(selected, *choices) for os, choices in CHECK_RUNNERS.items()}
     for check in CHECKS:
         if not include(check, baseline):
@@ -374,14 +379,15 @@ def resolve(request, catalog, source):
                 continue
             matrix = unit.get("matrix")
             extra = {}
-            if matrix and "rid" in matrix:
+            if matrix and "rid" in matrix and "os" not in matrix:
                 if matrix["rid"] not in selected:
                     continue
             elif matrix:
-                runner = runners[matrix["os"]]
-                if not runner:
+                chosen = runners[matrix["os"]]
+                if not chosen:
                     continue
-                extra["matrix"] = dict(matrix, runner=runner)
+                rid, runner = chosen
+                extra["matrix"] = dict(matrix, runner=runner, **({"rid": rid} if "rid" in matrix else {}))
             add(unit["id"], check, artifacts=[a["name"] for a in unit.get("artifacts", [])], extra=extra)
 
     for gpu, enabled in gpu_tests.items():
@@ -454,4 +460,5 @@ def system_units(names, catalog):
 
 
 def select_runner(systems, *choices):
-    return next((runner for rid, runner in choices if rid in systems), None)
+    """The first (rid, runner) of the choices whose rid is one of the systems, or None."""
+    return next(((rid, runner) for rid, runner in choices if rid in systems), None)

@@ -889,6 +889,130 @@ class CommitWalk(unittest.TestCase):
         self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
         self.assertEqual(test(document, P, REUSED)["introduced-unknown"], ledger.GAP, "never D's date")
 
+class UnfinishedBuilds(unittest.TestCase):
+    """B has a ledger and GitHub lists push runs back to A's with none missing, so with no run at C a test C added gets
+    D's date (CommitWalk). When C's push run is listed but has not finished, or its attempt was cancelled before it left
+    a ledger, C had no build to date that test from: a gap naming C's run, never D's date, and nothing waits for it."""
+
+    def assert_gap_never_ds_date(self, history, c_attempt, line):
+        gaps = history.work / "gaps.json"
+        code, document, err = history.build("D", [c_attempt, history.candidate("B")], oldest="A", gaps=gaps)
+        self.assertEqual((code, document), (3, None), err)
+        self.assertIn(line.format(commit=history.commits["C"]), err)
+        self.assertEqual(ledger.read_gaps(gaps), ([], []), "no attempt or commit for the archive to recover")
+        code, document, err = history.build("D", [c_attempt, history.candidate("B")], oldest="A", recovered=True)
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (1, ledger.GAP, 200), err)
+        self.assertEqual((test(document, P, REUSED)["introduced"], test(document, P, REUSED)["introduced-unknown"]),
+                         (None, ledger.GAP), "added at C: never D's date")
+        self.assertEqual(test(document, P, SEL)["introduced-unknown"], ledger.GAP, "D's own test waits too")
+        self.assertEqual(len(document["gaps"]), 1)
+        self.assertIn("gap after recovery", err)
+        return document
+
+    def test_overlap_c_still_running_is_a_gap_naming_its_run(self):
+        with History() as history:
+            history.chain("B")
+            self.assert_gap_never_ds_date(history, history.unfinished("C"),
+                                          "GAP unfinished run=300 number=4 attempt=1 status=in_progress conclusion=None "
+                                          "commit={commit} :: ")
+
+    def test_completion_the_next_build_after_c_finishes_takes_cs_dates(self):
+        """A pull request's run builds D while C's run is still running: its ledger has the gap. Pull request runs
+        are never candidates (only the branch's push runs are), so the next build lists C's finished run and its ledger,
+        and dates C's test from C and D's from D."""
+        with History() as history:
+            history.chain("B")
+            record = history.record("D", run=777000, pr=777)
+            code, document, err = history.build("D", [history.unfinished("C"), history.candidate("B")], oldest="A",
+                                                record=record, recovered=True, out=history.work / "pr.json")
+            self.assertEqual((code, test(document, P, REUSED)["introduced-unknown"]), (1, ledger.GAP), err)
+            code, _, err = history.build("C", [history.candidate("B"), history.candidate("A")])
+            self.assertEqual(code, 0, err)
+            code, document, err = history.build("D", [history.candidate("C"), history.candidate("B")], oldest="A")
+            facts_c, facts_d = history.facts("C"), history.facts("D")
+        self.assertEqual((code, document["history"], document["ancestor"]["run"], document["gaps"]),
+                         (0, "ancestor", 300, []), err)
+        self.assertEqual(test(document, P, REUSED)["introduced"], facts_c, "C's test keeps C's date")
+        self.assertEqual(test(document, P, SEL)["introduced"], facts_d)
+
+    def test_cancellation_c_cancelled_before_its_ledger_is_a_gap_never_a_build(self):
+        with History() as history:
+            history.chain("B")
+            cancelled = history.unfinished("C", why=ledger.CANCELLED, github_status="completed",
+                                           conclusion="cancelled")
+            self.assert_gap_never_ds_date(history, cancelled,
+                                          "GAP unfinished run=300 number=4 attempt=1 status=completed "
+                                          "conclusion=cancelled commit={commit} :: ")
+
+
+class IncompleteBaseline(unittest.TestCase):
+    """C builds while B's push run is still running, so C's ledger records a gap (history-gap). B then finishes. A
+    ledger known incomplete is no evidence that the history before it was complete: it is never a baseline, the build
+    after it fails naming it until C is rerun successfully, and skipping it never dates a test from a later build.
+    B's test here is the Rust release_outranks_its_own_pre_release, which D still has; D drops B's Shortcut."""
+
+    def gap_ledger_of_c(self, history):
+        history.chain("A")
+        code, document, err = history.build("C", [history.unfinished("B"), history.candidate("A")], recovered=True)
+        self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
+        for project, method in ((CORE, RO), (P, REUSED)):
+            self.assertEqual(test(document, project, method)["introduced-unknown"], ledger.GAP, method)
+        code, _, err = history.build("B", [history.candidate("A")])
+        self.assertEqual(code, 0, err)
+
+    def assert_no_date_since_a(self, document):
+        for project, method in ((CORE, RO), (P, REUSED), (P, SEL)):
+            entry = test(document, project, method)
+            self.assertEqual((entry["introduced"], entry["introduced-unknown"]), (None, ledger.GAP), method)
+        self.assertNotIn((P, WIN), {(entry["project"], entry["method"]) for entry in document["tests"]},
+                         "Shortcut came and went inside the gap (B added it, D dropped it) and A's ledger, the baseline, "
+                         "never had it: no entry, so no date")
+
+    def test_the_next_build_fails_naming_the_incomplete_ledger_and_gives_no_false_date(self):
+        with History() as history:
+            self.gap_ledger_of_c(history)
+            candidates = [history.candidate("C"), history.candidate("B"), history.candidate("A")]
+            code, document, err = history.build("D", candidates, oldest="A")
+            self.assertEqual((code, document), (3, None), err)
+            self.assertIn(f"GAP incomplete run=300 attempt=1 commit={history.commits['C']} :: ", err)
+            self.assertIn("a successful rerun of run 300 is required", err)
+            code, document, err = history.build("D", candidates, oldest="A", recovered=True)
+            facts_b = history.facts("B")
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (1, ledger.GAP, 200), err)
+        self.assertEqual(test(document, P, WIN)["introduced"], facts_b, "B's test is dated from B, its own build")
+        self.assertEqual(test(document, CORE, RO)["introduced"], facts_b)
+        for method in (REUSED, SEL):
+            self.assertEqual(test(document, P, method)["introduced-unknown"], ledger.GAP, "never D's date")
+
+    def test_skipping_the_incomplete_ledger_without_bs_result_gives_no_date(self):
+        with History() as history:
+            self.gap_ledger_of_c(history)
+            for listed in ([history.candidate("C"), history.unfinished("B"), history.candidate("A")],
+                           [history.candidate("C"), history.candidate("A")]):
+                code, document, err = history.build("D", listed, oldest="A", recovered=True)
+                self.assertEqual((code, document["history"], document["ancestor"]["run"]), (1, ledger.GAP, 100), err)
+                self.assert_no_date_since_a(document)
+
+    def test_a_successful_rerun_of_c_dates_b_from_b_and_c_from_c_and_is_the_next_baseline(self):
+        with History() as history:
+            self.gap_ledger_of_c(history)
+            code, document, err = history.build("C", [history.candidate("C"), history.candidate("B"),
+                                                      history.candidate("A")], attempt=2, oldest="A")
+            self.assertEqual((code, document["history"], document["ancestor"]["run"]), (0, "ancestor", 200), err)
+            self.assertEqual(test(document, P, WIN)["introduced"], history.facts("B"))
+            self.assertEqual(test(document, CORE, RO)["introduced"], history.facts("B"))
+            self.assertEqual(test(document, P, REUSED)["introduced"], history.facts("C", attempt=2))
+            candidates = [history.candidate("C", attempt=2), history.candidate("C"), history.candidate("B"),
+                          history.candidate("A")]
+            code, document, err = history.build("D", candidates, oldest="A")
+            facts = {name: history.facts(name) for name in "BD"}
+            facts_c2 = history.facts("C", attempt=2)
+        self.assertEqual((code, document["history"], document["ancestor"]), (0, "ancestor", {
+            "attempt": 2, "commit": facts_c2["commit"], "run": 300}), err)
+        self.assertEqual([test(document, P, method)["introduced"] for method in (WIN, REUSED, SEL)],
+                         [facts["B"], facts_c2, facts["D"]])
+
+
 class RustStory:
     """Builds of a Rust story from its sources: eng/fixtures/test-ledger/<story>/<build>/rust/ is each build's Rust
     workspace, read by eng/rust-test-monikers.py into the report the ledger takes, beside the build's nextest list and

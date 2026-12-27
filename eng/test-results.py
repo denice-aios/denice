@@ -35,10 +35,18 @@ own methods. Each carries:
   - origin: the run, attempt and commit that produced the run's results, as its project folder's origin.json says
     (eng/coverage_record.py project_origin); null when the run that writes this file produced them. It is kept for each
     run because two runs of one method can come from different builds: a reused project's results from an earlier run,
-    its always-run classes from this one.
+    its always-run classes from this one;
+  - skip-reason: for a skipped run, why the test was skipped ("Record explicit skip reasons separately"), the field
+    eng/rust-test-results.py writes for a Rust test: the reason the test's [Fact(Skip = ...)] or [Theory(Skip = ...)]
+    declares in its source, which the xUnit adapter reports for the NotExecuted result and the TRX logger writes as the
+    result's message (several distinct reasons of one run's results, in order, joined by "; "); null for any other
+    outcome, or a skip with no reason.
 No failure message is written. A TRX failure message is free text: xUnit's assertion text holds the values the test
 compared, and an exception's message can hold paths and test data. Nothing in the report marks a message as safe
-structured text, so none can be told safe, and the spec allows no logs, stack traces or test inputs.
+structured text, so none can be told safe, and the spec allows no logs, stack traces or test inputs. A skip reason is
+not runtime output: the xUnit version the tests use (xunit 2, Directory.Packages.props) has no dynamic skip, so the only
+skip is an attribute's constant, written in the test's source; the message of a result that is not NotExecuted is
+never read.
 
 Retries. eng/rerun-unstable-tests.py writes one JSON report per test run, into evidence/unstable-reruns/ for the test
 jobs and as evidence/unstable-reruns.json for the GPU hardware run (--reruns, a folder of reports or one report), and
@@ -122,7 +130,9 @@ class Refused(Exception):
 
 
 def read_report(path):
-    """Each result of one TRX report, in its order: (method, the name the runner reported, outcome)."""
+    """Each result of one TRX report, in its order: (method, the name the runner reported, outcome, skip reason). The
+    skip reason is a NotExecuted result's message (Output/ErrorInfo/Message), the reason its Skip attribute declares, or
+    None; no other result's message is read."""
     try:
         root = ElementTree.parse(path).getroot()
     except (ElementTree.ParseError, OSError) as error:
@@ -142,7 +152,8 @@ def read_report(path):
         if outcome is None:
             raise Refused(f"{path}: the result {result.get('testName')!r} has the outcome {result.get('outcome')!r}, "
                           f"which the TRX logger does not write for a test")
-        results.append((method, result.get("testName"), outcome))
+        reason = result.findtext(f"{NS}Output/{NS}ErrorInfo/{NS}Message") if outcome == "skipped" else None
+        results.append((method, result.get("testName"), outcome, reason.strip() or None if reason else None))
     return results
 
 
@@ -192,7 +203,7 @@ def rerun_outcome(failure, folder, report):
         return "failed"
     # The retry script's own match: the method, and for one case of a data-driven method, that case's name.
     case = failure["test"] if failure["test"] != failure["full_name"] else None
-    mine = [outcome for path in sorted(folder.rglob("*.trx")) for method, test, outcome in read_report(path)
+    mine = [outcome for path in sorted(folder.rglob("*.trx")) for method, test, outcome, _ in read_report(path)
             if method == failure["full_name"] and (case is None or test == case)]
     if not mine or any(outcome != "passed" for outcome in mine):
         raise Refused(f"{report} says the rerun of {failure['test']!r} passed, but the rerun's results in {folder} do "
@@ -434,25 +445,29 @@ def case_id(name):
     return "sha256:" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
 
 
-def run_result(method, origin, results):
-    """One test run's result of a method from its results there: [(name, first outcome, rerun outcome or None)]."""
+def run_result(method, origin, results, skip_reasons=()):
+    """One test run's result of a method from its results there: [(name, first outcome, rerun outcome or None)], and the
+    reasons its skipped results give (skip_reasons, in order)."""
     data_driven = len(results) > 1 or results[0][0] != method
     # A case is named by a hash of the name the runner reported: that name carries the data row's arguments, and the
     # spec allows no test inputs in the results. The hash still tells the same case apart from run to run.
     cases = sorted(({"attempts": attempts([first], [second] if second else []), "id": case_id(name),
                      "outcome": result_outcome(first, second)} for name, first, second in results),
                    key=lambda case: case["id"]) if data_driven else []
+    outcome = worst([result_outcome(first, second) for _, first, second in results])
+    reasons = list(dict.fromkeys(reason for reason in skip_reasons if reason))
     return {
         "attempts": attempts([first for _, first, _ in results], [second for _, _, second in results if second]),
         "cases": cases,
         "origin": origin,
-        "outcome": worst([result_outcome(first, second) for _, first, second in results]),
+        "outcome": outcome,
+        "skip-reason": "; ".join(reasons) if outcome == "skipped" and reasons else None,
     }
 
 
 def not_run(origin):
     """The result of a test run that selected a catalogued method and reported nothing for it: no attempt started."""
-    return {"attempts": [], "cases": [], "origin": origin, "outcome": "not-run"}
+    return {"attempts": [], "cases": [], "origin": origin, "outcome": "not-run", "skip-reason": None}
 
 
 def entries(runs, monikers, unavailable=()):
@@ -503,10 +518,11 @@ def build(rid, results, reruns, passes, projects, catalogs=(), selections=None, 
     methods, origins = {}, {}
     for (folder, name), path in sorted(reports.items()):
         origin = origins[folder] = coverage_record.project_origin(os.path.join(results, folder))
-        for method, test, first in read_report(path):
+        for method, test, first, reason in read_report(path):
             second = retried.get((folder, name, method, test)) if first == "failed" else None
-            found = methods.setdefault((folder, Path(name).stem, method), {"origin": origin, "results": []})
+            found = methods.setdefault((folder, Path(name).stem, method), {"origin": origin, "results": [], "skips": []})
             found["results"].append((test, first, second))
+            found["skips"].append(reason)
     if not methods:
         raise Refused(f"the TRX reports under {results} hold no test result, so there is no verdict")
 
@@ -520,7 +536,8 @@ def build(rid, results, reruns, passes, projects, catalogs=(), selections=None, 
             raise Refused(f"{folder} reported {method} in {test_pass}, but its filter does not select it: the evaluator "
                           "disagrees with the runner")
     # One entry per method: a reused project's always-run classes (<project>.always) are the project's own methods.
-    runs = [(folder.removesuffix(ALWAYS), method, test_pass, run_result(method, found["origin"], found["results"]))
+    runs = [(folder.removesuffix(ALWAYS), method, test_pass,
+             run_result(method, found["origin"], found["results"], found["skips"]))
             for (folder, test_pass, method), found in methods.items()]
     for (folder, test_pass), run_filters in filters.items():
         for method, test in known[folder.removesuffix(ALWAYS)].items():

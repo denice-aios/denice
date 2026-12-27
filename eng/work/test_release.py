@@ -685,6 +685,10 @@ COSIGN = shutil.which("cosign")
 
 
 LINUX_ONLY = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+# The agreed evidence of #410's approved exception, as its finishing pull request names it, and that file in CI's run.
+EXCEPTION_EVIDENCE = (f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json "
+                      f"sha256:{'7' * 64}")
+EXCEPTION_FILE = ("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007)
 KEEP_BODY = """Keep the scroll position
 
 Work:
@@ -847,6 +851,46 @@ class UatRecordings(unittest.TestCase):
         self.assertIn(f"approve the macOS recording sha256:{'e' * 12}… (macOS, run {UAT_RUN + 2})", out)
         code, out, _, _, _ = self.run_release(another_feature)
         self.assertEqual(code, 0, f"(1) {out}")
+
+    def exception_release(self, evidence_line, files):
+        """fast's Alpha delivering #410 with an approved exception (test_validate.EXCEPTION): its finishing pull request
+        #482 names its agreed evidence with `evidence_line` (none when None), and CI's live artifacts hold `files`
+        {(artifact, path, run): sha256} (FakeGitHub.evidence_file)."""
+        feature = approved(node(410, "Feature", test_validate.EXCEPTION, title="Restore all browser tabs",
+                                children=[(411, "Task")], work_approval="Approved"))
+        task = approved(node(411, "Task", TASK, title="Save the tab order", parent=(410, "Feature"), work_approval="Approved"))
+        body = FEATURE_BODY.replace("Impact:", f"{evidence_line}\n\nImpact:") if evidence_line else FEATURE_BODY
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            history.git("tag", "0.2.100-internal", history.base)
+            test_validate.working_with(history, merged(470, TASK_BODY), merged(482, body))
+            history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
+            github = release_github(history, feature, task)
+            github.evidence_files = files
+            return record(history, github, "fast", "0.2.104-internal", evidence)
+
+    def test_an_approved_exception_whose_evidence_still_matches_passes(self):
+        code, out, document = self.exception_release(EXCEPTION_EVIDENCE, {EXCEPTION_FILE: "7" * 64})
+        self.assertEqual(code, 0, out)
+        self.assertEqual([entry["issue"] for entry in document["delivered"]], [410])
+        self.assertIn("NOTE #410: its UAT is an approved exception, whose agreed evidence still matches; the release "
+                      "publishes no recording for it.", out)
+        self.assertEqual([entry for entry in document["recordings"] if entry["features"]], [],
+                         "no take: only this build's diagnostic")
+
+    def test_an_approved_exception_whose_evidence_is_gone_changed_or_unnamed_fails(self):
+        for name, line, files, wanted in (
+                ("gone", EXCEPTION_EVIDENCE, {},
+                 "#410: the agreed evidence evidence-rust-Linux/rust-coverage-linux-arm64.json (run 51200000007, attempt "
+                 "1) cannot be used: run 51200000007 has no live artifact evidence-rust-Linux."),
+                ("changed", EXCEPTION_EVIDENCE, {EXCEPTION_FILE: "8" * 64},
+                 f"#410: evidence-rust-Linux/rust-coverage-linux-arm64.json in run 51200000007 has sha256:{'8' * 12}…, "
+                 f"not the named sha256:{'7' * 12}…."),
+                ("unnamed", None, {EXCEPTION_FILE: "7" * 64}, "#410: the approved exception needs its agreed evidence")):
+            with self.subTest(name):
+                code, out, document = self.exception_release(line, files)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"PROBLEM The release cannot verify Feature #410's approved exception: {wanted}", out)
+                self.assertIsNone(document, "nothing is written")
 
     def test_a_later_unapproved_take_is_never_replaced_by_an_earlier_approved_one(self):
         """The newest take of the finishing pull request is current (work-check's rule); with no approval the release

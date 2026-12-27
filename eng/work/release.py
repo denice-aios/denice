@@ -582,7 +582,11 @@ def uat_recordings(github, delivered, entries, brought, dist, findings):
     (validate.current_recordings), passed and approved on the Feature issue (workitem.uat_problems; any problem there
     fails the release). Its artifact is found by the run and attempt its sidecar names and its video checked by SHA-256
     (verify_take); the video and its sidecar go into the dist folder as UAT_ASSET. A Feature whose demonstration is an
-    approved exception has no recording. Never another take in place of a missing one. Each entry is the record's
+    approved exception has no recording, but its agreed evidence is checked again ("The approved exception (approval
+    comment) is separate from the report; a missing report fails step 8"): the file the finishing pull request's
+    Evidence: line names must still be on GitHub in CI's run of that change with the named sha256 (validate.check_uat:
+    evidence_file and workitem.uat_problems), or the release fails. Never another take in place of a missing one. Each
+    entry is the record's
     recording entry {os, asset, sha256, features, source {run, attempt, head}}, features the delivered Features the take
     is approved for (one entry for a take approved for several)."""
     found = {}
@@ -592,14 +596,20 @@ def uat_recordings(github, delivered, entries, brought, dist, findings):
         n = item["issue"]
         feature = github.issue(n)
         block = workitem.read_block(feature)
-        if (block.get("demonstration") or {}).get("kind") == "exception":
-            findings.notes.append(f"#{n}: its UAT is an approved exception, so the release publishes no recording for it.")
-            continue
         pull = finishing_pull(feature, entries, brought)
         if pull is None:
             findings.problems.append(f"#{n}: the release finds no pull request in its range that finished Feature #{n}, so "
                                      "it cannot find the recordings approved for it. Never release a Feature without its "
                                      "approved UAT recordings.")
+            continue
+        if (block.get("demonstration") or {}).get("kind") == "exception":
+            problems = validate.check_uat(github, feature, block, pull["head_sha"], pull["number"],
+                                          pullrequest.read_work_block(pull["body"]).evidence)
+            findings.problems += [f"The release cannot verify Feature #{n}'s approved exception: {problem}"
+                                  for problem in problems]
+            if not problems:
+                findings.notes.append(f"#{n}: its UAT is an approved exception, whose agreed evidence still matches; the "
+                                      "release publishes no recording for it.")
             continue
         current = validate.current_recordings(github, feature, pull["head_sha"], pull["number"],
                                               (block.get("demonstration") or {}).get("script"))
