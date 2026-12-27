@@ -10,6 +10,9 @@ cosign, and checked against the push that publishes it.
   release.py verify --record <file> --bundle <file> --dist <folder> --commit <sha> --run <id> --attempt <n>
                     [--cosign <program>] -- <cosign verify-blob identity arguments>
       check the record's cosign signature, that its build is the publishing push, and every file it lists by its hash
+  release.py branch <tag>
+      print the one publishing branch whose release tag form the tag has (validate.release_branch, over TAG_FORMS), for
+      eng/check-release.sh; exit 1, saying why, when there is none
 
 --coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
 results, the evidence-rust-<rid> artifacts and the one that carries the build's test-ledger.json), one folder per
@@ -930,11 +933,17 @@ def main(argv=None, github=None, out=sys.stdout):
     check.add_argument("--bundle", required=True)
     check.add_argument("--dist", required=True)
     check.add_argument("--cosign", default="cosign")
+    which = commands.add_parser("branch", help="print the one publishing branch whose release tag form the tag has")
+    which.add_argument("tag")
     for command in (write, check):
         command.add_argument("--commit", required=True)
         command.add_argument("--run", required=True, type=int)
         command.add_argument("--attempt", required=True, type=int)
     args = parser.parse_args(argv)
+    if args.command == "branch":
+        branch, why = validate.release_branch(args.tag)
+        print(branch or why, file=out)
+        return 0 if branch else 1
     try:
         if args.command == "record":
             findings = record(args, github or validate.GitHub(), out)

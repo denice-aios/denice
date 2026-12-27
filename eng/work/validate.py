@@ -602,7 +602,8 @@ def cosign_verify(cosign, path, bundle, identity):
 
 def release_branch(tag):
     """(branch, None) for the one publishing branch whose release tag form the tag has (eng/work/release.py TAG_FORMS,
-    which release.py record holds every published tag to, and eng/check-release.sh pins), or (None, why)."""
+    which release.py record holds every published tag to), or (None, why): the one place the rule lives, which
+    eng/check-release.sh reads through `release.py branch`."""
     release = importlib.import_module("release")  # here, not at the top: release.py imports this module
     branches = [branch for branch, form in release.TAG_FORMS.items() if isinstance(tag, str) and form.fullmatch(tag)]
     if len(branches) != 1:

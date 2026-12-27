@@ -1106,6 +1106,37 @@ class UatRecordings(unittest.TestCase):
         self.assertNotIn("Feature #410's approved", out, "#410's takes still verify")
 
 
+class Branch(unittest.TestCase):
+    """release.py branch <tag>: the one publishing branch whose release tag form the tag has, worked out by
+    validate.release_branch (the rule work-check's release record check uses), which eng/check-release.sh reads."""
+
+    def branch(self, tag):
+        out = io.StringIO()
+        return release.main(["branch", tag], out=out), out.getvalue()
+
+    def test_each_channel_s_tag_names_its_branch(self):
+        for tag, branch in (("0.2.104-internal", "fast"), ("0.2.104-pre-release", "dev"), ("0.2.104", "main")):
+            with self.subTest(tag):
+                self.assertEqual(self.branch(tag), (0, f"{branch}\n"))
+                self.assertEqual(validate.release_branch(tag), (branch, None))
+
+    def test_a_tag_of_no_branch_s_form_names_none_and_says_why(self):
+        for tag in ("0.2.104-beta", "v0.2.104", "0.2.104-internal+abc1234", ""):
+            with self.subTest(tag):
+                code, out = self.branch(tag)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, f"{validate.release_branch(tag)[1]}\n")
+                self.assertIn("has no release tag form of fast, dev, main", out)
+
+    def test_the_command_runs_as_check_release_runs_it(self):
+        """eng/check-release.sh runs it with python3 -IB from anywhere, and reads the branch from its output."""
+        script = Path(release.__file__).resolve()
+        found = subprocess.run([sys.executable, "-IB", str(script), "branch", "0.2.104-pre-release"],
+                               capture_output=True, text=True, cwd=tempfile.gettempdir())
+        self.assertEqual((found.returncode, found.stdout), (0, "dev\n"), found.stderr)
+        self.assertIn('release.py" branch "$TAG"', (workitem.ROOT / "eng" / "check-release.sh").read_text(encoding="utf-8"))
+
+
 class Verify(unittest.TestCase):
     """The signed record checked as the release job checks it, with a throwaway key in place of the workflow identity."""
 

@@ -34,12 +34,11 @@ SIGNATURE_SOURCE="$REPO_ROOT/src/Denice.Updates/ReleaseSignature.cs"
 IDENTITY="$(sed -n 's/^ *@"\(\^https:.*\$\)";$/\1/p' "$SIGNATURE_SOURCE")"
 ISSUER="$(sed -n 's/.*GitHubActionsIssuer = "\(.*\)";$/\1/p' "$SIGNATURE_SOURCE")"
 # The release record's signer: ci.yml on the one branch that publishes the tag's channel, as the release job verifies it
-# (--certificate-identity <ci.yml>@<its ref>). The branch is the one whose tag form the tag has (eng/work/release.py
-# TAG_FORMS, which release.py record holds every published tag to); the pattern start is ReleaseSignature.cs's.
+# (--certificate-identity <ci.yml>@<its ref>). The branch is the one whose tag form the tag has, worked out once, by
+# `eng/work/release.py branch` (validate.release_branch over release.py TAG_FORMS, which release.py record holds every
+# published tag to and work-check's release record check uses); the pattern start is ReleaseSignature.cs's.
 WORKFLOW_START="$(sed -n 's/.*WorkflowPatternStart = @"\(.*\)";$/\1/p' "$SIGNATURE_SOURCE")"
-BRANCH="$(python3 -IB -c 'import sys; sys.path.insert(0, sys.argv[1]); import release
-print(" ".join(branch for branch, form in release.TAG_FORMS.items() if form.fullmatch(sys.argv[2])))' \
-  "$REPO_ROOT/eng/work" "$TAG" 2>&1)"
+if BRANCH="$(python3 -IB "$REPO_ROOT/eng/work/release.py" branch "$TAG" 2>&1)"; then BRANCH_FOUND=1; else BRANCH_FOUND=0; fi
 PINNED="$(grep -oE '"([0-9A-F]{2}:){31}[0-9A-F]{2}"' "$REPO_ROOT/src/Denice.Updates/DeniceSigningCertificates.cs" | tr -d '"' | paste -sd, -)"
 if command -v sha256sum >/dev/null 2>&1; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
 
@@ -91,8 +90,8 @@ pinned_mach_o() { # <path>: hardened runtime + leaf certificate pinned
   echo "== release-record.json =="
   if [ -z "$WORKFLOW_START" ]; then
     fail "could not read WorkflowPatternStart from $SIGNATURE_SOURCE: the release record's signer cannot be checked"
-  elif ! [[ "$BRANCH" =~ ^(fast|dev|main)$ ]]; then
-    fail "the tag $TAG has the form of no one publishing branch's tags ('$BRANCH'): the release record's signer cannot be checked"
+  elif [ "$BRANCH_FOUND" != 1 ]; then
+    fail "the tag $TAG has the form of no one publishing branch's tags ($BRANCH): the release record's signer cannot be checked"
   elif ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
     fail "the release's target commit is '$COMMIT', not a commit: the release record's signer cannot be checked"
   elif [ -f release-record.json ] && [ -f release-record.json.cosign.bundle ]; then
