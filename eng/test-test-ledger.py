@@ -76,11 +76,12 @@ class History(story.Story):
 
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
               out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None, oldest=None,
-              deleted=()):
+              deleted=(), artifacts=None):
         """Runs `build` for one of the story's builds; (exit code, ledger or None, error output). monikers is True for
         the fixture workspace's report, a path for another report, or False for none; rust_list replaces the build's
         own nextest list; oldest names the build of the oldest push run GitHub still lists, and deleted the run
-        numbers missing since the nearest ancestor's run (runs deleted on their own)."""
+        numbers missing since the nearest ancestor's run (runs deleted on their own); artifacts is the folder the
+        results' artifacts were downloaded into (by default the results' own folder: each file its own artifact)."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
         listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1,
@@ -103,8 +104,11 @@ class History(story.Story):
             arguments += ["--rust-list", "linux-x64", str(rust_list)]
         if monikers:
             arguments += ["--rust-monikers", str(self.monikers() if monikers is True else monikers)]
-        for path in results if results is not None else sorted(files.glob("*tests-*.json")):
+        results = list(results if results is not None else sorted(files.glob("*tests-*.json")))
+        for path in results:
             arguments += ["--results", str(path)]
+        if results:
+            arguments += ["--artifacts", str(artifacts or os.path.commonpath([str(Path(path).parent) for path in results]))]
         if recovered:
             arguments.append("--recovered")
         if gaps is not None:
@@ -548,8 +552,9 @@ class Gaps(unittest.TestCase):
 
 class ProvenLegs(unittest.TestCase):
     """A proven test leg skips its tests: its catalogs and results reach the ledger only in its evidence artifact,
-    restored from the proof's run with origin.json at the artifact's root (.github/ci-units.yml `ledger: true`). The
-    ledger job finds catalogs at */test-catalogs/<rid>/*.json and results as tests-<rid>.json, as here."""
+    restored from the proof's run with origin.json at the artifact's root (.github/ci-units.yml `ledger: true`), and
+    the test job's files under evidence/ in it, as the job uploads them. The ledger job finds catalogs at
+    */test-catalogs/<rid>/*.json and results as tests-<rid>.json, as here."""
     PROOF = {"run": 150, "attempt": 2, "sha": "f" * 40}
 
     def artifacts(self, history, proven):
@@ -557,12 +562,13 @@ class ProvenLegs(unittest.TestCase):
         origin.json. ([(rid, catalog)], [results])."""
         catalogs, results = [], []
         for rid in TARGETS:
-            folder = history.work / "ledger-inputs" / f"evidence-{rid}"
+            root = history.work / "ledger-inputs" / f"evidence-{rid}"
+            folder = root / "evidence"
             (folder / "test-catalogs" / rid).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(FIXTURE / "B" / f"catalog-{P}-{rid}.json", folder / "test-catalogs" / rid / f"{P}.json")
             shutil.copyfile(FIXTURE / "B" / f"tests-{rid}.json", folder / f"tests-{rid}.json")
             if rid in proven:
-                (folder / "origin.json").write_text(json.dumps(self.PROOF))
+                (root / "origin.json").write_text(json.dumps(self.PROOF))
             catalogs.append((rid, folder / "test-catalogs" / rid / f"{P}.json"))
             results.append(folder / f"tests-{rid}.json")
         return catalogs, results
@@ -571,7 +577,8 @@ class ProvenLegs(unittest.TestCase):
         with History() as history:
             history.build("A")
             catalogs, results = self.artifacts(history, proven)
-            code, document, err = history.build("B", [history.candidate("A")], catalogs=catalogs, results=results)
+            code, document, err = history.build("B", [history.candidate("A")], catalogs=catalogs, results=results,
+                                                artifacts=history.work / "ledger-inputs")
             self.assertEqual(code, 0, err)
             return document, history.facts("B")
 
@@ -594,8 +601,31 @@ class ProvenLegs(unittest.TestCase):
                 self.assertEqual((entry["first-run"]["run"], entry["first-run"]["attempt"]), (150, 2), entry["method"])
         self.assertEqual(test(ran, P, DUP)["first-run"]["run"], facts_b["run"], "run here, it first ran here")
 
+    def test_results_need_the_artifacts_folder_and_must_be_inside_it(self):
+        with History() as history:
+            history.build("A")
+            catalogs, results = self.artifacts(history, {"win-x64"})
+            arguments = ["build", "--ci-record", str(history.record("B")), "--candidates", str(history.work / "none.json"),
+                         "--out", str(history.work / "out.json"), "--git", str(history.git_dir), "--results", str(results[0])]
+            (history.work / "none.json").write_text(json.dumps(NO_ARCHIVED_LEDGER))
+            for more, wanted in (([], "--results needs --artifacts"),
+                                 (["--artifacts", str(history.work / "elsewhere")], "is not inside an artifact folder")):
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error):
+                    self.assertEqual(ledger.main(arguments + more), 2)
+                self.assertIn(wanted, error.getvalue())
+
 
 class Inputs(unittest.TestCase):
+    def test_a_candidate_with_a_misspelt_status_stops_the_build(self):
+        """Status "readable" (the real value is "ledger") once made the ledger fall back to existing-working-history
+        without a word: it is refused."""
+        with History() as history:
+            history.build("A")
+            code, document, err = history.build("B", [dict(history.candidate("A"), status="readable")])
+        self.assertEqual((code, document), (2, None), err)
+        self.assertIn("run 100 attempt 1 has the status 'readable'", err)
+
     def test_a_rust_test_whose_monikers_are_unavailable_is_a_problem(self):
         with History() as history:
             report = rust_test_monikers.read(FIXTURE / "rust")
@@ -634,7 +664,8 @@ class Inputs(unittest.TestCase):
             result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "build", "--ci-record", str(history.record("A")),
                                      "--candidates", str(listing), "--catalog", "linux-x64",
                                      str(FIXTURE / "A" / f"catalog-{P}-linux-x64.json"), "--results",
-                                     str(FIXTURE / "A/tests-linux-x64.json"), "--out", str(out), "--git", str(history.git_dir)],
+                                     str(FIXTURE / "A/tests-linux-x64.json"), "--artifacts", str(FIXTURE / "A"),
+                                     "--out", str(out), "--git", str(history.git_dir)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(ledger.shape_problems(json.loads(out.read_text())), [])
@@ -873,6 +904,155 @@ class RustRenames(RustStory, unittest.TestCase):
         self.assertEqual(test(document, CORE, SESSION + "duplicate_tabs")["introduced"], facts_c)
 
 
+
+ROUND_TRIP = FIXTURE / "rename-round-trip"
+TABS, EVERY_TAB, ORDER = f"{P}.RestoreTabsTests.ReopensTabs", f"{P}.RestoreTabsTests.ReopensEveryTab", f"{P}.RestoreTabsTests.KeepsOrder"
+RUST_TABS, RUST_EVERY_TAB = SESSION + "reopens_tabs", SESSION + "reopens_every_tab"
+
+
+class RenameRoundTrip(unittest.TestCase):
+    """eng/fixtures/test-ledger/rename-round-trip/: one C# test and one Rust test renamed there and back by explicit
+    markers, each build's inputs in <build>/ and the ledger it gives in expected/<build>.test-ledger.json (the website
+    reads the same files):
+      A  the first ledger: KeepsOrder, keeps_order and starts only
+      B  adds ReopensTabs (C#) and session::tests::reopens_tabs (Rust), Checks: tabs-r3
+      C  renames them to ReopensEveryTab / reopens_every_tab (RenamedFrom the first names)
+      D  renames them back (RenamedFrom the second names)
+      E  renames them to the second names again.
+    The test keeps B's identity, introduction and first run throughout; previous-names holds each earlier name once,
+    never the current name, oldest last use first. Two more stories (DeniceCloud: "An unambiguous explicit B → A rename
+    retains B's identity even when an unrelated old A existed. ... Never merge two identities based on a name. If the
+    same active name has conflicting claims, reject ambiguity."):
+      onto-removed/  after B, C drops ReopensTabs and adds ReopensEveryTab with no marker (a new test); D renames it,
+                     RenamedFrom ReopensEveryTab, to ReopensTabs: it keeps C's identity, and the removed ReopensTabs
+                     entry is replaced (its history stays in the ledgers of B and C)
+      ambiguous/     after B, kept-and-claimed keeps ReopensTabs and adds ReopensEveryTab RenamedFrom ReopensTabs;
+                     two-claims drops it and adds two tests both RenamedFrom it: each claim is refused.
+    The same for the Rust test. WRITE_EXPECTED=1 rewrites the expected files."""
+
+    def compare(self, documents, folder):
+        for name, document in documents.items():
+            expected = folder / "expected" / f"{name}.test-ledger.json"
+            if os.environ.get("WRITE_EXPECTED") == "1":
+                expected.parent.mkdir(exist_ok=True)
+                expected.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n")
+            with self.subTest(build=name):
+                self.assertEqual(document, json.loads(expected.read_text()))
+
+    def build(self, history, name, candidates, folder=None):
+        folder = folder or ROUND_TRIP / name
+        monikers = history.work / f"rust-monikers-{name}.json"
+        monikers.write_text(json.dumps(rust_test_monikers.read(folder / "rust")))
+        return history.build(name, candidates, catalogs=[("linux-x64", folder / f"catalog-{P}-linux-x64.json")],
+                             results=[folder / "tests-linux-x64.json", folder / "rust-tests-linux-x64.json"],
+                             rust_list=folder / "nextest-list-linux-x64.json", monikers=monikers)
+
+    def chain(self, history):
+        documents, done = {}, []
+        for name in "ABCDE":
+            code, documents[name], err = self.build(history, name, [history.candidate(before) for before in done])
+            self.assertEqual(code, 0, (name, err))
+            done.append(name)
+        return documents
+
+    def test_the_builds_give_the_expected_ledgers(self):
+        with History() as history:
+            documents = self.chain(history)
+        self.compare(documents, ROUND_TRIP)
+
+    def test_an_explicit_rename_onto_a_removed_name_keeps_the_renamed_tests_identity(self):
+        folder = ROUND_TRIP / "onto-removed"
+        with History() as history:
+            documents = {}
+            for name, inputs, before in (("A", ROUND_TRIP / "A", ""), ("B", ROUND_TRIP / "B", "A"),
+                                         ("C", folder / "C", "AB"), ("D", folder / "D", "ABC")):
+                code, documents[name], err = self.build(history, name, [history.candidate(b) for b in before], inputs)
+                self.assertEqual(code, 0, (name, err))
+            facts_b, facts_c = history.facts("B"), history.facts("C")
+        self.compare({name: documents[name] for name in "CD"}, folder)
+        for project, first, second in ((P, TABS, EVERY_TAB), (CORE, RUST_TABS, RUST_EVERY_TAB)):
+            with self.subTest(project=project):
+                old, new = test(documents["C"], project, first), test(documents["C"], project, second)
+                self.assertEqual((old["introduced"], old["removed"], new["introduced"], new["previous-names"]),
+                                 (facts_b, facts_c, facts_c, []), "C: the first test removed, the second a new test")
+                renamed = test(documents["D"], project, first)
+                self.assertEqual((renamed["introduced"], renamed["first-run"]["run"], renamed["previous-names"],
+                                  renamed["removed"]), (facts_c, RUNS["C"], [second], None),
+                                 "D: the name carries C's test, never B's history under the same name")
+                self.assertNotIn(second, [e["method"] for e in documents["D"]["tests"] if e["project"] == project])
+
+    def test_two_claims_on_one_name_are_refused(self):
+        cases = {"kept-and-claimed": ("names RenamedFrom {old!r}, which this build still has", EVERY_TAB, RUST_EVERY_TAB),
+                 "two-claims": ("all name RenamedFrom {old!r}", EVERY_TAB, RUST_EVERY_TAB)}
+        for case, (wanted, csharp, rust) in cases.items():
+            with self.subTest(case=case), History() as history:
+                self.build(history, "A", [])
+                self.build(history, "B", [history.candidate("A")])
+                code, document, err = self.build(history, "C", [history.candidate("A"), history.candidate("B")],
+                                                 ROUND_TRIP / "ambiguous" / case)
+                self.assertEqual(code, 1, err)
+                for project, method, old in ((P, csharp, TABS), (CORE, rust, RUST_TABS)):
+                    self.assertIn(wanted.format(old=old), err)
+                    claimed = test(document, project, method)
+                    self.assertEqual((claimed["introduced"], claimed["introduced-unknown"]), (None, ledger.UNRESOLVED),
+                                     "no history is given to either claim")
+
+    def test_there_and_back_keeps_the_first_identity_and_each_earlier_name_once(self):
+        with History() as history:
+            documents = self.chain(history)
+            introduced = history.facts("B")
+        for project, first, second in ((P, TABS, EVERY_TAB), (CORE, RUST_TABS, RUST_EVERY_TAB)):
+            with self.subTest(project=project):
+                start = test(documents["B"], project, first)
+                self.assertEqual((start["introduced"], start["first-run"]["run"]), (introduced, RUNS["B"]))
+                for name, method, previous in (("C", second, [first]), ("D", first, [second]), ("E", second, [first])):
+                    entry = test(documents[name], project, method)
+                    self.assertEqual((entry["introduced"], entry["first-run"], entry["previous-names"]),
+                                     (introduced, start["first-run"], previous), name)
+                    self.assertEqual([e["method"] for e in documents[name]["tests"] if e["project"] == project
+                                      and e["method"] in (first, second)], [method], "one entry, under the current name")
+
+    def test_a_chain_of_three_names_keeps_both_earlier_names_in_order(self):
+        rule = ledger.previous_names
+        self.assertEqual(rule({"previous-names": ["A"]}, "B", P, "C", "csharp"), ["A", "B"])
+        self.assertEqual(rule({"previous-names": ["A"]}, "B", P, "A", "csharp"), ["B"])
+        self.assertEqual(rule({"previous-names": ["A", "B"]}, "C", P, "B", "csharp"), ["A", "C"])
+        self.assertEqual(rule({"previous-names": ["B", "A"]}, "B", P, "C", "csharp"), ["A", "B"], "B's last use is the later")
+        self.assertEqual(rule({"previous-names": ["denice_core::" + RUST_TABS]}, RUST_EVERY_TAB, CORE, RUST_TABS, "rust"),
+                         [RUST_EVERY_TAB], "the current name qualified with its own crate is the current name")
+
+    def test_a_name_that_returns_without_a_marker_takes_no_earlier_history(self):
+        """B adds ReopensTabs; C drops it (removed); D lists it again with no RenamedFrom marker: a new test, never B's
+        dates or first run. The same name under another project is another test too."""
+        with History() as history:
+            self.build(history, "A", [])
+            self.build(history, "B", [history.candidate("A")])
+            code, removed, err = self.build(history, "C", [history.candidate("A"), history.candidate("B")], ROUND_TRIP / "A")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(test(removed, P, TABS)["removed"], history.facts("C"))
+            back = history.work / "D-inputs"
+            shutil.copytree(ROUND_TRIP / "B", back)
+            other = json.loads((back / f"catalog-{P}-linux-x64.json").read_text())
+            other["assembly"] = "Denice.Runtime.Tests"
+            other["tests"] = [entry for entry in other["tests"] if entry["method"] == TABS]
+            (back / "catalog-Denice.Runtime.Tests-linux-x64.json").write_text(json.dumps(other))
+            monikers = history.work / "rust-monikers-D.json"
+            monikers.write_text(json.dumps(rust_test_monikers.read(back / "rust")))
+            code, returned, err = history.build(
+                "D", [history.candidate(name) for name in "ABC"],
+                catalogs=[("linux-x64", back / f"catalog-{P}-linux-x64.json"),
+                          ("linux-x64", back / "catalog-Denice.Runtime.Tests-linux-x64.json")],
+                results=[back / "tests-linux-x64.json", back / "rust-tests-linux-x64.json"],
+                rust_list=back / "nextest-list-linux-x64.json", monikers=monikers)
+            self.assertEqual(code, 0, err)
+            facts_d = history.facts("D")
+        for project in (P, "Denice.Runtime.Tests"):
+            entry = test(returned, project, TABS)
+            self.assertEqual((entry["introduced"], entry["previous-names"], entry["renamed-from"], entry["removed"]),
+                             (facts_d, [], None, None), project)
+        self.assertEqual(test(returned, P, TABS)["first-run"]["run"], RUNS["D"], "its first run is D's, not B's")
+        self.assertEqual(test(returned, CORE, RUST_TABS)["introduced"], facts_d, "the Rust test the same way")
+
 class RustMoves(RustStory, unittest.TestCase):
     """A Rust test moved to another test binary keeps its history through a fully qualified RenamedFrom,
     <crate name>::<path within that binary>. eng/fixtures/test-ledger/rust-moves/:
@@ -1032,7 +1212,7 @@ class PerMethodResults(unittest.TestCase):
                                             "linux-x64": {"attempts": passed, "cases": [{"attempts": passed, "id": "sha256:1",
                                                                                           "outcome": "passed"}],
                                                           "origin": earlier, "outcome": "passed"}}}]}))
-            found = ledger.results([path])
+            found = ledger.results([path], path.parent)
         self.assertEqual(found[(P, K)], {"cases": {"sha256:1"},
                                          "runs": [("linux-x64", "passed", None), ("linux-x64", "passed", earlier)]})
         self.assertEqual(ledger.first_run(found[(P, K)]["runs"], {"run": 300, "attempt": 1}),

@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,31 @@ Work:
 Impact: denice-setup starts on Windows 11 ARM64.
 Verification: The release-proof job runs the installer on win-arm64.
 """
+
+
+class ReleaseGitHub(test_validate.FakeGitHub):
+    """FakeGitHub with GitHub's answers for the workflow run attempts a release checks restored evidence against
+    (actions/runs/<run>/attempts/<attempt>): self.attempts {(run, attempt): head_sha}; any other attempt does not exist.
+    Each read is logged in self.reads."""
+
+    def __init__(self, *nodes, **options):
+        super().__init__(*nodes, **options)
+        self.attempts, self.reads = {}, []
+
+    def rest(self, path, what):
+        match = re.fullmatch(r"actions/runs/(\d+)/attempts/(\d+)", path)
+        assert match, path
+        self.reads.append(path)
+        key = (int(match[1]), int(match[2]))
+        if key not in self.attempts:
+            raise validate.Unreadable(f"could not read {what} from GitHub: gh: Not Found (HTTP 404)")
+        return {"id": key[0], "run_attempt": key[1], "head_sha": self.attempts[key], "status": "completed"}
+
+
+def release_github(history, *nodes):
+    github = ReleaseGitHub(*nodes)
+    github.commits = history.commits
+    return github
 
 
 def tabs():
@@ -107,11 +133,12 @@ class Evidence:
                                     "run": {"id": RUN, "attempt": ATTEMPT, "job": "coverage"}}))
 
     @staticmethod
-    def test_results(path, rid, outcomes=("passed", "passed-on-retry", "skipped")):
+    def test_results(path, rid, outcomes=("passed", "passed-on-retry", "skipped"), run=RUN, attempt=ATTEMPT):
         """A target's test results, one method per outcome, each with its one run under it, as tests-<rid>.json
-        (eng/test-results.py) and rust-tests-<rid>.json (eng/rust-test-results.py) both hold them."""
+        (eng/test-results.py) and rust-tests-<rid>.json (eng/rust-test-results.py) both hold them, made by `run`'s
+        `attempt`."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"schema": 1, "target": rid, "run": {"id": RUN, "attempt": ATTEMPT, "job": "tests"},
+        path.write_text(json.dumps({"schema": 1, "target": rid, "run": {"id": run, "attempt": attempt, "job": "tests"},
                                     "tests": [{"project": "Denice.Tests", "method": f"Denice.Tests.T.M{i}", "outcome": outcome,
                                                "monikers": [], "runs": {"p": {"attempts": [], "cases": [], "origin": None,
                                                                               "outcome": outcome}}}
@@ -138,6 +165,14 @@ class Evidence:
         shutil.rmtree(self.root)
 
 
+def restore(evidence, artifact, rid, origin):
+    """The target's results artifact as the restore step leaves it: origin.json (run, attempt, sha) at its root, and the
+    results made by that run's attempt."""
+    run, attempt, sha = origin
+    (evidence.evidence / artifact / "origin.json").write_text(json.dumps({"run": run, "attempt": attempt, "sha": sha}))
+    Evidence.test_results(evidence.evidence / artifact / "evidence" / f"tests-{rid}.json", rid, run=run, attempt=attempt)
+
+
 def record(history, github, branch, tag, evidence, enforcement=ENFORCED):
     """Runs the record step for the push of the branch's tip; (exit code, output, record or None)."""
     out = io.StringIO()
@@ -155,7 +190,7 @@ def alpha(history, *nodes):
     history.git("tag", "0.2.100-internal", history.base)
     test_validate.working_with(history, merged(470, TASK_BODY), merged(482, FEATURE_BODY))
     history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
-    return history.github(*nodes)
+    return release_github(history, *nodes)
 
 
 class Record(unittest.TestCase):
@@ -204,7 +239,7 @@ class Record(unittest.TestCase):
             history.git("tag", "0.2.104-internal", history.tip("fast"))
             own = history.head(history.tip("fast"), "the installer fix made during the promotion")
             history.merge("dev", own, merged(501, FIX_BODY, base="dev"))
-            code, out, document = record(history, history.github(*tabs(), fix()), "dev", "0.2.117-pre-release", evidence)
+            code, out, document = record(history, release_github(history, *tabs(), fix()), "dev", "0.2.117-pre-release", evidence)
         self.assertEqual(code, 0, out)
         self.assertIn("Previous beta release: 0.2.100-pre-release", out, "an Alpha tag is never a Beta's previous release")
         self.assertEqual([(entry["issue"], entry["prs"]) for entry in document["delivered"]], [(410, [482]), (450, [501])])
@@ -217,7 +252,7 @@ class Record(unittest.TestCase):
             history.git("tag", "0.1.0", history.base)
             history.git("tag", "0.1.0-internal", history.base)
             history.merge("main", history.head(history.tip("main"), "the installer fix"), merged(600, FIX_BODY, base="main"))
-            code, out, document = record(history, history.github(fix()), "main", "0.1.1", evidence)
+            code, out, document = record(history, release_github(history, fix()), "main", "0.1.1", evidence)
         self.assertEqual(code, 0, out)
         self.assertEqual(document["delivered"], [{
             "issue": 450, "type": "Bug", "title": "The Windows ARM64 installer starts again",
@@ -233,7 +268,7 @@ class Record(unittest.TestCase):
             feature, task = tabs()
             feature["subIssues"]["nodes"].append({"number": 412, "issueType": {"name": "Task"}})
             other = approved(node(412, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
-            code, out, document = record(history, history.github(feature, task, other), "fast", "0.2.104-internal", evidence)
+            code, out, document = record(history, release_github(history, feature, task, other), "fast", "0.2.104-internal", evidence)
         self.assertEqual(code, 0, out)
         self.assertEqual((document["delivered"], document["history"]), ([], [{"issue": 411, "type": "Task", "parent": 410}]))
 
@@ -243,7 +278,7 @@ class Record(unittest.TestCase):
         with History() as history, Evidence("0.1.1+abc1234") as evidence:
             history.git("tag", "0.1.0", history.base)
             history.merge("main", history.head(history.tip("main"), "a change"), merged(600, FIX_BODY, base="main"))
-            code, out, document = record(history, history.github(cancelled), "main", "0.1.1", evidence)
+            code, out, document = record(history, release_github(history, cancelled), "main", "0.1.1", evidence)
         self.assertEqual(code, 0, out)
         self.assertEqual((document["delivered"], document["history"]), ([], [{"issue": 450, "type": "Bug"}]))
 
@@ -282,7 +317,7 @@ class Record(unittest.TestCase):
             item = validate.issue_from_graphql(feature)
             test_validate.ci_record(feature, workitem.completion_record(item, workitem.read_block(item), finished,
                                                                         51234567890, 1))
-            code, out, document = record(history, history.github(feature, task), "fast", "0.2.110-internal", evidence)
+            code, out, document = record(history, release_github(history, feature, task), "fast", "0.2.110-internal", evidence)
         self.assertEqual(code, 0, out)
         self.assertIn("Previous alpha release: 0.2.104-internal", out)
         self.assertEqual(document["delivered"], [])
@@ -304,7 +339,7 @@ class Record(unittest.TestCase):
                 item = validate.issue_from_graphql(raw)
                 test_validate.ci_record(raw, workitem.completion_record(item, workitem.read_block(item), later,
                                                                         51234567890, 1))
-            code, out, document = record(history, history.github(feature, task), "fast", "0.2.104-internal", evidence)
+            code, out, document = record(history, release_github(history, feature, task), "fast", "0.2.104-internal", evidence)
         self.assertEqual(code, 0, out)
         self.assertEqual(document["delivered"], [])
         self.assertIn({"issue": 410, "type": "Feature"}, document["history"])
@@ -338,12 +373,15 @@ class Record(unittest.TestCase):
                 rid, artifact = sorted(marked.items())[0]
                 (evidence.evidence / artifact / "origin.json").write_text(json.dumps({"run": 51100000000, "attempt": 2,
                                                                                       "sha": "f" * 40}))
+                Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid, run=51100000000, attempt=2)
                 github = alpha(history, *tabs())
+                github.attempts[(51100000000, 2)] = "f" * 40
                 code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
                 self.assertEqual(code, 0, out)
                 self.assertEqual(sorted(document["rust_tests"]), sorted(marked))
                 self.assertEqual(document["rust_tests"][rid]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
-                Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid, ("passed", "unavailable"))
+                Evidence.test_results(evidence.evidence / artifact / f"rust-tests-{rid}.json", rid, ("passed", "unavailable"),
+                                      run=51100000000, attempt=2)
                 (evidence.dist / release.RECORD).unlink()
                 code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
             self.assertEqual(code, 1)
@@ -352,9 +390,10 @@ class Record(unittest.TestCase):
     def test_reused_test_results_keep_their_origin(self):
         found = release.release_targets()
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
-            (evidence.evidence / found.tests["win-x64"] / "origin.json").write_text(
-                json.dumps({"run": 51100000000, "attempt": 2, "sha": "f" * 40}))
-            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            restore(evidence, found.tests["win-x64"], "win-x64", (51100000000, 2, "f" * 40))
+            github = alpha(history, *tabs())
+            github.attempts[(51100000000, 2)] = "f" * 40
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
         self.assertEqual(code, 0, out)
         self.assertEqual(document["tests"]["win-x64"]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
         self.assertEqual(document["tests"]["linux-arm64"]["origin"]["run"], RUN)
@@ -390,9 +429,14 @@ class Record(unittest.TestCase):
                  f"is the ledger of {'0' * 40}, not of"),
                 ("restored", lambda evidence, commit: (evidence.ledger("f" * 40, run=restored["run"], attempt=2),
                                                        (evidence.evidence / "test-ledger" / "origin.json").write_text(
-                                                           json.dumps(restored))), None)):
+                                                           json.dumps(restored))), None),
+                ("another run's on the same commit", lambda evidence, commit: evidence.ledger(commit, run=5170000001, attempt=1),
+                 f"test-ledger.json names run 5170000001 attempt 1 as its own, but it comes from run {RUN} attempt {ATTEMPT}."),
+                ("another attempt's", lambda evidence, commit: evidence.ledger(commit, attempt=1),
+                 f"test-ledger.json names run {RUN} attempt 1 as its own, but it comes from run {RUN} attempt {ATTEMPT}.")):
             with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
                 github = alpha(history, *tabs())
+                github.attempts[(restored["run"], 2)] = "f" * 40
                 change(evidence, history.tip("fast"))
                 code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
                 if wanted is None:
@@ -418,7 +462,10 @@ class Record(unittest.TestCase):
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             (evidence.coverage / "coverage-json-linux-x64" / "origin.json").write_text(json.dumps(restored))
             (evidence.evidence / "evidence-rust-Windows" / "origin.json").write_text(json.dumps(restored))
-            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            github = alpha(history, *tabs())
+            github.attempts[(5169000001, 3)] = "f" * 40
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+            reads = github.reads
             commit = history.tip("fast")
             copied = sorted(path.name for path in evidence.dist.glob("*coverage-*.json"))
             copy = evidence.dist / "coverage-linux-x64.json"
@@ -431,12 +478,73 @@ class Record(unittest.TestCase):
         self.assertEqual(document["rust_coverage"]["win-x64"]["origin"], restored)
         self.assertEqual(document["rust_coverage"]["linux-arm64"]["origin"], this_run)
         self.assertEqual(len(copied), 9, f"the six coverage records and three Rust records are copied for the release: {copied}")
+        self.assertEqual(reads, ["actions/runs/5169000001/attempts/3"], "one read per distinct run and attempt")
+
+    def test_unverifiable_provenance_fails(self):
+        """DeniceCloud: "Refuse unverifiable provenance". A restored result whose attempt never ran, or ran on another
+        commit than its origin names, and a results file whose own run block is not its origin's (or this run's, when
+        it was not restored), each fail the release, naming the file; nothing is written."""
+        found = release.release_targets()
+        win, mac = found.tests["win-x64"], found.tests["osx-x64"]
+        origin = (51100000000, 2, "f" * 40)
+        for name, change, attempts, wanted in (
+                ("an attempt that never ran", lambda e: restore(e, win, "win-x64", (51100000000, 9, "f" * 40)),
+                 {(51100000000, 2): "f" * 40},
+                 "tests-win-x64.json was restored from run 51100000000 attempt 9 (" + "f" * 40 + "), which GitHub does not "
+                 "show: could not read run 51100000000 attempt 9 from GitHub: gh: Not Found (HTTP 404)."),
+                ("a commit that does not exist", lambda e: restore(e, win, "win-x64", (51100000000, 2, "0" * 40)),
+                 {(51100000000, 2): "f" * 40}, "but that attempt ran on " + "f" * 40 + "."),
+                ("a restored file whose run block is another run's",
+                 lambda e: (restore(e, win, "win-x64", origin),
+                            Evidence.test_results(e.evidence / win / "evidence/tests-win-x64.json", "win-x64", run=1, attempt=1)),
+                 {(51100000000, 2): "f" * 40},
+                 "tests-win-x64.json names run 1 attempt 1 as its own, but it comes from run 51100000000 attempt 2."),
+                ("a file of this run whose run block is another run's",
+                 lambda e: Evidence.test_results(e.evidence / mac / "evidence/tests-osx-x64.json", "osx-x64", run=42, attempt=1),
+                 {}, f"tests-osx-x64.json names run 42 attempt 1 as its own, but it comes from run {RUN} attempt {ATTEMPT}.")):
+            with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                change(evidence)
+                github = alpha(history, *tabs())
+                github.attempts.update(attempts)
+                code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+                self.assertEqual(code, 1, out)
+                self.assertIn(wanted, out)
+                self.assertIsNone(document, "no record is written")
+
+    def test_a_selected_test_with_no_result_fails_and_an_unselected_one_does_not(self):
+        """DeniceCloud: "A test that was actually required and selected but has no result cannot satisfy the release
+        gate." not-run (eng/test-results.py: its run selected it and reported nothing) fails the release, in a target's
+        tests or Rust tests or a GPU hardware run's results; a method no run selected has no entry and passes."""
+        found = release.release_targets()
+        hardware = lambda e, outcomes: Evidence.test_results(e.evidence / "evidence-linux" / "evidence" /
+                                                             "hardware-tests-linux-x64.json", "linux-x64", outcomes)
+        for name, change, wanted in (
+                ("not-run in a target's tests",
+                 lambda e: Evidence.test_results(e.evidence / found.tests["osx-x64"] / "evidence/tests-osx-x64.json",
+                                                 "osx-x64", ("passed", "not-run")),
+                 f"tests-osx-x64.json records Denice.Tests Denice.Tests.T.M1 as not-run in run {RUN} attempt {ATTEMPT} (p): "
+                 "it was selected and reported nothing."),
+                ("not-run in a GPU hardware run", lambda e: hardware(e, ("not-run", "passed")),
+                 f"hardware-tests-linux-x64.json records Denice.Tests Denice.Tests.T.M0 as not-run in run {RUN}"),
+                ("a method no run selected", lambda e: (hardware(e, ("passed",)), Evidence.test_results(
+                    e.evidence / found.tests["osx-x64"] / "evidence/tests-osx-x64.json", "osx-x64", ("passed", "skipped"))),
+                 None)):
+            with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                change(evidence)
+                code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+                if wanted is None:
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual(document["tests"]["osx-x64"]["counts"], {"passed": 1, "skipped": 1})
+                else:
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(wanted, out)
+                    self.assertIsNone(document, "no record is written")
 
     def test_no_earlier_release_in_the_channel_fails(self):
         with History() as history, Evidence("0.2.117-pre-release+abc1234") as evidence:
             history.git("tag", "0.2.100-internal", history.base)
             history.merge("dev", history.head(history.tip("dev"), "a change"), merged(501, FIX_BODY, base="dev"))
-            code, out, _ = record(history, history.github(fix()), "dev", "0.2.117-pre-release", evidence)
+            code, out, _ = record(history, release_github(history, fix()), "dev", "0.2.117-pre-release", evidence)
         self.assertEqual(code, 1)
         self.assertIn("PROBLEM No earlier beta release is an ancestor of", out)
 
@@ -448,7 +556,7 @@ class Record(unittest.TestCase):
                 test_validate.working_with(history, merged(482, broken.replace("- #410 completes  tabs-r1 tabs-r3",
                                                                                "- #410 completes  tabs-r1 tabs-r3\n- #411 completes")))
                 history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
-                code, out, _ = record(history, history.github(*tabs()), "fast", "0.2.104-internal", evidence, enforcement)
+                code, out, _ = record(history, release_github(history, *tabs()), "fast", "0.2.104-internal", evidence, enforcement)
             self.assertEqual(code, code_wanted, out)
             self.assertIn(f"{prefix} PR #482: The description needs an \"Impact:\" line", out)
 
@@ -469,7 +577,7 @@ class Verify(unittest.TestCase):
         with History() as history:
             history.git("tag", "0.1.0", history.base)
             history.merge("main", history.head(history.tip("main"), "the installer fix"), merged(600, FIX_BODY, base="main"))
-            code, out, _ = record(history, history.github(fix()), "main", "0.1.1", self.evidence)
+            code, out, _ = record(history, release_github(history, fix()), "main", "0.1.1", self.evidence)
             self.commit = history.tip("main")
         self.assertEqual(code, 0, out)
         self.record = self.evidence.dist / release.RECORD

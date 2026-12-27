@@ -260,18 +260,83 @@ def asset(dist, name, findings, what):
     return {"asset": name, "sha256": file_sha256(path)}
 
 
-def origin(folder, this_run):
-    """Who produced an artifact: the run, attempt and commit its root origin.json names when it was restored from an
-    earlier run (.github/actions/ci-proof-restore; read by eng/ledger-history.py read_origin), else this run. Each must
-    name its run, attempt and full commit (ledger-history verified_origin), or the release fails."""
-    try:
-        found = test_ledger.history.read_origin(folder)
-        return test_ledger.history.verified_origin(this_run if found is None else found)
-    except test_ledger.history.Refused as error:
-        raise validate.Unreadable(f"{folder}: {error}") from error
+class Provenance:
+    """Who produced each artifact the release reads, checked before it is published ("Refuse unverifiable provenance";
+    "require exact source build ... for reused evidence"): this run, or the run, attempt and commit the artifact's root
+    origin.json names when it was restored from an earlier run (.github/actions/ci-proof-restore; read by
+    eng/ledger-history.py read_origin). Each must name its run, attempt and full commit (verified_origin), and a
+    restored artifact's attempt must exist on GitHub and have run on that commit (its head_sha): one read of
+    actions/runs/<run>/attempts/<attempt> per distinct run and attempt. A refusal is a problem naming the file."""
+
+    def __init__(self, github, this_run, findings):
+        self.github, self.this_run, self.findings, self.answers = github, this_run, findings, {}
+
+    def of(self, folder, what):
+        """(the origin of the artifact in `folder`, whether it was restored); `what` names the file read from it."""
+        try:
+            found = test_ledger.history.read_origin(folder)
+            verified = test_ledger.history.verified_origin(self.this_run if found is None else found)
+        except test_ledger.history.Refused as error:
+            raise validate.Unreadable(f"{folder}: {error}") from error
+        if found is not None:
+            self.check(verified, what)
+        return verified, found is not None
+
+    def check(self, found, what):
+        key = (found["run"], found["attempt"])
+        if key not in self.answers:
+            try:
+                self.answers[key] = self.github.rest(f"actions/runs/{key[0]}/attempts/{key[1]}",
+                                                     f"run {key[0]} attempt {key[1]}")
+            except validate.Unreadable as error:
+                self.answers[key] = error
+        answer = self.answers[key]
+        named = f"{what} was restored from run {key[0]} attempt {key[1]} ({found['sha']})"
+        if isinstance(answer, validate.Unreadable):
+            self.findings.problems.append(f"{named}, which GitHub does not show: {answer}. Never publish evidence whose "
+                                          "producer cannot be verified.")
+        elif not isinstance(answer, dict) or (answer.get("id"), answer.get("run_attempt")) != key:
+            self.findings.problems.append(f"{named}, but GitHub's answer is for another run or attempt.")
+        elif answer.get("head_sha") != found["sha"]:
+            self.findings.problems.append(f"{named}, but that attempt ran on {answer.get('head_sha')}.")
+
+    def same_run(self, document, source, path):
+        """Whether a results file or ledger names, in its own run block ({id, attempt}), the run and attempt its origin
+        names (this run's when it has no origin.json); the problem naming the file when not."""
+        own = field_of(document, "run", path)
+        named = (own.get("id"), own.get("attempt")) if isinstance(own, dict) else None
+        if named == (source["run"], source["attempt"]):
+            return True
+        self.findings.problems.append(f"{path} names run {named[0] if named else None} attempt "
+                                      f"{named[1] if named else None} as its own, but it comes from run {source['run']} "
+                                      f"attempt {source['attempt']}.")
+        return False
 
 
-def coverage_entries(folder, artifacts, pattern, this_run, dist, findings):
+def not_run(document, path):
+    """Each test the results file records as not-run (selected by its run's filter, nothing reported: eng/test-results.py),
+    by method and run, as release problems: a required, selected test with no result cannot satisfy the release. A
+    method no run selected has no entry and is not one of them."""
+    run = document.get("run") if isinstance(document.get("run"), dict) else {}
+    problems = []
+    for test in document.get("tests") or []:
+        if test.get("outcome") != "not-run":
+            continue
+        passes = sorted(name for name, entry in (test.get("runs") or {}).items() if entry.get("outcome") == "not-run")
+        problems.append(f"{path} records {test.get('project')} {test.get('method')} as not-run in run {run.get('id')} "
+                        f"attempt {run.get('attempt')} ({', '.join(passes) or 'no pass named'}): it was selected and "
+                        "reported nothing. Never publish without the required results.")
+    return problems
+
+
+def hardware_results(folder, findings):
+    """The GPU hardware runs' results (hardware-tests-<rid>.json, eng/test-results.py) among the evidence: none may
+    record a not-run test."""
+    for path in sorted(Path(folder).glob("**/hardware-tests-*.json")) if Path(folder).is_dir() else []:
+        findings.problems += not_run(read_json(path), path)
+
+
+def coverage_entries(folder, artifacts, pattern, provenance, dist, findings):
     """{rid: {covered, testable, file, sha256, origin}} from each target's coverage record at its artifact's root, each
     copied into the dist folder for the release to publish. Every target is required."""
     entries = {}
@@ -288,7 +353,7 @@ def coverage_entries(folder, artifacts, pattern, this_run, dist, findings):
         copy = Path(dist) / source.name
         shutil.copyfile(source, copy)
         entries[rid] = {"covered": field_of(document, "covered", source), "testable": field_of(document, "testable", source),
-                        "file": source.name, "sha256": file_sha256(copy), "origin": origin(source.parent, this_run)}
+                        "file": source.name, "sha256": file_sha256(copy), "origin": provenance.of(source.parent, source)[0]}
     return entries
 
 
@@ -313,12 +378,13 @@ def files_named(root, name):
     return sorted(path for path in Path(root).glob(f"**/{name}") if path.name == name) if Path(root).is_dir() else []
 
 
-def test_entries(folder, artifacts, pattern, this_run, dist, findings):
+def test_entries(folder, artifacts, pattern, provenance, dist, findings):
     """{rid: {file, sha256, origin, counts}} from each target's test results (`pattern`: tests-{rid}.json from
     eng/test-results.py, rust-tests-{rid}.json from eng/rust-test-results.py) in the artifact that carries them, each
     copied into the dist folder for the release to publish. Every target is required, and a release never carries a
-    failed or unavailable result: the gate stops that build before it gets here, so one here means the results are not
-    this build's."""
+    failed, unavailable or not-run result (not_run): the gate stops that build before it gets here, so one here means
+    the results are not this build's. The file's own run block must name the run and attempt that produced it
+    (Provenance)."""
     entries = {}
     for rid, artifact in sorted(artifacts.items()):
         root = Path(folder) / artifact
@@ -342,18 +408,24 @@ def test_entries(folder, artifacts, pattern, this_run, dist, findings):
             findings.problems.append(f"{found[0]} records {counts.get('failed', 0)} failed and {counts.get('unavailable', 0)} "
                                      f"unavailable tests on {rid}; a release carries only passing results.")
             continue
+        if counts.get("not-run"):
+            findings.problems += not_run(document, found[0])
+            continue
+        source, _restored = provenance.of(root, found[0])
+        if not provenance.same_run(document, source, found[0]):
+            continue
         copy = Path(dist) / found[0].name
         shutil.copyfile(found[0], copy)
-        entries[rid] = {"file": copy.name, "sha256": file_sha256(copy), "origin": origin(root, this_run),
+        entries[rid] = {"file": copy.name, "sha256": file_sha256(copy), "origin": source,
                         "counts": dict(sorted(counts.items()))}
     return entries
 
 
-def ledger_entry(folder, this_run, dist, findings):
+def ledger_entry(folder, provenance, dist, findings):
     """{file, sha256, origin} of the build's test ledger (eng/test-ledger.py), test-ledger.json in the one artifact under
     the folder that carries it, copied into the dist folder for the release to publish ("tests-<rid>.json and the
     ledger ... A release copies them into its record"). It is required, must have the ledger's shape, and must be the
-    ledger of the commit its origin names: this build's, or the earlier run's it was restored from."""
+    ledger of the commit, run and attempt its origin names: this build's, or the earlier run's it was restored from."""
     found = files_named(folder, test_ledger.LEDGER)
     if len(found) != 1:
         findings.problems.append(f"{folder} holds {len(found)} {test_ledger.LEDGER} files, not one, so the release would "
@@ -364,10 +436,16 @@ def ledger_entry(folder, this_run, dist, findings):
     if problems:
         findings.problems += problems
         return None
-    source = origin(Path(folder) / found[0].relative_to(folder).parts[0], this_run)
+    try:
+        root = test_ledger.history.artifact_root(folder, found[0])
+    except test_ledger.history.Refused as error:
+        raise validate.Unreadable(str(error)) from error
+    source, _restored = provenance.of(root, found[0])
     if document["commit"] != source["sha"]:
         findings.problems.append(f"{found[0]} is the ledger of {document['commit']}, not of {source['sha']}, the commit "
                                  "that produced it.")
+        return None
+    if not provenance.same_run(document, source, found[0]):
         return None
     copy = Path(dist) / found[0].name
     shutil.copyfile(found[0], copy)
@@ -384,7 +462,7 @@ def record(args, github, out):
     if version != tag:
         findings.problems.append(f"The version {args.version} is not the tag {tag} with build metadata.")
     tree = validate.git("rev-parse", f"{commit}^{{tree}}", what=f"read {commit}'s tree").strip()
-    this_run = {"run": args.run, "attempt": args.attempt, "sha": commit}
+    provenance = Provenance(github, {"run": args.run, "attempt": args.attempt, "sha": commit}, findings)
     delivered, history = [], []
     previous = previous_release(branch, tag, commit, findings)
     if previous is not None:
@@ -402,14 +480,16 @@ def record(args, github, out):
         "targets": targets,
         "delivered": delivered,
         "history": history,
-        "tests": test_entries(args.evidence, found.tests, "tests-{rid}.json", this_run, args.dist, findings),
-        "rust_tests": test_entries(args.evidence, found.rust_tests, "rust-tests-{rid}.json", this_run, args.dist, findings),
-        "test_ledger": ledger_entry(args.evidence, this_run, args.dist, findings),
-        "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", this_run, args.dist, findings),
-        "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", this_run, args.dist, findings),
+        "tests": test_entries(args.evidence, found.tests, "tests-{rid}.json", provenance, args.dist, findings),
+        "rust_tests": test_entries(args.evidence, found.rust_tests, "rust-tests-{rid}.json", provenance, args.dist, findings),
+        "test_ledger": ledger_entry(args.evidence, provenance, args.dist, findings),
+        "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", provenance, args.dist, findings),
+        "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", provenance, args.dist,
+                                          findings),
         "recordings": recordings(args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),
     }
+    hardware_results(args.evidence, findings)
     if not findings.problems:
         path = Path(args.out or Path(args.dist) / RECORD)
         path.write_text(json.dumps(document, sort_keys=True, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

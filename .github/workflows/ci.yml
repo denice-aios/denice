@@ -2172,7 +2172,9 @@ jobs:
           set -euo pipefail
           history="$RUNNER_TEMP/ledger-history"
           inputs="$RUNNER_TEMP/ledger-inputs"
-          args=(--ci-record "$RUNNER_TEMP/ci-record-source.json" --candidates "$history/candidates.json")
+          # Each artifact downloaded into a folder of its own: a restored one's origin.json is at its root, where the
+          # ledger reads it for its results' first runs (eng/ledger-history.py artifact_origin).
+          args=(--ci-record "$RUNNER_TEMP/ci-record-source.json" --candidates "$history/candidates.json" --artifacts "$inputs")
           [ -f "$history/archive-candidates.json" ] && args+=(--candidates "$history/archive-candidates.json")
           while IFS= read -r catalog; do
             rid=$(basename "$(dirname "$catalog")")
@@ -2742,6 +2744,14 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: evidence-*
+          path: evidence-artifacts
+      - name: Download this attempt's GPU hardware runs' test results (the release refuses any not-run among them)
+        # Each hardware-tests-<rid>-<attempt> artifact lands in its own subdir of evidence-artifacts, where release.py
+        # record reads every hardware-tests-*.json (eng/work/release.py hardware_results). The packaging step takes only
+        # evidence-<build> folders, so these are not packed into evidence.zip.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hardware-tests-*-${{ github.run_attempt }}
           path: evidence-artifacts
       - name: Download the test ledger the ledger job built (the release consumes exactly that file)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

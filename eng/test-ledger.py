@@ -132,8 +132,10 @@ shape_problems, choose, read_candidates = history.shape_problems, history.choose
 #       "introduced-unknown": null | "existing-working-history" | "history-gap" | "rename-unresolved",
 #       "kind": "fact" | "theory" | "test", "language": "csharp" | "rust",
 #       "method": the class's full name and the method (C#), the full test path (Rust),
-#       "monikers": [sorted], "previous-names": [each earlier name as its RenamedFrom marker wrote it, oldest first;
-#                     a Rust name from another binary is fully qualified, <crate name>::<path>],
+#       "monikers": [sorted], "previous-names": [each earlier name as its RenamedFrom marker wrote it, each name once
+#                     at its last use, oldest first, never the test's current name (PROVISIONAL until DeniceCloud
+#                     approves: A to B to A gives A ["B"], A to B to C gives C ["A", "B"]; previous_names); a Rust
+#                     name from another binary is fully qualified, <crate name>::<path>],
 #       "project": the test assembly (C#), the nextest binary id (Rust: crate, crate::test, crate::bin/name),
 #       "removed": null | {"attempt", "commit", "date", "pr", "run", "work"} | "unavailable", the build that no
 #                  longer listed it, its date that build's run.created,
@@ -247,17 +249,21 @@ def methods(catalogs, rust_lists, monikers, problems, rust_renames=None):
     return found
 
 
-def results(paths):
+def results(paths, artifacts=None):
     """{(project, method): {"cases": set, "runs": [(rid, outcome, origin)]}} from the targets' result files: each test
     run of a method, from its entry's runs (tests-<rid>.json and rust-tests-<rid>.json both hold one entry per method
-    with each run under it, eng/test-results.py entries). A results file restored with its artifact from the run that
-    produced it (a proven leg: .github/actions/ci-proof-restore) has origin.json beside it, at the artifact's root: a
-    test that file says ran in its own run (origin null) ran in that origin's run and attempt, never in this build's
-    (test-origin). A test's own origin, from a project reused there, stays."""
+    with each run under it, eng/test-results.py entries). Each file sits in an artifact downloaded into `artifacts`
+    (the .NET results under evidence/ in it). An artifact restored from the run that produced it (a proven leg:
+    .github/actions/ci-proof-restore) has origin.json at its root (ledger-history artifact_origin, as the release record
+    reads it): a test that file says ran in its own run (origin null) ran in that origin's run and attempt, never in
+    this build's (test-origin). A test's own origin, from a project reused there, stays."""
+    if paths and artifacts is None:
+        raise Refused("--results needs --artifacts, the folder the artifacts were downloaded into: a restored result's "
+                      "origin.json is at its artifact's root")
     found = {}
     for path in paths:
         document = read_json(path, "a test results file")
-        restored = history.read_origin(Path(path).parent)
+        restored = history.artifact_origin(artifacts, path)
         try:
             rid = document["target"]
             for test in document["tests"]:
@@ -333,6 +339,16 @@ def entry(project, method, found, result, previous=None):
         "renamed-from": found["renamed-from"],
         "targets": sorted(found["targets"]),
     }
+
+
+def previous_names(former, renamed_from, project, method, language):
+    """The renamed test's previous-names (PROVISIONAL rule, until DeniceCloud approves it): the former entry's earlier
+    names and then the name it is renamed from (as its marker writes it), each name once, at its last use, oldest first,
+    and never the test's own current name (a Rust name also counts as the current one when it is the current path
+    qualified with its own binary's crate name). A to B to A gives A ["B"]; A to B to C gives C ["A", "B"]."""
+    own = {method} | ({f"{crate_name(project)}::{method}"} if language == "rust" and crate_name(project) else set())
+    names = [name for name in list(former.get("previous-names") or []) + [renamed_from] if name not in own]
+    return [name for i, name in enumerate(names) if name not in names[i + 1:]]
 
 
 def rename_scope(project, language):
@@ -460,7 +476,7 @@ def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, gi
             else:
                 former = ancestor_tests[source]
                 current = entry(*key, found, result, former)
-                current["previous-names"] = list(former.get("previous-names") or []) + [found["renamed-from"]]
+                current["previous-names"] = previous_names(former, found["renamed-from"], *key, found["language"])
         elif history == "ancestor":
             current = entry(*key, found, result, {"introduced": introduction(facts_, sorted(found["monikers"]))})
         else:
@@ -510,7 +526,7 @@ def build(args):
     problems += rename_problems
     present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list],
                       read_monikers(args.rust_monikers), problems, rust_renames)
-    outcomes = results(args.results)
+    outcomes = results(args.results, args.artifacts)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
                                            tool_check(args.git), first_parent_walk(args.git), oldest)
     document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,
@@ -535,6 +551,8 @@ def main(argv=None):
                          help="a target's cargo nextest list JSON")
     writing.add_argument("--rust-monikers", help="eng/rust-test-monikers.py's output")
     writing.add_argument("--results", action="append", default=[], help="a tests-<rid>.json or rust-tests-<rid>.json")
+    writing.add_argument("--artifacts", help="the folder the --results files' artifacts were downloaded into, each "
+                                             "artifact a folder of its own (required with --results)")
     writing.add_argument("--recovered", action="store_true", help="the gap was recovered once; assign no date over one")
     writing.add_argument("--gaps", help="on a gap (exit 3), the gaps file to write for recovery: each piece's kind, the "
                                         "attempts and commits to recover, and its sentence")

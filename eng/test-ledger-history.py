@@ -372,6 +372,23 @@ class Candidates(unittest.TestCase):
         self.assertIn("GitHub did not list the push runs of working", error.getvalue())
 
 
+class Statuses(unittest.TestCase):
+    """A candidate's status is one of history.STATUSES; a misspelt one is refused, never read as a ledger not read."""
+
+    def test_an_unknown_status_is_refused_where_candidates_are_read_and_chosen(self):
+        with Story() as story:
+            misspelt = dict(story.candidate("B"), status="readable")
+            listing = story.work / "candidates.json"
+            history.write_json(listing, {"runs": [story.candidate("A"), misspelt], "schema": 1})
+            with self.assertRaisesRegex(history.Refused, "run 200 attempt 1 has the status 'readable', not one of "
+                                                         "ledger, no-ledger, no-record, lost"):
+                history.read_candidates([listing])
+            with self.assertRaisesRegex(history.Refused, "has the status 'readable'"):
+                story.choose("D", [misspelt])
+            history.write_json(listing, {"runs": [story.candidate("A")], "schema": 1})
+            self.assertEqual(len(history.read_candidates([listing])[0]), 1)
+
+
 class Choose(unittest.TestCase):
     """The nearest ancestor and the gaps, from git alone: no catalog is needed."""
 

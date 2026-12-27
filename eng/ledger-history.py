@@ -106,6 +106,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 ANCESTOR, EXISTING, GAP = "ancestor", "existing-working-history", "history-gap"
 # A candidate's status (the candidates file).
 READABLE, NO_LEDGER, NO_RECORD, LOST = "ledger", "no-ledger", "no-record", "lost"
+STATUSES = (READABLE, NO_LEDGER, NO_RECORD, LOST)
 # Where a candidates file comes from: GitHub's artifacts (history) or the Azure archive (fetch).
 GITHUB, ARCHIVE = "github", "archive"
 # The kinds of gap, by how CI recovers each: "attempt", an attempt GitHub lists whose ledger cannot be read, fetched
@@ -213,6 +214,23 @@ def verified_origin(found):
     return found
 
 
+def artifact_root(folder, path):
+    """The artifact a downloaded file belongs to: the folder directly under `folder`, the folder the artifacts were
+    downloaded into, each into a folder of its own (actions/download-artifact with a pattern). Refused for a file
+    outside it."""
+    try:
+        return Path(folder) / Path(path).resolve().relative_to(Path(folder).resolve()).parts[0]
+    except (ValueError, IndexError) as error:
+        raise Refused(f"{path} is not inside an artifact folder of {folder}") from error
+
+
+def artifact_origin(folder, path):
+    """Who produced a downloaded file: the origin.json at its artifact's root (artifact_root), where the restore step
+    writes it (.github/actions/ci-proof-restore), or None for a file this run made. The one reading of that place, for
+    the release record (eng/work/release.py) and the ledger's first runs (eng/test-ledger.py)."""
+    return read_origin(artifact_root(folder, path))
+
+
 def read_origin(folder):
     """The origin.json in the folder (an artifact restored from an earlier run, or a reused test project), or None when
     there is none; Refused when it is not {run, attempt, sha}."""
@@ -240,6 +258,14 @@ def write_candidates(path, document):
     write_json(path, dict(document, runs=runs))
 
 
+def known_status(candidate, where):
+    """Refused for a candidate whose status is not one of STATUSES: a misspelt status is never read as a ledger that
+    was not read."""
+    if candidate.get("status") not in STATUSES:
+        raise Refused(f"{where}: run {candidate.get('run')} attempt {candidate.get('attempt')} has the status "
+                      f"{candidate.get('status')!r}, not one of {', '.join(STATUSES)}")
+
+
 def read_candidates(paths):
     """(every candidate of the candidates files, GitHub's and the archive's alike, each relative ledger path read
     against its file's folder; the commit of the oldest push run GitHub still lists, from GitHub's file, when its run
@@ -253,6 +279,7 @@ def read_candidates(paths):
                     and numbers.get("missing") == []):
                 oldest = document["oldest"]["commit"]
             for found in document["runs"]:
+                known_status(found, path)
                 ledger = found.get("ledger")
                 if ledger is not None and not Path(ledger).is_absolute():
                     found = dict(found, ledger=str(Path(path).resolve().parent / ledger))
@@ -427,6 +454,7 @@ def choose(candidates, head, current, is_ancestor, has_tool, first_parents, comp
     oldest push run GitHub still lists (complete_from, its commit; unlisted_commits)."""
     verified, refused, lost, unknown, unread = [], [], [], [], []
     for candidate in candidates:
+        known_status(candidate, "a candidate")
         if (candidate["run"], candidate["attempt"]) == current:
             continue
         answer = is_ancestor(candidate["commit"], head)
