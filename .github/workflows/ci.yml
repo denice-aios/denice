@@ -2461,9 +2461,10 @@ jobs:
 
   # The GPU stages are called workflows, so their proofs are saved here, once each passed. A normal run's GPU proof records
   # its GPU job's hardware results (hardware-tests-<rid>, .github/ci-units.yml `attempt: true`) under the name the run
-  # holds them by, the newest <name>-<n> up to this attempt (ci-proof-save attempt-artifacts): after "re-run failed jobs"
-  # this job can run in a later attempt than the GPU job that uploaded them. A probe's GPU unit names no hardware results
-  # (its artifacts, probe.py), and its fresh-execution save of a reused proof has none in this run.
+  # holds them by, the newest <name>-<n> up to this attempt (ci-proof-save attempt-artifacts with earlier-attempts, which
+  # only this job sets): after "re-run failed jobs" this job can run in a later attempt than the GPU job that uploaded
+  # them. A probe's GPU unit names no hardware results (its artifacts, probe.py), and its fresh-execution save of a
+  # reused proof has none in this run.
   gpu-proof-save:
     needs: [plan, gpu-linux, gpu-windows, restore]
     if: ${{ !cancelled() && (
@@ -2497,6 +2498,7 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-linux'].artifacts, ' ') }}
           attempt-artifacts: ${{ needs.plan.outputs.mode == 'normal' && 'hardware-tests-linux-x64' || '' }}
+          earlier-attempts: true
       - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-windows.result == 'success') ||
           (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-windows.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
           fromJSON(needs.plan.outputs.units)['gpu-windows'].hit && needs.restore.result == 'success') }}
@@ -2506,6 +2508,7 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-windows'].artifacts, ' ') }}
           attempt-artifacts: ${{ needs.plan.outputs.mode == 'normal' && 'hardware-tests-win-x64' || '' }}
+          earlier-attempts: true
           outputs: >-
             {"gpu_tests_win_x64":"${{ needs.gpu-windows.outputs.gpu_tests_win_x64 || fromJSON(needs.plan.outputs.units)['gpu-windows'].hit.outputs.gpu_tests_win_x64 }}"}
 

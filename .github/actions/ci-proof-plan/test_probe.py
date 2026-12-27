@@ -1026,8 +1026,9 @@ class ProofLookup(unittest.TestCase):
 
 
 class ProofSave(unittest.TestCase):
-    """ci-proof-save/uploaded.py: the name a proof records for each `attempt: true` artifact is the upload of it the run
-    holds, never a name derived from the saving job's attempt."""
+    """ci-proof-save/uploaded.py: the name a proof records for each `attempt: true` artifact is this attempt's upload of
+    it, or, only where the save asks for earlier attempts (gpu-proof-save), the newest upload the run holds; never a name
+    derived from the saving job's attempt that the run does not hold."""
 
     @classmethod
     def setUpClass(cls):
@@ -1035,33 +1036,47 @@ class ProofSave(unittest.TestCase):
         cls.uploaded = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.uploaded)
 
-    def save(self, held, names, attempt=2):
+    def save(self, held, names, attempt=2, earlier=False):
         """(exit code, the recorded names or None when none were written, stdout) of uploaded.py in that attempt of run
-        1, whose live artifacts are `held` (None: GitHub did not answer)."""
+        1, whose live artifacts are `held` (None: GitHub did not answer), with --earlier-attempts when `earlier`."""
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "GITHUB_REPOSITORY": "test/repo", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": str(attempt),
         }), patch.object(self.uploaded, "live_artifacts", return_value=held) as listed, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             output = Path(directory, "uploaded")
-            code = self.uploaded.main([str(output), *names])
+            code = self.uploaded.main([*(["--earlier-attempts"] if earlier else []), str(output), *names])
             listed.assert_called_once_with("test/repo", "1")
             return code, output.read_text() if output.exists() else None, out.getvalue()
 
-    def test_a_save_rerun_in_a_later_attempt_records_the_upload_of_the_attempt_that_made_it(self):
+    def test_a_save_asking_for_earlier_attempts_records_the_upload_of_the_attempt_that_made_it(self):
         """gpu-linux uploaded hardware-tests-linux-x64-1 in attempt 1; gpu-proof-save reran alone in attempt 2. Attempt
         3's upload is never this attempt's, and the bare name is no upload of an `attempt: true` artifact."""
         code, recorded, _ = self.save({"hardware-tests-linux-x64-1", "hardware-tests-linux-x64-3", "hardware-tests-linux-x64",
                                        "evidence-linux-x64-1", "evidence-linux-x64-2"},
-                                      ["hardware-tests-linux-x64", "evidence-linux-x64"])
+                                      ["hardware-tests-linux-x64", "evidence-linux-x64"], earlier=True)
         self.assertEqual((code, recorded), (0, "hardware-tests-linux-x64-1 evidence-linux-x64-2"))
 
     def test_a_save_in_the_attempt_that_uploaded_records_its_own_attempt(self):
-        code, recorded, _ = self.save({"evidence-windows-1", "evidence-windows-2"}, ["evidence-windows"])
-        self.assertEqual((code, recorded), (0, "evidence-windows-2"))
+        for earlier in (False, True):
+            with self.subTest(earlier=earlier):
+                code, recorded, _ = self.save({"evidence-windows-1", "evidence-windows-2"}, ["evidence-windows"],
+                                              earlier=earlier)
+                self.assertEqual((code, recorded), (0, "evidence-windows-2"))
 
-    def test_an_upload_the_run_does_not_hold_fails_the_save(self):
-        code, recorded, out = self.save({"hardware-tests-linux-x64", "hardware-tests-linux-x64-3", "evidence-linux-x64-2"},
+    def test_by_default_an_upload_missing_from_this_attempt_fails_the_save_and_names_it(self):
+        """The evidence upload only warns when it has no files, so attempt 2's job may have uploaded nothing: its proof
+        never points at attempt 1's evidence, which may be a failed attempt's."""
+        code, recorded, out = self.save({"evidence-linux-x64-1", "evidence-linux-x64-3", "evidence-linux-x64",
+                                         "hardware-tests-linux-x64-2"},
                                         ["hardware-tests-linux-x64", "evidence-linux-x64"])
+        self.assertEqual((code, recorded), (1, None))
+        self.assertIn("::error::run 1 holds no live evidence-linux-x64-2 uploaded by this attempt, so no proof can "
+                      "record it", out)
+        self.assertNotIn("hardware-tests-linux-x64", out)
+
+    def test_an_upload_the_run_does_not_hold_fails_a_save_asking_for_earlier_attempts(self):
+        code, recorded, out = self.save({"hardware-tests-linux-x64", "hardware-tests-linux-x64-3", "evidence-linux-x64-2"},
+                                        ["hardware-tests-linux-x64", "evidence-linux-x64"], earlier=True)
         self.assertEqual((code, recorded), (1, None))
         self.assertIn("::error::run 1 holds no live hardware-tests-linux-x64-<n> uploaded by attempt 2 or an earlier one",
                       out)
@@ -1071,6 +1086,13 @@ class ProofSave(unittest.TestCase):
         code, recorded, out = self.save(None, ["evidence-linux-x64"])
         self.assertEqual((code, recorded), (1, None))
         self.assertIn("::error::the artifacts of run 1 could not be read", out)
+
+    def test_only_gpu_proof_save_asks_for_earlier_attempts(self):
+        """Every other save requires its own attempt's upload: the earlier-attempt fallback is gpu-proof-save's alone."""
+        workflow = load_yaml(str(ROOT / ".github/workflows/ci.yml"))
+        asking = sorted({job for job, block in workflow["jobs"].items() for step in block.get("steps") or []
+                         if (step.get("with") or {}).get("earlier-attempts") not in (None, False, "false")})
+        self.assertEqual(asking, ["gpu-proof-save"])
 
 
 class TestReuse(unittest.TestCase):
