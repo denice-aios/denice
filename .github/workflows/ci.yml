@@ -2273,7 +2273,8 @@ jobs:
           args+=(--plan-units "${PLAN_UNITS:-$none}" --plan-hardware "${PLAN_HARDWARE:-$none}")
           mkdir -p "$RUNNER_TEMP/test-ledger"
           python3 -IB eng/test-ledger.py build "${args[@]}" --recovered --out "$RUNNER_TEMP/test-ledger/test-ledger.json"
-      - name: Keep the test ledger for the release and the record
+      # linked-checks.json beside it (eng/test-ledger.py LINKED_CHECKS) is the linked-check result the gate lists.
+      - name: Keep the test ledger for the release and the record, and its linked-check result for the gate
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -2329,7 +2330,7 @@ jobs:
           # The test ledger (the ledger job): this build's test history, complete or the run fails; never a warning.
           if [ "$LEDGER" = success ]; then verdict unit ledger PASS success "ran here"; else
             verdict unit ledger FAIL "$LEDGER" "ran here"
-            echo "::error::the test ledger did not succeed ($LEDGER): its log names each gap in the test history or problem"
+            echo "::error::the test ledger did not succeed ($LEDGER): its log names each gap in the test history or problem; its linked-check problems are listed in this job's summary"
             exit 1
           fi
           # A unit passes when its reused proof passed (if it has one) and its job succeeded here (if it ran here): a
@@ -2396,6 +2397,30 @@ jobs:
               *) not_run "$t" ;;
             esac
           done
+      # Step 8's linked checks, beside the run's other failures: the ledger job checks them, and fails on them, once its
+      # evidence exists (eng/test-ledger.py linked_check_problems); the gate lists what that job wrote beside its ledger
+      # (linked-checks.json in its test-ledger artifact) and never runs the check again (eng/test-ledger.py
+      # linked-status). The gate's verdict on them stays the ledger job's result, above. No ledger evidence (the job
+      # skipped or wrote no ledger, or its artifact cannot be downloaded) is said in the summary, never shown as nothing.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always()
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            eng
+      - name: Download the ledger job's linked-check result
+        if: ${{ always() && needs.ledger.result != 'skipped' }}
+        continue-on-error: true    # none (the ledger job wrote no ledger) is said by the next step
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-ledger
+          path: ${{ runner.temp }}/ledger
+      - name: List the linked-check problems with the run's other failures
+        if: always()
+        env:
+          LEDGER: ${{ needs.ledger.result }}
+        run: python3 -IB eng/test-ledger.py linked-status --folder "$RUNNER_TEMP/ledger" --ledger-result "$LEDGER" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the gate's verdicts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

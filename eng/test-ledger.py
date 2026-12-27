@@ -54,7 +54,16 @@ Commands:
       Each Feature the record says the change finishes (`finishing`) needs a linked check, a C# [Checks] or Rust
       /// Checks: moniker of a test this build lists, for every active requirement of its approved text except those its
       approved exception names exactly in its verified evidence (linked_check_problems, step 8 of the merge check); before
-      enforcement starts, a note only.
+      enforcement starts, a note only. Whenever it writes the ledger it also writes linked-checks.json beside --out
+      (LINKED_CHECKS): those problems and notes, or null problems when it read no work-check record; a build that
+      writes no ledger leaves none.
+
+  linked-status --folder <folder> --ledger-result <result>
+      The gate's summary lines (stdout) and annotations (stderr) for step 8's linked checks, read from the
+      linked-checks.json in the ledger job's test-ledger artifact downloaded into <folder>, never by running the check
+      again (linked_status): each problem beside the run's other failures, each note, or why there is no result (the
+      ledger job skipped, wrote no ledger or its artifact was not downloaded; no work-check record read). Exit 0: the
+      gate's verdict stays the ledger job's result.
 
 The ancestor. A candidate is verified when its ledger can be read, names the run, attempt and commit the candidate
 names, and git says its commit is an ancestor of this build's commit (git merge-base --is-ancestor, through
@@ -105,9 +114,9 @@ oldest push run GitHub still lists; at or after it, GitHub's listing is complete
 
 Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
 no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a Rust test
-whose monikers are unavailable, a C# moniker no issue holds or a retired one, C# monikers left unchecked); 2 when an
-input cannot be read (no file); 3 when
-the history has a gap to recover first (no file).
+whose monikers are unavailable, a C# moniker no issue holds or a retired one, C# monikers left unchecked, a
+linked-check problem); 2 when an input cannot be read (no file); 3 when the history has a gap to recover first (no
+file).
 """
 import argparse
 import importlib
@@ -724,8 +733,63 @@ def linked_check_problems(present, work, sources):
     return [], [f"REPORT ONLY (enforcement has not started): {line}" for line in found]
 
 
+# Step 8's linked-check result, written beside test-ledger.json into the ledger job's test-ledger artifact whenever the
+# ledger is written (PROVISIONAL name and fields), so the gate lists it with the run's other failures (linked_status)
+# without running the check again and without changing the ledger's own format, which the release publishes:
+#   {"notes": [each REPORT ONLY line before enforcement starts],
+#    "problems": [each linked-check problem, as the ledger job fails on it] | null: no work-check record was read,
+#    "schema": 1}
+LINKED_CHECKS = "linked-checks.json"
+
+
+def linked_checks_document(checked):
+    """linked-checks.json for `checked`, linked_check_problems' (problems, notes), or None when the build read no
+    work-check record (none given, or it could not be read): its problems are then null (not checked), never empty."""
+    problems, notes = checked if checked is not None else (None, [])
+    return {"notes": notes, "problems": problems, "schema": SCHEMA}
+
+
+def read_linked_checks(folder):
+    """The linked-checks.json the ledger job left in its test-ledger artifact, downloaded into `folder`; None when there
+    is no folder or file, or it is not that file's shape."""
+    try:
+        found = json.loads((Path(folder) / LINKED_CHECKS).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    def lines(value):
+        return isinstance(value, list) and all(isinstance(line, str) for line in value)
+
+    if (not isinstance(found, dict) or found.get("schema") != SCHEMA or not lines(found.get("notes"))
+            or not (found.get("problems") is None or lines(found["problems"]))):
+        return None
+    return found
+
+
+def linked_status(folder, result):
+    """(summary lines, annotations): what the gate's summary says of step 8's linked checks, read from the test-ledger
+    artifact downloaded into `folder` as the ledger job, whose result was `result`, wrote it (LINKED_CHECKS), never by
+    running the check again: each problem a FAIL line and an error annotation, each report-only note a NOTE line. No
+    readable file (the ledger job was skipped, stopped before it wrote the ledger, or its artifact was not downloaded)
+    and a ledger that read no work-check record are each said, never shown as nothing and never as a pass."""
+    lines = ["### Linked checks (step 8 of the merge check, from the ledger job)"]
+    found = read_linked_checks(folder)
+    if found is None:
+        said = (f"the ledger job ({result}) left no readable {LINKED_CHECKS} in its test-ledger artifact, so this run "
+                "has no linked-check result (not a pass)")
+        return lines + [f"- **NO EVIDENCE**: {said}"], [f"::warning title=Linked checks not reported::{said}"]
+    if found["problems"] is None:
+        said = (f"the ledger job ({result}) read no work-check record, so no linked check was checked (not a pass); its "
+                "log names why")
+        return lines + [f"- **NOT CHECKED**: {said}"], [f"::warning title=Linked checks not checked::{said}"]
+    lines += [f"- FAIL: {line}" for line in found["problems"]] + [f"- NOTE: {line}" for line in found["notes"]]
+    if not found["problems"] and not found["notes"]:
+        lines.append("- PASS: no requirement of a Feature this change finishes lacks a linked check")
+    return lines, [f"::error title=Linked check::{line}" for line in found["problems"]]
+
+
 def build(args, github=None):
-    """The ledger and its problems; `github` reads this run's artifacts for --work-check (eng/ci-record.py GitHub)."""
+    """(ledger, problems, linked checks): the ledger, its problems and its linked_checks_document; `github` reads this
+    run's artifacts for --work-check (eng/ci-record.py GitHub)."""
     if args.discover:
         if args.artifacts is None or args.catalog or args.results or args.rust_list or args.rust_monikers:
             raise Refused("--discover reads everything from --artifacts: give --artifacts and no --catalog, --results, "
@@ -746,7 +810,7 @@ def build(args, github=None):
                                                    read_plan_part(args.plan_hardware, "--plan-hardware"),
                                                    facts_["run"], facts_["attempt"], args.artifacts)
     problems += hardware_problems
-    work = None
+    work, checked = None, None
     if args.work_record:
         work = read_json(args.work_record, "a work-check record")
     elif args.work_check:
@@ -765,12 +829,14 @@ def build(args, github=None):
         problems += linked
         for note in notes:
             print(f"NOTE {note}", file=sys.stderr)
+        if work is not None:
+            checked = linked, notes
     outcomes = results(args.results + hardware, args.artifacts, uploaded)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
                                            tool_check(args.git), first_parent_walk(args.git), oldest)
     document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,
                              {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered)
-    return document, problems + found
+    return document, problems + found, linked_checks_document(checked)
 
 
 # --- the candidates -----------------------------------------------------------------------------------------------------
@@ -854,9 +920,21 @@ def main(argv=None):
     work.add_argument("--work-check", action="store_true",
                       help="read this run's work-check record (work.json) from its artifacts, to check the C# monikers")
     work.add_argument("--work-record", help="a work-check record (work.json), to check the C# monikers")
+    status = commands.add_parser("linked-status", help="the gate's summary of the ledger job's linked checks")
+    status.add_argument("--folder", required=True, help="the folder the ledger job's test-ledger artifact was downloaded "
+                                                        "into (it may be missing)")
+    status.add_argument("--ledger-result", required=True, help="the ledger job's result (needs.ledger.result)")
     args = parser.parse_args(argv)
+    if args.command == "linked-status":
+        lines, annotations = linked_status(args.folder, args.ledger_result)
+        print("\n".join(lines))
+        for line in annotations:
+            print(line, file=sys.stderr)
+        return 0
+    linked = Path(args.out).parent / LINKED_CHECKS
+    linked.unlink(missing_ok=True)  # a build that writes no ledger leaves no linked-check result either
     try:
-        document, problems = build(args)
+        document, problems, checked = build(args)
     except Gap as stopped:
         for piece in stopped.pieces:
             print(gap_line(piece), file=sys.stderr)
@@ -870,6 +948,7 @@ def main(argv=None):
         return 2
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     coverage_record.write(args.out, document)
+    history.write_json(linked, checked)
     for line in problems:
         print(f"::error::test-ledger: {line}", file=sys.stderr)
     print(f"test-ledger: wrote {args.out}: {len(document['tests'])} methods, history {document['history']}",

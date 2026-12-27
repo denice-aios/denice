@@ -1840,6 +1840,97 @@ class LinkedChecks(unittest.TestCase):
                       "requirements' linked checks cannot be checked", err)
 
 
+class LinkedCheckStatus(unittest.TestCase):
+    """The gate lists step 8's linked-check problems beside the run's other failures by reading what the ledger job
+    wrote beside its ledger in the test-ledger artifact (linked-checks.json, LINKED_CHECKS), never by running the check
+    again (linked-status); the ledger job still fails on them itself. No ledger evidence is said, never left out."""
+    FEATURE = LinkedChecks.FEATURE
+    missing = staticmethod(LinkedChecks.missing)
+    HEADING = "### Linked checks (step 8 of the merge check, from the ledger job)"
+
+    def build_b(self, history, work=None, **options):
+        """Build B into its own folder, as the ledger job writes its artifact; (code, error output, that folder)."""
+        folder = history.work / "test-ledger"
+        history.build("A")
+        code, _, err = history.build("B", [history.candidate("A")], out=folder / "test-ledger.json", work=work, **options)
+        return code, err, folder
+
+    @staticmethod
+    def status(folder, result="failure"):
+        """linked-status as the gate runs it: (exit code, summary, annotations)."""
+        summary, annotations = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(summary), contextlib.redirect_stderr(annotations):
+            code = ledger.main(["linked-status", "--folder", str(folder), "--ledger-result", result])
+        return code, summary.getvalue().splitlines(), annotations.getvalue().splitlines()
+
+    def test_the_ledger_writes_its_problems_where_the_gate_lists_them_with_the_others(self):
+        with History() as history:
+            code, err, folder = self.build_b(history, dict(WORK_RECORD, finishing=[self.FEATURE]))
+            self.assertEqual(code, 1, err)
+            written = json.loads((folder / ledger.LINKED_CHECKS).read_text())
+            status = self.status(folder)
+        self.assertEqual((written["schema"], written["notes"], len(written["problems"])), (1, [], 2))
+        for line, name in zip(written["problems"], ("hosting-r2", "tabs-r9")):
+            self.assertTrue(line.startswith(self.missing(name)), line)
+            self.assertIn(f"::error::test-ledger: {line}", err, "the same line the ledger job fails on")
+        code, summary, annotations = status
+        self.assertEqual(code, 0, "the gate's verdict stays the ledger job's result")
+        self.assertEqual(summary, [self.HEADING] + [f"- FAIL: {line}" for line in written["problems"]])
+        self.assertEqual(annotations, [f"::error title=Linked check::{line}" for line in written["problems"]])
+
+    def test_report_only_notes_are_listed_as_notes_and_none_is_a_pass(self):
+        with History() as history:
+            code, err, folder = self.build_b(history, dict(WORK_RECORD, finishing=[self.FEATURE], enforced=False))
+            self.assertEqual(code, 0, err)
+            notes = json.loads((folder / ledger.LINKED_CHECKS).read_text())["notes"]
+            _, summary, annotations = self.status(folder, "success")
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(all(note.startswith("REPORT ONLY (enforcement has not started): ") for note in notes))
+        self.assertEqual(summary, [self.HEADING] + [f"- NOTE: {note}" for note in notes])
+        self.assertEqual(annotations, [])
+        with History() as history:
+            code, err, folder = self.build_b(history, dict(WORK_RECORD, finishing=[]))
+            self.assertEqual(code, 0, err)
+            _, summary, annotations = self.status(folder, "success")
+        self.assertEqual(summary, [self.HEADING, "- PASS: no requirement of a Feature this change finishes lacks a "
+                                                 "linked check"])
+        self.assertEqual(annotations, [])
+
+    def test_a_ledger_that_read_no_work_check_record_says_nothing_was_checked(self):
+        with History() as history:
+            folder = history.work / "test-ledger"
+            code, _, err = history.build("A", out=folder / "test-ledger.json", work=None)  # A names no moniker
+            self.assertEqual(code, 0, err)
+            self.assertIsNone(json.loads((folder / ledger.LINKED_CHECKS).read_text())["problems"])
+            _, summary, annotations = self.status(folder, "success")
+        said = ("the ledger job (success) read no work-check record, so no linked check was checked (not a pass); its log "
+                "names why")
+        self.assertEqual(summary, [self.HEADING, f"- **NOT CHECKED**: {said}"])
+        self.assertEqual(annotations, [f"::warning title=Linked checks not checked::{said}"])
+
+    def test_no_ledger_evidence_is_reported_never_shown_as_nothing(self):
+        def said(result):
+            return (f"the ledger job ({result}) left no readable linked-checks.json in its test-ledger artifact, so this "
+                    "run has no linked-check result (not a pass)")
+        with History() as history:
+            folder = history.work / "test-ledger"
+            folder.mkdir()
+            (folder / ledger.LINKED_CHECKS).write_text("{}")  # an earlier build's file must not survive a refused one
+            code, _, err = history.build("B", out=folder / "test-ledger.json",
+                                         record=history.record("B", checkout="unavailable"))
+            self.assertEqual(code, 2, err)
+            self.assertFalse((folder / ledger.LINKED_CHECKS).exists(), "a build that writes no ledger leaves no result")
+            refused = self.status(folder)
+            (folder / ledger.LINKED_CHECKS).write_text(json.dumps({"schema": 1, "problems": "none", "notes": []}))
+            unreadable = self.status(folder)
+            skipped = self.status(history.work / "never-downloaded", "skipped")
+        for (code, summary, annotations), result in ((refused, "failure"), (unreadable, "failure"), (skipped, "skipped")):
+            with self.subTest(result=result):
+                self.assertEqual(code, 0)
+                self.assertEqual(summary, [self.HEADING, f"- **NO EVIDENCE**: {said(result)}"])
+                self.assertEqual(annotations, [f"::warning title=Linked checks not reported::{said(result)}"])
+
+
 class PerMethodResults(unittest.TestCase):
     """tests-<rid>.json holds one entry per method with each test run under it (eng/test-results.py): every run counts,
     with its own origin, and the first run is the earliest of them."""
