@@ -12,7 +12,12 @@
 #   - macOS (needs codesign, so only on a Mac): every Mach-O passes `codesign --verify --strict`; the loader app (both
 #     copies) and the entry carry the hardened runtime and are signed by a pinned Denice certificate (F9 F14);
 #   - Windows (any OS: eng/check-authenticode.py): the loader (both copies), the entry, the Denice.*.dll assemblies and
-#     both setup programs carry an intact Authenticode signature by a pinned Denice certificate (F9 F14).
+#     both setup programs carry an intact Authenticode signature by a pinned Denice certificate (F9 F14);
+#   - the signed release record (docs/feature-release-tracking-spec.html section 11: "Verify the published file against
+#     the recorded hash"): release-record.json and its cosign bundle are published, and eng/work/release.py verify, the
+#     release job's own check, passes on the downloaded assets: the record's signature carries the identity the release
+#     job verifies (Denice's ci.yml on the branch that publishes this tag's channel, at the commit the release targets),
+#     its build commit is that commit, and every file it lists is a downloaded asset with the recorded sha256.
 # The pinned certificates are read from src/Denice.Updates/DeniceSigningCertificates.cs, the list Denice Runtime uses.
 # Writes every check and a final "RESULT: PASS" or "RESULT: FAIL" to <work-dir>/check-release.txt; exits 1 on FAIL.
 #
@@ -28,6 +33,13 @@ RIDS=(osx-arm64 osx-x64 win-x64 win-arm64 linux-x64 linux-arm64)
 SIGNATURE_SOURCE="$REPO_ROOT/src/Denice.Updates/ReleaseSignature.cs"
 IDENTITY="$(sed -n 's/^ *@"\(\^https:.*\$\)";$/\1/p' "$SIGNATURE_SOURCE")"
 ISSUER="$(sed -n 's/.*GitHubActionsIssuer = "\(.*\)";$/\1/p' "$SIGNATURE_SOURCE")"
+# The release record's signer: ci.yml on the one branch that publishes the tag's channel, as the release job verifies it
+# (--certificate-identity <ci.yml>@<its ref>). The branch is the one whose tag form the tag has (eng/work/release.py
+# TAG_FORMS, which release.py record holds every published tag to); the pattern start is ReleaseSignature.cs's.
+WORKFLOW_START="$(sed -n 's/.*WorkflowPatternStart = @"\(.*\)";$/\1/p' "$SIGNATURE_SOURCE")"
+BRANCH="$(python3 -IB -c 'import sys; sys.path.insert(0, sys.argv[1]); import release
+print(" ".join(branch for branch, form in release.TAG_FORMS.items() if form.fullmatch(sys.argv[2])))' \
+  "$REPO_ROOT/eng/work" "$TAG" 2>&1)"
 PINNED="$(grep -oE '"([0-9A-F]{2}:){31}[0-9A-F]{2}"' "$REPO_ROOT/src/Denice.Updates/DeniceSigningCertificates.cs" | tr -d '"' | paste -sd, -)"
 if command -v sha256sum >/dev/null 2>&1; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
 
@@ -60,6 +72,7 @@ pinned_mach_o() { # <path>: hardened runtime + leaf certificate pinned
   gh release download "$TAG" --repo "$REPO" --dir "$WORK/assets" 2>&1 || fail "download of release $TAG"
   gh release view "$TAG" --repo "$REPO" --json tagName,isPrerelease,targetCommitish,publishedAt \
     --jq '"release: \(.tagName) prerelease=\(.isPrerelease) commit=\(.targetCommitish) published=\(.publishedAt)"' 2>&1
+  COMMIT="$(gh release view "$TAG" --repo "$REPO" --json targetCommitish --jq .targetCommitish 2>&1)"
   cd "$WORK/assets" || exit 1
   ls -1 | sed 's/^/asset: /'
 
@@ -69,11 +82,40 @@ pinned_mach_o() { # <path>: hardened runtime + leaf certificate pinned
   VERSION="${zips[0]#denice-v}"; VERSION="${VERSION%-osx-arm64.zip}"
   echo "asset version: $VERSION"
 
-  for name in install.sh \
+  for name in install.sh release-record.json release-record.json.cosign.bundle \
       "denice-setup-v$VERSION-win-x64.exe"{,.sha256,.cosign.bundle} "denice-setup-v$VERSION-win-arm64.exe"{,.sha256,.cosign.bundle} \
       $(for rid in "${RIDS[@]}"; do echo "denice-v$VERSION-$rid.zip" "denice-v$VERSION-$rid.zip.sha256"; done); do
     [ -f "$name" ] && pass "asset present: $name" || fail "asset missing: $name"
   done
+
+  echo "== release-record.json =="
+  if [ -z "$WORKFLOW_START" ]; then
+    fail "could not read WorkflowPatternStart from $SIGNATURE_SOURCE: the release record's signer cannot be checked"
+  elif ! [[ "$BRANCH" =~ ^(fast|dev|main)$ ]]; then
+    fail "the tag $TAG has the form of no one publishing branch's tags ('$BRANCH'): the release record's signer cannot be checked"
+  elif ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    fail "the release's target commit is '$COMMIT', not a commit: the release record's signer cannot be checked"
+  elif [ -f release-record.json ] && [ -f release-record.json.cosign.bundle ]; then
+    # The run and attempt passed to release.py verify are the record's own, so here they only show: the release job
+    # checked them against the publishing push before publication, and the other place that names them, the signing
+    # certificate's run URI, has no cosign verify-blob flag. The commit is checked, against the release's target.
+    build="$(python3 -I -c 'import json, sys
+build = json.load(open(sys.argv[1], encoding="utf-8"))["build"]
+print(build["run"], build["attempt"])' release-record.json 2>&1)"
+    if [[ "$build" =~ ^[0-9]+\ [0-9]+$ ]]; then
+      echo "signer: ${WORKFLOW_START}${BRANCH}\$ at commit $COMMIT; the record's build run and attempt: $build"
+      python3 -IB "$REPO_ROOT/eng/work/release.py" verify --record release-record.json \
+        --bundle release-record.json.cosign.bundle --dist "$WORK/assets" \
+        --commit "$COMMIT" --run "${build% *}" --attempt "${build#* }" -- \
+        --certificate-identity-regexp "${WORKFLOW_START}${BRANCH}\$" \
+        --certificate-oidc-issuer "$ISSUER" \
+        --certificate-github-workflow-sha "$COMMIT" 2>&1 \
+        && pass "release-record.json is signed by $BRANCH's release workflow at $COMMIT and every file it lists matches" \
+        || fail "release-record.json: its signature, its build commit or a file it lists does not match (above)"
+    else
+      fail "release-record.json names no build run and attempt: $build"
+    fi
+  fi
 
   for setup in "denice-setup-v$VERSION-win-x64.exe" "denice-setup-v$VERSION-win-arm64.exe"; do
     "${SUM[@]}" -c "$setup.sha256" >/dev/null 2>&1 && pass "sha256: $setup" || fail "sha256: $setup"
