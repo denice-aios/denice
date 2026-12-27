@@ -1429,14 +1429,15 @@ class GitHubReads(unittest.TestCase):
                     raise AssertionError(f"unexpected call {path}")
                 return subprocess.CompletedProcess(args, 0, body, "")
             return patch.object(validate.subprocess, "run", side_effect=fake)
-        ours = {"path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
-        live = [{"id": 7, "name": "evidence-rust-Linux", "expired": False}]
+        ours = {"path": ".github/workflows/ci.yml", "head_sha": self.HEAD, "run_started_at": "2026-12-26T10:00:00Z",
+                "updated_at": "2026-12-26T11:00:00Z"}
+        live = [{"id": 7, "name": "evidence-rust-Linux", "expired": False, "created_at": "2026-12-26T10:30:00Z"}]
         for attempt, artifacts, expected in (
                 (ours, live, (hashlib.sha256(report).hexdigest(), None)),
                 ({**ours, "path": ".github/workflows/other.yml"}, live, (None, "run 501 is not CI (.github/workflows/ci.yml)")),
                 ({**ours, "head_sha": "e" * 40}, live, (None, "run 501 built eeeeeeeeeeee, not the change under review "
                                                             "(cccccccccccc)")),
-                (ours, [{**live[0], "expired": True}], (None, "run 501 has no live artifact evidence-rust-Linux")),
+                (ours, [{**live[0], "expired": True}], (None, "run 501 attempt 2 has no live artifact evidence-rust-Linux")),
                 (ours, live, None)):
             with self.subTest(attempt=attempt, artifacts=artifacts), answer(attempt, artifacts):
                 if expected is None:
@@ -1445,6 +1446,40 @@ class GitHubReads(unittest.TestCase):
                                      (None, "artifact evidence-rust-Linux of run 501 holds no other.json"))
                 else:
                     self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
+
+    def test_the_agreed_evidence_file_is_read_from_the_named_attempt_only(self):
+        """A rerun uploads an artifact of the same name: the Evidence line's attempt 1 reads attempt 1's artifact even
+        when GitHub lists attempt 2's first, and an attempt with two artifacts of that name is refused."""
+        named = pullrequest.Evidence(501, 1, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
+        first, second = b'{"target": "linux-arm64", "take": 1}', b'{"target": "linux-arm64", "take": 2}'
+        zips = {7: zipped({"rust-coverage-linux-arm64.json": first}), 8: zipped({"rust-coverage-linux-arm64.json": second})}
+        attempt_one = {"path": ".github/workflows/ci.yml", "head_sha": self.HEAD, "run_started_at": "2026-12-26T10:00:00Z",
+                       "updated_at": "2026-12-26T11:00:00Z"}
+        rerun = {"id": 8, "name": "evidence-rust-Linux", "expired": False, "created_at": "2026-12-26T12:30:00Z"}
+        own = {"id": 7, "name": "evidence-rust-Linux", "expired": False, "created_at": "2026-12-26T10:30:00Z"}
+
+        def answer(artifacts):
+            def fake(args, capture_output, text=False):
+                path = args[2].split("/", 3)[3]
+                if path == "actions/runs/501/attempts/1":
+                    body = json.dumps(attempt_one)
+                elif path.startswith("actions/runs/501/artifacts?name=evidence-rust-Linux"):
+                    body = json.dumps({"artifacts": artifacts})
+                elif path.endswith("/zip"):
+                    return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
+                else:
+                    raise AssertionError(f"unexpected call {path}")
+                return subprocess.CompletedProcess(args, 0, body, "")
+            return patch.object(validate.subprocess, "run", side_effect=fake)
+        with answer([rerun, own]):
+            self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), (hashlib.sha256(first).hexdigest(), None))
+        with answer([rerun]):
+            self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
+                             (None, "run 501 attempt 1 has no live artifact evidence-rust-Linux"))
+        with answer([own, {**own, "id": 8, "created_at": "2026-12-26T10:40:00Z"}]):
+            self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
+                             (None, "run 501 attempt 1 has 2 live artifacts named evidence-rust-Linux, so the file "
+                                    "cannot be told apart"))
 
     @staticmethod
     def fields_answer(names, sees=True, more=False):

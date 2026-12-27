@@ -331,6 +331,21 @@ class Approvals(unittest.TestCase):
         item.body = body(retired)
         self.assertEqual(self.state(item).problems, [])
 
+    def test_a_draft_renaming_an_approved_id_is_refused(self):
+        """Monikers are permanent: a draft that gives an approved requirement, active or retired, another id with the
+        same text is refused, naming the approved id it drops."""
+        without = TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):]
+        retired = without + "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n"
+        for name, approved in (("active", TABS), ("retired", retired)):
+            with self.subTest(name):
+                item = self.approved_tabs(approved)
+                self.assertEqual(self.state(item).problems, [])
+                item.body = body(edit(approved, "id: tabs-r3", "id: tabs-r9"))
+                state = self.state(item)
+                self.assertFalse(state.current)
+                self.assertIn("#410: tabs-r3 was in the approved text and is now missing. Move it to \"retired:\" "
+                              "instead of deleting it.", state.problems)
+
     def test_a_retired_requirement_cannot_return(self):
         """Retired monikers are never reused, in the issue that retired them too: moving an approved retired:
         entry back into requirements: is refused, with the old text or new."""

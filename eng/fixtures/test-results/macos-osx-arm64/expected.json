@@ -22,7 +22,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "skipped"
+          "outcome": "skipped",
+          "skip-reason": "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)"
         }
       }
     },
@@ -41,7 +42,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "passed"
+          "outcome": "passed",
+          "skip-reason": null
         }
       }
     },
@@ -60,7 +62,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "passed"
+          "outcome": "passed",
+          "skip-reason": null
         },
         "macos-osx-arm64.real-time": {
           "attempts": [
@@ -71,7 +74,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "failed"
+          "outcome": "failed",
+          "skip-reason": null
         }
       }
     },
@@ -90,7 +94,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "passed"
+          "outcome": "passed",
+          "skip-reason": null
         }
       }
     },
@@ -113,7 +118,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "passed-on-retry"
+          "outcome": "passed-on-retry",
+          "skip-reason": null
         }
       }
     },
@@ -171,7 +177,8 @@
             }
           ],
           "origin": null,
-          "outcome": "passed-on-retry"
+          "outcome": "passed-on-retry",
+          "skip-reason": null
         }
       }
     },
@@ -194,7 +201,8 @@
           ],
           "cases": [],
           "origin": null,
-          "outcome": "failed"
+          "outcome": "failed",
+          "skip-reason": null
         }
       }
     }

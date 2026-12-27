@@ -348,7 +348,10 @@ class GitHub:
 
     def evidence_file(self, named, head):
         """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
-        CI's (.github/workflows/ci.yml) for the change under review, and its live artifact must hold the file."""
+        CI's (.github/workflows/ci.yml) for the change under review, and the live artifact of that name that attempt
+        uploaded must hold the file. GitHub lists a run's artifacts with no attempt, so an attempt's are the ones
+        created while it ran (from its run_started_at to its updated_at; a rerun starts only after the attempt before it
+        ended), and exactly one may carry the name: another attempt's same-named artifact is never read."""
         attempt = self.rest(f"actions/runs/{named.run}/attempts/{named.attempt}", f"run {named.run} attempt {named.attempt}")
         if attempt.get("path", "").split("@")[0] != CI_WORKFLOW:
             return None, f"run {named.run} is not CI ({CI_WORKFLOW})"
@@ -356,9 +359,16 @@ class GitHub:
             return None, f"run {named.run} built {str(attempt.get('head_sha'))[:12]}, not the change under review ({head[:12]})"
         listed = self.rest(f"actions/runs/{named.run}/artifacts?name={named.artifact}&per_page=100",
                            f"the artifacts of run {named.run}").get("artifacts", [])
-        live = [artifact for artifact in listed if artifact.get("name") == named.artifact and not artifact.get("expired")]
+        started, ended = attempt.get("run_started_at"), attempt.get("updated_at")
+        if not started or not ended:
+            return None, f"run {named.run} attempt {named.attempt} has no start or end time, so its artifacts are not known"
+        live = [artifact for artifact in listed if artifact.get("name") == named.artifact and not artifact.get("expired")
+                and artifact.get("created_at") and instant(started) <= instant(artifact["created_at"]) <= instant(ended)]
         if not live:
-            return None, f"run {named.run} has no live artifact {named.artifact}"
+            return None, f"run {named.run} attempt {named.attempt} has no live artifact {named.artifact}"
+        if len(live) > 1:
+            return None, (f"run {named.run} attempt {named.attempt} has {len(live)} live artifacts named {named.artifact}, "
+                          "so the file cannot be told apart")
         found = self.artifact_bytes(live[0]["id"], named.path)
         if found is None:
             return None, f"artifact {named.artifact} of run {named.run} holds no {named.path}"

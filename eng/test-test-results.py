@@ -207,10 +207,30 @@ class MacLegTests(TempDir):
 
     def test_no_message_stack_trace_or_moniker_is_written(self):
         text = (self.root / "evidence/tests-osx-arm64.json").read_text()
-        for leaked in ("Assert.True", "descheduled", "budget", "line 88", "RuntimeMethodHandle", "Needs real Mac hardware",
-                       "xUnit.net"):
+        for leaked in ("Assert.True", "descheduled", "budget", "line 88", "RuntimeMethodHandle", "xUnit.net"):
             self.assertNotIn(leaked, text)
         self.assertTrue(all(test["monikers"] == [] and "message" not in json.dumps(test) for test in self.document["tests"]))
+
+    def test_a_skipped_run_records_its_declared_skip_reason_and_no_other_run_does(self):
+        """"Record explicit skip reasons separately": the skipped test's run carries the reason its [Fact(Skip = ...)]
+        declares (the TRX result's message), in the skip-reason field the Rust results use; every other run's is null,
+        and a failed result's message is never read into it."""
+        reasons = {key: run["skip-reason"] for key, run in self.tests.items()}
+        recording = ("Denice.CrossPlatform.Tests",
+                     "Denice.CrossPlatform.Tests.DesktopExecutionTests.RecordingCarriesAudioAcrossARecovery", "macos-osx-arm64")
+        self.assertEqual(reasons.pop(recording),
+                         "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)")
+        self.assertEqual(set(reasons.values()), {None})
+        self.assertEqual((self.root / "evidence/tests-osx-arm64.json").read_text().count("Needs real Mac hardware"), 1)
+
+    def test_a_skip_without_a_reason_records_none(self):
+        trx = (MAC / "Denice.CrossPlatform.Tests.trx").read_text()
+        start, end = trx.index("<Output>"), trx.index("</Output>") + len("</Output>")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "report.trx"
+            path.write_text(trx[:start] + trx[end:])
+            found = [result for result in test_results.read_report(path) if result[2] == "skipped"]
+        self.assertEqual([result[3] for result in found], [None])
 
     def test_the_attachment_copy_and_the_older_report_are_not_read(self):
         # The copy says the welcome test failed and the older report holds a test the current run does not.
@@ -474,7 +494,8 @@ class CatalogTests(TempDir):
         self.assertNotIn(self.SOFTWARE, {test["method"] for test in document["tests"]})
         self.assertEqual(by_method(document)[("Denice.Tests", self.NEVER_RAN)],
                          {"method": self.NEVER_RAN, "monikers": ["tabs-r2"], "outcome": "not-run", "project": "Denice.Tests",
-                          "runs": {"macos-osx-arm64": {"attempts": [], "cases": [], "origin": None, "outcome": "not-run"}}})
+                          "runs": {"macos-osx-arm64": {"attempts": [], "cases": [], "origin": None, "outcome": "not-run",
+                                                       "skip-reason": None}}})
         # A run that selected the method and reported nothing outweighs its pass in the other run.
         degraded = by_method(document)[("Denice.CrossPlatform.Tests", self.DEGRADED)]
         self.assertEqual(({name: run["outcome"] for name, run in degraded["runs"].items()}, degraded["outcome"]),
