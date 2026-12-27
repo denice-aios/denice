@@ -1436,6 +1436,14 @@ class CheckReleaseRecord(SignedRecord, unittest.TestCase):
                 [call for call in calls if release.BUNDLE in call])
 
     def test_a_matching_record_passes_with_the_release_identity(self):
+        """The record lists every file the release publishes, each install zip's .sha256, the setup .exe files with
+        their .sha256 and cosign bundles, install.sh and the test certificates with their trust scripts among them:
+        check-release.sh reads only its build, and release.py verify checks each listed file in the download."""
+        document = json.loads(self.record.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(document["targets"]["win-x64"][release.SETUP_FIELD]),
+                         ["asset", release.BUNDLE_FIELD, release.CHECKSUM_FIELD, "sha256"])
+        self.assertEqual(document["install"]["asset"], release.INSTALL)
+        self.assertEqual(sorted(document["test_certificates"]), sorted(release.TEST_CERTIFICATES))
         result, calls = self.check()
         self.assertIn(self.SIGNED.format(commit=self.commit), result)
         self.assertNotIn(self.REFUSED, result)

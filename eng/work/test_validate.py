@@ -970,6 +970,29 @@ class TestMonikers(unittest.TestCase):
                                   for commit in ("a" * 40, "b" * 40)],
                          "the identity src/Denice.Updates/ReleaseSignature.cs names, at the record's own build commit")
 
+    def test_a_record_listing_every_published_file_reserves_the_same_names(self):
+        """A release record lists by hash every file its release publishes (eng/work/release.py target_entry, INSTALL,
+        certificate_entries): each install zip with its .sha256, a Windows target's setup .exe with its .sha256 and
+        cosign bundle, install.sh and each test certificate with its trust script. The record's names are read from its
+        delivered list alone, so those sections change nothing."""
+        listed = lambda name: {"asset": name, "sha256": "e" * 64}
+        published = {
+            "targets": {"linux-x64": {**listed("denice-v0.2.104-linux-x64.zip"),
+                                      "checksum": listed("denice-v0.2.104-linux-x64.zip.sha256")},
+                        "win-x64": {**listed("denice-v0.2.104-win-x64.zip"),
+                                    "checksum": listed("denice-v0.2.104-win-x64.zip.sha256"),
+                                    "setup": {**listed("denice-setup-v0.2.104-win-x64.exe"),
+                                              "checksum": listed("denice-setup-v0.2.104-win-x64.exe.sha256"),
+                                              "bundle": listed("denice-setup-v0.2.104-win-x64.exe.cosign.bundle")}}},
+            "install": listed("install.sh"),
+            "test_certificates": {"macos": {**listed("denice-macos-public.cer"), "trust": listed("trust-cert.sh")},
+                                  "windows": {**listed("denice-windows-public.cer"),
+                                              "trust": listed("trust-cert.ps1")}}}
+        records = {number: {**record, **published} for number, record in self.RECORDS.items()}
+        (found, _), _, signed = self.released(records)
+        self.assertEqual(found, ({410: ["tabs-r1", "tabs-r3"], 405: ["gone-r1"]}, []))
+        self.assertEqual([commit for commit, _ in signed], ["a" * 40, "b" * 40], "each record is still verified")
+
     def main_release(self, tag, signer):
         """The release list with one release, `tag`, whose record (asset 75 or 76) carries a certificate for `signer`."""
         asset = self.TAGS[tag]
