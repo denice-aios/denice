@@ -1332,5 +1332,127 @@ class Rerun(unittest.TestCase):
                 self.rerun([shape])
 
 
+class ReleaseWorkflow(unittest.TestCase):
+    """ci.yml's release job, its steps run or read as CI runs them."""
+    # Every kind an evidence-<build>-<attempt> artifact can hold, at its path in the artifact, and whether evidence.zip
+    # takes it: revision 118, "Raw TRX stays in evidence.zip as now", and the origin.json a restored artifact carries at
+    # its root (ci-proof-restore) and a reused test project beside its results (ci-test-reuse).
+    KINDS = {
+        "TestResults/{rid}/Denice.Tests/{build}.trx": True,
+        "TestResults/{rid}/Denice.Tests/{build}.real-time.trx": True,
+        "TestResults/{rid}/Denice.Tests/origin.json": True,
+        "evidence/unstable-reruns/{build}/1/Denice.Tests/{build}.trx": True,
+        "origin.json": True,
+        "TestResults/{rid}/Denice.Tests/diag/vstest.log": False,
+        "TestResults/{rid}/Denice.Tests/diag/vstest.host.20261219.log": False,
+        "TestResults/{rid}/Denice.Tests/diag/vstest.datacollector.20261219.log": False,
+        "TestResults/{rid}/Denice.Tests/0f8fad5b/coverage.cobertura.xml": False,
+        "TestResults/{rid}/Denice.Tests/crash.dmp": False,
+        "TestResults/{rid}/Denice.Tests/Sequence_0f8fad5b.xml": False,
+        "evidence/{build}-build.binlog": False,
+        "evidence/rust-coverage-{rid}.lcov": False,
+        "evidence/graphics-{rid}.txt": False,
+        "evidence/gpu-tests-discovered-{rid}.txt": False,
+        "evidence/startup-times-{rid}.txt": False,
+        "evidence/apt-browser-test-host.txt": False,
+        "evidence/pactl-info.txt": False,
+        "evidence/pulseaudio.log": False,
+        "evidence/xvfb.log": False,
+        "evidence/unstable-reruns/{build}.json": False,
+        "evidence/unstable-reruns/{build}.real-time.json": False,
+        "evidence/tests-{rid}.json": False,
+        "evidence/test-catalogs/Denice.Tests.json": False,
+        "evidence/loader-e2e/build.log": False,
+        "evidence/loader-e2e/run.err": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/software-browser/execution.log": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/software-browser-audio/audio-left.f32": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/software-browser-audio/audio-packets.csv": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/desktop-recovery/hang-sample.txt": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/desktop-recovery/hang-sample-status.txt": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/desktop-recovery-audio/recovery.mp4": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/software-fixture-output/browser/.config/chromium.log": False,
+        "tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/software-fixture-output/browser/result.json": False,
+    }
+    # The builds the release is built from, each with the target its test results are under, and the attempt whose
+    # upload is its newest up to attempt 2.
+    BUILDS = {"macos-osx-arm64": ("osx-arm64", 2), "macos-osx-x64": ("osx-x64", 1), "windows": ("win-x64", 2),
+              "linux": ("linux-arm64", 1)}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steps = {step.get("name"): step for step in load_yaml(str(ROOT / ".github/workflows/ci.yml"))["jobs"]["release"]["steps"]}
+
+    def every_kind(self, build, rid):
+        return {path.format(build=build, rid=rid): taken for path, taken in self.KINDS.items()}
+
+    def evidence(self):
+        """{path under evidence-artifacts: text}: each build's newest artifact up to attempt 2 holding every kind, with
+        an older and a later attempt's upload, a Rust gate's, a target-tests build's, a GPU hardware run's and the test
+        ledger's beside them; and the zip entries the step must write for it."""
+        layout, expected = {}, set()
+        for build, (rid, attempt) in self.BUILDS.items():
+            for path, taken in self.every_kind(build, rid).items():
+                layout[f"evidence-{build}-{attempt}/{path}"] = f"{build} attempt {attempt}: {path}"
+                if taken:
+                    expected.add(f"{build}/{path}")
+        for name in ("evidence-macos-osx-arm64-1", "evidence-windows-3", "evidence-linux-x64-2",
+                     "hardware-tests-linux-x64-2"):
+            layout[f"{name}/TestResults/stale/stale.trx"] = name
+        layout["evidence-rust-osx-arm64-2/rust-coverage-osx-arm64.lcov"] = "lcov"
+        layout["evidence-rust-osx-arm64-2/coverage.junit.xml"] = "junit"
+        layout["evidence-rust-osx-arm64-2/rust-tests-osx-arm64.json"] = "{}"
+        layout["test-ledger/test-ledger.json"] = "{}"
+        return layout, expected
+
+    def pack(self, layout):
+        """Runs the "Package the evidence zip" step as CI runs it at attempt 2, in a folder holding `layout` under
+        evidence-artifacts and the repository's eng/ (so its `ci-record.py newest` is this one): (exit code, stderr,
+        the file entries of evidence.zip, or None when it wrote none)."""
+        step = self.steps["Package the evidence zip (release-zip-layout)"]
+        self.assertEqual(sorted(step["env"]), ["MAC_MATRIX"], "the test sets each variable the step reads")
+        self.assertNotIn("${{", step["run"], "the step uses no workflow expression")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "eng").symlink_to(ROOT / "eng", target_is_directory=True)
+            (root / "dist").mkdir()
+            for path, text in layout.items():
+                (root / "evidence-artifacts" / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / "evidence-artifacts" / path).write_text(text)
+            env = dict(os.environ, GITHUB_RUN_ATTEMPT="2", MAC_MATRIX=json.dumps([{"rid": "osx-arm64"}, {"rid": "osx-x64"}]))
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, capture_output=True, text=True)
+            archive = root / "dist/evidence.zip"
+            if not archive.is_file():
+                return result.returncode, result.stderr, None
+            with zipfile.ZipFile(archive) as packed:
+                entries = {info.filename: packed.read(info).decode() for info in packed.infolist() if not info.is_dir()}
+        return result.returncode, result.stderr, entries
+
+    def test_the_evidence_zip_holds_only_each_build_s_trx_and_origin_files(self):
+        """Each build's newest artifact up to this attempt, as <build>/ with each file at its path in the artifact: every
+        TRX report (both passes and an unstable-test rerun's) and each origin.json, and nothing else. No older or later
+        attempt's upload, Rust gate, target-tests build or GPU hardware run is packed."""
+        layout, expected = self.evidence()
+        code, err, entries = self.pack(layout)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(entries), sorted(expected))
+        for name, text in entries.items():
+            build = name.split("/", 1)[0]
+            self.assertEqual(text, f"{build} attempt {self.BUILDS[build][1]}: {name.split('/', 1)[1]}", name)
+
+    def test_a_build_without_trx_or_without_its_artifact_fails(self):
+        """A build whose artifact holds no TRX report fails the step, naming it, and so does a build with no artifact up
+        to this attempt; neither writes evidence.zip."""
+        layout, _ = self.evidence()
+        no_trx = {path: text for path, text in layout.items()
+                  if not (path.startswith("evidence-linux-1/") and path.endswith(".trx"))}
+        code, err, entries = self.pack(no_trx)
+        self.assertEqual((code, entries), (1, None))
+        self.assertIn("evidence-artifacts/evidence-linux-1 holds no TRX test results", err)
+        no_artifact = {path: text for path, text in layout.items() if not path.startswith("evidence-windows-2/")}
+        code, err, entries = self.pack(no_artifact)
+        self.assertEqual((code, entries), (1, None))
+        self.assertIn("missing evidence-artifacts/evidence-windows-<attempt> up to attempt 2", err)
+
+
 if __name__ == "__main__":
     unittest.main()

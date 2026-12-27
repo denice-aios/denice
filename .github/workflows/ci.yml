@@ -3012,30 +3012,45 @@ jobs:
         # layout, with versions/<version>/SHA256SUMS and its cosign bundle inside, the zip's own .zip.sha256 beside it).
         # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
         # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the plan
-        # job's units, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
-        # Include each Rust target (evidence-rust-<rid>, packaged as rust-<rid>/), even when its proof was restored: the
-        # list comes from the plan's units, since the scheduled matrix alone omits reused jobs. The separate .NET
-        # target-tests evidence stays in the run artifacts. Each is uploaded as evidence-<build>-<attempt>
+        # job's units, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux). The
+        # separate .NET target-tests evidence stays in the run artifacts. Each is uploaded as evidence-<build>-<attempt>
         # (.github/ci-units.yml `attempt: true`); the zip takes each build's newest up to this attempt (eng/ci-record.py
         # newest) as <build>/. Every expected build must be present, by name.
+        # The zip holds only the release evidence the spec requires, taken by an allow-list (revision 118, "Raw TRX
+        # stays in evidence.zip as now"): every TRX report of the build, both passes and any unstable-test rerun's, each
+        # at its path in the artifact, and each origin.json, which names the run, attempt and commit of restored or
+        # reused results ("Release evidence can come from another run without saying so"; ci-proof-restore,
+        # ci-test-reuse). Logs, dumps, binlogs, coverage, audio, recordings, rerun reports, test catalogs and
+        # tests-*.json stay in the run artifacts; the release record publishes the per-target test results and coverage
+        # itself. The Rust gates' evidence is not packed: it holds only coverage, the per-target results the record
+        # publishes and raw runner output ("Do not publish raw runner output"). A build whose tests left no TRX fails:
+        # each of these legs runs its tests or restores their results with their TRX.
         env:
-          UNITS: ${{ needs.plan.outputs.units }}
           MAC_MATRIX: ${{ needs.plan.outputs.mac_matrix }}
         run: |
           set -euo pipefail
           rm -rf evidence-zip-root
+          mkdir evidence-zip-root
           mac_builds="$(jq -r '.[].rid | "macos-" + .' <<< "$MAC_MATRIX")"
           [ -n "$mac_builds" ] || { echo "::error::the version plan's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
-          rust_builds="$(jq -er 'keys[] | select(startswith("rust-gate/")) | sub("^rust-gate/"; "rust-")' <<< "$UNITS")"
-          for build in $mac_builds windows linux $rust_builds; do
+          for build in $mac_builds windows linux; do
             if ! name="$(python3 -IB eng/ci-record.py newest --folder evidence-artifacts --prefix "evidence-$build" \
                 --attempt "$GITHUB_RUN_ATTEMPT")"; then
               echo "::error::missing evidence-artifacts/evidence-$build-<attempt> up to attempt $GITHUB_RUN_ATTEMPT — the release would silently omit $build from evidence.zip" >&2
               exit 1
             fi
             src="evidence-artifacts/$name"
-            mkdir -p "evidence-zip-root/$build"
-            cp -R "$src/." "evidence-zip-root/$build/"
+            trx=0
+            while IFS= read -r -d '' file; do
+              to="evidence-zip-root/$build/${file#"$src"/}"
+              mkdir -p "$(dirname "$to")"
+              cp "$file" "$to"
+              case "$file" in *.trx) trx=$((trx + 1)) ;; esac
+            done < <(find "$src" -type f \( -name '*.trx' -o -name origin.json \) -print0)
+            if [ "$trx" -eq 0 ]; then
+              echo "::error::$src holds no TRX test results — the release would publish $build in evidence.zip without its test results" >&2
+              exit 1
+            fi
           done
           ( cd evidence-zip-root && zip -r "../dist/evidence.zip" . )
       - name: Install the pinned .NET SDK (for the release check)
