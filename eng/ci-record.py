@@ -2,8 +2,9 @@
 """ci-record.json: what happened in one attempt of a CI run (docs/feature-release-tracking-spec.html, "What happened in
 this build?", 7.1). The record job of .github/workflows/ci.yml runs it last, after every other job, whatever their results.
 
-It joins what the run already keeps: GitHub's run and its jobs and steps for this attempt, the needs of each job
-(ci.yml; GitHub's API does not return them), ci-source.json (the version job), plan.json (the plan job: the units this
+It joins what the run already keeps: GitHub's run and its jobs and steps for this attempt, each job's workflow job,
+matrix leg, needs (as job ids), system and target (from ci.yml, the workflows it calls, .github/ci-units.yml and the plan;
+GitHub's API returns none of them: see "the jobs" below), ci-source.json (the version job), plan.json (the plan job: the units this
 run considered, ran, reused or left out) and gate.json (the gate's verdicts), and, for a probe, probe-outcome.json.
 The source's work items and pull requests come from work-check's record (eng/work/validate.py --record): the pull
 request's Work: block, or every pull request a push or merge-queue group brings with the work each promotion or
@@ -23,7 +24,9 @@ going: eng/test-ledger.py --ci-record takes it for its source facts before the r
 or results; the whole record still comes from the record job.
 """
 import argparse
+from dataclasses import dataclass
 import importlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -39,7 +42,7 @@ probe = importlib.import_module("probe")
 proofs = importlib.import_module("proofs")
 sys.path.insert(0, str(ROOT / "eng/work"))
 validate = importlib.import_module("validate")
-SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
+SYSTEMS, WORKFLOW, GPU_TARGETS = probe.SYSTEMS, probe.WORKFLOW, probe.GPU_TARGETS
 gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
 
 SCHEMA = 1
@@ -180,22 +183,337 @@ def targets_part(plan):
     return [rid for rid, (_, tests, _) in SYSTEMS.items() if tests in plan["units"]]
 
 
-def workflow_job(name, workflow):
-    """The ci.yml job a GitHub job belongs to: GitHub names it `<name>`, a matrix leg `<name> (<values>)` and a called
-    workflow's job `<name> / <job>`, where <name> is the job's `name:` or its id."""
-    matches = []
-    for job, definition in workflow.items():
-        display = definition.get("name", job)
-        if name == display or name.startswith((display + " (", display + " / ")):
-            matches.append((len(display), job))
-    return max(matches)[1] if matches else None
+# --- the jobs: each GitHub job's workflow job and matrix leg ------------------------------------------------------------
+#
+# GitHub's jobs API gives each job's id, display name and attempt, but not the workflow job it runs, its matrix values or
+# its needs. They are worked out from authoritative data only: the workflow YAML (job keys, `name:`, `uses:` and each
+# called workflow's own jobs, strategy.matrix with include and exclude expanded), the CI units
+# (.github/ci-units.yml) and the plan (plan.json: the matrix legs it scheduled and the artifacts it restored). GitHub
+# names a job `<name>`, a matrix leg `<name> (<values>)` (each value in the leg's key order), a called workflow's job
+# `<caller name> / <callee job name>`, and a job skipped before its matrix or its called workflow is expanded `<name>`
+# alone; <name> is the job's `name:` or its key. Every expected name is computed, and each GitHub job must match exactly
+# one expected job, its name used by no other job of the attempt. Anything else is "unavailable" with the reason: never
+# a guess.
+
+class Unknown(Exception):
+    """A value the workflow and the plan do not fix: an expression this reader does not evaluate, an input given by an
+    expression, or a matrix value GitHub's display of which is not known."""
 
 
-def needs_of(job, workflow):
-    if job is None or not available(workflow):
-        return UNAVAILABLE
-    needs = workflow[job].get("needs", [])
-    return [needs] if isinstance(needs, str) else list(needs)
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+TOKEN = re.compile(r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<number>-?\d+(?:\.\d+)?)|(?P<operator>==|!=|&&|\|\||[!(),])"
+                   r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*))")
+# A plan output the matrix of a job takes its legs from (ci.yml: `include: ${{ fromJSON(needs.plan.outputs.<...>) }}`).
+PLAN_MATRICES = re.compile(r"fromJSON\(needs\.plan\.outputs\.matrices\)(?:\.(?P<dot>[A-Za-z0-9_]+)|\['(?P<key>[A-Za-z0-9_-]+)'\])")
+PLAN_RESTORE = re.compile(r"fromJSON\(needs\.plan\.outputs\.restore\)")
+RID = re.compile(r"(?P<os>osx|win|linux)-(?:x64|arm64)")
+SYSTEM_OF_RID = {"osx": "macos", "win": "windows", "linux": "linux"}
+SYSTEM_NAMES = {"macos", "windows", "linux"}
+
+
+def evaluate(text, context):
+    """A GitHub expression (the text inside ${{ }}) over `context` ({"inputs": {...}, "matrix": {...}}): string, number
+    and boolean literals, context properties, !, ==, != (strings compared ignoring case, as GitHub does), && and ||
+    (each giving one of its operands), parentheses and format(). Unknown for anything else or a value not known."""
+    tokens, position = [], 0
+    while position < len(text.rstrip()):
+        match = TOKEN.match(text, position)
+        if not match or match.end() == position:
+            raise Unknown(f"the expression {text.strip()!r} has a part this reader does not evaluate")
+        tokens.append(match)
+        position = match.end()
+    index = [0]
+
+    def peek():
+        return tokens[index[0]] if index[0] < len(tokens) else None
+
+    def take(operator=None):
+        token = peek()
+        if token is None or (operator is not None and token["operator"] != operator):
+            raise Unknown(f"the expression {text.strip()!r} is not one this reader evaluates")
+        index[0] += 1
+        return token
+
+    def truthy(value):
+        return value not in (None, False, 0, "")
+
+    def same(left, right):
+        if isinstance(left, str) and isinstance(right, str):
+            return left.casefold() == right.casefold()
+        return left == right
+
+    def primary():
+        token = take()
+        if token["string"] is not None:
+            return token["string"][1:-1].replace("''", "'")
+        if token["number"] is not None:
+            return float(token["number"]) if "." in token["number"] else int(token["number"])
+        if token["operator"] == "!":
+            return not truthy(primary())
+        if token["operator"] == "(":
+            value = either()
+            take(")")
+            return value
+        name = token["name"]
+        if name is None:
+            raise Unknown(f"the expression {text.strip()!r} is not one this reader evaluates")
+        if name in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[name]
+        if peek() is not None and peek()["operator"] == "(":
+            take("(")
+            arguments = [either()]
+            while peek() is not None and peek()["operator"] == ",":
+                take(",")
+                arguments.append(either())
+            take(")")
+            if name != "format":
+                raise Unknown(f"the expression {text.strip()!r} calls {name}(), which this reader does not evaluate")
+            return re.sub(r"\{(\d+)\}", lambda m: shown(arguments[1 + int(m[1])]), arguments[0])
+        scope, _, key = name.partition(".")
+        values = context.get(scope)
+        if not isinstance(values, dict) or "." in key or key not in values or isinstance(values[key], Unknown):
+            raise Unknown(f"the expression {text.strip()!r} reads {name}, which is not known here")
+        return values[key]
+
+    def comparison():
+        value = primary()
+        while peek() is not None and peek()["operator"] in ("==", "!="):
+            equal = take()["operator"] == "=="
+            value = same(value, primary()) == equal
+        return value
+
+    def both():
+        value = comparison()
+        while peek() is not None and peek()["operator"] == "&&":
+            take("&&")
+            right = comparison()
+            value = right if truthy(value) else value
+        return value
+
+    def either():
+        value = both()
+        while peek() is not None and peek()["operator"] == "||":
+            take("||")
+            right = both()
+            value = value if truthy(value) else right
+        return value
+
+    result = either()
+    if peek() is not None:
+        raise Unknown(f"the expression {text.strip()!r} is not one this reader evaluates")
+    return result
+
+
+def shown(value):
+    """A value as GitHub writes it into a name: a string as it is, a number, true or false. Unknown for anything else
+    (an object or list: GitHub's display of it is not known)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int)):
+        return str(value)
+    raise Unknown(f"the matrix value {json.dumps(value, sort_keys=True)} is not a string, number or boolean, and how "
+                  "GitHub writes it into a job name is not known")
+
+
+def template(text, context):
+    """A name with ${{ }} expressions, each evaluated (evaluate) and written in (shown)."""
+    return EXPRESSION.sub(lambda match: shown(evaluate(match[1], context)), text)
+
+
+def leg_display(display, matrix):
+    """A matrix leg's name: `<display> (<value>, ...)`, in the leg's key order."""
+    return f"{display} ({', '.join(shown(value) for value in matrix.values())})" if matrix else display
+
+
+def expanded(matrix, plan, marked):
+    """The legs of strategy.matrix, each {key: value} in GitHub's order: the product of the base keys, less each
+    exclude that matches, then each include added to every leg it does not change an original value of, or as a leg of
+    its own when it fits none. An include given by an expression is the plan's (plan_legs). Unknown for a base value or
+    an exclude given by an expression."""
+    if isinstance(matrix, str):
+        raise Unknown(f"the matrix {matrix!r} is an expression this reader does not evaluate")
+    base = {key: value for key, value in matrix.items() if key not in ("include", "exclude")}
+    if any(isinstance(value, str) or not isinstance(value, list) for value in base.values()):
+        raise Unknown("a matrix key is given by an expression")
+    legs = [dict(zip(base, values)) for values in itertools.product(*base.values())] if base else []
+    exclude = matrix.get("exclude") or []
+    if isinstance(exclude, str):
+        raise Unknown("the matrix's exclude is given by an expression")
+    legs = [leg for leg in legs if not any(all(leg.get(k) == v for k, v in entry.items()) for entry in exclude)]
+    include = matrix.get("include") or []
+    if isinstance(include, str):
+        include = plan_legs(include, plan, marked)
+    originals = [dict(leg) for leg in legs]
+    for entry in include:
+        fits = [i for i, original in enumerate(originals)
+                if all(original.get(k, v) == v for k, v in entry.items() if k in original)]
+        for i in fits:
+            legs[i].update({k: v for k, v in entry.items() if k not in originals[i]})
+        if not fits:
+            legs.append(dict(entry))
+    return legs
+
+
+def plan_legs(expression, plan, marked):
+    """The legs an include expression takes from the plan: a job's scheduled legs (plan.py's `matrices`, the matrix of
+    each unit of that job it scheduled, once each), or the restore list (plan.py's `restore`: each restored artifact's
+    name and run, and, for an artifact the CI units mark `origin: true`, the origin it is restored with)."""
+    if not available(plan):
+        raise Unknown("the plan is unavailable, so the legs it scheduled are not known")
+    inner = EXPRESSION.fullmatch(expression.strip())
+    inner = inner[1].strip() if inner else ""
+    if match := PLAN_MATRICES.fullmatch(inner):
+        job = match["dot"] or match["key"]
+        legs = []
+        for unit in plan["units"].values():
+            if unit.get("job") == job and unit.get("scheduled") and unit.get("matrix") and unit["matrix"] not in legs:
+                legs.append(unit["matrix"])
+        return legs
+    if PLAN_RESTORE.fullmatch(inner):
+        return [{"name": entry["name"], "run_id": entry["run_id"], **({"from": entry["from"]} if entry["name"] in marked else {})}
+                for entry in plan.get("restore", [])]
+    raise Unknown(f"the matrix include {expression!r} is not one of the plan's outputs this reader knows")
+
+
+@dataclass
+class Workflow:
+    """ci.yml's jobs, how to read a workflow file of the checkout by its path (the called workflows), the repository
+    (a workflow called as <repository>/<path>@<ref> is read from the checkout's <path>) and the CI units."""
+    jobs: dict
+    load: object
+    repository: str
+    units: list
+
+
+def called(definition, workflow):
+    """The workflow file a job calls, read: (path, document); Unknown when it is in another repository."""
+    uses = definition["uses"]
+    if uses.startswith("./"):
+        path = uses[2:]
+    else:
+        place, _, _ref = uses.partition("@")
+        if not place.startswith(workflow.repository + "/"):
+            raise Unknown(f"it calls {uses}, a workflow of another repository")
+        path = place[len(workflow.repository) + 1:]
+    try:
+        return path, workflow.load(path)
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as error:
+        raise Unknown(f"its called workflow {path} cannot be read: {error}") from error
+
+
+def as_list(needs):
+    return [needs] if isinstance(needs, str) else list(needs or [])
+
+
+def expected_jobs(workflow, plan):
+    """Every job GitHub may list for this attempt, each {"name", "job", "top", "matrix", "needs"}, with "name" None and
+    "why" for one whose name cannot be computed. "job" is the workflow job key (`<caller>/<callee>` for a called
+    workflow's job), "top" its ci.yml job, "needs" the job keys it waits for (a called job: its own needs within the
+    called workflow, then its caller's)."""
+    marked = {artifact["name"] for unit in workflow.units for artifact in unit.get("artifacts", []) if artifact.get("origin")}
+    found = []
+
+    def add(name, job, top, needs, matrix=None, why=None):
+        found.append({"name": name, "job": job, "top": top, "matrix": matrix, "needs": needs, "why": why})
+
+    for key, definition in workflow.jobs.items():
+        needs = as_list(definition.get("needs"))
+        try:
+            display = template(definition.get("name", key), {})
+        except Unknown as error:
+            add(None, key, key, needs, why=f"{key}: {error}")
+            continue
+        add(display, key, key, needs)  # the job as GitHub lists it before any matrix or called workflow is expanded
+        if "uses" in definition:
+            try:
+                path, document = called(definition, workflow)
+                declared = ((document.get("on") or {}).get("workflow_call") or {}).get("inputs") or {}
+                given = definition.get("with") or {}
+                inputs = {name: given.get(name, spec.get("default") if isinstance(spec, dict) else None)
+                          for name, spec in declared.items()}
+                inputs = {name: Unknown() if isinstance(value, str) and EXPRESSION.search(value) else value
+                          for name, value in inputs.items()}
+                callees = document["jobs"]
+            except (Unknown, KeyError, TypeError, AttributeError) as error:
+                add(None, key, key, needs, why=f"{key}: {error}")
+                continue
+            for callee, inner in callees.items():
+                job, own = f"{key}/{callee}", [f"{key}/{need}" for need in as_list(inner.get("needs"))] + needs
+                try:
+                    if "uses" in inner:
+                        raise Unknown(f"{path} job {callee} calls another workflow")
+                    name = f"{display} / {template(inner.get('name', callee), {'inputs': inputs})}"
+                    legs = expanded(inner["strategy"]["matrix"], plan, marked) if "matrix" in (inner.get("strategy") or {}) else [None]
+                    for leg in legs:
+                        try:
+                            add(leg_display(name, leg), job, key, own, leg)
+                        except Unknown as error:
+                            add(None, job, key, own, leg, f"{job}: {error}")
+                except Unknown as error:
+                    add(None, job, key, own, why=f"{job}: {error}")
+        elif "matrix" in (definition.get("strategy") or {}):
+            try:
+                legs = expanded(definition["strategy"]["matrix"], plan, marked)
+                if "name" in definition and EXPRESSION.search(definition["name"]):
+                    raise Unknown("its matrix job's name holds an expression")
+            except Unknown as error:
+                add(None, key, key, needs, why=f"{key}: {error}")
+                continue
+            for leg in legs:
+                try:
+                    add(leg_display(display, leg), key, key, needs, leg)
+                except Unknown as error:
+                    add(None, key, key, needs, leg, f"{key} leg {json.dumps(leg, sort_keys=True)}: {error}")
+    return found
+
+
+def place(expected, units):
+    """(system, target) of a job: the target from its leg's `rid` or `target` value; for a job of a CI unit with no
+    matrix, the target of the unit whose upstream it is that names a target (windows: coverage/win-x64); for a GPU check
+    and its called jobs, its GPU target (probe.GPU_TARGETS, the plan's). The system follows from the target, else
+    from the leg's `os` value. Both null for a job that names neither."""
+    values = expected["matrix"] or {}
+    target = values.get("rid") or values.get("target")
+    if target is None and expected["matrix"] is None:
+        own = [unit["id"] for unit in units if unit["job"] == expected["top"] and "matrix" not in unit]
+        named = [unit["matrix"]["target"] for unit in units if len(own) == 1 and own[0] in unit.get("upstream", [])
+                 and "target" in (unit.get("matrix") or {})]
+        target = named[0] if len(named) == 1 else GPU_TARGETS.get(expected["top"])
+    rid = RID.fullmatch(target) if isinstance(target, str) else None
+    if rid:
+        return SYSTEM_OF_RID[rid["os"]], target
+    system = str(values.get("os", "")).lower()
+    return (system if system in SYSTEM_NAMES else None), None
+
+
+def map_jobs(jobs, workflow, plan):
+    """[(GitHub job, its expected job or None, [reasons])]: each job matched by its exact name to exactly one expected
+    job (expected_jobs) whose name no other job of the attempt shares."""
+    if not isinstance(workflow, Workflow):
+        return [(job, None, ["the workflow cannot be read"]) for job in jobs]
+    expected = expected_jobs(workflow, plan)
+    by_name, counts = {}, {}
+    for entry in expected:
+        if entry["name"] is not None:
+            by_name.setdefault(entry["name"], []).append(entry)
+    for job in jobs:
+        counts[job["name"]] = counts.get(job["name"], 0) + 1
+    uncomputed = [entry["why"] for entry in expected if entry["name"] is None]
+    mapped = []
+    for job in jobs:
+        candidates = by_name.get(job["name"], [])
+        if counts[job["name"]] > 1:
+            mapped.append((job, None, [f"{counts[job['name']]} jobs of this attempt are named {job['name']!r}"]))
+        elif len(candidates) > 1:
+            mapped.append((job, None, [f"the name {job['name']!r} is that of " + " and of ".join(
+                c["job"] + (f" leg {json.dumps(c['matrix'], sort_keys=True)}" if c["matrix"] else "") for c in candidates)
+                + ": a display-name collision"]))
+        elif not candidates:
+            mapped.append((job, None, [f"no job of the workflow is named {job['name']!r}"
+                                       + (f" (names not computed: {'; '.join(uncomputed)})" if uncomputed else "")]))
+        else:
+            mapped.append((job, candidates[0], []))
+    return mapped
 
 
 def state(item):
@@ -203,42 +521,68 @@ def state(item):
     return item.get("conclusion") if item.get("status") == "completed" else PENDING.get(item.get("status"), item.get("status"))
 
 
-def jobs_part(jobs, workflow):
-    if jobs is None:
+def jobs_part(mapped, workflow, run_id, stage):
+    """Each job of this attempt: its run, attempt and id; its workflow job (`job`), the ids of every job of this attempt
+    its needs name, its system and target (place) and the run's stage; its result, times and steps. What cannot be
+    worked out exactly is "unavailable", with each reason in "unavailable"."""
+    if mapped is None:
         return UNAVAILABLE
+    ids = {}
+    for job, expected, _ in mapped:
+        if expected is not None:
+            ids.setdefault(expected["job"], []).append(job["id"])
+            if expected["top"] != expected["job"]:
+                ids.setdefault(expected["top"], []).append(job["id"])
     records = []
-    for job in jobs:
+    for job, expected, reasons in mapped:
         steps = [{"number": step["number"], "name": step["name"], "status": step["status"], "conclusion": step["conclusion"],
                   "started": step.get("started_at"), "completed": step.get("completed_at")} for step in job.get("steps", [])]
-        record = {"id": job["id"], "name": job["name"], "attempt": job.get("run_attempt"),
-                  "needs": needs_of(workflow_job(job["name"], workflow) if available(workflow) else None, workflow),
-                  "status": job["status"], "conclusion": job["conclusion"], "started": job.get("started_at"),
-                  "completed": job.get("completed_at"), "steps": steps}
+        reasons = list(reasons)
+        if expected is None:
+            key = needs = system = target = UNAVAILABLE
+        else:
+            key, (system, target) = expected["job"], place(expected, workflow.units)
+            missing = [need for need in expected["needs"] if not ids.get(need)]
+            reasons += [f"it needs {need}, which no job of this attempt is" for need in missing]
+            needs = UNAVAILABLE if missing else sorted({i for need in expected["needs"] for i in ids[need]})
+        record = {"run": int(run_id), "attempt": job.get("run_attempt"), "id": job["id"], "name": job["name"], "job": key,
+                  "needs": needs, "system": system, "target": target, "stage": stage, "status": job["status"],
+                  "conclusion": job["conclusion"], "started": job.get("started_at"), "completed": job.get("completed_at"),
+                  "steps": steps}
         failed = next((step["name"] for step in steps if step["conclusion"] == "failure"), None)
         if failed:
             record["failure"] = f"{failed} failed"
+        if reasons:
+            record["unavailable"] = reasons
         records.append(record)
     return records
 
 
-def leg_name(unit, workflow):
-    job = unit["job"]
-    display = workflow.get(job, {}).get("name", job) if available(workflow) else job
-    matrix = unit.get("matrix")
-    return f"{display} ({', '.join(str(value) for value in matrix.values())})" if matrix else display
+def unmapped(records):
+    """The check: each job of the record whose workflow job or needs are unavailable, with why ([] when every job maps
+    exactly)."""
+    if not isinstance(records, list):
+        return [("jobs", ["the jobs are unavailable"])]
+    return [(record["name"], record["unavailable"]) for record in records if record.get("unavailable")]
 
 
-def ran(unit, jobs, workflow, needs):
+def leg_of(unit, mapped):
+    """The GitHub job that ran a plan unit: the one job mapped to its workflow job and matrix leg, else None."""
+    legs = [job for job, expected, _ in mapped or () if expected is not None and expected["job"] == unit["job"]
+            and expected["top"] == unit["job"] and expected["matrix"] == unit.get("matrix")]
+    return legs[0] if len(legs) == 1 else None
+
+
+def ran(unit, mapped, needs):
     """A unit that ran here: its own job leg's result, else its job's result as the jobs that need it saw it."""
-    if jobs is not None:
-        legs = [job for job in jobs if job["name"] == leg_name(unit, workflow)]
-        if len(legs) == 1:
-            return state(legs[0])
+    leg = leg_of(unit, mapped)
+    if leg is not None:
+        return state(leg)
     result = (needs.get(unit["job"]) or {}).get("result") if available(needs) else None
     return result or UNAVAILABLE
 
 
-def units_part(plan, gate, outcome, jobs, workflow, needs):
+def units_part(plan, gate, outcome, mapped, needs):
     if not available(plan):
         return UNAVAILABLE
     units = {}
@@ -250,7 +594,7 @@ def units_part(plan, gate, outcome, jobs, workflow, needs):
         elif hit and not unit["scheduled"]:
             entry = {"result": "reused"}
         else:
-            entry = {"result": ran(unit, jobs, workflow, needs)}
+            entry = {"result": ran(unit, mapped, needs)}
         if hit:
             entry["from"] = origin(hit)
         if available(gate) and uid in gate.get("units", {}):
@@ -378,20 +722,25 @@ def build_record(env, github, workflow, needs, results=None, parts=None):
     gate = artifact_json(gate_name, "gate.json") if gate_name else UNAVAILABLE
     outcome = artifact_json("probe-outcome", "probe-outcome.json") if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else UNAVAILABLE
     jobs = github.jobs(run_id, attempt)
+    mapped = None if jobs is None else map_jobs(jobs, workflow, plan)
     record.update({
         "version": env.get("VERSION") or UNAVAILABLE,
         "targets": targets_part(plan),
-        "jobs": jobs_part(jobs, workflow),
-        "units": units_part(plan, gate, outcome, jobs, workflow, needs),
+        "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"]),
+        "units": units_part(plan, gate, outcome, mapped, needs),
         **results_part(results, github, run_id, names),
     })
     record.update(ledger_part(record["ledger"] == LEDGER, needs, names))
     return record
 
 
-def read_workflow(path):
+def read_workflow(root, repository):
+    """The checkout's ci.yml, the reader of its called workflows and the CI units (Workflow); unavailable when ci.yml or
+    the units cannot be read."""
+    root = Path(root)
     try:
-        return load_yaml(path)["jobs"]
+        return Workflow(load_yaml(root / WORKFLOW)["jobs"], lambda path: load_yaml(root / path), repository,
+                        load_yaml(root / probe.CATALOG))
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
         return UNAVAILABLE
 
@@ -424,11 +773,14 @@ def main(argv=None):
     env = os.environ
     with tempfile.TemporaryDirectory() as work:
         whole = args.parts is None
-        record = build_record(env, GitHub(env["GITHUB_REPOSITORY"], work), read_workflow(ROOT / WORKFLOW) if whole else None,
+        record = build_record(env, GitHub(env["GITHUB_REPOSITORY"], work),
+                              read_workflow(ROOT, env["GITHUB_REPOSITORY"]) if whole else None,
                               read_needs(env.get("NEEDS")) if whole else None, args.results, args.parts)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     unavailable = sorted(key for key, value in record.items() if value == UNAVAILABLE)
+    for name, reasons in unmapped(record["jobs"]) if whole else ():
+        print(f"::warning::ci-record: job {name!r}: {'; '.join(reasons)}", file=sys.stderr)
     print(f"{args.output}: run {record['run']['id']} attempt {record['run']['attempt']}"
           + (f"; unavailable: {', '.join(unavailable)}" if unavailable else ""))
     return 0
