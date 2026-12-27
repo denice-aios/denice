@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Numerics;
+using Denice.Abstractions.Ownership;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -11,14 +12,17 @@ namespace Denice.Desktop.Frames;
 /// mark does. A logo stands on its coin (<see cref="OrbCoin"/>), its points on the coin's face; a logo that flips into a
 /// second logo has the second's points on the coin's back (<see cref="Back"/>), turned half a turn so they read the right
 /// way round once the coin has turned; a text has no coin and sways while it is held (<see cref="Sways"/>); an image has
-/// neither. Its units are the mark's half-width (<see cref="OrbBody.MarkSize"/>), y up. Made once, before it shows, and
-/// shared: it holds nothing a frame changes.
+/// neither. Its units are the mark's half-width (<see cref="OrbBody.MarkSize"/>), y up. Made once, before it shows: it
+/// holds nothing a frame changes. It owns its coin and disposes it: each figure is made for one owner (the orb's scene for
+/// its own mark, the stack for a showing waiting, then the stage that plays it, <see cref="OrbStage"/>), and no coin is
+/// shared between figures. Its points are managed data, so two figures may share a side (every AAIE mark shares one).
 /// </summary>
-internal sealed class OrbFigure
+internal sealed class OrbFigure : IDisposable
 {
-    private static readonly Lazy<OrbFigure> Embedded = new(() => Create(Traced(OrbMark.Aaie, OrbCoin.Face), OrbCoin.Aaie, sways: false, OrbMotion.Stored.Core));
+    // The traced AAIE mark's points, made once: managed data every AAIE figure shares; each has its own coin.
+    private static readonly Lazy<Side> AaieFront = new(() => Side.Of(Traced(OrbMark.Aaie, OrbCoin.Face), Matrix4x4.Identity, OrbMotion.Stored.Core));
 
-    private OrbFigure(Side front, Side? back, OrbCoin? coin, bool sways, OrbRig rig)
+    private OrbFigure(Side front, Side? back, [Owned] OrbCoin? coin, bool sways, OrbRig rig)
     {
         Front = front;
         Back = back;
@@ -27,16 +31,13 @@ internal sealed class OrbFigure
         Rig = rig;
     }
 
-    /// <summary>Gets the Adaptive AI Enterprise mark on its coin, embedded in the app.</summary>
-    internal static OrbFigure Aaie => Embedded.Value;
-
     /// <summary>Gets the figure's points on its front: the whole figure, unless it flips.</summary>
     internal Side Front { get; }
 
     /// <summary>Gets the second logo's points on the coin's back, which a logo that flips becomes as its coin turns; <see langword="null"/> when it does not flip.</summary>
     internal Side? Back { get; }
 
-    /// <summary>Gets the coin the figure stands on, or <see langword="null"/> for a figure with none: only a logo has a coin.</summary>
+    /// <summary>Gets the coin the figure stands on, which it owns, or <see langword="null"/> for a figure with none: only a logo has a coin.</summary>
     internal OrbCoin? Coin { get; }
 
     /// <summary>Gets a value indicating whether the figure sways while it is held: a text, so its depth shows.</summary>
@@ -45,18 +46,33 @@ internal sealed class OrbFigure
     /// <summary>Gets the core rig its points are tied to.</summary>
     internal OrbRig Rig { get; }
 
+    /// <inheritdoc />
+    public void Dispose() => Coin?.Dispose();
+
+    /// <summary>Creates the Adaptive AI Enterprise mark on its own coin, read from the app's embedded coin file.</summary>
+    /// <returns>The figure, which its caller owns.</returns>
+    internal static OrbFigure CreateAaie() => new(AaieFront.Value, null, OrbCoin.Load(), sways: false, OrbMotion.Stored.Core);
+
     /// <summary>Creates a figure from its points, tying each of the core's points to one of them, in turn.</summary>
     /// <param name="points">The figure's points, in its units; the core's points take them in turn.</param>
-    /// <param name="coin">Its coin, or <see langword="null"/>.</param>
+    /// <param name="coin">Its coin, which the figure now owns, or <see langword="null"/>.</param>
     /// <param name="sways">Whether it sways while held.</param>
     /// <param name="rig">The core rig its points are tied to.</param>
     /// <returns>The figure.</returns>
     /// <exception cref="InvalidDataException">The figure has no points.</exception>
-    internal static OrbFigure Create(IReadOnlyList<FigurePoint> points, OrbCoin? coin, bool sways, OrbRig rig)
+    internal static OrbFigure Create(IReadOnlyList<FigurePoint> points, [Owned] OrbCoin? coin, bool sways, OrbRig rig)
     {
-        ArgumentNullException.ThrowIfNull(points);
-        ArgumentNullException.ThrowIfNull(rig);
-        return new OrbFigure(Side.Of(points, Matrix4x4.Identity, rig), null, coin, sways, rig);
+        try
+        {
+            ArgumentNullException.ThrowIfNull(points);
+            ArgumentNullException.ThrowIfNull(rig);
+            return new OrbFigure(Side.Of(points, Matrix4x4.Identity, rig), null, coin, sways, rig);
+        }
+        catch
+        {
+            coin?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets a mark's traced points as a figure's: flat at a depth, y turned up.</summary>
@@ -70,22 +86,33 @@ internal sealed class OrbFigure
     }
 
     /// <summary>
-    /// Gets this logo flipping into a second: this logo's points and coin on the front, the second's points and mark on the
-    /// coin's back, turned half a turn about the upright axis.
+    /// Gets this logo flipping into a second: this logo's points on the front, the second's points on the coin's back, turned
+    /// half a turn about the upright axis, standing on the coin with both marks (<see cref="OrbCoin.Flip"/>), which the new
+    /// figure owns. Neither logo's own coin is used: each stays its own figure's.
     /// </summary>
     /// <param name="back">The second logo, which this one flips into.</param>
+    /// <param name="coin">The coin with this logo's mark on its front and the second's on its back; the new figure owns it.</param>
     /// <returns>The figure.</returns>
     /// <exception cref="InvalidOperationException">Either logo has no coin, or flips already.</exception>
-    internal OrbFigure FlippingTo(OrbFigure back)
+    internal OrbFigure FlippingTo(OrbFigure back, [Owned] OrbCoin coin)
     {
-        ArgumentNullException.ThrowIfNull(back);
-        if (Coin is null || back.Coin is null || Back is not null || back.Back is not null)
+        try
         {
-            throw new InvalidOperationException("Only a logo on its coin flips into another.");
-        }
+            ArgumentNullException.ThrowIfNull(back);
+            ArgumentNullException.ThrowIfNull(coin);
+            if (Coin is null || back.Coin is null || Back is not null || back.Back is not null)
+            {
+                throw new InvalidOperationException("Only a logo on its coin flips into another.");
+            }
 
-        Side turned = Side.Of(back.Front.Points, Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(0.5)), Rig);
-        return new OrbFigure(Front, turned, Coin.WithBack(back.Coin), sways: false, Rig);
+            Side turned = Side.Of(back.Front.Points, Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(0.5)), Rig);
+            return new OrbFigure(Front, turned, coin, sways: false, Rig);
+        }
+        catch
+        {
+            coin?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>One side of a figure: each core point's place at rest, in the orb's units, its tie to the rig and its light.</summary>

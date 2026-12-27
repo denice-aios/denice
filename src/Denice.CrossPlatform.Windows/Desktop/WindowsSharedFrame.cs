@@ -77,7 +77,7 @@ internal sealed class WindowsSharedFrame : IDisposable
     /// <param name="queryStatus">The HRESULT from ID3D11DeviceContext::GetData (S_OK done, S_FALSE pending).</param>
     /// <param name="removedReason">The device's GetDeviceRemovedReason HRESULT (S_OK while the device is live).</param>
     /// <param name="elapsed">Time since the copy was submitted.</param>
-    /// <param name="deadline">The browser.gpuCopyTimeoutSeconds deadline.</param>
+    /// <param name="deadline">The browser GPU copy timeout.</param>
     /// <returns>What to do next.</returns>
     internal static CompletionStep Classify(int queryStatus, int removedReason, TimeSpan elapsed, TimeSpan deadline)
     {
@@ -161,8 +161,8 @@ internal sealed class WindowsSharedFrame : IDisposable
         IGpuFence fence = ServiceLookup.Get<IGpuFence>();
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
 
-        // How long this copy may stay pending (browser.gpuCopyTimeoutSeconds), read at each copy.
-        TimeSpan copyTimeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
+        // How long this copy may stay pending (a fixed 10 seconds).
+        TimeSpan copyTimeout = BrowserSettings.GpuCopyTimeout;
         fence.Signal(_completion);
         long submitted = clock.GetTimestamp();
         SpinWait spin = default;
@@ -179,7 +179,7 @@ internal sealed class WindowsSharedFrame : IDisposable
                 case CompletionStep.DeadlinePassed:
                     // A live device still owns a read of CEF's texture: returning it, or unwinding, could let CEF reuse
                     // memory the GPU is reading. The process ends instead.
-                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
+                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {copyTimeout.TotalSeconds:0.###} s (the browser GPU copy timeout) on a live D3D11 device."));
                     break;
                 case CompletionStep.QueryFailed:
                     BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));

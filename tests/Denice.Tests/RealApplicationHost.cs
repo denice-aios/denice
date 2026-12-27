@@ -120,6 +120,9 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
         }
 
         /// <inheritdoc />
+        public void RequestFailure() => _server.RequestFailure();
+
+        /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
             Interlocked.Exchange(ref _supervisorDisposed, 1);

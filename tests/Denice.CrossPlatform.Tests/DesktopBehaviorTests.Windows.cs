@@ -105,7 +105,7 @@ public sealed class DesktopBehaviorTests
 
             // The run's clock, from the lookup: one whose short waits end at once.
             TimeProvider clock = InstantWaitClock.Create();
-            _ = t.Use(clock).Settings(s => s.Run(existing, 1));
+            _ = t.Use(clock).Settings(s => s.Run(existing));
             Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock))));
 
             Assert.NotNull(failure);
@@ -153,7 +153,7 @@ public sealed class DesktopBehaviorTests
     [InlineData(unchecked((int)0x80070057), 0, 0, (int)WindowsSharedFrame.CompletionStep.QueryFailed)]
     public void GpuCopyCompletionFollowsTheApprovedPolicy(int queryStatus, int removedReason, int elapsedSeconds, int expected)
     {
-        // Deadline browser.gpuCopyTimeoutSeconds = 10 s: done returns, pending waits until the deadline then ends the process,
+        // Deadline: the fixed browser GPU copy timeout, 10 s: done returns, pending waits until the deadline then ends the process,
         // a removed or reset device is an ordinary error, and an unexplained failure on a live device ends the process.
         Assert.Equal((WindowsSharedFrame.CompletionStep)expected, WindowsSharedFrame.Classify(queryStatus, removedReason, TimeSpan.FromSeconds(elapsedSeconds), TimeSpan.FromSeconds(10)));
     }

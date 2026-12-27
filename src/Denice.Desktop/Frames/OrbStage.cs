@@ -20,9 +20,14 @@ namespace Denice.Desktop.Frames;
 /// has flipped; a held text sways. A showing ends, and its caller is told, once the orb has let it go: when its release has
 /// reached the ring, or when the next figure has fully taken its place. Degraded is a modifier over all of it, as it is
 /// over the boot show (<see cref="OrbDegraded"/>), never a showing. Times are seconds on the run's frame clock. Played by
-/// the frames thread, one frame at a time.
+/// the frames thread, one frame at a time. The stage owns the figure of every showing it has taken, the boot showing's
+/// from its creation and each other's from the moment it takes it off the stack: once the orb has let a showing go (the
+/// boot show finished, a change into the next figure done, or a release back on the ring), its figure is retired, and it
+/// is disposed on the frames thread at the next frame whose pose no longer shows it, neither as the figure nor as the one
+/// before it (the frame before has been drawn by then). Whatever it still owns is disposed with it (<see cref="Dispose"/>),
+/// on the frames thread after its last frame.
 /// </summary>
-internal sealed class OrbStage
+internal sealed class OrbStage : IDisposable
 {
     /// <summary>
     /// The longest the boot show waits at the jitter's first shared keyframe for a showing still being made: the opening it
@@ -41,6 +46,10 @@ internal sealed class OrbStage
     private readonly int _shellRoutes;
     private readonly OrbDegraded _degraded = OrbDegraded.Create();
     private readonly SeededRandom _walk = new(WalkSeed);
+
+    // The figures the stage has taken and not yet disposed, and those of them the orb has let go, disposed once no pose shows them.
+    private readonly List<OrbFigure> _owned = [];
+    private readonly List<OrbFigure> _retired = [];
     private Phase _phase;
     private bool _walking;
     private bool _bootFormed;
@@ -77,6 +86,7 @@ internal sealed class OrbStage
         _opening = motion.Opening;
         _coreRoutes = motion.Core.Routes;
         _shellRoutes = motion.Shell.Routes;
+        Own(boot.Figure);
     }
 
     private enum Phase
@@ -93,15 +103,32 @@ internal sealed class OrbStage
     /// <summary>Gets a value indicating whether the boot show has finished and the stage walks the motion graph itself.</summary>
     internal bool Walking => _walking;
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Disposes every figure the stage still owns: the boot showing's if it never finished, the showing on the orb, one
+    /// leaving or released, and those retired but still shown by the last frame. Called on the frames thread after its last
+    /// frame; a second call does nothing.
+    /// </remarks>
+    public void Dispose()
+    {
+        foreach (OrbFigure figure in _owned)
+        {
+            figure.Dispose();
+        }
+
+        _owned.Clear();
+        _retired.Clear();
+    }
+
     /// <summary>Creates the stage over the boot show, whose showing is the stack's first, playing the stored motion embedded in the app.</summary>
     /// <param name="show">The boot show.</param>
-    /// <param name="boot">The boot show's showing: its logo's figure.</param>
+    /// <param name="boot">The boot show's showing: its logo's figure, which the stage now owns.</param>
     /// <returns>The stage, before its first frame.</returns>
     internal static OrbStage Create(BootShow show, OrbShowing boot) => Create(show, boot, OrbMotion.Stored);
 
     /// <summary>Creates the stage over the boot show and the given stored motion.</summary>
     /// <param name="show">The boot show.</param>
-    /// <param name="boot">The boot show's showing: its logo's figure.</param>
+    /// <param name="boot">The boot show's showing: its logo's figure, which the stage now owns.</param>
     /// <param name="motion">The stored motion the boot show plays.</param>
     /// <returns>The stage, before its first frame.</returns>
     internal static OrbStage Create(BootShow show, OrbShowing boot, OrbMotion motion)
@@ -126,6 +153,7 @@ internal sealed class OrbStage
     {
         ArgumentNullException.ThrowIfNull(stack);
         OrbPose pose = _walking ? Walk(seconds, stack) : Boot(seconds, stack);
+        Sweep(pose);
         return pose with { Degraded = _degraded.Next(seconds, anyDown) };
     }
 
@@ -223,6 +251,7 @@ internal sealed class OrbStage
         _key = pose.Key;
         _stepStart = seconds - pose.Seconds;
         _boot.Finish(OrbShowingEnd.Shown, TimeSpan.FromSeconds(_show.JitterAt - BootShow.MarkFormed), reason: null);
+        Retire(_boot.Figure);
     }
 
     /// <summary>A clip starts on this keyframe: its look is played from here.</summary>
@@ -417,6 +446,7 @@ internal sealed class OrbStage
     /// <summary>A showing begins: the figure the core becomes.</summary>
     private void Begin(OrbShowing showing)
     {
+        Own(showing.Figure);
         _current = showing;
         _figure = showing.Figure;
         _formed = false;
@@ -474,6 +504,45 @@ internal sealed class OrbStage
         {
             gone.Showing.Finish(gone.End, gone.Held, gone.Reason);
             _leaving = null;
+            Retire(gone.Showing.Figure);
+        }
+    }
+
+    /// <summary>The stage takes a showing's figure: it is the stage's to dispose.</summary>
+    private void Own(OrbFigure? figure)
+    {
+        if (figure is not null && !_owned.Contains(figure))
+        {
+            _owned.Add(figure);
+        }
+    }
+
+    /// <summary>The orb has let a figure go: it is disposed at the first frame that no longer shows it.</summary>
+    private void Retire(OrbFigure? figure)
+    {
+        if (figure is not null && _owned.Contains(figure) && !_retired.Contains(figure))
+        {
+            _retired.Add(figure);
+        }
+    }
+
+    /// <summary>
+    /// Disposes each retired figure this frame's pose no longer shows, as its figure or the one before it. The frame before,
+    /// which may have shown it, has been drawn by the time this frame is advanced.
+    /// </summary>
+    private void Sweep(in OrbPose pose)
+    {
+        for (int index = _retired.Count - 1; index >= 0; index--)
+        {
+            OrbFigure figure = _retired[index];
+            if (ReferenceEquals(pose.Figure, figure) || (pose.Previous is { } before && ReferenceEquals(before.Figure, figure)))
+            {
+                continue;
+            }
+
+            _retired.RemoveAt(index);
+            _ = _owned.Remove(figure);
+            figure.Dispose();
         }
     }
 

@@ -12,6 +12,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using SkiaSharp;
 using Xunit;
 
@@ -19,12 +20,14 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The screen's first slice, recorded on an OS's GPU fixture: the real desktop run over the real application supervisor and
-/// server, showing the real screen page. It starts in None, the orb alone; the Diagnostics button is pressed, and the
-/// empty Diagnostics display enters from the right in Golden Right; it is pressed again, and the display leaves to the
-/// right, back to None. Then the page flashes white with a tone, for the recording's sound-and-picture sync check
-/// (<see cref="AvSync"/>). The presses are mouse events sent into Chromium through the browser's debugging port
-/// (Input.dispatchMouseEvent at the button's centre), not through the OS window. The recording is the run's own MP4, drawn
-/// and recorded at <see cref="RecordingSize"/> off-screen whatever the OS's window, so every OS's video is the same size.
+/// server, showing the real screen page, with its run controlled by the slice's Diagnostics script (<see cref="Script"/>).
+/// It starts in None, the orb alone; the Diagnostics button is pressed, and the Diagnostics display enters from the right
+/// in Golden Right; it is pressed again, and the display leaves to the right, back to None. The script then waits for
+/// those observations (<c>screen-observations</c>) and performs the synchronization marker: the page flashes white with a
+/// tone, for the recording's sound-and-picture sync check (<see cref="AvSync"/>), and the script stops Denice. The presses
+/// are mouse events sent into Chromium through the browser's debugging port (Input.dispatchMouseEvent at the button's
+/// centre), not through the OS window. The recording is the run's own MP4, drawn and recorded at
+/// <see cref="RecordingSize"/> off-screen whatever the OS's window, so every OS's video is the same size.
 /// </summary>
 internal static class ScreenSlice
 {
@@ -34,8 +37,8 @@ internal static class ScreenSlice
     /// <summary>The local debugging port the fixture presses the button through.</summary>
     internal const int DebugPort = 9227;
 
-    /// <summary>The run's length from the first application page: None, Golden Right, None again, then the flash and tone.</summary>
-    internal const double RunSeconds = 17;
+    /// <summary>The synchronization marker's name in the slice's script.</summary>
+    internal const string SyncMarker = "screen-sync";
 
     /// <summary>Finds the Diagnostics button in the page, as script.</summary>
     internal const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
@@ -59,7 +62,7 @@ internal static class ScreenSlice
     /// Starts sampling the move on every animation frame: milliseconds since the start, the orb slot's left edge and the
     /// display's left edge (its slide included), as the page lays them out.
     /// </summary>
-    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.now();"
+    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.mark('" + TraceSummary.MotionMark + "').startTime;"
         + " window.__deniceMotion = m; (function f() { if (window.__deniceMotion !== m) return;"
         + " m.push([Math.round(performance.now() - t0), Math.round(o.getBoundingClientRect().left * 10) / 10, Math.round(d.getBoundingClientRect().left * 10) / 10]);"
         + " requestAnimationFrame(f); })(); return true; })()";
@@ -69,6 +72,9 @@ internal static class ScreenSlice
 
     /// <summary>The fewest frames a move must show between its two ends to be a glide rather than a jump.</summary>
     private const int GlideFrames = 4;
+
+    /// <summary>The states the slide is checked in: None, Golden Right and None again.</summary>
+    private const int SlideStates = 3;
 
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2.5);
@@ -91,29 +97,39 @@ internal static class ScreenSlice
     }
 
     /// <summary>
-    /// Runs the slice: the real application supervisor serves the screen while the fixture's desktop run records it, and
-    /// the Diagnostics button is pressed twice through the debugging port. Checks the run ended cleanly and each state the
-    /// screen reached. The fixture, which owns its desktop and services, checks the recording and prints its statistics.
+    /// Runs the slice: the real application supervisor serves the screen while the fixture's desktop run records it and the
+    /// slice's script runs from the thump; the Diagnostics button is pressed twice through the debugging port, which
+    /// completes the script's <c>screen-observations</c>, and Chromium is traced through the script's synchronization
+    /// marker. Checks the run ended cleanly through the script, and each state the screen reached. The fixture, which owns
+    /// its desktop and services, checks the recording and prints its statistics.
     /// </summary>
+    /// <param name="layer">The fixture's layer, whose run lines the slice taps.</param>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stage">Logs a fixture stage; it also carries the start's timeline lines, counted from here as main.</param>
-    /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, for <see cref="RunSeconds"/> with the browser's
+    /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, with the browser's
     /// debugging port at <see cref="DebugPort"/>, returning its exit code.</param>
     /// <param name="statistics">Reads the run's frame statistics, logged before anything is checked.</param>
     /// <returns>What the run showed of its start, for the recording's boot-show checks.</returns>
-    internal static BootSeen Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
+    internal static BootSeen Run(TestLayer layer, TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
     {
+        ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
+        RunLines lines = RunLines.Tap(layer);
         var timeline = new ConcurrentQueue<string>();
-        IStartupTimeline startup = WatchStartup(clock, stage, timeline);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.ScreenSlice, new Dictionary<string, Task>(StringComparer.Ordinal) { ["screen-observations"] = observed.Task }, clock);
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
+        script.Show(application, stage);
+        IStartupTimeline startup = WatchStartup(clock, stage, timeline, script);
         using var stop = new CancellationTokenSource();
         var flash = new StrongBox<AvSync.Flash?>();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flash, stop.Token));
+
+        var slideTrace = new StrongBox<IReadOnlyList<JsonNode>?>();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, lines, observed, flash, slideTrace, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
@@ -125,6 +141,16 @@ internal static class ScreenSlice
             stage(state["press"] + " press: " + state["host"]);
         }
 
+        SummarizeSlides(slideTrace.Value, clock, stage);
+
+        // Each move's jumps and their causes, explained from the trace after the run like its summary, and held beside the
+        // states, never in them: the states are printed by other checks' failures, which must not carry a jump's cause.
+        var jumps = new List<IReadOnlyDictionary<int, string>>();
+        for (int move = 0; move + 1 < states.Count; move++)
+        {
+            jumps.Add(ExplainJumps(states[move + 1], slideTrace.Value ?? [], move));
+        }
+
         string? flashEvidence = null;
         if (flash.Value is { } flashed)
         {
@@ -134,21 +160,54 @@ internal static class ScreenSlice
         }
 
         Assert.Equal(0, exit);
-        AssertSlice(states);
+        _ = script.Passed();
+        AssertSlice(states, jumps);
         Assert.True(flashEvidence is not null, "The run ended before the page flashed with the tone for the sync check.");
         return BootSeenIn(states[0], timeline) with { FlashEvidence = flashEvidence };
     }
 
-    /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
+    /// <summary>
+    /// Summarizes Chromium's trace of the two slides into the log, only once the run is over: summarizing it takes seconds
+    /// on a busy runner (4 s for 140,000-180,000 trace events on the macOS runner), which inside the run held back the flash
+    /// until the run's end had nearly come.
+    /// </summary>
+    /// <param name="trace">The slides' trace, or null when it did not arrive.</param>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <param name="stage">Logs a fixture stage.</param>
+    internal static void SummarizeSlides(IReadOnlyList<JsonNode>? trace, TimeProvider clock, Action<string> stage)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(stage);
+        if (trace is null)
+        {
+            return;
+        }
+
+        long summarizing = clock.GetTimestamp();
+        foreach (string line in TraceSummary.Lines(trace, 25))
+        {
+            stage(line);
+        }
+
+        stage(string.Create(CultureInfo.InvariantCulture, $"trace summarized in {clock.GetElapsedTime(summarizing).TotalMilliseconds:F0} ms, after the run"));
+    }
+
+    /// <summary>
+    /// Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them; its thump starts the
+    /// slice's script.
+    /// </summary>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="stage">Logs a fixture stage; it also carries the timeline's lines, counted from here as main.</param>
     /// <param name="timeline">Receives the timeline's lines.</param>
+    /// <param name="script">The slice's script, started at the thump.</param>
     /// <returns>The run's start timeline.</returns>
-    internal static IStartupTimeline WatchStartup(TimeProvider clock, Action<string> stage, ConcurrentQueue<string> timeline)
+    internal static IStartupTimeline WatchStartup(TimeProvider clock, Action<string> stage, ConcurrentQueue<string> timeline, FixtureScript script)
     {
+        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(timeline);
-        return new StartupTimeline(
+        ArgumentNullException.ThrowIfNull(script);
+        return script.Timeline(
             clock.GetTimestamp(),
             line =>
             {
@@ -275,12 +334,38 @@ internal static class ScreenSlice
     }
 
     /// <summary>
+    /// Explains each column of a move that jumped (fewer than <see cref="GlideFrames"/> frames between its two ends) from the
+    /// move's trace (<see cref="TraceSummary.JumpCause"/>); a column that glided or did not move has none. The state is
+    /// left as it was.
+    /// </summary>
+    /// <param name="state">A pressed state, with its move's samples as its <c>motion</c>.</param>
+    /// <param name="trace">The trace of the moves.</param>
+    /// <param name="move">Which move of the trace the state's is, from 0.</param>
+    /// <returns>Each jumped column's cause, by column.</returns>
+    internal static IReadOnlyDictionary<int, string> ExplainJumps(JsonNode state, IReadOnlyList<JsonNode> trace, int move)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        double[][] samples = Samples(state);
+        var jumps = new Dictionary<int, string>();
+        foreach (int column in (int[])[1, 2])
+        {
+            if (samples.Length > 1 && Math.Abs(samples[^1][column] - samples[0][column]) > 1 && Glide(samples, column).Length < GlideFrames)
+            {
+                JumpTimes jump = Jump(samples, column);
+                jumps[column] = TraceSummary.JumpCause(trace, move, jump.From, jump.To);
+            }
+        }
+
+        return jumps;
+    }
+
+    /// <summary>
     /// Checks the three states: None with the display away and no speech region; Golden Right with the display in, on the
     /// right, and the orb moved left; None again with the display away and the orb back.
     /// </summary>
-    private static void AssertSlice(List<JsonNode> states)
+    private static void AssertSlice(List<JsonNode> states, List<IReadOnlyDictionary<int, string>> jumps)
     {
-        Assert.True(states.Count == 3, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
+        Assert.True(states.Count == SlideStates, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
         JsonNode none = states[0];
         JsonNode open = states[1];
         JsonNode closed = states[2];
@@ -299,8 +384,8 @@ internal static class ScreenSlice
         Assert.Equal("false", (string?)closed["pressed"]);
         Assert.True((bool)closed["away"]!, "Diagnostics again moves the display away, back to None.");
         Assert.Equal((double)none["orb"]!["x"]!, (double)closed["orb"]!["x"]!);
-        AssertGlideTogether(open, "Opening");
-        AssertGlideTogether(closed, "Closing");
+        AssertGlideTogether(open, "Opening", jumps.ElementAtOrDefault(0));
+        AssertGlideTogether(closed, "Closing", jumps.ElementAtOrDefault(1));
     }
 
     /// <summary>
@@ -316,33 +401,68 @@ internal static class ScreenSlice
     /// their two ends, and their glides overlap in time, so the orb and the display move together. A failure gives the move's
     /// samples and the host's frame loop after the press, which says whether the host held the page's frames.
     /// </summary>
-    private static void AssertGlideTogether(JsonNode state, string name)
+    private static void AssertGlideTogether(JsonNode state, string name, IReadOnlyDictionary<int, string>? jumps)
     {
-        double[][] samples = [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
+        double[][] samples = Samples(state);
         string seen = name + " move: " + state["motion"]!.ToJsonString() + " " + (string?)state["host"];
         Assert.True(samples.Length > GlideFrames, seen);
-        double[] orb = Between(samples, 1, seen);
-        double[] display = Between(samples, 2, seen);
+        double[] orb = Between(samples, 1, seen, jumps);
+        double[] display = Between(samples, 2, seen, jumps);
         Assert.True(orb[0] <= display[^1] && display[0] <= orb[^1], "The orb and the display do not move together. " + seen);
     }
 
-    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
-    private static double[] Between(double[][] samples, int column, string seen)
+    /// <summary>
+    /// The times of the frames in which a column is strictly between its first and last values. A column that jumped fails
+    /// with the jump's size, when it happened and its cause, which <see cref="ExplainJumps"/> found in the trace.
+    /// </summary>
+    private static double[] Between(double[][] samples, int column, string seen, IReadOnlyDictionary<int, string>? jumps)
     {
         double start = samples[0][column];
         double end = samples[^1][column];
-        double[] times = [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
-        Assert.True(Math.Abs(end - start) > 1 && times.Length >= GlideFrames, string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped from {start} to {end} in {times.Length} frames between. {seen}"));
+        double[] times = Glide(samples, column);
+        if (Math.Abs(end - start) > 1 && times.Length < GlideFrames)
+        {
+            double from = Jump(samples, column).From;
+            string cause = jumps?.GetValueOrDefault(column) ?? "no cause found: the trace did not arrive";
+            Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped {Math.Abs(end - start):F0} px at {from:F0} ms: {cause}. It went from {start} to {end} in {times.Length} frames between. {seen}"));
+        }
+
+        Assert.True(Math.Abs(end - start) > 1, string.Create(CultureInfo.InvariantCulture, $"Column {column} did not move from {start}. {seen}"));
         return times;
+    }
+
+    private static double[][] Samples(JsonNode state) => [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
+
+    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
+    private static double[] Glide(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        return [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
+    }
+
+    /// <summary>
+    /// When a column jumped: the time of its last frame at its first value before it first reached its last value, and the
+    /// time of that first frame at its last value, in ms from the move's start.
+    /// </summary>
+    private static JumpTimes Jump(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        int arrived = Array.FindIndex(samples, sample => Math.Abs(sample[column] - end) <= 1);
+        int left = Array.FindLastIndex(samples, Math.Max(arrived, 0), sample => Math.Abs(sample[column] - start) <= 1);
+        return new JumpTimes(samples[Math.Max(left, 0)][0], samples[Math.Max(arrived, 0)][0]);
     }
 
     /// <summary>
     /// Attaches to the application page, then records None, presses Diagnostics, records Golden Right, presses it again and
-    /// records None, then flashes the page with a tone. A session the browser closes, as a navigation may, is attached again;
-    /// the run's end stops it.
+    /// records None, which completes the script's <c>screen-observations</c>; then traces Chromium through the script's
+    /// synchronization marker. A session the browser closes, as a navigation may, is attached again; the run's end stops it.
+    /// Observations that end short of the three states fail <c>screen-observations</c>, so the script fails rather than
+    /// waiting out its timeout.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<AvSync.Flash?> flash, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, RunLines lines, TaskCompletionSource observed, StrongBox<AvSync.Flash?> flash, StrongBox<IReadOnlyList<JsonNode>?> slideTrace, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -359,13 +479,20 @@ internal static class ScreenSlice
                 {
                     try
                     {
-                        await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
-                        flash.Value = await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), stage, clock, stop).ConfigureAwait(false);
+                        slideTrace.Value = await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
+                        _ = observed.TrySetResult();
+                        flash.Value = await AvSync.TraceMarkerAsync(session, lines, SyncMarker, stage, clock, stop).ConfigureAwait(false);
                     }
-                    catch (WebSocketException)
+                    catch (WebSocketException) when (states.Count < SlideStates)
                     {
                         // The page navigated or the browser closed the session; start again while the run lasts.
                         states.Clear();
+                    }
+                    catch (WebSocketException)
+                    {
+                        // The run's end closed the session after every state was read: the states are kept, and a flash
+                        // that was not traced is reported as such.
+                        return states;
                     }
                 }
             }
@@ -374,11 +501,15 @@ internal static class ScreenSlice
         {
             // The run ended first; the states seen so far are checked.
         }
+        finally
+        {
+            _ = observed.TrySetException(new InvalidOperationException("The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString()))));
+        }
 
         return states;
     }
 
-    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
+    private static async Task<IReadOnlyList<JsonNode>?> StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
     {
         JsonNode ready = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
         stage("ready: " + ready.ToJsonString());
@@ -402,10 +533,10 @@ internal static class ScreenSlice
         states.Add(none);
         stage("None: " + none.ToJsonString());
 
-        // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
-        // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
-        // that hands a frame to the host. A run that ends before the trace arrives keeps the three states.
-        IReadOnlyList<JsonNode>? trace = await TraceSummary.RecordAsync(
+        // Chromium's own trace of both moves, summarized into the log after the run: where its threads spent the time between
+        // frames, and how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the
+        // capture that hands a frame to the host. A run that ends before the trace arrives keeps the three states.
+        return await TraceSummary.RecordAsync(
             session,
             TraceSummary.Categories,
             async () =>
@@ -414,11 +545,8 @@ internal static class ScreenSlice
                 states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
             },
             stage,
+            clock,
             Step).ConfigureAwait(false);
-        foreach (string line in TraceSummary.Lines(trace ?? [], 25))
-        {
-            stage(line);
-        }
     }
 
     /// <summary>Presses Diagnostics while sampling the move on every frame, waits for it to settle and reads the state.</summary>
@@ -477,4 +605,7 @@ internal static class ScreenSlice
     private static bool IsApplicationPage(JsonNode target) =>
         string.Equals((string?)target["type"], "page", StringComparison.Ordinal)
         && ((string?)target["url"] ?? string.Empty).StartsWith("http://127.0.0.1", StringComparison.Ordinal);
+
+    /// <summary>When a column jumped, in ms from its move's start: its last frame at its first value, and its first at its last.</summary>
+    private sealed record JumpTimes(double From, double To);
 }

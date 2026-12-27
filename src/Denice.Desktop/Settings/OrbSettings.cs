@@ -5,11 +5,12 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Desktop.Settings;
 
 /// <summary>
-/// The orb's settings. Registered in the desktop's Registration.Register and read through <see cref="ISettings"/> at use.
+/// The orb's settings, listed in <see cref="DesktopSettings.Declarations"/> and read through <see cref="ISettings"/> at use.
 /// </summary>
 internal static class OrbSettings
 {
     private const string ZoomName = "orb.zoom";
+    private const string ZoomAllowed = "a percentage greater than 0, like 200%";
 
     /// <summary>
     /// Gets the main camera's zoom from the first frame (Tim, Dec 16): a percentage of the original size, <c>100%</c> (1:1,
@@ -20,12 +21,14 @@ internal static class OrbSettings
     /// asked, for a setting is read where it is used and never stored.
     /// </summary>
     internal static Setting<double> Zoom { get; } = new(
-        ZoomName,
-        "The orb's zoom from the first frame, as a percentage of its original size: 100% is today's size, 200% twice it.",
-        1,
-        text => OrbCameraZoom.Share(text) is { } share ? new Ok<double>(share) : Setting.Refuse<double>(ZoomName, text, "a percentage greater than 0, like 200%"),
-        OrbCameraZoom.Percent,
-        SettingTakesEffect.NextStart,
-        saved: false,
-        commandLine: true);
+        name: ZoomName,
+        description: "The orb's zoom from the first frame, as a percentage of its original size: 100% is today's size, 200% twice it.",
+        defaultValue: 1,
+        parseNonNull: text => OrbCameraZoom.Share(text) is { } share ? new Ok<double>(share) : Setting.Refuse<double>(ZoomName, text, ZoomAllowed),
+        formatNonNull: OrbCameraZoom.Percent,
+        validate: share => double.IsFinite(share) && share > 0 ? null : Setting.Refusal(ZoomName, OrbCameraZoom.Percent(share), ZoomAllowed),
+        allowsNull: false,
+        storage: SettingStorage.None,
+        allowCLI: true,
+        timing: SettingTiming.AtStartup);
 }

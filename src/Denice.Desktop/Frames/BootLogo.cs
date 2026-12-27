@@ -26,19 +26,27 @@ internal static class BootLogo
     {
         ISettings settings = ServiceLookup.Get<ISettings>();
         OrbLogoFlip content = Content(settings.Read(BootSettings.Logo), settings.Read(BootSettings.FlipTo));
-        OrbFigure figure;
+        OrbFigure? figure = Made(content);
+        if (figure != null)
+        {
+            // The stack owns the boot logo's figure until the run's frames take it.
+            ServiceLookup.Get<OrbStack>().Boot(figure, content);
+        }
+    }
+
+    // The boot logo's figure, its caller's; or null when it cannot be shown, its line written.
+    private static OrbFigure? Made(OrbLogoFlip content)
+    {
         try
         {
-            figure = OrbFigures.Of(content);
+            return OrbFigures.Of(content);
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
             ServiceLookup.Get<IConsole>().WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"boot logo=refused reason=\"{error.Message.Replace('"', '\'')}\" ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
-            return;
+            return null;
         }
-
-        ServiceLookup.Get<OrbStack>().Boot(figure, content);
     }
 }

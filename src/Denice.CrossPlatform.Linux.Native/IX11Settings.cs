@@ -11,7 +11,7 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// </summary>
 public interface IX11Settings
 {
-    /// <summary>Opens a connection that watches the default screen's settings manager; it lasts as long as the process.</summary>
+    /// <summary>Opens a connection that watches the default screen's settings manager, until <see cref="CloseWatch"/>.</summary>
     /// <returns>The watch.</returns>
     /// <exception cref="InvalidOperationException">No X server answers.</exception>
     Handle OpenWatch();
@@ -28,4 +28,8 @@ public interface IX11Settings
     /// <param name="watch">The watch.</param>
     /// <returns>Whether any arrived, which means the settings may have changed.</returns>
     bool TakeChange(Handle watch);
+
+    /// <summary>Closes a watch's display connection.</summary>
+    /// <param name="watch">The watch <see cref="OpenWatch"/> opened.</param>
+    void CloseWatch(Handle watch);
 }

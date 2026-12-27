@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
@@ -45,6 +46,7 @@ internal sealed class NoCoreAudioProbe : ICoreAudioProbe
     }
 
     /// <inheritdoc />
+    [AllocationFree]
     public void OnPull(RedirectedStream stream, long cycle, ReadOnlySpan<float> first, ReadOnlySpan<float> second)
     {
     }

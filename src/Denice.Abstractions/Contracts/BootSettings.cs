@@ -7,7 +7,7 @@ namespace Denice.Abstractions.Contracts;
 /// first showing on the orb's stack, the logo to logo coin flip). Each is a logo's coin file (<see cref="OrbLogo"/>); none is
 /// the embedded Adaptive AI Enterprise mark. A logo that cannot be shown is refused as the window opens, and the boot show
 /// forms the AAIE mark instead. Saved, or given for one run on the command line (<c>--boot.logo</c>, <c>--boot.flipTo</c>);
-/// a change shows from the next start. Registered once, in Denice.Desktop's Register method.
+/// a change shows from the next start. Listed in the desktop's declarations (DesktopSettings.Declarations), which Runtime declares.
 /// </summary>
 public sealed record BootSettings
 {
@@ -23,12 +23,14 @@ public sealed record BootSettings
 
     // A logo's coin file; empty text is none.
     private static Setting<string?> LogoFile(string name, string description) => new(
-        name,
-        description,
-        null,
-        text => new Ok<string?>(text.Length > 0 ? text : null),
-        value => value ?? string.Empty,
-        SettingTakesEffect.NextStart,
-        saved: true,
-        commandLine: true);
+        name: name,
+        description: description,
+        defaultValue: null,
+        parseNonNull: text => new Ok<string?>(text.Length > 0 ? text : null),
+        formatNonNull: value => value ?? string.Empty,
+        validate: _ => null,
+        allowsNull: true,
+        storage: SettingStorage.Local,
+        allowCLI: true,
+        timing: SettingTiming.AtStartup);
 }

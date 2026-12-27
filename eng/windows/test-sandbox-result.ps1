@@ -78,6 +78,20 @@ try {
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
     $trx.Replace('executed="11"', 'executed="10"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware
+    # A failed fixture is accepted only when its rerun passed and every failure of the run was rerun and passed
+    # (eng/rerun-unstable-tests.py's unstable-reruns.json).
+    $failedTrx = $trx.Replace('<UnitTestResult testName="SecondBrowserInstanceRunsInItsOwnRequestContext" outcome="Passed" />', '<UnitTestResult testName="SecondBrowserInstanceRunsInItsOwnRequestContext" outcome="Failed" />').Replace('<ResultSummary outcome="Completed"><Counters total="11" executed="11" passed="11" />', '<ResultSummary outcome="Failed"><Counters total="11" executed="11" passed="10" />')
+    $failedTrx | Set-Content $trxPath
+    Assert-Rejected 'failed fixture without a rerun' $readHardware
+    $reruns = Join-Path $directory 'unstable-reruns.json'
+    '{"exit_code": 1, "accepted": []}' | Set-Content $reruns
+    Assert-Rejected 'failed fixture whose run did not pass its reruns' $readHardware
+    '{"exit_code": 1, "accepted": ["TheOrbsCostIsMeasuredPartByPart"]}' | Set-Content $reruns
+    Assert-Rejected 'failed fixture that was not the one rerun' $readHardware
+    '{"exit_code": 1, "accepted": ["SecondBrowserInstanceRunsInItsOwnRequestContext"]}' | Set-Content $reruns
+    $null = & $readHardware
+    $passed++
+    Remove-Item -LiteralPath $reruns
     $trx | Set-Content $trxPath
     $hardwareResult = & $readHardware
     if ($hardwareResult.checkKind -ne 'hardware-fixtures') { throw 'Hardware result was not accepted.' }

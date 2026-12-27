@@ -106,8 +106,8 @@ internal static class LocatedRegistrations
         ExpressionSyntax? result = isItem ? Unparenthesized(factory) : Result(factory);
         return result is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
             && model.GetTypeInfo(result, cancellationToken).Type is { } made
-            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation())
-            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation());
+            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation(), method.Name, result)
+            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation(), method.Name, result);
     }
 
     /// <summary>

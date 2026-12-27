@@ -91,6 +91,9 @@
 - {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
 - {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
 - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
+# The types file (eng/types.targets): one Linux job builds every OS's production projects and joins their facts. Not in
+# the gate, upstream of nothing, and it saves no proof, so every run of every stage writes a current file.
+- {id: types, job: types}
 - {id: release-checks, job: release-checks, gate: true}
 - {id: backmerge-checks, job: backmerge-checks, gate: true}
 - {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true, stages: [fast, dev, main]}

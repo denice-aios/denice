@@ -199,12 +199,12 @@ public sealed class OrbScriptTests : IDisposable
     {
         foreach (Setting<string?> setting in new[] { BootSettings.Logo, BootSettings.FlipTo })
         {
-            setting.Parse(string.Empty).Should().Be(new Ok<string?>(null));
-            setting.Parse("logos/mine.json").Should().Be(new Ok<string?>("logos/mine.json"));
-            setting.Default.Should().BeNull();
-            setting.TakesEffect.Should().Be(SettingTakesEffect.NextStart);
-            setting.Saved.Should().BeTrue("it can be set in Settings");
-            setting.CommandLine.Should().BeTrue();
+            setting.Parse(string.Empty).Should().Be(new Ok<object?>(null));
+            setting.Parse("logos/mine.json").Should().Be(new Ok<object?>("logos/mine.json"));
+            setting.DefaultValue.Should().BeNull();
+            setting.Timing.Should().Be(SettingTiming.AtStartup);
+            setting.Storage.Should().Be(SettingStorage.Local, "it can be set in Settings");
+            setting.AllowCLI.Should().BeTrue();
         }
 
         BootSettings.Logo.Name.Should().Be("boot.logo");

@@ -117,7 +117,7 @@ public sealed class ReleaseSignatureTests
         ReleaseSignature.WorkflowPatternFor(version).Should().BeNull();
 
     private static System.Text.RegularExpressions.Regex Pattern(string pattern) =>
-        new(pattern, System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
+        new(pattern, System.Text.RegularExpressions.RegexOptions.ExplicitCapture | System.Text.RegularExpressions.RegexOptions.NonBacktracking, System.Text.RegularExpressions.Regex.InfiniteMatchTimeout);
 
     // The test's layer over the real services, with the fixture files read through them.
     private TestLayer Load()

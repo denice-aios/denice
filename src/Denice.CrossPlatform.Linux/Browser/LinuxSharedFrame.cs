@@ -120,7 +120,7 @@ internal sealed class LinuxSharedFrame : IDisposable
 
     /// <summary>
     /// Copies a borrowed DMA-BUF image into a picture and waits for that copy's fence only, at most the browser's GPU copy
-    /// timeout (setting browser.gpuCopyTimeoutSeconds, read at each copy); when the fence did not pass, the import
+    /// timeout (the fixed browser GPU copy timeout); when the fence did not pass, the import
     /// context's work is finished before the failure is reported, so the borrowed buffer is never read after the callback
     /// returns.
     /// </summary>
@@ -131,7 +131,7 @@ internal sealed class LinuxSharedFrame : IDisposable
     internal void Copy(DmaBuffer buffer, CefColorType format, GpuTexture picture)
     {
         ArgumentNullException.ThrowIfNull(picture);
-        TimeSpan timeout = ServiceLookup.Get<ISettings>().Read(BrowserSettings.GpuCopyTimeout);
+        TimeSpan timeout = BrowserSettings.GpuCopyTimeout;
         int[] attributes = LinuxDmaBufAttributes.Create(buffer, format, picture.Width, picture.Height);
         IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
         Handle? image = egl.CreateDmaBufImage(attributes);
@@ -154,7 +154,7 @@ internal sealed class LinuxSharedFrame : IDisposable
             {
                 // The borrowed buffer may be reused once the callback returns: the copy's read completes first.
                 egl.Finish();
-                throw new BrowserFrameException(string.Create(CultureInfo.InvariantCulture, $"The DMA-BUF copy into the picture did not complete within {timeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds): {copied}."));
+                throw new BrowserFrameException(string.Create(CultureInfo.InvariantCulture, $"The DMA-BUF copy into the picture did not complete within {timeout.TotalSeconds:0.###} s (the browser GPU copy timeout): {copied}."));
             }
         }
         finally

@@ -197,7 +197,7 @@ public sealed class DesktopBehaviorTests
         egl.Calls.Count(call => string.Equals(call, "CopyToTexture", StringComparison.Ordinal)).Should().Be(3);
         egl.Deleted.Should().ContainSingle("the 64x32 picture was replaced");
         egl.Calls.Should().NotContain("MakeCurrent", "the main thread never touches the window's context");
-        egl.LastCopyTimeout.Should().Be(1_000_000_000UL);
+        egl.LastCopyTimeout.Should().Be(10_000_000_000UL, "the fixed browser GPU copy timeout is 10 s");
     }
 
     [Fact]

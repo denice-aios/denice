@@ -1,0 +1,25 @@
+language: denice-script/1
+run:
+- call:
+    action: fixture.wait
+    with:
+      name: boot-audio-ended
+      timeout: 45
+- call:
+    action: diagnostics.mark
+    with:
+      name: recovery-measurement
+- call:
+    action: webserver.application.crash
+- call:
+    action: webserver.application.wait
+    with:
+      timeout: 30
+- call:
+    action: diagnostics.wait
+    with:
+      since: recovery-measurement
+      seconds: 6
+- call:
+    action: application.stop
+- end:

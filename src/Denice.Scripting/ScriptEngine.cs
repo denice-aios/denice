@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using Denice.Abstractions.Contracts;
 using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Script;
@@ -47,9 +46,21 @@ public sealed class ScriptEngine
         }
 
         ScriptDocument script = ScriptShape.Read(root);
-        IReadOnlyDictionary<Setting, string> settings = ScriptMeaning.Settings(script);
         IReadOnlyDictionary<CallStep, BoundCall> calls = ScriptMeaning.Check(script, _actions);
         ScriptRules.Check(script);
-        return ScriptCompiler.Compile(script, calls).With(settings);
+        return ScriptCompiler.Compile(script, calls);
+    }
+
+    /// <summary>
+    /// Makes the engine over a given action list: the production list's actions (<see cref="ActionCatalogue.Actions"/>)
+    /// with a test's own added, such as the native fixtures' <c>fixture.wait</c>, which only the test side has. Production
+    /// code makes its engine with <see cref="Create()"/>.
+    /// </summary>
+    /// <param name="actions">The action list.</param>
+    /// <returns>The engine.</returns>
+    internal static ScriptEngine Create(ActionCatalogue actions)
+    {
+        ArgumentNullException.ThrowIfNull(actions);
+        return new(actions);
     }
 }

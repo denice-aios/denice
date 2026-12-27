@@ -42,10 +42,12 @@ public sealed class OrbFigureTests
     [Fact]
     public void TheEmbeddedLogo_IsTheTracedAaieMarkOnItsCoin()
     {
-        OrbFigure aaie = OrbFigures.Of(new OrbLogo(null));
+        using OrbFigure aaie = OrbFigures.Of(new OrbLogo(null));
+        using OrbFigure other = OrbFigures.Of(new OrbLogo(null));
 
-        aaie.Should().BeSameAs(OrbFigure.Aaie);
-        aaie.Coin.Should().BeSameAs(OrbCoin.Aaie);
+        aaie.Should().NotBeSameAs(other, "each AAIE logo is its own figure");
+        aaie.Coin.Should().NotBeNull().And.NotBeSameAs(other.Coin, "each AAIE figure owns its own coin");
+        aaie.Front.Should().BeSameAs(other.Front, "the traced mark's points are managed data every AAIE figure shares");
         aaie.Back.Should().BeNull();
         aaie.Sways.Should().BeFalse();
         ReadOnlySpan<double> rest = aaie.Front.Rest;
@@ -66,7 +68,7 @@ public sealed class OrbFigureTests
     [InlineData(OrbFont.Lexend)]
     public void AText_IsItsLettersGivenTheCoinsSymbolsDepth_ThePointsOverFrontBackAndSides_SwayingWithNoCoin(OrbFont font)
     {
-        OrbFigure text = OrbFigures.Of(new OrbText("Denice", font));
+        using OrbFigure text = OrbFigures.Of(new OrbText("Denice", font));
 
         text.Coin.Should().BeNull("the coin is only for a logo");
         text.Sways.Should().BeTrue();
@@ -109,7 +111,7 @@ public sealed class OrbFigureTests
     [Fact]
     public void AText_InASolidColour_LightsEveryPointInIt()
     {
-        OrbFigure text = OrbFigures.Of(new OrbText("Hi", OrbFont.Lexend) { Colour = new OrbSolidColour(255, 128, 0) });
+        using OrbFigure text = OrbFigures.Of(new OrbText("Hi", OrbFont.Lexend) { Colour = new OrbSolidColour(255, 128, 0) });
 
         text.Front.Light.ToArray().Should().OnlyContain(light => light == new SKColor(255, 128, 0));
     }
@@ -119,7 +121,7 @@ public sealed class OrbFigureTests
     {
         var left = new OrbSolidColour(0x60, 0x80, 0xFF);
         var right = new OrbSolidColour(0x28, 0xE0, 0xCC);
-        OrbFigure text = OrbFigures.Of(new OrbText("2027", OrbFont.Lexend) { Weight = OrbWeight.Bold, Colour = new OrbGradient(left, right) });
+        using OrbFigure text = OrbFigures.Of(new OrbText("2027", OrbFont.Lexend) { Weight = OrbWeight.Bold, Colour = new OrbGradient(left, right) });
 
         ReadOnlySpan<double> rest = text.Front.Rest;
         int leftmost = 0;
@@ -140,7 +142,7 @@ public sealed class OrbFigureTests
     [Fact]
     public void ATextOnTwoLines_PutsOneUnderTheOther()
     {
-        OrbFigure text = OrbFigures.Of(new OrbText("Hi\nDenice", OrbFont.Lexend));
+        using OrbFigure text = OrbFigures.Of(new OrbText("Hi\nDenice", OrbFont.Lexend));
 
         double[] y = [.. text.Front.Rest.ToArray().Where((_, at) => at % 3 == 1)];
         y.Max().Should().BeGreaterThan(OrbBody.MarkSize * 0.3, "the first line is above the middle");
@@ -160,9 +162,9 @@ public sealed class OrbFigureTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use(FigureFiles.Of(("logo.json", BootAssets.Read(BootAssets.Coin))));
 
-        OrbFigure logo = OrbFigures.Of(new OrbLogo("logo.json"));
+        using OrbFigure logo = OrbFigures.Of(new OrbLogo("logo.json"));
 
-        logo.Coin!.Parts.Should().HaveCount(OrbCoin.Aaie.Parts.Count);
+        logo.Coin!.Parts.Should().HaveCount(AaieParts());
         logo.Sways.Should().BeFalse();
         float[] faces = [.. logo.Coin.Parts.Skip(1).Select(part => (part.Placement.Position.Z + (part.Depth.Amount / 2)) * (float)OrbBody.MarkSize)];
         HashSet<SKColor> lights = [.. logo.Coin.Parts.Skip(1).Select(part => part.Material.Color)];
@@ -180,13 +182,14 @@ public sealed class OrbFigureTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use(FigureFiles.Of(("logo.json", BootAssets.Read(BootAssets.Coin))));
 
-        OrbFigure flip = OrbFigures.Of(new OrbLogoFlip(new OrbLogo(null), new OrbLogo("logo.json")));
-        OrbFigure back = OrbFigures.Of(new OrbLogo("logo.json"));
+        using OrbFigure flip = OrbFigures.Of(new OrbLogoFlip(new OrbLogo(null), new OrbLogo("logo.json")));
+        using OrbFigure back = OrbFigures.Of(new OrbLogo("logo.json"));
 
-        flip.Front.Should().BeSameAs(OrbFigure.Aaie.Front);
+        flip.Front.Should().BeSameAs(AaieFront());
         flip.Back.Should().NotBeNull();
-        flip.Coin!.Parts.Should().HaveCount(OrbCoin.Aaie.Parts.Count + back.Coin!.Parts.Count - 1, "one body serves both faces");
-        flip.Coin.Parts.Skip(OrbCoin.Aaie.Parts.Count).Should().OnlyContain(part => part.Placement.Position.Z < 0, "the second mark stands out of the back");
+        flip.Coin!.Parts.Should().HaveCount(AaieParts() + back.Coin!.Parts.Count - 1, "one body serves both faces");
+        flip.Coin.Parts.Skip(AaieParts()).Should().OnlyContain(part => part.Placement.Position.Z < 0, "the second mark stands out of the back");
+        flip.Coin.Parts.Select(part => part.Base).Should().NotIntersectWith(back.Coin.Parts.Select(part => part.Base), "the back's parts are read anew, never shared");
         ReadOnlySpan<double> turned = flip.Back!.Rest;
         ReadOnlySpan<double> plain = back.Front.Rest;
         for (int at = 0; at < turned.Length; at += 3)
@@ -201,8 +204,8 @@ public sealed class OrbFigureTests
     public void TheBody_PlacesAFlippingLogoFrontThenBack_AsItsCoinTurns()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use(FigureFiles.Of(("logo.json", BootAssets.Read(BootAssets.Coin))));
-        OrbFigure flip = OrbFigures.Of(new OrbLogoFlip(new OrbLogo(null), new OrbLogo("logo.json")));
-        OrbFigure back = OrbFigures.Of(new OrbLogo("logo.json"));
+        using OrbFigure flip = OrbFigures.Of(new OrbLogoFlip(new OrbLogo(null), new OrbLogo("logo.json")));
+        using OrbFigure back = OrbFigures.Of(new OrbLogo("logo.json"));
         OrbBody body = OrbBody.Create(OrbParticles.Create(), OrbMotion.Stored);
         body.Move(OrbPose.AtRest(OrbLook.Idle));
 
@@ -218,13 +221,14 @@ public sealed class OrbFigureTests
     [Fact]
     public void TheBody_ChangesOneFigureIntoTheNext_ByTheChange()
     {
-        OrbFigure text = OrbFigures.Of(new OrbText("Hi", OrbFont.NotoSans));
+        using OrbFigure text = OrbFigures.Of(new OrbText("Hi", OrbFont.NotoSans));
         OrbBody body = OrbBody.Create(OrbParticles.Create(), OrbMotion.Stored);
         body.Move(OrbPose.AtRest(OrbLook.Idle));
-        var before = new FigurePlace(OrbFigure.Aaie, 0, 0);
+        using OrbFigure aaie = OrbFigure.CreateAaie();
+        var before = new FigurePlace(aaie, 0, 0);
 
         body.Place(1, Matrix4x4.Identity, new FigurePlace(text, 0, 0), before, 0);
-        Farthest(body.Core, OrbFigure.Aaie.Front.Rest).Should().BeLessThan(Close, "the change has not begun");
+        Farthest(body.Core, aaie.Front.Rest).Should().BeLessThan(Close, "the change has not begun");
         body.Place(1, Matrix4x4.Identity, new FigurePlace(text, 0, 0), before, 1);
         Farthest(body.Core, text.Front.Rest).Should().BeLessThan(Close, "the change is done");
     }
@@ -237,7 +241,7 @@ public sealed class OrbFigureTests
             ("short.json", PointFile(OrbParticles.CoreCount - 1)),
             ("broken.json", "{ not json"u8.ToArray())));
 
-        OrbFigure image = OrbFigures.Of(new OrbImage("image.json"));
+        using OrbFigure image = OrbFigures.Of(new OrbImage("image.json"));
 
         image.Coin.Should().BeNull();
         image.Sways.Should().BeFalse();
@@ -249,6 +253,50 @@ public sealed class OrbFigureTests
     }
 
     // The width of a font's lower-case l: the thickness of its stroke.
+    [Fact]
+    public void AFlipsCoin_IsReadAnewAndOwnedByItsFigure_SoDisposingTheFigureReleasesEveryPart_AndNoOtherFigureLosesOne()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use(FigureFiles.Of(("logo.json", BootAssets.Read(BootAssets.Coin))));
+        using OrbFigure back = OrbFigures.Of(new OrbLogo("logo.json"));
+        OrbFigure flip = OrbFigures.Of(new OrbLogoFlip(new OrbLogo(null), new OrbLogo("logo.json")));
+        using OrbFigure other = OrbFigures.Of(new OrbLogoFlip(new OrbLogo(null), new OrbLogo("logo.json")));
+
+        flip.Coin!.Parts.Select(part => part.Base).Should().NotIntersectWith(other.Coin!.Parts.Select(part => part.Base), "each flip reads its own coin");
+        Released(flip).Should().BeFalse();
+
+        flip.Dispose();
+
+        Released(flip).Should().BeTrue("the figure owns its coin, and the coin its parts");
+        Released(other).Should().BeFalse("no part of another figure is shared");
+        Released(back).Should().BeFalse("the logo flipped into keeps its own coin");
+    }
+
+    /// <summary>Gets a value indicating whether every curve of a figure's coin has been released: its coin disposed.</summary>
+    /// <param name="figure">A figure with a coin.</param>
+    /// <returns><see langword="true"/> once its coin's every part's curves are released.</returns>
+    internal static bool Released(OrbFigure figure)
+    {
+        SKPath[] curves = [.. figure.Coin!.Parts.Select(part => part.Base.Curves).OfType<SKPath>()];
+        curves.Should().NotBeEmpty("a coin's parts have curves");
+        return curves.All(path => path.Handle == IntPtr.Zero);
+    }
+
+    /// <summary>Gets how many parts the embedded AAIE coin has.</summary>
+    /// <returns>The count.</returns>
+    internal static int AaieParts()
+    {
+        using OrbCoin coin = OrbCoin.Load();
+        return coin.Parts.Count;
+    }
+
+    /// <summary>Gets the traced AAIE mark's points, which every AAIE figure shares.</summary>
+    /// <returns>The points.</returns>
+    internal static OrbFigure.Side AaieFront()
+    {
+        using OrbFigure aaie = OrbFigure.CreateAaie();
+        return aaie.Front;
+    }
+
     private static float Stem(SKFont font)
     {
         using SKPath? l = font.GetGlyphPath(font.GetGlyph('l'));

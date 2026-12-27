@@ -100,7 +100,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
 
         // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio stream.
         _audio.Install();
-        runtime.Initialize(ServiceLookup.Get<ISettings>().Read(WebEngineSettings.GpuProcess) == GpuProcess.OwnProcess ? ServiceLookup.Get<GraphicsAnnouncements>().Open() : null);
+        runtime.Initialize(ServiceLookup.Get<GraphicsAnnouncements>().Open());
         _initialized = true;
         try
         {
@@ -142,6 +142,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         }
 
         ProbeTick();
+        ServiceLookup.Get<PageModuleCalls>().Pump(_state, live: !_state.Closing && !_replacing);
 
         // The crash of Chromium's graphics process a diagnostics script asked for: Chromium crashes its graphics on its own
         // debug page.
@@ -207,6 +208,9 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         }
 
         DrainReadbacks();
+
+        // The Diagnostics module's observer closes with the browser it observed; a call still waiting fails.
+        ServiceLookup.Get<PageModuleCalls>().Close();
 
         // Chromium's graphics process ends with CEF: that end is Denice closing, not a part going down.
         ServiceLookup.Get<GraphicsAnnouncements>().Close();

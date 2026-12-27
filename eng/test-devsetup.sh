@@ -13,7 +13,7 @@
 #   7. The installers (dotnet-install.sh, rustup-init.sh) and the cargo tools (their prebuilt programs,
 #      eng/install-cargo-tool.sh) come from our copy first, each kept only when it matches its SHA-256: the
 #      eng/dev-tools.json pin, or for a tool only we build, the SHA-256 stored beside it.
-#   8. install writes the machine's build slots, max(1, physical cores / 8), to the per-user build-slots count file,
+#   8. install writes the machine's build slots, max(1, physical cores / 4), to the per-user build-slots count file,
 #      and names the IDE caveat; in GitHub Actions it writes none (CI builds have no limit).
 set -euo pipefail
 
@@ -352,24 +352,24 @@ out="$(devsetup run gui --flag)" || fail "run failed: $out"
 grep -qx "loader started: gui --flag" <<< "$out" || fail "the loader is not started with the arguments: $out"
 ok "run builds the real app ($rid, .private/local/$rid, channel local) and starts its loader with the arguments"
 
-# 10. Build slots: install writes max(1, physical cores / 8) for every checkout of this machine; never in GitHub Actions.
+# 10. Build slots: install writes max(1, physical cores / 4) for every checkout of this machine; never in GitHub Actions.
 fresh
 everything
 slots_file="$HOME/.local/state/denice/build-slots/count"
 out="$(CORES=24 devsetup install)" || fail "install failed: $out"
-[ "$(cat "$slots_file")" = 3 ] || fail "24 physical cores did not give 3 build slots: $(cat "$slots_file" 2>&1)"
-grep -q "^Build slots: at most 3 .NET build(s) at once" <<< "$out" || fail "install does not report the build slots: $out"
+[ "$(cat "$slots_file")" = 6 ] || fail "24 physical cores did not give 6 build slots: $(cat "$slots_file" 2>&1)"
+grep -q "^Build slots: at most 6 .NET build(s) at once" <<< "$out" || fail "install does not report the build slots: $out"
 grep -q "An IDE that keeps its build process alive" <<< "$out" || fail "install does not name the IDE caveat: $out"
-out="$(CORES=4 devsetup install)" || fail "install failed: $out"
-[ "$(cat "$slots_file")" = 1 ] || fail "4 physical cores did not give 1 build slot: $(cat "$slots_file")"
+out="$(CORES=3 devsetup install)" || fail "install failed: $out"
+[ "$(cat "$slots_file")" = 1 ] || fail "3 physical cores did not give 1 build slot: $(cat "$slots_file")"
 rm "$slots_file"
 out="$(GITHUB_ACTIONS=true devsetup install)" || fail "install failed in GitHub Actions: $out"
 [ ! -e "$slots_file" ] || fail "install wrote build slots in GitHub Actions"
 if grep -q "Build slots" <<< "$out"; then fail "install reported build slots in GitHub Actions: $out"; fi
 export XDG_STATE_HOME="$work/state"
 out="$(devsetup install)" || fail "install failed: $out"
-[ "$(cat "$XDG_STATE_HOME/denice/build-slots/count")" = 1 ] || fail "\$XDG_STATE_HOME is not honoured for the build slots"
-ok "install writes max(1, physical cores / 8) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions"
+[ "$(cat "$XDG_STATE_HOME/denice/build-slots/count")" = 2 ] || fail "\$XDG_STATE_HOME is not honoured for the build slots"
+ok "install writes max(1, physical cores / 4) build slots to the per-user count file, with the IDE caveat; none in GitHub Actions"
 
 if [ "$os" = linux ]; then
   # 11. Zig: the download must match eng/dev-tools.json's SHA-256 for this processor.

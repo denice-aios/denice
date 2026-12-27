@@ -39,16 +39,13 @@ internal sealed class OrbDisplay : IOrbDisplay
         stack.Making();
         try
         {
-            OrbFigure figure;
-            try
+            OrbFigure? figure = Made(request.Content, out string? why);
+            if (figure == null)
             {
-                figure = OrbFigures.Of(request.Content);
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
-            {
-                return Refuse(id, request, error.Message);
+                return Refuse(id, request, why!);
             }
 
+            // The figure goes with its showing to the stack, which owns it while it waits.
             OrbShowing showing = OrbShowing.Create(id, request, figure);
             stack.Add(showing, cancel);
             return showing.Ended;
@@ -56,6 +53,21 @@ internal sealed class OrbDisplay : IOrbDisplay
         finally
         {
             stack.Made();
+        }
+    }
+
+    // The showing's figure, its caller's; or null and why when it cannot be made.
+    private static OrbFigure? Made(OrbContent content, out string? why)
+    {
+        try
+        {
+            why = null;
+            return OrbFigures.Of(content);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            why = error.Message;
+            return null;
         }
     }
 

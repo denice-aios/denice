@@ -4,7 +4,8 @@
 #
 # Reuse rule (Tim's decision D1 on #97, as recorded there): "reuse test results on a version/signature-only match, and
 # the version-stamp and signing tests always run".
-import json, os, re, shutil, sys
+import json, os, shutil, sys
+import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], ".github", "actions", "ci-proof-plan"))
 from proofs import Lookup, sha  # noqa: E402
@@ -31,12 +32,15 @@ unknown = [p for p in list(ALWAYS_RUN_PROJECTS) + list(ALWAYS_RUN_CLASSES) if p 
 if unknown:
     sys.exit(f"::error::ci-test-reuse: always-run test projects {unknown} are not in this build's output")
 
-# The solution's projects: (name, path as the solution spells it).
-projects = re.findall(r'^Project\("\{[^}]+\}"\) = "([^"]+)", "([^"]+\.csproj)"', open("Denice.sln", encoding="utf-8-sig").read(), re.MULTILINE)
+# The solution's projects: (name, path as the solution spells it). A .slnx project's name is its file's name.
+SOLUTION = "Denice.slnx"
+projects = [(os.path.splitext(os.path.basename(path.replace("\\", "/")))[0], path)
+            for path in (p.get("Path") for p in ElementTree.parse(SOLUTION).getroot().iter("Project"))
+            if path.endswith(".csproj")]
 by_name = {name: path for name, path in projects}
 missing = [p for p in outputs if p not in by_name]
 if missing:
-    sys.exit(f"::error::ci-test-reuse: test projects {missing} built but are not in Denice.sln")
+    sys.exit(f"::error::ci-test-reuse: test projects {missing} built but are not in {SOLUTION}")
 
 runner = {k: env.get(k, "") for k in ("ImageOS", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH")}
 keys, hits, notes = {}, {}, {}
@@ -74,11 +78,11 @@ always = [{"project": by_name[p].replace("\\", "/"), "name": p, "classes": ALWAY
           for p in sorted(ALWAYS_RUN_CLASSES) if p in reused]
 
 # `dotnet test` on a solution filter of every project but the reused test projects: the build stays the solution's.
-solution = "Denice.sln"
+solution = SOLUTION
 if reused:
     solution = "Denice.ci-tests.slnf"
     with open(solution, "w") as f:
-        json.dump({"solution": {"path": "Denice.sln", "projects": [path for name, path in projects if name not in reused]}}, f, indent=1)
+        json.dump({"solution": {"path": SOLUTION, "projects": [path for name, path in projects if name not in reused]}}, f, indent=1)
 
 out = {
     "run": "true" if to_run else "false",

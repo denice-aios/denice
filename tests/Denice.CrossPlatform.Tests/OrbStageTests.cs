@@ -22,7 +22,9 @@ namespace Denice.CrossPlatform.Tests;
 /// priority cuts in and the showing it cuts expires as Interrupted; cancelling ends a waiting showing at once and a shown
 /// one at the next shared keyframe; what cannot be shown is refused with its reason; a logo that flips turns its coin half
 /// a turn during its hold; a held text sways; Degraded is a modifier over all of it; the orb never jumps; each state
-/// writes its run-output line; and a boot logo that cannot be shown falls back to the AAIE mark with its line.
+/// writes its run-output line; a boot logo that cannot be shown falls back to the AAIE mark with its line; and each
+/// figure is disposed by its one owner: the stage once no pose shows it (after the boot show's flip, and after a change
+/// into the next showing), the stage at its end for what it still shows, and the stack for what never left it.
 /// </summary>
 public sealed class OrbStageTests : IDisposable
 {
@@ -51,7 +53,11 @@ public sealed class OrbStageTests : IDisposable
     private double Now => _frame * Frame;
 
     /// <inheritdoc />
-    public void Dispose() => _layer.Dispose();
+    public void Dispose()
+    {
+        _stage?.Dispose();
+        _layer.Dispose();
+    }
 
     [Fact]
     public async Task TheBootShowIsTheFirstShowing_ThenTheIdleOrbIsTheFloor()
@@ -206,7 +212,7 @@ public sealed class OrbStageTests : IDisposable
         int firstRelease = _played.FindIndex(played => Clip(played) == OrbClip.Release);
         Played[] changing = [.. _played.Where(played => played.Pose.Previous is not null)];
         changing.Should().NotBeEmpty();
-        changing.Should().OnlyContain(played => Clip(played) == OrbClip.Hold && played.Pose.Previous!.Value.Figure == OrbFigure.Aaie && played.Pose.Figure!.Sways);
+        changing.Should().OnlyContain(played => Clip(played) == OrbClip.Hold && played.Pose.Previous!.Value.Figure.Front == OrbFigureTests.AaieFront() && played.Pose.Figure!.Sways);
         (changing[^1].Seconds - changing[0].Seconds).Should().BeApproximately(OrbShowingBeats.ChangeSeconds - Frame, Frame);
         _played.Skip(firstHold).Take(firstRelease - firstHold).Should().OnlyContain(played => Clip(played) == OrbClip.Hold, "the figure became the next with no release between");
         (await logo).End.Should().Be(OrbShowingEnd.Shown);
@@ -378,8 +384,9 @@ public sealed class OrbStageTests : IDisposable
 
         _console.Output.Should().Contain("boot logo=refused reason=").And.Contain("missing.json");
         OrbShowing boot = ServiceLookup.Get<OrbStack>().TakeBoot();
-        boot.Figure!.Front.Should().BeSameAs(OrbFigure.Aaie.Front);
-        boot.Figure.Back.Should().NotBeNull("the boot show is the logo to logo coin flip");
+        using OrbFigure figure = boot.Figure!;
+        figure.Front.Should().BeSameAs(OrbFigureTests.AaieFront());
+        figure.Back.Should().NotBeNull("the boot show is the logo to logo coin flip");
     }
 
     [Fact]
@@ -390,9 +397,93 @@ public sealed class OrbStageTests : IDisposable
         BootLogo.Set();
 
         OrbShowing boot = ServiceLookup.Get<OrbStack>().TakeBoot();
+        using OrbFigure figure = boot.Figure!;
         boot.Request.Content.Should().Be(new OrbLogoFlip(new OrbLogo("logo.json"), new OrbLogo("logo.json")));
-        boot.Figure!.Coin!.Parts.Should().HaveCount((OrbCoin.Aaie.Parts.Count * 2) - 1);
+        figure.Coin!.Parts.Should().HaveCount((OrbFigureTests.AaieParts() * 2) - 1);
         _console.Output.Should().NotContain("boot logo=refused");
+    }
+
+    [Fact]
+    public async Task TheBootShowsFlip_IsDisposedOnTheFirstFrameThatNoLongerShowsIt_NeverWhileItIsShown()
+    {
+        _ = Start();
+        OrbFigure flip = _boot!.Figure!;
+        flip.Back.Should().NotBeNull("the boot show is the logo to logo coin flip");
+
+        PlayUntil(() => _stage!.Walking);
+        await _boot.Ended;
+
+        _played.Should().OnlyContain(played => played.Pose.Figure == flip, "the boot show shows its flip in every frame up to its end");
+        OrbFigureTests.Released(flip).Should().BeFalse("its last frame still shows it");
+        PlayFor(Frame);
+        _played[^1].Pose.Figure.Should().BeNull("the idle orb is the floor");
+        OrbFigureTests.Released(flip).Should().BeTrue("the stage disposes it on the first frame that no longer shows it");
+    }
+
+    [Fact]
+    public async Task AShowingReplacedByTheNext_HasItsFigureDisposedOnlyOnceTheChangeIsDone_AndTheNextKeepsItsOwn()
+    {
+        Task<OrbShowingResult> first = Show(new OrbLogo(null), 0.5, OrbPriority.Normal);
+        Task<OrbShowingResult> next = Show(new OrbLogo("logo.json"), 0.5, OrbPriority.Normal);
+        await Boot();
+        PlayUntil(() => _played[^1].Pose.Figure is { Coin: not null } shown && shown.Back is null);
+        OrbFigure replaced = _played[^1].Pose.Figure!;
+
+        // Frame by frame: while the pose shows the first figure, as the figure or as the one before it, it is not released.
+        PlayUntil(() =>
+        {
+            OrbPose pose = _played[^1].Pose;
+            bool shows = pose.Figure == replaced || (pose.Previous is { } before && before.Figure == replaced);
+            OrbFigureTests.Released(replaced).Should().Be(!shows, "a figure is released exactly when no pose shows it");
+            return !shows;
+        });
+
+        (await first).End.Should().Be(OrbShowingEnd.Shown);
+        _played.Any(played => played.Pose.Previous is { } before && before.Figure == replaced).Should().BeTrue("the next was changed into straight from it");
+        OrbFigure following = _played[^1].Pose.Figure!;
+        following.Should().NotBeSameAs(replaced);
+        OrbFigureTests.Released(following).Should().BeFalse("the showing on the orb keeps its figure");
+        PlayFor(3);
+        (await next).End.Should().Be(OrbShowingEnd.Shown);
+        OrbFigureTests.Released(following).Should().BeTrue("released once its release has reached the ring");
+    }
+
+    [Fact]
+    public async Task AtShutdown_TheStageDisposesTheFigureOnTheOrb_AndTheStackEveryFigureThatNeverLeftIt()
+    {
+        Task<OrbShowingResult> shown = Show(new OrbLogo(null), 30, OrbPriority.Normal);
+        await Boot();
+        PlayUntil(() => Clip(_played[^1]) == OrbClip.Hold);
+        OrbFigure onTheOrb = _played[^1].Pose.Figure!;
+        using var stack = new OrbStack();
+        OrbFigure waiting = OrbFigures.Of(new OrbLogo("logo.json"));
+        OrbFigure boot = OrbFigures.Of(BootLogo.Content(null, null));
+        stack.Add(OrbShowing.Create(stack.Ask(), new OrbShowRequest(new OrbLogo("logo.json"), TimeSpan.FromSeconds(1), OrbPriority.Normal), waiting), CancellationToken.None);
+        stack.Boot(boot, BootLogo.Content(null, null));
+
+        _stage!.Dispose();
+        stack.Dispose();
+
+        OrbFigureTests.Released(onTheOrb).Should().BeTrue("the stage disposes what it still shows after its last frame");
+        OrbFigureTests.Released(waiting).Should().BeTrue("a showing still waiting is the stack's");
+        OrbFigureTests.Released(boot).Should().BeTrue("a boot showing set but never taken is the stack's");
+        shown.IsCompleted.Should().BeFalse("nothing played it to its end");
+    }
+
+    [Fact]
+    public async Task AWaitingShowingCancelled_HasItsFigureDisposedAsItLeavesTheStack()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var stack = new OrbStack();
+        OrbFigure figure = OrbFigures.Of(new OrbLogo(null));
+        OrbShowing showing = OrbShowing.Create(stack.Ask(), new OrbShowRequest(new OrbLogo(null), TimeSpan.FromSeconds(1), OrbPriority.Normal), figure);
+        stack.Add(showing, cancel.Token);
+
+        await cancel.CancelAsync();
+
+        (await showing.Ended).End.Should().Be(OrbShowingEnd.Cancelled);
+        OrbFigureTests.Released(figure).Should().BeTrue("never taken, never drawn: the stack releases it as it leaves");
+        stack.Take().Should().BeNull();
     }
 
     // The most any core point, the morph and a change under way move from one frame to the next, the body placed as the scene
@@ -400,6 +491,7 @@ public sealed class OrbStageTests : IDisposable
     private static Steps Moves(IEnumerable<Played> frames)
     {
         OrbBody body = OrbBody.Create(OrbParticles.Create(), OrbMotion.Stored);
+        using OrbFigure aaie = OrbFigure.CreateAaie();
         double[] last = [];
         var most = new Steps(0, 0, 0);
         Played? before = null;
@@ -407,7 +499,7 @@ public sealed class OrbStageTests : IDisposable
         {
             OrbPose pose = played.Pose;
             body.Move(pose);
-            body.Place(pose.Look.Morph, Matrix4x4.Identity, new FigurePlace(pose.Figure ?? OrbFigure.Aaie, pose.CoinTurns, pose.Sway), pose.Previous, pose.Change);
+            body.Place(pose.Look.Morph, Matrix4x4.Identity, new FigurePlace(pose.Figure ?? aaie, pose.CoinTurns, pose.Sway), pose.Previous, pose.Change);
             double[] now = body.Core.ToArray();
             if (before is not null)
             {

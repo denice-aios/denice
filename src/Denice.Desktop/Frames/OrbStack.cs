@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Abstractions.Ownership;
 
 namespace Denice.Desktop.Frames;
 
@@ -10,16 +11,20 @@ namespace Denice.Desktop.Frames;
 /// showing (<see cref="Boot"/>): the boot logo, set before the window opens, which the frames take first
 /// (<see cref="TakeBoot"/>). While a showing asked for is still being made, the stack says so (<see cref="Building"/>), so the
 /// boot show can wait for it (<see cref="OrbStage"/>). Cancelling a waiting showing takes it off the stack; a showing on the orb is ended by the
-/// frames at their next shared keyframe. Registered once in the desktop's Registration.Register. Thread-safe.
+/// frames at their next shared keyframe. The stack owns the figure of every showing on it (<see cref="OrbFigure"/>): taking
+/// a showing (<see cref="Take"/>, <see cref="TakeBoot"/>) hands its figure to the taker, the stage that plays it
+/// (<see cref="OrbStage"/>); a showing cancelled while it waits has its figure disposed as it leaves, and whatever is still
+/// on the stack when it is disposed, at shutdown, is disposed with it. Registered once in the desktop's
+/// Registration.Register, so the lookup disposes it at shutdown. Thread-safe.
 /// </summary>
-internal sealed class OrbStack
+internal sealed class OrbStack : IDisposable
 {
-    private static readonly Lazy<OrbFigure> EmbeddedBoot = new(() => OrbFigures.Of(BootLogo.Content(null, null)));
     private readonly Lock _gate = new();
     private readonly List<OrbShowing> _waiting = [];
     private OrbShowing? _boot;
     private long _asked;
     private int _building;
+    private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="OrbStack"/> class: the one stack, made only in the desktop's Register method.</summary>
     internal OrbStack()
@@ -31,6 +36,34 @@ internal sealed class OrbStack
     /// not on the stack yet. Read before <see cref="Take"/>: a showing made in between is then on the stack.
     /// </summary>
     internal bool Building => Volatile.Read(ref _building) > 0;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// At shutdown, once the run's frames have ended: every showing still waiting, and a boot showing set but never taken,
+    /// has its figure disposed; nothing plays them, as before. A showing put on the stack after this has its figure disposed
+    /// at once. Nothing is written: the run's output has ended.
+    /// </remarks>
+    public void Dispose()
+    {
+        OrbShowing[] left;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            left = _boot is { } boot ? [boot, .. _waiting] : [.. _waiting];
+            _waiting.Clear();
+            _boot = null;
+        }
+
+        foreach (OrbShowing showing in left)
+        {
+            showing.Figure?.Dispose();
+        }
+    }
 
     /// <summary>Gets the next showing's number, from 1 in the order they were asked for.</summary>
     /// <returns>The number.</returns>
@@ -48,10 +81,22 @@ internal sealed class OrbStack
     internal void Add(OrbShowing showing, CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(showing);
+        bool disposed;
         lock (_gate)
         {
-            int at = _waiting.FindIndex(waiting => waiting.Priority < showing.Priority);
-            _waiting.Insert(at < 0 ? _waiting.Count : at, showing);
+            disposed = _disposed;
+            if (!disposed)
+            {
+                int at = _waiting.FindIndex(waiting => waiting.Priority < showing.Priority);
+                _waiting.Insert(at < 0 ? _waiting.Count : at, showing);
+            }
+        }
+
+        if (disposed)
+        {
+            // Asked once the run has shut down: nothing will play it, as nothing played a showing left waiting.
+            showing.Figure?.Dispose();
+            return;
         }
 
         showing.Note("queued");
@@ -63,29 +108,38 @@ internal sealed class OrbStack
     }
 
     /// <summary>Sets the boot show's logo: the first showing, which the run's frames take first. Called before the window opens.</summary>
-    /// <param name="figure">The boot logo's figure: its logo flipping into the logo it flips to.</param>
+    /// <param name="figure">The boot logo's figure: its logo flipping into the logo it flips to; the stack owns it until it is taken.</param>
     /// <param name="content">What the boot logo is, as asked.</param>
-    internal void Boot(OrbFigure figure, OrbContent content)
+    internal void Boot([Owned] OrbFigure figure, OrbContent content)
     {
         ArgumentNullException.ThrowIfNull(figure);
         ArgumentNullException.ThrowIfNull(content);
         OrbShowing boot = OrbShowing.Create(Ask(), new OrbShowRequest(content, TimeSpan.Zero, OrbPriority.Boot), figure);
+        OrbShowing? replaced;
         lock (_gate)
         {
+            replaced = _boot;
             _boot = boot;
         }
+
+        replaced?.Figure?.Dispose();
     }
 
-    /// <summary>Takes the boot show's showing, written queued: the one set (<see cref="Boot"/>), or the embedded AAIE mark flipping into itself.</summary>
+    /// <summary>
+    /// Takes the boot show's showing, written queued: the one set (<see cref="Boot"/>), or the embedded AAIE mark flipping
+    /// into itself, made now. Its figure is the taker's.
+    /// </summary>
     /// <returns>The boot showing.</returns>
     internal OrbShowing TakeBoot()
     {
-        OrbShowing boot;
+        OrbShowing? set;
         lock (_gate)
         {
-            boot = _boot ?? OrbShowing.Create(Ask(), new OrbShowRequest(BootLogo.Content(null, null), TimeSpan.Zero, OrbPriority.Boot), EmbeddedBoot.Value);
+            set = _boot;
             _boot = null;
         }
+
+        OrbShowing boot = set ?? OrbShowing.Create(Ask(), new OrbShowRequest(BootLogo.Content(null, null), TimeSpan.Zero, OrbPriority.Boot), OrbFigures.Of(BootLogo.Content(null, null)));
 
         boot.Note("queued");
         return boot;
@@ -101,7 +155,7 @@ internal sealed class OrbStack
         }
     }
 
-    /// <summary>Takes the first showing waiting: the highest priority's oldest.</summary>
+    /// <summary>Takes the first showing waiting: the highest priority's oldest. Its figure is the taker's.</summary>
     /// <returns>The showing, or <see langword="null"/> when none waits.</returns>
     internal OrbShowing? Take()
     {
@@ -130,6 +184,8 @@ internal sealed class OrbStack
 
         if (waiting)
         {
+            // Never taken, so never drawn: its figure is the stack's, released as it leaves.
+            showing.Figure?.Dispose();
             showing.Finish(OrbShowingEnd.Cancelled, TimeSpan.Zero, "cancelled while it waited");
         }
     }

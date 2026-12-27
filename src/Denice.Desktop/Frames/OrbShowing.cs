@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using Denice.Abstractions.Contracts;
+using Denice.Abstractions.Ownership;
 using Denice.Composition;
 
 namespace Denice.Desktop.Frames;
@@ -12,6 +13,8 @@ namespace Denice.Desktop.Frames;
 /// priority=&lt;ambient|normal|alert|boot&gt; state=&lt;queued|forming|formed|releasing|ended&gt; ms=&lt;run ms&gt;</c>,
 /// the end's line also with <c>end=&lt;shown|shortened|interrupted|cancelled|refused&gt; held-ms=&lt;ms&gt;</c> and, when
 /// it has one, <c>reason="&lt;why&gt;"</c>. It ends once (<see cref="Finish"/>): its caller is told how, on its own thread.
+/// Its figure goes with it to whoever holds it, the stack while it waits (<see cref="OrbStack"/>), then the stage that takes
+/// it (<see cref="OrbStage"/>), and that holder disposes the figure; the showing itself keeps nothing to release.
 /// Thread-safe.
 /// </summary>
 internal sealed class OrbShowing
@@ -48,9 +51,10 @@ internal sealed class OrbShowing
     /// <summary>Creates a showing of a figure; nothing is written until its first state.</summary>
     /// <param name="id">Its number.</param>
     /// <param name="request">What was asked.</param>
-    /// <param name="figure">The figure it shows, or <see langword="null"/> when it is refused before it has one.</param>
+    /// <param name="figure">The figure it shows, or <see langword="null"/> when it is refused before it has one; it leaves its
+    /// maker with the showing, for the showing's holder to dispose.</param>
     /// <returns>The showing.</returns>
-    internal static OrbShowing Create(long id, OrbShowRequest request, OrbFigure? figure)
+    internal static OrbShowing Create(long id, OrbShowRequest request, [Owned] OrbFigure? figure)
     {
         ArgumentNullException.ThrowIfNull(request);
         return new OrbShowing(id, request, figure);

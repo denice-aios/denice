@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Boot;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -15,7 +16,8 @@ namespace Denice.Desktop.Frames;
 /// letters, the points spread over their fronts, backs and sides (<see cref="OrbLettering"/>, <see cref="OrbOutlines"/>);
 /// or an image's prebuilt point file, in the AAIE mark's point format (aaie-mark.json, made ahead of time by
 /// eng/orb/image-to-points.py), flat with no coin. A file's path is taken from the current directory. Denice never decodes
-/// a picture as it runs. Made on the asker's thread, before the showing joins the stack.
+/// a picture as it runs. Made on the asker's thread, before the showing joins the stack. Each figure made is new, its coin
+/// its own, and its caller owns it.
 /// </summary>
 internal static class OrbFigures
 {
@@ -24,14 +26,14 @@ internal static class OrbFigures
 
     /// <summary>Makes the figure for a showing's content.</summary>
     /// <param name="content">What the showing shows.</param>
-    /// <returns>The figure.</returns>
+    /// <returns>The figure, which its caller owns.</returns>
     /// <exception cref="ArgumentException">The content cannot be shown: a text that cannot be written, or an unknown content.</exception>
     /// <exception cref="InvalidDataException">A file is not what it should be.</exception>
     /// <exception cref="IOException">A file cannot be read.</exception>
     internal static OrbFigure Of(OrbContent content) => content switch
     {
         OrbLogo logo => Logo(logo),
-        OrbLogoFlip flip => Logo(flip.Front).FlippingTo(Logo(flip.Back)),
+        OrbLogoFlip flip => Flip(flip),
         OrbText text => Text(text),
         OrbImage image => Image(image),
         _ => throw new ArgumentException("The orb has no figure for this content.", nameof(content)),
@@ -49,28 +51,74 @@ internal static class OrbFigures
         _ => "unknown",
     };
 
+    // A logo flipping into a second: each logo is made for its points alone and released, and the coin with both marks is
+    // read anew from both logos' data, so it shares no part with either logo's own coin.
+    private static OrbFigure Flip(OrbLogoFlip flip)
+    {
+        ArgumentNullException.ThrowIfNull(flip);
+        using OrbFigure front = Logo(flip.Front);
+        using OrbFigure back = Logo(flip.Back);
+        OrbCoin coin = CoinData(flip.Front, frontData => CoinData(flip.Back, backData => OrbCoin.Flip(frontData, backData)));
+        return front.FlippingTo(back, coin);
+    }
+
+    // Reads a logo's coin data, its file's or the embedded AAIE coin's, as what it holds.
+    private static T CoinData<T>(OrbLogo logo, Func<JsonElement, T> read)
+    {
+        if (logo.File is { } file)
+        {
+            return Read(file, read);
+        }
+
+        using JsonDocument data = BootAssets.ReadJson(BootAssets.Coin);
+        return read(data.RootElement);
+    }
+
     private static OrbFigure Logo(OrbLogo logo)
     {
         ArgumentNullException.ThrowIfNull(logo);
         if (logo.File is not { } file)
         {
-            return OrbFigure.Aaie;
+            return OrbFigure.CreateAaie();
         }
 
         OrbCoin coin = Read(file, OrbCoin.Read);
-        if (coin.Parts.Count < 2)
+        FigurePoint[] points;
+        try
         {
-            throw new InvalidDataException($"The logo {file} has no parts on its coin's body.");
+            if (coin.Parts.Count < 2)
+            {
+                throw new InvalidDataException($"The logo {file} has no parts on its coin's body.");
+            }
+
+            points = OrbOutlines.Sample([.. coin.Parts.Skip(1)], OrbParticles.CoreCount, sides: false, SpreadSeed);
+        }
+        catch
+        {
+            coin.Dispose();
+            throw;
         }
 
-        FigurePoint[] points = OrbOutlines.Sample([.. coin.Parts.Skip(1)], OrbParticles.CoreCount, sides: false, SpreadSeed);
         return OrbFigure.Create(points, coin, sways: false, OrbMotion.Stored.Core);
     }
 
     private static OrbFigure Text(OrbText text)
     {
+        // The letters are only spread over: their points are the figure's, and the shapes are released once spread.
         IReadOnlyList<ShapeObject> letters = OrbLettering.Shapes(text.Text, text.Font, text.Weight, OrbScene.CoreLight);
-        FigurePoint[] points = Lit(OrbOutlines.Sample(letters, OrbParticles.CoreCount, sides: true, SpreadSeed), text.Colour);
+        FigurePoint[] points;
+        try
+        {
+            points = Lit(OrbOutlines.Sample(letters, OrbParticles.CoreCount, sides: true, SpreadSeed), text.Colour);
+        }
+        finally
+        {
+            foreach (ShapeObject letter in letters)
+            {
+                letter.Dispose();
+            }
+        }
+
         return OrbFigure.Create(points, coin: null, sways: true, OrbMotion.Stored.Core);
     }
 

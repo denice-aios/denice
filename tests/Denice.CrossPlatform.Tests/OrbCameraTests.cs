@@ -175,13 +175,14 @@ public sealed class OrbCameraTests : IDisposable
     [InlineData("362.5%", 3.625)]
     public void TheOrbZoomSetting_IsAPercentageOfTheOriginalSize_ForOneRun_NeverSaved(string text, double share)
     {
-        OrbSettings.Zoom.Parse(text).Should().Be(new Ok<double>(share));
-        OrbSettings.Zoom.DefaultText.Should().Be("100%");
-        OrbSettings.Zoom.Saved.Should().BeFalse("only the command line and a diagnostics script set it, for one run");
-        OrbSettings.Zoom.CommandLine.Should().BeTrue();
-        OrbSettings.Zoom.TakesEffect.Should().Be(SettingTakesEffect.NextStart);
-        OrbSettings.Zoom.Problem("2").Should().NotBeNull();
-        OrbSettings.Zoom.Problem("0%").Should().NotBeNull();
+        OrbSettings.Zoom.Parse(text).Should().Be(new Ok<object?>(share));
+        OrbSettings.Zoom.Format(OrbSettings.Zoom.DefaultValue).Should().Be("100%");
+        OrbSettings.Zoom.Storage.Should().Be(SettingStorage.None, "only the command line and a diagnostics script set it, for one run");
+        OrbSettings.Zoom.AllowCLI.Should().BeTrue();
+        OrbSettings.Zoom.Timing.Should().Be(SettingTiming.AtStartup);
+        OrbSettings.Zoom.Parse("2").Should().BeOfType<Refused<object?>>();
+        OrbSettings.Zoom.Parse("0%").Should().BeOfType<Refused<object?>>();
+        OrbSettings.Zoom.Validate(0.0).Should().NotBeNull();
     }
 
     [Fact]

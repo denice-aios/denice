@@ -6,7 +6,6 @@ using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Frames;
-using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using SkiaSharp;
 
@@ -466,13 +465,12 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>
     /// Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window, with the
-    /// browser's GPU copy timeout (browser.gpuCopyTimeoutSeconds) at 1 s.
+    /// fixed browser GPU copy timeout (10 s).
     /// </summary>
     /// <param name="t">The layer <see cref="Begin"/> started.</param>
     /// <returns>The open window.</returns>
     internal static LinuxDesktopWindow OpenWindow(TestLayer t)
     {
-        _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(1)));
         var window = new LinuxDesktopWindow();
         window.Open(64, 48, new CallbackFailures());
         t.Use(window).Use<IDesktopWindow>(window).Use<IWindowFrames>(window);

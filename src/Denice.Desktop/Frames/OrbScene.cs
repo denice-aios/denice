@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Numerics;
+using Denice.Abstractions.Ownership;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -161,7 +162,7 @@ internal sealed class OrbScene : IDisposable
     private FogGather _fogGather;
     private LinkGather _linkGather;
 
-    private OrbScene(SKImage sprite, OrbFigure mark, OrbMotion motion, int workers)
+    private OrbScene([Owned] SKImage sprite, [Owned] OrbFigure mark, OrbMotion motion, int workers)
     {
         _sprite = sprite;
         _mark = mark;
@@ -245,6 +246,9 @@ internal sealed class OrbScene : IDisposable
         _workers.Dispose();
         _sprite.Dispose();
         _painter.Dispose();
+        _mark.Dispose();
+        _map.Dispose();
+        _heart.Dispose();
     }
 
     /// <summary>
@@ -275,7 +279,7 @@ internal sealed class OrbScene : IDisposable
         }
 
         DrawSprites(sprite.Canvas);
-        OrbScene? scene = new(sprite.Snapshot(), OrbFigure.Aaie, OrbMotion.Stored, workers);
+        OrbScene? scene = new(sprite.Snapshot(), OrbFigure.CreateAaie(), OrbMotion.Stored, workers);
         try
         {
             scene.Draw(sprite.Canvas, 0, SKRect.Create(SpriteSize, SpriteSize), OrbPose.AtRest(OrbLook.Tight with { Morph = 0.5, Jitter = 0.5 }));

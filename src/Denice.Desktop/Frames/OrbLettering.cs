@@ -42,6 +42,23 @@ internal static class OrbLettering
         using var reading = new SKFont(OrbFonts.Face(font, weight), ReadSize);
         Check(text, font, reading);
         var letters = new List<(Rune Letter, SKPath Outline)>();
+        try
+        {
+            return Written(text, reading, letters, light);
+        }
+        finally
+        {
+            // The outlines are this method's own: each letter's base is traced from its outline and keeps its own curves.
+            foreach ((_, SKPath outline) in letters)
+            {
+                outline.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Reads each letter's outline into the list, which its caller releases, and returns the letters' shapes.</summary>
+    private static ShapeObject[] Written(string text, SKFont reading, List<(Rune Letter, SKPath Outline)> letters, SKColor light)
+    {
         string[] lines = text.Split('\n');
         for (int line = 0; line < lines.Length; line++)
         {

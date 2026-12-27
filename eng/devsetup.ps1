@@ -28,7 +28,7 @@
 # administrator or their own installer: they are checked only, and devsetup prints the exact command.
 #
 # Build slots (eng/build-slots/build-slots.targets): at most N .NET builds run at once on this machine, N =
-# max(1, physical cores / 8), in %LOCALAPPDATA%\Denice\build-slots\count, which every checkout and worktree of the
+# max(1, physical cores / 4), in %LOCALAPPDATA%\Denice\build-slots\count, which every checkout and worktree of the
 # repository reads. install writes it; CI never gets one (no count file means no limit).
 #
 # The pins, each in ONE file that CI reads too: global.json, rust\rust-toolchain.toml,
@@ -365,16 +365,16 @@ function Publish-PathToGitHub {
 
 # ---- Build slots ------------------------------------------------------------------------------------------------------
 
-# The machine's number of build slots, max(1, physical cores / 8). Not in GitHub Actions: CI builds have no limit.
+# The machine's number of build slots, max(1, physical cores / 4). Not in GitHub Actions: CI builds have no limit.
 function Write-BuildSlots {
     if ($env:GITHUB_ACTIONS -eq 'true') { return }
     $cores = [int](Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum
-    $slots = [Math]::Max(1, [Math]::Floor($cores / 8))
+    $slots = [Math]::Max(1, [Math]::Floor($cores / 4))
     $dir = Join-Path $env:LOCALAPPDATA 'Denice\build-slots'
     New-Item -ItemType Directory -Force $dir | Out-Null
     Set-Content -Path (Join-Path $dir 'count') -Value $slots -Encoding ascii
     Write-Output ''
-    Write-Output "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 8, at least 1),"
+    Write-Output "Build slots: at most $slots .NET build(s) at once on this machine ($cores physical cores / 4, at least 1),"
     Write-Output "  in $(Join-Path $dir 'count'). A build that finds every slot in use waits and says"
     Write-Output "  'Waiting for a build slot ($slots in use)'; a slot frees when its build process exits, even a killed one."
     Write-Output '  An IDE that keeps its build process alive (Visual Studio, Rider, VS Code''s C# Dev Kit) holds a slot for as long'

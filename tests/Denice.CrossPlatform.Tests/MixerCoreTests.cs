@@ -14,8 +14,7 @@ using static Denice.CrossPlatform.Tests.MixerHarness;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The OS-agnostic mixer core, driven through fake sources and the fake output on every OS; each test begins a layer
-/// whose registered source mixing is the fake sources' own.
+/// The OS-agnostic mixer core, driven through fake sources, each mixing itself, and the fake output on every OS.
 /// </summary>
 public sealed class MixerCoreTests
 {
@@ -280,24 +279,16 @@ public sealed class MixerCoreTests
         Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromSeconds(3));
     }
 
-    /// <summary>
-    /// Begins the test's layer: the registered mixing of a redirected source is the test sources' own, and the mixer waits
-    /// on the given clock.
-    /// </summary>
+    /// <summary>Begins the test's layer: the mixer records its callback failures and waits on the given clock.</summary>
     private static TestLayer Begin(TimeProvider clock) =>
-        TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<IRedirectedSource>(new TestSourceMixing()).Use(clock);
+        TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use(clock);
 
-    /// <summary>A redirected stream's handle for these tests: it mixes itself, through <see cref="TestSourceMixing"/>.</summary>
-    private abstract record TestSource() : Handle<int>(0)
+    /// <summary>A redirected stream for these tests: it mixes itself.</summary>
+    private abstract record TestSource : IMixerSource
     {
+        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => Mix(left, right);
+
         internal abstract void Mix(Span<float> left, Span<float> right);
-    }
-
-    /// <summary>The registered mixing of a redirected source, for the test sources: each mixes itself.</summary>
-    private sealed class TestSourceMixing : IRedirectedSource
-    {
-        public void MixInto(Handle source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle) =>
-            ((TestSource)source).Mix(left, right);
     }
 
     private sealed record ConstantSource(float LeftValue, float RightValue) : TestSource

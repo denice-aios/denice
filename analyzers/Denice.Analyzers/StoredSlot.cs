@@ -64,11 +64,7 @@ internal sealed class StoredSlot
     /// <summary>Returns the slot of a property's backing field, when the property is an auto-property.</summary>
     /// <param name="property">The property.</param>
     /// <returns>The slot, or null when the property has no backing field.</returns>
-    public static StoredSlot? Of(IPropertySymbol property) =>
-        property.OriginalDefinition.ContainingType.GetMembers().OfType<IFieldSymbol>()
-            .FirstOrDefault(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property.OriginalDefinition)) is { } backing
-            ? Of(backing)
-            : null;
+    public static StoredSlot? Of(IPropertySymbol property) => TypeFacts.BackingFieldOf(property) is { } backing ? Of(backing) : null;
 
     /// <summary>Returns the slot of a primary-constructor parameter that a member of its type captures.</summary>
     /// <param name="parameter">The parameter.</param>
