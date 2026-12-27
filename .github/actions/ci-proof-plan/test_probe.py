@@ -21,7 +21,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import outcome  # noqa: E402
 import plan  # noqa: E402
-from probe import (CATALOG, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
+from probe import (CATALOG, GPU_TARGETS, RequestError, SYSTEM_NAMES, SYSTEMS, checked_filter, read_ci_line,  # noqa: E402
                    read_request, resolve, system_units)
 from proofs import Lookup, load_yaml, origin  # noqa: E402
 
@@ -37,7 +37,8 @@ class FakeActions:
     """The GitHub reads plan.Pins makes, answered from `runs` ({run: {"sha", "attempts", "event"}}): each run built its
     commit on its event (push by default), its attempts started a day apart from 2026-12-01, and it holds the artifacts
     `artifacts` lists for a name ({(run, name): [artifact, ...]}), else one live artifact of the name, made an hour into
-    its attempt `made_in` (its last by default), with a digest of its own."""
+    its attempt `made_in` (its last by default), with a digest of its own, kept by GitHub until EXPIRES."""
+    EXPIRES = "2099-12-31T00:00:00Z"
     PATH = re.compile(r"repos/test/repo/actions/runs/(\d+)(?:/attempts/(\d+)|/artifacts\?name=([^&]+)&per_page=100)?")
 
     def __init__(self, runs, artifacts=None):
@@ -53,12 +54,12 @@ class FakeActions:
         return {"id": run * 100000 + zlib.crc32(name.encode()) % 100000, "name": name, "expired": False,
                 "created_at": (cls.started(attempt) + datetime.timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
                 "digest": "sha256:" + hashlib.sha256(f"{run}/{name}/{attempt}".encode()).hexdigest(),
-                "workflow_run": {"id": run}, **changes}
+                "workflow_run": {"id": run}, "expires_at": cls.EXPIRES, **changes}
 
     def pin(self, run, name):
-        """The {artifact_id, digest} a restore of the run's only artifact of that name carries."""
+        """The {artifact_id, digest, expires_at} a pin of the run's only artifact of that name carries."""
         made = self.made(run, name, self.runs[run].get("made_in", self.runs[run]["attempts"]))
-        return {"artifact_id": made["id"], "digest": made["digest"]}
+        return {"artifact_id": made["id"], "digest": made["digest"], "expires_at": made["expires_at"]}
 
     def __call__(self, path):
         match = self.PATH.fullmatch(path)
@@ -160,7 +161,7 @@ class Requests(unittest.TestCase):
                 with self.subTest(mode=mode, gpu=gpu):
                     result = self.resolve(f"run-type: {mode}\nsystems: [{gpu}]\ntests: none")
                     units = {unit["id"]: unit for unit in result["units"]}
-                    self.assertIn(gpu, result["systems"])
+                    self.assertEqual(result["systems"], [GPU_TARGETS[gpu]], "the GPU system as its RID")
                     self.assertEqual(units[f"diagnostics/{gpu}"]["job"], gpu)
                     self.assertEqual(set(units[f"diagnostics/{gpu}"]["scope"]["scripts"]),
                                      {"diagnostics/show-os-and-chip.yaml"})
@@ -169,6 +170,20 @@ class Requests(unittest.TestCase):
                     self.assertNotIn(gpu, result["omitted"])
         with self.assertRaisesRegex(RequestError, "hardware tests or a diagnostics recording"):
             self.resolve("run-type: selected\nsystems: [gpu-linux]\ntests: none\ndiagnostics: none")
+
+    def test_each_left_out_entry_names_the_target_it_was_left_out_for(self):
+        """Every omitted entry has its place (omitted_places): a GPU machine's hardware tests its GPU target, a system's
+        recording that system's target, and a job left out as a whole (rust-gate, coverage) no target."""
+        result = self.resolve("run-type: selected\nsystems: [gpu-linux]\ntests: none")
+        self.assertEqual(set(result["omitted_places"]), set(result["omitted"]))
+        self.assertEqual(result["omitted_places"]["tests/gpu-linux"], {"system": "linux", "target": "linux-x64"})
+        self.assertEqual(result["omitted_places"]["tests/gpu-windows"], {"system": "windows", "target": "win-x64"})
+        for name in ("rust-gate", "coverage"):
+            self.assertEqual(result["omitted_places"][name], {"system": None, "target": None})
+        result = self.resolve("run-type: pr\nsystems: [osx-x64]")
+        self.assertEqual(set(result["omitted_places"]), set(result["omitted"]))
+        self.assertEqual(result["omitted"]["diagnostics/osx-x64"], "the normal CI job has no recording on this system")
+        self.assertEqual(result["omitted_places"]["diagnostics/osx-x64"], {"system": "macos", "target": "osx-x64"})
 
     def test_filter_scope_and_independent_policy(self):
         result = self.resolve("run-type: pr\nsystems: [osx-arm64, linux-x64]\ndiagnostics: none\n"
@@ -288,6 +303,45 @@ class Planning(unittest.TestCase):
         self.assertEqual(written["legs"]["rust-gate"], [leg])
         self.assertEqual(json.loads(output["matrices"])["rust-gate"], [leg])
 
+    def test_a_probe_of_linux_x64_alone_records_each_unit_s_target_and_what_it_left_out(self):
+        """Only linux-x64 selected, its tests included: the build unit takes the one target it builds (its scope's
+        rids), never the CI units' linux-arm64; the left-out diagnostics names no target. The selection itself stays
+        `systems`, as RIDs; the other systems have no unit and no omitted entry."""
+        probe = resolve(read_request("version: 1\nsource: {ref: HEAD}\nrun-type: selected\nsystems: [linux-x64]\n"
+                                     "jobs: {overrides: {tests: {selection: include}}}"), load_yaml(ROOT / CATALOG),
+                        FixtureSource())
+        with tempfile.TemporaryDirectory() as directory, self.planning(directory):
+            plan.run_plan(probe)
+            written = json.loads(Path(directory, "ci-plan/plan.json").read_text())
+        self.assertEqual(written["systems"], ["linux-x64"])
+        self.assertEqual({uid: (unit["system"], unit["target"]) for uid, unit in written["units"].items()}, {
+            "linux-media/linux-x64": ("linux", "linux-x64"), "build/linux": ("linux", "linux-x64"),
+            "target-tests/linux-x64": ("linux", "linux-x64")})
+        self.assertEqual(written["omitted"], {"diagnostics": {"reason": "disabled or outside the selected jobs",
+                                                              "system": None, "target": None}})
+
+    def test_a_probe_s_gpu_selection_is_recorded_as_rids(self):
+        """A probe's GPU systems are recorded as their targets: `systems` (ci-record.json source.probe.systems) holds
+        linux-x64 or win-x64, never gpu-linux or gpu-windows, and each GPU unit that ran or was reused and each GPU entry
+        left out names its target and system."""
+        catalog = load_yaml(ROOT / CATALOG)
+        for gpu, request, units, omitted in (
+                ("gpu-linux", "systems: [gpu-linux]", {"gpu-linux": ("linux", "linux-x64")}, {}),
+                ("gpu-windows", "systems: [gpu-windows]\ntests: none", {"diagnostics/gpu-windows": ("windows", "win-x64")},
+                 {"tests/gpu-windows": ("windows", "win-x64")})):
+            with self.subTest(gpu=gpu):
+                probe = resolve(read_request(f"version: 1\nsource: {{ref: HEAD}}\nrun-type: selected\n{request}"), catalog,
+                                FixtureSource())
+                with tempfile.TemporaryDirectory() as directory, self.planning(directory):
+                    plan.run_plan(probe)
+                    written = json.loads(Path(directory, "ci-plan/plan.json").read_text())
+                self.assertEqual(written["systems"], [GPU_TARGETS[gpu]])
+                for uid, place in units.items():
+                    self.assertEqual((written["units"][uid]["system"], written["units"][uid]["target"]), place, uid)
+                for name, place in omitted.items():
+                    self.assertEqual((written["omitted"][name]["system"], written["omitted"][name]["target"]), place, name)
+                self.assertEqual(written["hardware"], {}, "a probe's GPU unit restores its own probe evidence")
+
     def test_seeded_result_reuse_and_fresh_share_key_changed_scope_does_not(self):
         with tempfile.TemporaryDirectory() as directory:
             reused = self.do_plan(directory, execution="reuse")
@@ -310,12 +364,22 @@ class Planning(unittest.TestCase):
         # The plan records every restored artifact's origin; the restore job's matrix carries it only for an artifact
         # the catalog marks `origin: true` ("report" is not one), so the others stay exactly as produced.
         pin = FakeActions({9: {"sha": "c" * 40, "attempts": 3}}).pin(9, "report")
-        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9", **pin}])
+        # The restore job's matrix takes the id and digest; the expiry stays in plan.json, and the read asks GitHub again.
+        self.assertEqual(json.loads(self.output["restore"]), [{"name": "report", "run_id": "9", "artifact_id": pin["artifact_id"],
+                                                                "digest": pin["digest"]}])
+        # A probe pins no hardware-tests artifact: its GPU unit restores its own probe-<gpu>-evidence with the others.
+        self.assertEqual(written["hardware"], {})
 
 
 class PullRequestLine(unittest.TestCase):
     """The stage defaults and a pull request description's `CI: +name ...` line."""
     MAC_UNITS = {"macos/osx-arm64", "coverage/osx-arm64", "devsetup-checks/macOS", "rust-gate/macOS"}
+    # The units a pull request on working leaves out (not in its stage), each with the system and target plan.json
+    # records for it: devsetup-checks/macOS names its system only.
+    LEFT_OUT_OF_WORKING = {"macos/osx-arm64": ("macos", "osx-arm64"), "coverage/osx-arm64": ("macos", "osx-arm64"),
+                           "devsetup-checks/macOS": ("macos", None), "rust-gate/macOS": ("macos", "osx-arm64"),
+                           "macos/osx-x64": ("macos", "osx-x64"), "coverage/osx-x64": ("macos", "osx-x64"),
+                           "gpu-windows": ("windows", "win-x64")}
 
     @classmethod
     def setUpClass(cls):
@@ -383,23 +447,50 @@ class PullRequestLine(unittest.TestCase):
                 self.assertEqual((written["run_id"], written["run_attempt"], written["source_sha"], written["mode"],
                                   written["stage"], written["work"]), ("123", "1", SHA, "normal", "working", None))
                 self.assertEqual(set(written["units"]), set(result["units"]))
-                self.assertEqual(written["omitted"], {uid: "not in stage working" for uid in
-                                                      self.MAC_UNITS | {"macos/osx-x64", "coverage/osx-x64", "gpu-windows"}})
+                self.assertEqual(written["omitted"], {uid: {"reason": "not in stage working", "system": system, "target": target}
+                                                      for uid, (system, target) in self.LEFT_OUT_OF_WORKING.items()})
                 matrix = next(unit["matrix"] for unit in self.catalog if unit["id"] == "target-tests/linux-x64")
                 self.assertEqual(written["units"]["target-tests/linux-x64"], {
-                    "job": "target-tests", "gate": True, "scheduled": True, "hit": None, "matrix": matrix})
+                    "job": "target-tests", "gate": True, "scheduled": True, "hit": None, "matrix": matrix,
+                    "system": "linux", "target": "linux-x64"})
                 self.assertIsNone(written["units"]["windows"]["matrix"])
         added = self.plan(PR_BODY="CI: +osx-arm64")
         self.assertEqual(self.written["ci_line"], ["osx-arm64"])
         self.assertNotIn("macos/osx-arm64", self.written["omitted"])
         self.assertIn("macos/osx-arm64", added["units"])
 
+    def test_each_unit_ran_or_reused_records_its_system_and_target(self):
+        """An ordinary pull request whose Linux units reused a proof: each unit plan.json holds, ran or reused, carries
+        the system and target the run record's jobs are placed with (probe.placed), from its own matrix and job against
+        the CI units: linux tests linux-arm64 (coverage/linux-arm64 is its upstream's), a GPU job its GPU target, a check
+        leg its matrix os alone, and a unit that names neither none. Nothing is read from a unit's id."""
+        hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        self.hits = {uid: (hit, "matching passing proof") for uid in
+                     ("linux-media/linux-x64", "linux-media/linux-arm64", "linux", "target-tests/linux-x64",
+                      "coverage/linux-x64", "coverage/linux-arm64", "rust-gate/Linux", "devsetup-checks/Linux", "gpu-linux")}
+        self.plan()
+        units = self.written["units"]
+        for uid, (system, target) in {
+                "windows": ("windows", "win-x64"), "target-tests/win-arm64": ("windows", "win-arm64"),
+                "linux-media/linux-x64": ("linux", "linux-x64"), "linux": ("linux", "linux-arm64"),
+                "target-tests/linux-x64": ("linux", "linux-x64"), "coverage/linux-arm64": ("linux", "linux-arm64"),
+                "rust-gate/Linux": ("linux", "linux-arm64"), "rust-gate/Windows": ("windows", "win-x64"),
+                "gpu-linux": ("linux", "linux-x64"), "devsetup-checks/Linux": ("linux", None),
+                "requirements": (None, None), "types": (None, None)}.items():
+            with self.subTest(unit=uid):
+                self.assertEqual((units[uid]["system"], units[uid]["target"]), (system, target))
+        for uid in self.hits:
+            with self.subTest(reused=uid):
+                self.assertFalse(units[uid]["scheduled"])
+                self.assertEqual(units[uid]["hit"]["run_id"], "77")
+        self.assertTrue(units["windows"]["scheduled"])
+
     def test_a_releasing_push_restores_with_the_proofs_origin(self):
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"rust-gate/Linux": (hit, "matching passing proof")}
         result = self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")
         pin = FakeActions.of(self.hits).pin(77, "evidence-rust-Linux")
-        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", **pin,
+        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "artifact_id": pin["artifact_id"], "digest": pin["digest"],
                        "origin_run": 77, "origin_attempt": 2, "origin_sha": "d" * 40}, result["restore"])
         self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "unit": "rust-gate/Linux",
                        "from": {"run": 77, "attempt": 2, "sha": "d" * 40}, **pin}, self.written["restore"])
@@ -472,6 +563,51 @@ class PullRequestLine(unittest.TestCase):
                 artifact = kinds[entry["name"]]
                 self.assertTrue(artifact["for"] != "release" or artifact.get("ledger"), entry)
 
+    def test_a_reused_gpu_unit_s_hardware_results_are_pinned_on_every_run_and_restored_only_for_a_release(self):
+        """Each reused GPU unit's hardware run's results, hardware-tests-<rid>-<attempt> from its proof's own attempt,
+        are pinned for the ledger and record jobs to read in place (.github/actions/ci-proof-read) on an ordinary run as
+        on a releasing one; only a releasing run also restores them, as the release reads them."""
+        hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        self.hits = {"gpu-linux": (hit, "matching passing proof")}
+        pin = FakeActions.of(self.hits).pin(77, "hardware-tests-linux-x64-2")
+        expected = {"gpu-linux": {"name": "hardware-tests-linux-x64-2", "run_id": "77", "origin_run": 77,
+                                  "origin_attempt": 2, "origin_sha": "d" * 40, **pin}}
+        for event, restores in ((dict(), False), (dict(EVENT="push", GITHUB_REF="refs/heads/working", BASE_REF=""), False),
+                                (dict(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF=""), True)):
+            with self.subTest(event=event.get("GITHUB_REF", "pull_request")):
+                result = self.plan(**event)
+                self.assertFalse(self.written["units"]["gpu-linux"]["scheduled"])
+                self.assertEqual(result["hardware"], expected)
+                self.assertEqual(self.written["hardware"], expected)
+                self.assertEqual("hardware-tests-linux-x64-2" in self.restored_by_unit().get("gpu-linux", []), restores)
+
+    def test_hardware_results_that_cannot_be_pinned_are_no_proof_as_for_any_unit(self):
+        """The same handling as any other unit's artifact that cannot be pinned (test_a_proof_whose_artifact_cannot_be_
+        pinned_is_no_proof): the proof is a miss and the GPU unit runs here, as on any miss, within the units the run
+        already considers. A GPU unit outside them (gpu-windows on working) is never added."""
+        hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        self.hits = {"gpu-linux": (hit, "matching passing proof"), "gpu-windows": (hit, "matching passing proof")}
+        name = "hardware-tests-linux-x64-2"
+        for why, listed in (("expired", [FakeActions.made(77, name, 2, expires_at="2026-01-01T00:00:00Z")]),
+                            ("no expiry", [FakeActions.made(77, name, 2, expires_at=None)]),
+                            ("none uploaded", [])):
+            with self.subTest(why=why):
+                self.actions = FakeActions.of(self.hits, artifacts={(77, name): listed})
+                result = self.plan()
+                self.assertNotIn("gpu-linux", result["proven"])
+                self.assertEqual((self.written["units"]["gpu-linux"]["scheduled"], self.written["units"]["gpu-linux"]["hit"]),
+                                 (True, None))
+                self.assertEqual(result["hardware"], {})
+                self.assertNotIn("gpu-linux", self.restored_by_unit())
+                self.assertNotIn("gpu-windows", self.written["units"])
+
+    def test_a_gpu_unit_that_runs_here_is_not_pinned(self):
+        """Its readers take this run's own upload (eng/ci-record.py hardware_sources)."""
+        self.hits = {}
+        self.assertEqual(self.plan(PR_BODY="CI: +gpu-windows")["hardware"], {})
+        self.assertTrue(self.written["units"]["gpu-windows"]["scheduled"])
+        self.assertEqual(self.written["hardware"], {})
+
     def test_each_restore_names_the_artifact_its_proofs_own_attempt_made(self):
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"windows": (hit, "matching passing proof")}
@@ -494,6 +630,10 @@ class PullRequestLine(unittest.TestCase):
                 FakeActions.made(77, "evidence-windows", 2, id=1), FakeActions.made(77, "evidence-windows", 2, id=2)]}),
             "no digest": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
                 FakeActions.made(77, "evidence-windows", 2, digest=None)]}),
+            "expired": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
+                FakeActions.made(77, "evidence-windows", 2, expires_at="2026-01-01T00:00:00Z")]}),
+            "no expiry": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
+                FakeActions.made(77, "evidence-windows", 2, expires_at=None)]}),
             "another commit": FakeActions({77: {"sha": "e" * 40, "attempts": 2}}),
             "no such attempt": FakeActions({77: {"sha": "d" * 40, "attempts": 1}}),
             "run unreadable": FakeActions({}),

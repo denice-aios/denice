@@ -405,6 +405,45 @@ class AttemptTests(ArchiveTests):
         self.assertIn("NOTE tests/win-x64 is reused without the attempt that produced it.", output)
         self.assertIn(f"{len(ATTEMPT_FILES)} files in testaccount/testcontainer/{ATTEMPT_FOLDER} read back", output)
 
+    def hardware_run(self, run=EARLIER_RUN, attempt=2):
+        """A reused GPU unit's hardware run's results the record lists (eng/ci-record.py hardware_part): its proof's
+        file, named for its run and attempt, beside the other result files."""
+        name = f"hardware-tests-linux-x64-{run}-{attempt}.json"
+        path = self.artifact / "results" / name
+        write_json(path, {"schema": 1, "target": "linux-x64", "run": {"id": run, "attempt": attempt},
+                          "tests": [{"method": "M", "outcome": "passed", "runs": {"hardware": {}}}]})
+        self.record["hardware_tests"] = {"linux-x64": [{"file": name, "sha256": sha256(path), "runs": ["hardware"],
+                                                        "origin": {"run": run, "attempt": attempt, "sha": "b" * 40},
+                                                        "counts": {"passed": 1}}],
+                                         "win-x64": "unavailable"}
+        write_json(self.artifact / "ci-record.json", self.record)
+        return name
+
+    def test_each_hardware_run_the_attempt_record_lists_is_archived_with_it_media_free(self):
+        name = self.hardware_run()
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(self.blobs()), sorted(ATTEMPT_FOLDER + file for file in ATTEMPT_FILES + [name]))
+        self.assert_no_media()
+
+    def test_a_hardware_run_the_attempt_record_does_not_list_or_that_differs_uploads_nothing(self):
+        for case, spoil, problem in (
+                ("not listed", lambda name: self.record.pop("hardware_tests"), "is not named by ci-record.json."),
+                ("changed after the record", lambda name: (self.artifact / "results" / name).write_text("{}\n"),
+                 "does not match the record"),
+                ("another run in its origin", lambda name: self.record["hardware_tests"]["linux-x64"][0]["origin"].update(
+                    attempt=3), "which does not name its target and the run and attempt that produced it.")):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                name = self.hardware_run()
+                spoil(name)
+                write_json(self.artifact / "ci-record.json", self.record)
+                code, output = self.attempt()
+                self.assertEqual(code, 1, output)
+                self.assertIn(problem, output)
+                self.assertEqual(self.blobs(), {})
+
     def push(self, branch="working"):
         write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
                                "event": "push", "head_sha": "c" * 40, "head_branch": branch})

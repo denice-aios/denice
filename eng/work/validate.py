@@ -38,8 +38,10 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 # Python started with -I does not search the script's folder; the work rules sit beside this file.
@@ -71,6 +73,13 @@ RECORDING_ARTIFACTS = ("diagnostics-macos", "diagnostics-windows", "diagnostics-
 # (eng/release-archive.py).
 SIDECAR = re.compile(r"(?:(?P<script>\d{3})/)?diagnostics-(?P<os>macos|windows|linux)\.json")
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# The release record each GitHub release carries (eng/work/release.py RECORD) and its cosign bundle (release.py BUNDLE),
+# whose delivered requirement ids stay reserved to their issues once the signature verifies.
+RELEASE_RECORD = "release-record.json"
+RELEASE_BUNDLE = f"{RELEASE_RECORD}.cosign.bundle"
+# Where Denice's release signing identity is written once (eng/check-release.sh reads it there too): the release
+# workflow on any publishing branch, and GitHub Actions' OIDC issuer.
+RELEASE_SIGNATURE = workitem.ROOT / "src" / "Denice.Updates" / "ReleaseSignature.cs"
 DECIDING_ROLES = ("maintain", "admin")
 ISSUE_QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -122,7 +131,13 @@ query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number title body issueType { name } }
+      nodes {
+        number title body issueType { name }
+        comments(first: 100) {
+          pageInfo { hasNextPage }
+          nodes { databaseId author { login } body createdAt lastEditedAt }
+        }
+      }
     }
   }
 }"""
@@ -346,6 +361,55 @@ class GitHub:
         except zipfile.BadZipFile as error:
             raise Unreadable(f"artifact {artifact} is not a readable zip: {error}") from error
 
+    @functools.lru_cache(maxsize=None)
+    def released_requirements(self):
+        """({issue: [requirement ids]}, problems): every requirement id each published release record (the
+        release-record.json asset of each GitHub release, eng/work/release.py record) lists under a delivered issue, read
+        once per run: the release list through the API (one call per 100 releases), each record and its bundle from the
+        asset's published download address (release_asset), which costs no API call in the public repository. A name a
+        release delivered stays its issue's though the issue is gone. A record's names count only once its cosign
+        bundle (the release-record.json.cosign.bundle asset beside it) verifies it as the release job's own check does
+        (verify_release_record); a record without its bundle, or one that does not verify, is a problem and its names
+        are not trusted."""
+        found, problems = {}, []
+        page = 1
+        while True:
+            listed = self.rest(f"releases?per_page=100&page={page}", "the repository's releases")
+            for published in listed:
+                assets = {asset.get("name"): asset for asset in published.get("assets") or []}
+                if RELEASE_RECORD not in assets:
+                    continue
+                tag = published.get("tag_name")
+                what = f"{RELEASE_RECORD} of release {tag}"
+                if RELEASE_BUNDLE not in assets:
+                    problems.append(f"{what} has no {RELEASE_BUNDLE} beside it, so the requirement names it delivered are "
+                                    "not trusted.")
+                    continue
+                record = self.release_asset(assets[RELEASE_RECORD], what)
+                refused = verify_release_record(record, self.release_asset(assets[RELEASE_BUNDLE],
+                                                                            f"{RELEASE_BUNDLE} of release {tag}"))
+                if refused:
+                    problems.append(f"{what} does not verify ({refused}), so the requirement names it delivered are not "
+                                    "trusted.")
+                    continue
+                for issue, names in released_names(json.loads(record), tag).items():
+                    found.setdefault(issue, []).extend(name for name in names if name not in found.get(issue, []))
+            if len(listed) < 100:
+                return found, problems
+            page += 1
+
+    def release_asset(self, asset, what):
+        """A release asset's bytes, from its published download address (browser_download_url, under
+        https://github.com/<owner>/<name>/releases/download/): no API call and no token, the repository being public."""
+        url = asset.get("browser_download_url")
+        if not isinstance(url, str) or not url.startswith(f"https://github.com/{self.owner}/{self.name}/releases/download/"):
+            raise Unreadable(f"{what} has no download address in this repository's releases ({url!r})")
+        result = subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error", "--max-time", "120", url],
+                                capture_output=True)
+        if result.returncode != 0:
+            raise Unreadable(f"could not download {what} from {url}: {result.stderr.decode(errors='replace').strip()}")
+        return result.stdout
+
     def artifact_bytes(self, artifact, member):
         """One file's bytes from an artifact's zip, or None when the artifact does not hold it."""
         return self.artifact_members(artifact, lambda name: name == member).get(member)
@@ -392,8 +456,9 @@ class GitHub:
 
     @functools.lru_cache(maxsize=None)
     def all_issues(self):
-        """Every issue of the repository, open and closed, read once per run (each issue check and the test monikers
-        check read the same answer)."""
+        """Every issue of the repository, open and closed, with its comments (its approval history), read once per run
+        (each issue check, the test monikers check and the record read the same answer). An issue whose comments do not
+        fit the first page is read whole (issue)."""
         nodes, after = [], None
         while True:
             try:
@@ -402,7 +467,8 @@ class GitHub:
                 raise Unreadable(f"could not read the repository's issues from GitHub: {error}") from error
             nodes += page["nodes"]
             if not page["pageInfo"]["hasNextPage"]:
-                return [Issue(n["number"], n["title"], n["body"], (n.get("issueType") or {}).get("name")) for n in nodes]
+                return [self.issue(n["number"]) if ((n.get("comments") or {}).get("pageInfo") or {}).get("hasNextPage")
+                        is not False else issue_from_graphql(n) for n in nodes]
             after = page["pageInfo"]["endCursor"]
 
 
@@ -488,6 +554,64 @@ def read_rule_file(name, base, out):
         return read_file(name, None)
 
 
+def cosign_verify(cosign, path, bundle, identity):
+    """(exit code, output) of `cosign verify-blob --bundle <bundle> <identity arguments> <path>`, the one signature
+    check the release job (eng/work/release.py verify) and work-check share; Unreadable when cosign cannot run."""
+    try:
+        result = subprocess.run([cosign, "verify-blob", "--bundle", str(bundle), *identity, str(path)],
+                                capture_output=True, text=True)
+    except OSError as error:
+        raise Unreadable(f"could not run {cosign}: {error}") from error
+    return result.returncode, (result.stdout + result.stderr).strip()
+
+
+def release_identity(commit):
+    """The cosign identity arguments a published release record is checked with: the release workflow on a publishing
+    branch and GitHub Actions' issuer, read from src/Denice.Updates/ReleaseSignature.cs (AnyReleaseWorkflowPattern,
+    GitHubActionsIssuer) as eng/check-release.sh reads them, and the workflow commit the record names (build.commit), as
+    the release job's own check pins the publishing commit (--certificate-github-workflow-sha)."""
+    text = RELEASE_SIGNATURE.read_text(encoding="utf-8")
+    pattern = re.search(r'AnyReleaseWorkflowPattern =\s*@"([^"]+)";', text)
+    issuer = re.search(r'GitHubActionsIssuer = "([^"]+)";', text)
+    if pattern is None or issuer is None:
+        raise Unreadable(f"{RELEASE_SIGNATURE} names no release workflow pattern or issuer")
+    return ["--certificate-identity-regexp", pattern.group(1), "--certificate-oidc-issuer", issuer.group(1),
+            "--certificate-github-workflow-sha", commit]
+
+
+def verify_release_record(record, bundle, cosign="cosign"):
+    """None when the published release record's bytes verify against its cosign bundle's bytes for Denice's release
+    workflow at the commit the record names; otherwise why not."""
+    try:
+        commit = json.loads(record)["build"]["commit"]
+    except (ValueError, KeyError, TypeError) as error:
+        return f"it names no build commit to check its signature against: {error!r}"
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return f"its build commit {commit!r} is not a commit"
+    folder = Path(tempfile.mkdtemp())
+    try:
+        (folder / RELEASE_RECORD).write_bytes(record)
+        (folder / RELEASE_BUNDLE).write_bytes(bundle)
+        code, output = cosign_verify(cosign, folder / RELEASE_RECORD, folder / RELEASE_BUNDLE, release_identity(commit))
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return None if code == 0 else f"cosign verify-blob exit {code}: {output.splitlines()[-1] if output else 'no output'}"
+
+
+def released_names(record, tag):
+    """{issue: [requirement ids]} a release record's delivered entries list (each {"issue", "requirements": [{"id"}]}).
+    A record that is not an object or whose delivered entries are not a list cannot be read: the names it reserves are
+    unknown, so the check fails rather than pass without them."""
+    delivered = record.get("delivered", []) if isinstance(record, dict) else None
+    if not isinstance(delivered, list):
+        raise Unreadable(f"the release record of {tag} has no readable delivered list")
+    names = {}
+    for entry in delivered:
+        if isinstance(entry, dict) and isinstance(entry.get("issue"), int):
+            names.setdefault(entry["issue"], []).extend(workitem.held_names(entry)[0])
+    return names
+
+
 def blocks_by_number(issues):
     """Every readable denice-work block, by issue number. Issues without one, or with an unreadable one, are left out:
     their own check reports them."""
@@ -500,10 +624,25 @@ def blocks_by_number(issues):
     return blocks
 
 
-def check_test_monikers(github, rust=None):
+def requirement_owners(github, people, replace=None):
+    """workitem.name_owners over every issue (each one's readable block and approved texts) and every published release
+    record (each delivered issue's requirement ids, held as that issue's though the issue is gone): (owner, problems).
+    `replace` is (issue, block) for an issue whose fresh copy and block the caller already holds."""
+    issues = {issue.number: issue for issue in github.all_issues()}
+    blocks = blocks_by_number(issues.values())
+    if replace is not None:
+        issues[replace[0].number], blocks[replace[0].number] = replace
+    histories = {n: workitem.approved_history(issue, people) for n, issue in issues.items()}
+    for number, names in github.released_requirements()[0].items():
+        histories.setdefault(number, []).append({"requirements": [{"id": name} for name in names]})
+    return workitem.name_owners(blocks, histories)
+
+
+def check_test_monikers(owner, rust=None):
     """The problems with the requirement names the checkout's Rust tests check (`/// Checks:` lines above #[test]
     functions, read by eng/rust-test-monikers.py, the reader whose report the ledger and the Rust results join): each
-    must be a requirement name some issue lists now and not a retired one (workitem.test_moniker_problems). A malformed
+    must be a requirement name some issue holds (`owner`, requirement_owners' map) and not a retired one
+    (workitem.test_moniker_problems). A malformed
     Checks line and a module the reader cannot read are problems too, so no test is left unchecked. `rust` is the Cargo
     workspace, the checkout's rust/ (workitem.ROOT / "rust") unless given; files are named from the folder holding it.
     A checkout with no rust/ folder has no Rust tests to check."""
@@ -521,7 +660,7 @@ def check_test_monikers(github, rust=None):
     problems += [f"{where(bad['binary'], bad['test'], bad['file'], bad['line'])} checks \"{bad['text']}\", which is not a "
                  f"valid moniker. {workitem.MONIKER_FORMAT}" for bad in report.malformed]
     cited = [(where(binary, test, file, line), moniker) for binary, test, file, line, moniker in report.places]
-    return problems + workitem.test_moniker_problems(blocks_by_number(github.all_issues()), cited)
+    return problems + workitem.test_moniker_problems(owner, cited)
 
 
 def check_issue(github, number, vocabulary, people, require_approval=False):
@@ -540,9 +679,8 @@ def check_issue(github, number, vocabulary, people, require_approval=False):
         except WorkError:
             parent_block = None
     problems = workitem.check_block(issue, block, vocabulary, parent_block)
-    others = blocks_by_number(i for i in github.all_issues() if i.number != number)
-    others[number] = block
-    problems += [p for p in workitem.check_names(others) if p.startswith(f"#{number}:")]
+    names = requirement_owners(github, people, replace=(issue, block))[1]
+    problems += [p for p in names if p.startswith(f"#{number}:")]
     problems += workitem.check_locked(issue, block, github.ci_push_run)
     approval = workitem.check_approval(issue, block, people)
     problems += approval.problems
@@ -992,10 +1130,12 @@ def report_pull_request(github, args, vocabulary, people, out):
         head = git("rev-parse", "HEAD", what="read the branch's head").strip()
     enforcement = read_enforcement(args.base)
     # The tests the change holds, whatever work it names: an exempt pull request's tests are checked too.
-    monikers = check_test_monikers(github)
+    owner = requirement_owners(github, people)[0]
+    # A published release record that does not verify reserves nothing, and is a problem of every change until fixed.
+    monikers = github.released_requirements()[1] + check_test_monikers(owner)
     if args.number in exempt_prs(enforcement):
         print(f"work-check: {label} is exempt (eng/work/enforcement.json lists it); steps 2 to 9 were skipped.", file=out)
-        return finish(label, monikers, enforcement, out, args.record, [args.number], [])
+        return finish(label, monikers, enforcement, out, args.record, [args.number], [], owner)
     entries = [(args.number, entry) for entry in pullrequest.read_work_block(body).entries]
     if moved is None:
         problems = check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number)
@@ -1010,7 +1150,7 @@ def report_pull_request(github, args, vocabulary, people, out):
             problems += check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number,
                                            move=True)
     return finish(label, monikers + problems, enforcement, out, args.record, [args.number] if args.number else [],
-                  entries)
+                  entries, owner)
 
 
 def report_range(github, args, vocabulary, people, out):
@@ -1029,26 +1169,32 @@ def report_range(github, args, vocabulary, people, out):
             problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(
                 github, pr["body"], pr["createdAt"], vocabulary, people, args.branch, pr["head_sha"], pr["number"],
                 move=pr["move"])]
-    problems += check_test_monikers(github)
+    owner = requirement_owners(github, people)[0]
+    problems += github.released_requirements()[1] + check_test_monikers(owner)
     for number, entry in entries:
         print(f"brought: PR #{number} {entry.role} #{entry.issue}", file=out)
-    return finish(label, problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries)
+    return finish(label, problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries, owner)
 
 
-def write_record(path, pull_requests, entries, problems, enforcement):
+def write_record(path, pull_requests, entries, problems, enforcement, owner=None):
     """The work this run's change names, for the run record (eng/ci-record.py): the pull requests, each issue line,
-    the problems found and whether they block."""
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps({
+    the problems found and whether they block. And, internal to this run (eng/ci-record.py copies none of it), every
+    requirement name the issues hold, active or retired, with the issue that keeps it (requirement_owners' map, in
+    workitem.owner_record's form), which the ledger checks each target's C# [Checks] monikers against."""
+    record = {
         "pull_requests": pull_requests,
         "work": [{"pr": number, "issue": entry.issue, "role": entry.role, "requirements": entry.requirements}
                  for number, entry in entries],
-        "problems": problems, "enforced": enforcement is not None}, indent=1) + "\n", encoding="utf-8")
+        "problems": problems, "enforced": enforcement is not None}
+    if owner is not None:
+        record["requirement_names"] = workitem.owner_record(owner)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
 
 
-def finish(label, problems, enforcement, out, record=None, pull_requests=(), entries=()):
+def finish(label, problems, enforcement, out, record=None, pull_requests=(), entries=(), owner=None):
     if record:
-        write_record(record, list(pull_requests), list(entries), problems, enforcement)
+        write_record(record, list(pull_requests), list(entries), problems, enforcement, owner)
     if not problems:
         print(f"work-check passed for {label}", file=out)
         return 0

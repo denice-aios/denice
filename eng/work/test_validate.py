@@ -108,6 +108,11 @@ class FakeGitHub:
     def all_issues(self):
         return [validate.issue_from_graphql(n) for n in self.nodes.values()]
 
+    def released_requirements(self):
+        """The requirement ids verified published release records delivered, {issue: [ids]} in self.released (none by
+        default), and the records that did not verify, as problems in self.release_problems."""
+        return getattr(self, "released", {}), getattr(self, "release_problems", [])
+
     def pull_request(self, number):
         return self.pulls[number]
 
@@ -189,6 +194,26 @@ class IssueCommand(unittest.TestCase):
         code, out = run(github, "issue", "440")
         self.assertEqual(code, 1)
         self.assertIn("PROBLEM #440: tabs-r3 is already used by #410. Choose an unused moniker.", out)
+
+    def test_a_name_another_issue_s_approval_held_is_refused(self):
+        """#410's approved text held tabs-r3, which its current block dropped: #440 listing it is refused, read from
+        every issue's comments as work-check reads them."""
+        tabs = approved(node(410, "Feature", TABS))
+        tabs["body"] = body(TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):])
+        github = FakeGitHub(tabs, node(440, "Feature", OBVIOUS.replace("search-r1", "tabs-r3")))
+        code, out = run(github, "issue", "440")
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM #440: tabs-r3 is already used by #410. Choose an unused moniker.", out)
+
+    def test_a_name_a_release_delivered_stays_reserved_after_its_issue_is_gone(self):
+        """#405 is gone from GitHub, but a published release record delivered it with gone-r1: #440 listing gone-r1 is
+        refused."""
+        github = FakeGitHub(node(440, "Feature", OBVIOUS.replace("search-r1", "gone-r1")))
+        self.assertEqual(run(github, "issue", "440")[0], 0, "without the release records the name is free")
+        github.released = {405: ["gone-r1"]}
+        code, out = run(github, "issue", "440")
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM #440: gone-r1 is already used by #405. Choose an unused moniker.", out)
 
     def test_require_approval(self):
         github = FakeGitHub(node(410, "Feature", TABS))
@@ -676,27 +701,31 @@ class TestMonikers(unittest.TestCase):
     def feature():
         return approved(node(410, "Feature", RETIRED_R2, children=[(411, "Task")], work_approval="Approved"))
 
+    def owner(self):
+        """The names the issues hold, as work-check reads them (requirement_owners over every issue)."""
+        return validate.requirement_owners(FakeGitHub(self.feature()), test_workitem.PEOPLE)[0]
+
     def test_each_unknown_retired_or_malformed_moniker_is_refused_with_where_the_test_is(self):
         with tempfile.TemporaryDirectory() as root:
             rust_workspace(root)
-            self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust"), self.EXPECTED)
+            self.assertEqual(CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust"), self.EXPECTED)
 
     def test_listed_requirements_pass_and_a_checkout_without_rust_has_none_to_check(self):
         with tempfile.TemporaryDirectory() as root:
-            self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust"), [])
+            self.assertEqual(CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust"), [])
             rust_workspace(root, RUST_TESTS[:RUST_TESTS.index("\n\n    /// Checks: tabs-r9")] + "\n}\n")
-            self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust"), [])
+            self.assertEqual(CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust"), [])
 
     def test_the_checkout_s_rust_folder_is_the_default(self):
         with tempfile.TemporaryDirectory() as root:
             rust_workspace(root)
             with patch.object(validate.workitem, "ROOT", Path(root)):
-                self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature())), self.EXPECTED)
+                self.assertEqual(CHECK_TEST_MONIKERS(self.owner()), self.EXPECTED)
 
     def test_an_unreadable_module_is_a_problem_not_a_skipped_test(self):
         with tempfile.TemporaryDirectory() as root:
             rust_workspace(root, "mod missing;\n")
-            problems = CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust")
+            problems = CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust")
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("The Rust tests' Checks lines cannot all be read: "), problems)
 
@@ -728,9 +757,140 @@ class TestMonikers(unittest.TestCase):
         for problem in self.EXPECTED:
             self.assertIn(f"- {problem}", out)
 
+    def test_the_record_lists_every_name_the_issues_hold(self):
+        """work.json keeps requirement_names: every issue's active and retired names with the issue that keeps it, the
+        map the ledger checks C# monikers against; ci-record copies none of it."""
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "work.json"
+            with History() as history:
+                head = history.head(history.tip("working"), "the change")
+                github = FakeGitHub(self.feature(), task)
+                github.pulls[266] = {"number": 266, "body": "no work block", "createdAt": OPENED, "baseRefName": "working",
+                                     "headRefName": "x", "baseRefOid": history.tip("working"), "headRefOid": head}
+                with history.published(), rules()[0], rules()[1]:
+                    code, out = run(github, "pr", "--number", "266", "--base", "origin/working", "--record", str(record))
+            written = json.loads(record.read_text())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(written["requirement_names"], {"tabs-r1": {"issue": 410, "kind": "active"},
+                                                        "tabs-r2": {"issue": 410, "kind": "retired"},
+                                                        "tabs-r3": {"issue": 410, "kind": "active"}})
+
+    DOWNLOAD = "https://github.com/denice-aios/denice/releases/download"
+
+    RELEASES = [  # GitHub's release list: two versions with their release records and bundles, and the release list
+        {"tag_name": "0.2.104-internal", "assets": [
+            {"id": 71, "name": "release-record.json",
+             "browser_download_url": f"{DOWNLOAD}/0.2.104-internal/release-record.json"},
+            {"id": 81, "name": "release-record.json.cosign.bundle",
+             "browser_download_url": f"{DOWNLOAD}/0.2.104-internal/release-record.json.cosign.bundle"},
+            {"id": 73, "name": "denice-v0.2.104-linux-x64.zip",
+             "browser_download_url": f"{DOWNLOAD}/0.2.104-internal/denice-v0.2.104-linux-x64.zip"}]},
+        {"tag_name": "release-list", "assets": [
+            {"id": 74, "name": "releases.json", "browser_download_url": f"{DOWNLOAD}/release-list/releases.json"}]},
+        {"tag_name": "0.2.100-internal", "assets": [
+            {"id": 72, "name": "release-record.json",
+             "browser_download_url": f"{DOWNLOAD}/0.2.100-internal/release-record.json"},
+            {"id": 82, "name": "release-record.json.cosign.bundle",
+             "browser_download_url": f"{DOWNLOAD}/0.2.100-internal/release-record.json.cosign.bundle"}]}]
+    TAGS = {"0.2.104-internal": 71, "0.2.100-internal": 72}
+    RECORDS = {
+        71: {"build": {"commit": "a" * 40, "run": 1, "attempt": 1},
+             "delivered": [{"issue": 410, "type": "Feature", "requirements": [
+                 {"id": "tabs-r1", "text": "Reopen every tab."}, {"id": "tabs-r3", "text": "Keep duplicates."}]}],
+             "history": [{"issue": 411, "type": "Task", "parent": 410}]},
+        72: {"build": {"commit": "b" * 40, "run": 2, "attempt": 1},
+             "delivered": [{"issue": 405, "type": "Bug", "requirements": [{"id": "gone-r1", "text": "Gone."}]},
+                           {"issue": 410, "type": "Feature", "requirements": [{"id": "tabs-r1", "text": "Reopen."}]}]}}
+
+    def released(self, records, releases=None, refuse=()):
+        """GitHub.released_requirements with the release list, the asset downloads and cosign answered as they answer:
+        each bundle (asset 8x) is the record 7x's, and cosign refuses the records in `refuse`. (The result of two
+        calls, the gh calls made, the cosign calls made as (record, identity arguments).)"""
+        calls, signed = [], []
+
+        def fake(args, capture_output, text=False):
+            if args[0] == "curl":
+                calls.append(args)
+                tag, name = args[-1].removeprefix(self.DOWNLOAD + "/").split("/")
+                record = records[self.TAGS[tag]]
+                body = record if name == "release-record.json" else {"bundle-of": tag}
+                return subprocess.CompletedProcess(args, 0, json.dumps(body).encode(), b"")
+            if args[0] == "cosign":
+                record = json.loads(Path(args[-1]).read_text())
+                signed.append((record["build"]["commit"], args[4:-1]))
+                code = 1 if record["build"]["commit"] in refuse else 0
+                return subprocess.CompletedProcess(args, code, "" if code == 0 else "", "Verified OK" if code == 0
+                                                   else "Error: none of the expected identities matched")
+            calls.append(args)
+            path = args[-1].split("/", 3)[3]
+            assert path == "releases?per_page=100&page=1", f"no other API call: {args}"
+            return subprocess.CompletedProcess(args, 0, json.dumps(releases or self.RELEASES), "")
+        with patch.object(validate.subprocess, "run", side_effect=fake):
+            github = validate.GitHub()
+            return (github.released_requirements(), github.released_requirements()), calls, signed
+
+    def test_the_release_records_are_read_and_verified_once_per_run(self):
+        (first, again), calls, signed = self.released(self.RECORDS)
+        self.assertEqual(first, ({410: ["tabs-r1", "tabs-r3"], 405: ["gone-r1"]}, []))
+        self.assertIs(again, first)
+        self.assertEqual([call[:2] for call in calls if call[0] == "gh"], [["gh", "api"]],
+                         "one API call, the release list's one page: no API call per record")
+        self.assertEqual([call[-1] for call in calls if call[0] == "curl"],
+                         [f"{self.DOWNLOAD}/{tag}/{name}" for tag in ("0.2.104-internal", "0.2.100-internal")
+                          for name in ("release-record.json", "release-record.json.cosign.bundle")],
+                         "each record and its bundle from its published download address, no token")
+        pattern = r"^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(fast|dev|main)$"
+        self.assertEqual(signed, [(commit, ["--certificate-identity-regexp", pattern, "--certificate-oidc-issuer",
+                                            "https://token.actions.githubusercontent.com",
+                                            "--certificate-github-workflow-sha", commit])
+                                  for commit in ("a" * 40, "b" * 40)],
+                         "the identity src/Denice.Updates/ReleaseSignature.cs names, at the record's own build commit")
+
+    def test_a_record_that_does_not_verify_or_has_no_bundle_is_a_problem_and_reserves_nothing(self):
+        (found, _), _, _ = self.released(self.RECORDS, refuse=("b" * 40,))
+        self.assertEqual(found[0], {410: ["tabs-r1", "tabs-r3"]}, "0.2.100-internal's gone-r1 is not trusted")
+        self.assertEqual(len(found[1]), 1, found[1])
+        self.assertTrue(found[1][0].startswith("release-record.json of release 0.2.100-internal does not verify (cosign "
+                                               "verify-blob exit 1: Error: none of the expected identities matched)"),
+                        found[1])
+        unbundled = [dict(self.RELEASES[0], assets=self.RELEASES[0]["assets"][:1])] + self.RELEASES[1:]
+        (found, _), _, _ = self.released(self.RECORDS, releases=unbundled)
+        self.assertEqual(found[0], {410: ["tabs-r1"], 405: ["gone-r1"]})
+        self.assertEqual(found[1], ["release-record.json of release 0.2.104-internal has no "
+                                    "release-record.json.cosign.bundle beside it, so the requirement names it delivered "
+                                    "are not trusted."])
+        (found, _), _, _ = self.released({**self.RECORDS, 72: {"delivered": []}})
+        self.assertIn("names no build commit to check its signature against", found[1][0])
+
+    def test_a_record_whose_download_address_is_outside_this_repository_is_not_read(self):
+        elsewhere = [dict(self.RELEASES[0], assets=[dict(self.RELEASES[0]["assets"][0],
+                                                         browser_download_url="https://example.com/release-record.json"),
+                                                    *self.RELEASES[0]["assets"][1:]])]
+        with self.assertRaisesRegex(validate.Unreadable, "has no download address in this repository's releases"):
+            self.released(self.RECORDS, releases=elsewhere)
+
+    def test_an_unreadable_release_record_fails_rather_than_free_its_names(self):
+        with self.assertRaisesRegex(validate.Unreadable, "the release record of 0.2.100-internal has no readable "
+                                                         "delivered list"):
+            self.released({**self.RECORDS, 72: dict(self.RECORDS[72], delivered="not a list")})
+
+    def test_a_record_that_does_not_verify_fails_every_change(self):
+        github = FakeGitHub(self.feature())
+        github.release_problems = ["release-record.json of release 0.2.100-internal does not verify (…)."]
+        with History() as history:
+            head = history.head(history.tip("working"), "the change")
+            github.pulls[266] = {"number": 266, "body": "no work block", "createdAt": OPENED, "baseRefName": "working",
+                                 "headRefName": "x", "baseRefOid": history.tip("working"), "headRefOid": head}
+            with history.published(), rules()[0], rules()[1]:
+                code, out = run(github, "pr", "--number", "266", "--base", "origin/working")
+        self.assertEqual(code, 1, out)
+        self.assertIn("- release-record.json of release 0.2.100-internal does not verify (…).", out)
+
     def test_github_reads_every_issue_once_per_run(self):
         answer = {"repository": {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None},
-                                            "nodes": [{"number": 410, "title": "t", "body": "", "issueType": None}]}}}
+                                            "nodes": [{"number": 410, "title": "t", "body": "", "issueType": None,
+                                                       "comments": {"pageInfo": {"hasNextPage": False}, "nodes": []}}]}}}
         with patch.object(validate.GitHub, "graphql", return_value=answer) as graphql:
             github = validate.GitHub()
             self.assertEqual([i.number for i in github.all_issues()], [410])

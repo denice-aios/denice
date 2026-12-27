@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "test-ledger.py"
@@ -60,6 +61,11 @@ HH, RO, DEEP = ("version::tests::higher_height_wins", "version::tests::release_o
 NUL = "hosting::tests::nul_in_an_argument_is_refused"
 # The archive's answer when it holds no ledger of this repository's push runs (eng/ledger-history.py fetch).
 NO_ARCHIVED_LEDGER = {"runs": [], "schema": 1, "source": "archive"}
+# Work-check's record (eng/work/validate.py write_record) as each build's ledger job reads it: every requirement name the
+# issues hold, here the C# catalogs' tabs-r3 and tabs-r4, both #410's.
+WORK_RECORD = {"pull_requests": [], "work": [], "problems": [], "enforced": True,
+               "requirement_names": {"tabs-r3": {"issue": 410, "kind": "active"},
+                                     "tabs-r4": {"issue": 410, "kind": "active"}}}
 
 
 class History(story.Story):
@@ -78,13 +84,14 @@ class History(story.Story):
 
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
               out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None, oldest=None,
-              deleted=(), artifacts=None, extra=()):
+              deleted=(), artifacts=None, extra=(), extra_arguments=(), work=WORK_RECORD):
         """Runs `build` for one of the story's builds; (exit code, ledger or None, error output). monikers is True for
         the fixture workspace's report, a path for another report, or False for none; rust_list replaces the build's
         own nextest list; oldest names the build of the oldest push run GitHub still lists, and deleted the run
         numbers missing since the nearest ancestor's run (runs deleted on their own); artifacts is the folder the
         results' artifacts were downloaded into (by default the results' own folder: each file its own artifact);
-        extra names more candidates files (the reread's)."""
+        extra names more candidates files (the reread's); extra_arguments are added to the command line as they are;
+        work is the work-check record given with --work-record (None for none)."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
         listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1,
@@ -112,12 +119,17 @@ class History(story.Story):
         results = list(results if results is not None else sorted(files.glob("*tests-*.json")))
         for path in results:
             arguments += ["--results", str(path)]
-        if results:
+        if results or artifacts:
             arguments += ["--artifacts", str(artifacts or os.path.commonpath([str(Path(path).parent) for path in results]))]
         if recovered:
             arguments.append("--recovered")
         if gaps is not None:
             arguments += ["--gaps", str(gaps)]
+        if work is not None:
+            record_file = self.work / f"work-{name}-{attempt}.json"
+            record_file.write_text(json.dumps(work))
+            arguments += ["--work-record", str(record_file)]
+        arguments += list(extra_arguments)
         error = io.StringIO()
         with contextlib.redirect_stderr(error):
             code = ledger.main(arguments)
@@ -840,6 +852,19 @@ class UnfinishedBuilds(unittest.TestCase):
         self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
         self.assertEqual(test(document, P, REUSED)["introduced-unknown"], ledger.GAP, "never D's date")
 
+    def test_c_cancelled_while_queued_never_built_so_d_holds_its_test_first(self):
+        """C's run was cancelled before any job of it started (GitHub's jobs listing shows no step or runner): C was
+        never built, so D, the first build that holds C's test, dates it (as when no run is listed at C)."""
+        with History() as history:
+            history.chain("B")
+            queued = dict(history.candidate("C", status=ledger.NO_RECORD, reason="cancelled before any job started "
+                                            "(no-record: GitHub lists no ci-record-1 artifact)"),
+                          **{"github-status": "completed", "github-conclusion": "cancelled", "number": 4})
+            code, document, err = history.build("D", [queued, history.candidate("B")], oldest="A")
+            facts_d = history.facts("D")
+        self.assertEqual((document["history"], document["ancestor"]["run"], document["gaps"]), ("ancestor", 200, []), err)
+        self.assertEqual(test(document, P, REUSED)["introduced"], facts_d)
+
     def test_cancellation_c_cancelled_before_its_ledger_is_a_gap_never_a_build(self):
         with History() as history:
             history.chain("B")
@@ -1407,6 +1432,85 @@ class WorkAttribution(unittest.TestCase):
         self.assertEqual(test(document, P, DUP)["introduced"]["work"], "unavailable")
 
 
+class CatalogMonikers(unittest.TestCase):
+    """Every target's C# catalog [Checks] moniker must be a requirement name work-check's record says an issue holds,
+    not a retired one (workitem.test_moniker_problems); the ledger is still written, with exit 1."""
+
+    def build_b(self, names, **options):
+        with History() as history:
+            history.build("A")
+            work = None if names is None else dict(WORK_RECORD, requirement_names=names)
+            return history.build("B", [history.candidate("A")], work=work, **options)
+
+    def test_known_names_pass(self):
+        code, document, err = self.build_b(WORK_RECORD["requirement_names"])
+        self.assertEqual(code, 0, err)
+
+    def test_an_unknown_or_retired_moniker_is_refused_with_project_method_and_targets(self):
+        where = f"C# test {DUP} (project {P}, targets linux-x64, win-x64) checks tabs-r3, which "
+        for names, wanted in (({}, where + "no issue lists as a requirement."),
+                              ({"tabs-r3": {"issue": 405, "kind": "retired"}}, where + "was retired in #405 and can "
+                                                                                     "never be reused.")):
+            with self.subTest(names=names):
+                code, document, err = self.build_b(names)
+                self.assertEqual(code, 1, err)
+                self.assertIsNotNone(document, "the ledger is still written")
+                self.assertIn(f"::error::test-ledger: {wanted}", err)
+
+    def test_monikers_without_a_record_or_its_names_are_never_taken_as_checked(self):
+        code, _, err = self.build_b(None)
+        self.assertEqual(code, 1, err)
+        self.assertIn("no work-check record was given (--work-check or --work-record), so they were not checked", err)
+        with History() as history:
+            history.build("A")
+            code, _, err = history.build("B", [history.candidate("A")], work={"work": []})
+        self.assertEqual(code, 1, err)
+        self.assertIn("the work-check record has no readable requirement_names", err)
+
+    def test_a_build_with_no_moniker_needs_no_record(self):
+        with History() as history:
+            code, _, err = history.build("A", work=None)
+        self.assertEqual(code, 0, err)
+
+    def test_work_check_reads_this_run_s_newest_work_check_artifact_as_ci_record_does(self):
+        """--work-check reads work.json from the newest work-check-<n> up to the run's attempt through eng/ci-record.py's
+        GitHub (artifacts, download); an attempt whose record cannot be read is a problem."""
+        calls = []
+
+        class Artifacts:
+            def __init__(self, repository, work, names=("work-check-1", "work-check-2", "work-check-3", "other")):
+                self.work, self.names = Path(work), names
+                calls.append(("repository", repository))
+
+            def artifacts(self, run_id):
+                calls.append(("artifacts", run_id))
+                return set(self.names)
+
+            def download(self, run_id, name):
+                calls.append(("download", run_id, name))
+                folder = self.work / name
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "work.json").write_text(json.dumps(dict(WORK_RECORD, requirement_names={})))
+                return folder
+
+        with History() as history, unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
+                unittest.mock.patch.object(ledger.ci_record, "GitHub", Artifacts):
+            history.build("A")
+            code, _, err = history.build("B", [history.candidate("A")], attempt=2, work=None,
+                                         extra_arguments=["--work-check"])
+        self.assertEqual(code, 1, err)
+        self.assertIn("checks tabs-r3, which no issue lists as a requirement.", err, "the downloaded record was read")
+        self.assertEqual(calls[-3:], [("repository", "o/r"), ("artifacts", RUNS["B"]), ("download", RUNS["B"], "work-check-2")])
+        with History() as history, unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
+                unittest.mock.patch.object(ledger.ci_record, "GitHub",
+                                           lambda repository, work: Artifacts(repository, work, names=("other",))):
+            history.build("A")
+            code, _, err = history.build("B", [history.candidate("A")], work=None, extra_arguments=["--work-check"])
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"run {RUNS['B']} attempt 1's work-check record could not be read, so the C# catalogs' monikers "
+                      "were not checked", err)
+
+
 class PerMethodResults(unittest.TestCase):
     """tests-<rid>.json holds one entry per method with each test run under it (eng/test-results.py): every run counts,
     with its own origin, and the first run is the earliest of them."""
@@ -1658,6 +1762,125 @@ class ArchiveRecovery(unittest.TestCase):
         code, output, answer = self.ledgers()
         self.assertEqual((code, answer, self.calls()), (1, None, []), output)
         self.assertIn("Name the attempts to recover", output)
+
+
+class HardwareResults(unittest.TestCase):
+    """The GPU hardware runs' results the ledger reads, chosen from the plan (--plan-units, --plan-hardware), never by a
+    name pattern: a GPU unit run here, its newest own upload of this run up to this attempt; a reused one, its proof's
+    artifact the plan pinned on every run, read in place by .github/actions/ci-proof-read, which writes origin.json last,
+    once every check passed. Results the plan did not pin, or a pinned read that failed verification, are a problem
+    naming the unit: a gap in the results, never a date taken from elsewhere. (A pin the plan cannot make is no proof:
+    the unit runs here, plan.py.)"""
+    PROOF = {"run": 77, "attempt": 2, "sha": "d" * 40}
+    HIT = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def pin(self, uid="gpu-windows", rid="win-x64", **changes):
+        return {uid: {"name": f"hardware-tests-{rid}-2", "run_id": "77", "artifact_id": 7700001,
+                      "digest": "sha256:" + "e" * 64, "expires_at": "2099-12-31T00:00:00Z", "origin_run": 77,
+                      "origin_attempt": 2, "origin_sha": "d" * 40, **changes}}
+
+    def upload(self, name, rid, run, attempt, origin=None):
+        """A downloaded hardware results artifact in its own folder: one passed method on the hardware run."""
+        root = self.folder / name
+        root.mkdir()
+        path = root / f"hardware-tests-{rid}.json"
+        path.write_text(json.dumps({"schema": 1, "target": rid, "run": {"id": run, "attempt": attempt},
+                                    "tests": [{"project": "Denice.CrossPlatform.Tests", "method": f"Gpu.{rid}",
+                                               "outcome": "passed", "monikers": [],
+                                               "runs": {"hardware": {"outcome": "passed", "attempts": ["passed"],
+                                                                     "cases": [], "origin": None, "skip-reason": None}}}]}))
+        if origin is not None:
+            (root / "origin.json").write_text(json.dumps(origin))
+        return path
+
+    def test_a_unit_run_here_reads_its_newest_own_upload_up_to_this_attempt(self):
+        """A rerun that did not run the GPU unit again keeps the earlier attempt's upload; a later attempt's is not
+        this one's."""
+        self.upload("hardware-tests-linux-x64-1", "linux-x64", 500, 1)
+        newest = self.upload("hardware-tests-linux-x64-2", "linux-x64", 500, 2)
+        self.upload("hardware-tests-linux-x64-3", "linux-x64", 500, 3)
+        units = {"gpu-linux": {"job": "gpu-linux", "scheduled": True, "hit": None}}
+        self.assertEqual(ledger.hardware_results(units, {}, 500, 2, self.folder), ([newest], []))
+
+    def test_an_own_upload_whose_run_block_names_another_run_is_a_problem_never_read(self):
+        """The record's check (eng/ci-record.py verified_hardware): this run's own upload must name this run and the
+        attempt it was uploaded in, in its own run block."""
+        units = {"gpu-linux": {"job": "gpu-linux", "scheduled": True, "hit": None}}
+        for case, run, attempt in (("another run", 999, 1), ("another attempt", 500, 2)):
+            with self.subTest(case=case):
+                shutil.rmtree(self.folder)
+                self.folder.mkdir()
+                self.upload("hardware-tests-linux-x64-1", "linux-x64", run, attempt)
+                paths, problems = ledger.hardware_results(units, {}, 500, 1, self.folder)
+                self.assertEqual(paths, [])
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("gpu-linux (linux-x64): hardware-tests-linux-x64-1 was not read and verified", problems[0])
+
+    def test_a_reused_unit_reads_its_proofs_pinned_artifact_and_dates_its_tests_there(self):
+        path = self.upload("hardware-tests-win-x64-2", "win-x64", 77, 2, origin=self.PROOF)
+        units = {"gpu-windows": {"job": "gpu-windows", "scheduled": False, "hit": self.HIT}}
+        for attempt in (1, 2, 3):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(ledger.hardware_results(units, self.pin(), 500, attempt, self.folder), ([path], []),
+                                 "the proof's attempt 2 whatever this run's attempt is")
+        found = ledger.results([path], self.folder)
+        self.assertEqual(found[("Denice.CrossPlatform.Tests", "Gpu.win-x64")]["runs"],
+                         [("win-x64", "passed", self.PROOF)], "its first run is the proof's, never this build's")
+
+    def test_results_not_pinned_or_not_read_and_verified_are_a_problem_never_read(self):
+        """A plan from before the pins, or a pinned read that failed verification in the job: a gap in the ledger. (A pin
+        the plan cannot make is no proof: the unit runs here, plan.py.)"""
+        units = {"gpu-windows": {"job": "gpu-windows", "scheduled": False, "hit": self.HIT}}
+        for case, pins, origin, why in (
+                ("a plan from before it pinned them", {}, self.PROOF, "the plan pinned no hardware results"),
+                ("the read never finished its checks", self.pin(), None, "was not read and verified"),
+                ("the read names another origin", self.pin(), dict(self.PROOF, attempt=1), "was not read and verified")):
+            with self.subTest(case=case):
+                shutil.rmtree(self.folder)
+                self.folder.mkdir()
+                self.upload("hardware-tests-win-x64-2", "win-x64", 77, 2, origin=origin)
+                paths, problems = ledger.hardware_results(units, pins, 500, 1, self.folder)
+                self.assertEqual(paths, [])
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("gpu-windows (win-x64)", problems[0])
+                self.assertIn(why, problems[0])
+
+    def test_a_unit_run_here_that_uploaded_nothing_or_was_not_downloaded_is_a_problem(self):
+        units = {"gpu-linux": {"job": "gpu-linux", "scheduled": True, "hit": None}}
+        paths, problems = ledger.hardware_results(units, {}, 500, 1, self.folder)
+        self.assertEqual(paths, [])
+        self.assertIn("this run uploaded no hardware-tests-linux-x64-<attempt> up to attempt 1", problems[0])
+
+    def test_no_plan_or_a_gpu_unit_the_plan_left_out_reads_nothing(self):
+        self.assertEqual(ledger.hardware_results(None, None, 500, 1, self.folder), ([], []))
+        self.assertEqual(ledger.hardware_results({"windows": {"scheduled": True, "hit": None}}, {}, 500, 1, self.folder),
+                         ([], []))
+
+    def test_the_build_reads_the_plans_choice_and_names_what_it_cannot_read(self):
+        """Through the command line, as the ledger job runs it: --plan-units and --plan-hardware."""
+        with History() as history:
+            history.build("A")
+            self.folder = history.work / "ledger-inputs"
+            self.folder.mkdir()
+            self.upload("hardware-tests-win-x64-2", "win-x64", 77, 2, origin=self.PROOF)
+            results = []  # the build's own results, each in its artifact's folder beside the hardware results
+            for path in sorted((FIXTURE / "B").glob("*tests-*.json")):
+                (self.folder / path.stem).mkdir()
+                results.append(Path(shutil.copy(path, self.folder / path.stem / path.name)))
+            units = {"gpu-windows": {"job": "gpu-windows", "scheduled": False, "hit": self.HIT},
+                     "gpu-linux": {"job": "gpu-linux", "scheduled": False, "hit": self.HIT}}
+            hardware = self.pin()  # gpu-linux reused without a pin, as in a plan from before the pins
+            code, _, err = history.build("B", [history.candidate("A")], results=results, artifacts=self.folder,
+                                         extra_arguments=["--plan-units", json.dumps(units),
+                                                          "--plan-hardware", json.dumps(hardware)])
+        self.assertEqual(code, 1, err)
+        self.assertIn("the hardware results of gpu-linux (linux-x64) are unavailable", err)
+        self.assertNotIn("gpu-windows", err)
+        self.assertIn("Denice.CrossPlatform.Tests Gpu.win-x64 has a result", err, "the pinned read was read")
 
 
 if __name__ == "__main__":

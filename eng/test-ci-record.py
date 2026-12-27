@@ -12,6 +12,7 @@ artifacts/gate-1/gate.json holds the verdicts the gate printed; needs.json is ea
 it (the gate printed gpu-linux's as "gpu-linux failure")."""
 import contextlib
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -124,9 +125,10 @@ class Replay(unittest.TestCase):
         self.assertNotIn("failure", job(self.result, "gpu-linux / prepare"))
 
     def test_each_matrix_unit_takes_its_own_legs_result(self):
-        self.assertEqual(self.result["units"]["macos/osx-x64"], {"result": "success", "gate": {
+        # Run 1657's plan predates the units' system and target, so each unit stays unidentified (null).
+        self.assertEqual(self.result["units"]["macos/osx-x64"], {"result": "success", "system": None, "target": None, "gate": {
             "result": "PASS", "status": "success", "from": "ran here"}})
-        self.assertEqual(self.result["units"]["linux-media/linux-arm64"], {"result": "success"})
+        self.assertEqual(self.result["units"]["linux-media/linux-arm64"], {"result": "success", "system": None, "target": None})
         self.assertEqual(self.result["units"]["coverage/win-arm64"]["result"], "success")
         mac = job(self.result, "macos (osx-arm64, \"macos-latest\", Arm64, Category!=SoftwareGraphics)")
         self.assertEqual((mac["job"], mac["system"], mac["target"], mac["needs"]),
@@ -241,21 +243,74 @@ class Plans(unittest.TestCase):
 
     def test_units_left_out_keep_their_reason(self):
         with tempfile.TemporaryDirectory() as folder:
+            self.plan_folder(folder, omitted={"macos/osx-arm64": {"reason": "not in stage working", "system": "macos",
+                                                                  "target": "osx-arm64"}})
+            result = build(FakeGitHub(ALL, folder=folder))
+        self.assertEqual(result["units"]["macos/osx-arm64"], {"result": "omitted", "reason": "not in stage working",
+                                                               "system": "macos", "target": "osx-arm64"})
+
+    def test_an_older_plan_s_units_and_left_out_entries_stay_unidentified(self):
+        """A plan from before plan.py recorded system and target, its left-out entries reasons alone: every entry's system
+        and target are null, never worked out from the unit's id (macos/osx-arm64 names macOS only in its name)."""
+        with tempfile.TemporaryDirectory() as folder:
             self.plan_folder(folder, omitted={"macos/osx-arm64": "not in stage working"})
             result = build(FakeGitHub(ALL, folder=folder))
-        self.assertEqual(result["units"]["macos/osx-arm64"], {"result": "omitted", "reason": "not in stage working"})
+        self.assertEqual(result["units"]["macos/osx-arm64"], {"result": "omitted", "reason": "not in stage working",
+                                                               "system": None, "target": None})
+        for uid, unit in result["units"].items():
+            with self.subTest(unit=uid):
+                self.assertEqual((unit["system"], unit["target"]), (None, None))
+
+    def test_each_unit_carries_the_system_and_target_its_plan_recorded(self):
+        """Ran, reused and left out alike: an ordinary pull request whose Linux units reused a proof. A unit the plan
+        records no target for (requirements) or only a system for (a check leg) keeps null there."""
+        plan = load("artifacts/ci-plan-1/plan.json")
+        units = copy.deepcopy(plan["units"])
+        places = {"windows": ("windows", "win-x64"), "linux": ("linux", "linux-arm64"),
+                  "target-tests/linux-x64": ("linux", "linux-x64"), "gpu-linux": ("linux", "linux-x64"),
+                  "requirements": (None, None), "devsetup-checks/Windows": ("windows", None)}
+        for uid, (system, target) in places.items():
+            units[uid].update(system=system, target=target)
+        for uid in ("linux", "target-tests/linux-x64"):
+            units[uid].update(scheduled=False, hit={"run_id": PROOF_RUN, "attempt": "1", "sha": PROOF_SHA,
+                                                    "result": "success", "outputs": {}, "artifacts": []})
+        omitted = {"devsetup-checks/macOS": {"reason": "not in stage working", "system": "macos", "target": None},
+                   "gpu-windows": {"reason": "not in stage working", "system": "windows", "target": "win-x64"}}
+        with tempfile.TemporaryDirectory() as folder:
+            self.plan_folder(folder, units=units, omitted=omitted)
+            result = build(FakeGitHub(ALL, folder=folder))
+        for uid, (system, target) in places.items():
+            with self.subTest(unit=uid):
+                self.assertEqual((result["units"][uid]["system"], result["units"][uid]["target"]), (system, target))
+        self.assertEqual(result["units"]["linux"]["result"], "reused")
+        self.assertEqual(result["units"]["target-tests/linux-x64"]["from"], {"run": PROOF_RUN, "attempt": 1, "sha": PROOF_SHA})
+        self.assertEqual(result["units"]["devsetup-checks/macOS"],
+                         {"result": "omitted", "reason": "not in stage working", "system": "macos", "target": None})
+        self.assertEqual(result["units"]["gpu-windows"],
+                         {"result": "omitted", "reason": "not in stage working", "system": "windows", "target": "win-x64"})
 
     def test_a_probe_keeps_its_request_work_systems_and_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.plan_folder(folder, mode="selected", systems=["gpu-linux", "linux-x64"], work={"issue": 410})
+            self.plan_folder(folder, mode="selected", systems=["linux-x64"], work={"issue": 410})
             Path(folder, "probe-outcome").mkdir()
             Path(folder, "probe-outcome", "probe-outcome.json").write_text(json.dumps(
                 {"units": {"windows": {"status": "reused"}}}))
             result = build(FakeGitHub(ALL | {"probe-outcome"}, folder=folder), environment(GITHUB_EVENT_NAME="workflow_dispatch"))
         self.assertEqual(result["source"]["work"], [{"issue": 410}])
-        self.assertEqual(result["source"]["probe"], {"run_type": "selected", "systems": ["gpu-linux", "linux-x64"]})
+        self.assertEqual(result["source"]["probe"], {"run_type": "selected", "systems": ["linux-x64"]})
         self.assertEqual(result["targets"], ["linux-x64"])
         self.assertEqual(result["units"]["windows"]["result"], "reused")
+
+    def test_an_older_probe_plan_s_gpu_systems_are_recorded_as_their_rids(self):
+        """A probe plan from before plan.json recorded RIDs only names its GPU systems (gpu-linux beside linux-x64, or
+        gpu-windows alone): the record gives every one as its target, and covers the target the GPU job's build made."""
+        for systems, expected in ((["gpu-linux", "linux-x64"], ["linux-x64"]), (["gpu-windows"], ["win-x64"]),
+                                  (["gpu-linux", "gpu-windows", "osx-arm64"], ["linux-x64", "osx-arm64", "win-x64"])):
+            with self.subTest(systems=systems), tempfile.TemporaryDirectory() as folder:
+                self.plan_folder(folder, mode="selected", systems=systems, work={"issue": 410})
+                result = build(FakeGitHub(ALL, folder=folder), environment(GITHUB_EVENT_NAME="workflow_dispatch"))
+                self.assertEqual(result["source"]["probe"], {"run_type": "selected", "systems": expected})
+                self.assertEqual(result["targets"], [rid for rid in record.SYSTEMS if rid in expected])
 
 
 class Work(unittest.TestCase):
@@ -288,6 +343,82 @@ class Work(unittest.TestCase):
     def test_without_work_checks_record_the_work_is_unavailable(self):
         result = build(FakeGitHub(ALL), environment(GITHUB_EVENT_NAME="push"))
         self.assertEqual((result["source"]["work"], result["source"]["pull_requests"]), (UNAVAILABLE, UNAVAILABLE))
+
+
+class HardwareResults(unittest.TestCase):
+    """hardware_tests: each GPU unit's hardware run's results in the shape the release lists them ({rid: [{file,
+    sha256, origin, runs, counts}]}, eng/work/release.py hardware_entry), each file copied into the results folder for
+    the archive: a unit run here, this run's own newest upload up to this attempt; a reused one, its proof's artifact
+    the plan pinned, as the record job read it (.github/actions/ci-proof-read); anything else "unavailable"."""
+    RUN = 51094888603
+    PIN = {"name": "hardware-tests-win-x64-2", "run_id": str(PROOF_RUN), "artifact_id": 7700001,
+           "digest": "sha256:" + "e" * 64, "expires_at": "2099-12-31T00:00:00Z", "origin_run": PROOF_RUN,
+           "origin_attempt": 2, "origin_sha": PROOF_SHA}
+    REUSED = {"job": "gpu-windows", "gate": True, "scheduled": False, "matrix": None,
+              "hit": {"run_id": str(PROOF_RUN), "attempt": "2", "sha": PROOF_SHA}}
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, True)  # a subtest may remove it first
+        self.read, self.results = self.folder / "hardware-read", self.folder / "results"
+        self.results.mkdir()
+
+    @staticmethod
+    def results_file(root, rid, run, attempt, origin=None):
+        """A hardware results artifact: two methods on the hardware run, one passed, one failed."""
+        root.mkdir(parents=True)
+        (root / f"hardware-tests-{rid}.json").write_text(json.dumps({
+            "schema": 1, "target": rid, "run": {"id": run, "attempt": attempt},
+            "tests": [{"method": "A", "outcome": "passed", "runs": {"hardware": {}}},
+                      {"method": "B", "outcome": "failed", "runs": {"hardware": {}}}]}))
+        if origin is not None:
+            (root / "origin.json").write_text(json.dumps(origin))
+
+    def record_of(self, units, hardware=None, names=()):
+        units = {**load("artifacts/ci-plan-1/plan.json")["units"], **units}
+        Plans.plan_folder(self, self.folder, units=units, **({} if hardware is None else {"hardware": hardware}))
+        return record.build_record(environment(), FakeGitHub(ALL | set(names), folder=self.folder), WORKFLOW,
+                                   load("needs.json"), self.results, None, self.read)
+
+    def test_a_unit_run_here_lists_its_newest_own_upload_and_a_reused_one_its_proofs_pinned_artifact(self):
+        for attempt in (1, 2):
+            self.results_file(self.folder / f"hardware-tests-linux-x64-{attempt}", "linux-x64", self.RUN, attempt)
+        self.results_file(self.read / self.PIN["name"], "win-x64", PROOF_RUN, 2,
+                          origin={"run": PROOF_RUN, "attempt": 2, "sha": PROOF_SHA})
+        result = self.record_of({"gpu-windows": self.REUSED}, {"gpu-windows": self.PIN},
+                                {"hardware-tests-linux-x64-1", "hardware-tests-linux-x64-2"})
+        own, reused = f"hardware-tests-linux-x64-{self.RUN}-1.json", f"hardware-tests-win-x64-{PROOF_RUN}-2.json"
+        self.assertEqual(result["hardware_tests"], {
+            "linux-x64": [{"file": own, "sha256": hashlib.sha256((self.results / own).read_bytes()).hexdigest(),
+                           "origin": {"run": self.RUN, "attempt": 1, "sha": result["source"]["checkout"]},
+                           "runs": ["hardware"], "counts": {"failed": 1, "passed": 1}}],
+            "win-x64": [{"file": reused, "sha256": hashlib.sha256((self.results / reused).read_bytes()).hexdigest(),
+                         "origin": {"run": PROOF_RUN, "attempt": 2, "sha": PROOF_SHA},
+                         "runs": ["hardware"], "counts": {"failed": 1, "passed": 1}}]},
+            "attempt 1 reads its own attempt's upload, never attempt 2's")
+        self.assertEqual(sorted(path.name for path in self.results.iterdir()), [own, reused])
+
+    def test_results_not_pinned_or_not_read_and_verified_are_unavailable(self):
+        """A plan from before the pins, or a pinned read that failed verification in the job: a gap in the record. (A pin
+        the plan cannot make is no proof: the unit runs here, plan.py.)"""
+        proof = {"run": PROOF_RUN, "attempt": 2, "sha": PROOF_SHA}
+        cases = {
+            "a plan from before it pinned them": (None, proof, 2),
+            "the read never finished its checks": ({"gpu-windows": self.PIN}, None, 2),
+            "the file names another attempt": ({"gpu-windows": self.PIN}, proof, 1),
+        }
+        for case, (hardware, origin, attempt) in cases.items():
+            with self.subTest(case=case):
+                shutil.rmtree(self.folder)
+                self.setUp()
+                self.results_file(self.read / self.PIN["name"], "win-x64", PROOF_RUN, attempt, origin=origin)
+                result = self.record_of({"gpu-windows": self.REUSED}, hardware)
+                self.assertEqual(result["hardware_tests"]["win-x64"], UNAVAILABLE)
+                self.assertEqual(list(self.results.iterdir()), [])
+
+    def test_a_unit_run_here_that_uploaded_nothing_is_unavailable_and_a_record_without_a_plan_has_none(self):
+        self.assertEqual(self.record_of({})["hardware_tests"], {"linux-x64": UNAVAILABLE, "win-x64": UNAVAILABLE})
+        self.assertEqual(build(FakeGitHub(set()))["hardware_tests"], UNAVAILABLE)
 
 
 class PartialRecord(unittest.TestCase):
@@ -328,6 +459,8 @@ class PartialRecord(unittest.TestCase):
                 record.main(["--output", "x.json", "--parts", wrong])
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             record.main(["--output", "x.json", "--parts", "run,source", "--results", "folder"])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            record.main(["--output", "x.json", "--parts", "run,source", "--hardware", "folder"])
 
 
 class ResultFiles(unittest.TestCase):

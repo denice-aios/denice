@@ -833,14 +833,10 @@ def verify(args, identity, out):
     for path in (args.record, args.bundle):
         if not Path(path).is_file():
             raise validate.Unreadable(f"could not read {path}: no such file")
-    try:
-        result = subprocess.run([args.cosign, "verify-blob", "--bundle", args.bundle, *identity, args.record],
-                                capture_output=True, text=True)
-    except OSError as error:
-        raise validate.Unreadable(f"could not run {args.cosign}: {error}") from error
-    print((result.stdout + result.stderr).strip(), file=out)
-    if result.returncode != 0:
-        findings.problems.append(f"cosign verify-blob refused {args.record} with {args.bundle} (exit {result.returncode}).")
+    code, output = validate.cosign_verify(args.cosign, args.record, args.bundle, identity)
+    print(output, file=out)
+    if code != 0:
+        findings.problems.append(f"cosign verify-blob refused {args.record} with {args.bundle} (exit {code}).")
     document = read_json(args.record)
     build = document.get("build") if isinstance(document, dict) else None
     build = build if isinstance(build, dict) else {}

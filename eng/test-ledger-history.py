@@ -207,9 +207,13 @@ class FakeGitHub:
     """GitHub's answers for the branch's runs: {run id: {"run": run, "artifacts": [...], "folders": {name: folder}}},
     and for one attempt of a run ({(run id, attempt): run as that attempt}). Every call is kept in `calls`."""
 
-    def __init__(self, runs, since=None, attempts=None):
+    def __init__(self, runs, since=None, attempts=None, jobs=None):
         self.data, self.downloads, self.repo, self.since, self.asked_since = runs, [], REPO, since, []
-        self.attempts, self.calls = attempts or {}, []
+        self.attempts, self.jobs, self.calls = attempts or {}, jobs or {}, []
+
+    def attempt_job_pages(self, run_id, attempt):
+        self.calls.append(("jobs", run_id, attempt))
+        return self.jobs.get((run_id, attempt))
 
     def runs(self, branch):
         self.calls.append(("runs", branch))
@@ -751,31 +755,70 @@ class OlderPrepare(unittest.TestCase):
         self.assertIn("does not record whether it was cancelled", gaps[0]["text"])
 
 class CancelledQueuedOrStarted(unittest.TestCase):
-    """What today's code does with an attempt cancelled while still queued, and one cancelled after its jobs ran
-    (fixtures/ledger-history/cancelled): it never reads the jobs listing, so both are gaps, never a build."""
+    """An attempt cancelled while still queued built nothing; one cancelled after its jobs ran may have built and tested
+    its commit (fixtures/ledger-history/cancelled). Only GitHub's jobs listing for the attempt tells them apart: no job
+    with a step or a runner, in a listing GitHub answers completely, is no build (as no run); anything else, a partial
+    listing or no answer, a gap."""
 
-    def test_today_both_are_gaps_and_the_jobs_listing_is_not_read(self):
-        for kind in ("queued", "started"):
-            with self.subTest(kind=kind), Story() as story:
-                jobs = json.loads((CANCELLED_FIXTURES / f"{kind}-jobs.json").read_text())
-                started = any(job["steps"] or job["runner_id"] for job in jobs["jobs"])
-                self.assertEqual(started, kind == "started", "the fixtures show what their names say")
-                run = dict(json.loads((CANCELLED_FIXTURES / f"{kind}-run.json").read_text()), head_sha=story.commits["C"])
-                b = github_run(RUNS["B"], story.commits["B"], number=3)
-                github = FakeGitHub({RUNS["C"]: {"run": run, "artifacts": [], "folders": {}},
-                                     RUNS["B"]: {"run": b, "artifacts": [{"name": "ci-record-1", "expired": False}],
-                                                 "folders": {"ci-record-1": record_artifact(
-                                                     story.work / "B-1", RUNS["B"], 1, story.ledger("B"))}}})
-                document = history.list_candidates(github, "working", story.commits["D"], (401, 1),
-                                                   history.ancestry(story.git_dir))
-                self.assertEqual([(c["run"], c["status"], c["unfinished"]) for c in document["runs"]],
-                                 [(300, history.LOST, history.CANCELLED), (200, history.READABLE, None)])
-                self.assertFalse([call for call in github.calls if call[0] not in ("runs", "artifacts", "download")],
-                                 "no jobs listing is read today")
-                nearest, _, _, gaps = story.choose("D", document["runs"], complete_from=story.commits["A"],
-                                                   current=(401, 1))
-                self.assertEqual((nearest["candidate"]["run"], [(p["kind"], p["run"], p["conclusion"]) for p in gaps]),
-                                 (200, [(history.GAP_UNFINISHED, 300, "cancelled")]))
+    @staticmethod
+    def pages(kind):
+        """The fixture's jobs listing for `kind` (queued or started), as GitHub's pages."""
+        return [json.loads((CANCELLED_FIXTURES / f"{kind}-jobs.json").read_text())]
+
+    def listed(self, story, kind, jobs):
+        """D's candidates with C's run 300 attempt 1 as the fixture `kind` has it and its jobs listing `jobs` (GitHub's
+        pages, or None when GitHub does not answer); (candidates, gh calls)."""
+        run = dict(json.loads((CANCELLED_FIXTURES / f"{kind}-run.json").read_text()), head_sha=story.commits["C"])
+        b = github_run(RUNS["B"], story.commits["B"], number=3)
+        github = FakeGitHub({RUNS["C"]: {"run": run, "artifacts": [], "folders": {}},
+                             RUNS["B"]: {"run": b, "artifacts": [{"name": "ci-record-1", "expired": False}],
+                                         "folders": {"ci-record-1": record_artifact(story.work / "B-1", RUNS["B"], 1,
+                                                                                    story.ledger("B"))}}},
+                            jobs={(RUNS["C"], 1): jobs})
+        document = history.list_candidates(github, "working", story.commits["D"], (401, 1),
+                                           history.ancestry(story.git_dir))
+        return document["runs"], github.calls
+
+    def gaps(self, story, runs):
+        nearest, _, _, gaps = story.choose("D", runs, complete_from=story.commits["A"], current=(401, 1))
+        return nearest["candidate"]["run"], [(p["kind"], p.get("run")) for p in gaps]
+
+    def test_cancelled_while_queued_is_no_build(self):
+        with Story() as story:
+            for listing in (self.pages("queued"), [{"total_count": 0, "jobs": []}]):
+                runs, calls = self.listed(story, "queued", listing)
+                self.assertEqual([(c["run"], c["status"], c["unfinished"]) for c in runs],
+                                 [(300, history.NO_RECORD, None), (200, history.READABLE, None)])
+                self.assertIn("cancelled before any job started", runs[0]["reason"])
+                self.assertIn(("jobs", 300, 1), calls)
+                self.assertEqual(self.gaps(story, runs), (200, []), "no job started: as no run at C")
+
+    def test_cancelled_after_a_job_started_or_unknown_is_a_gap(self):
+        with Story() as story:
+            queued = self.pages("queued")[0]["jobs"][0]
+            for kind, listing in (
+                    ("started", self.pages("started")), ("queued", None), ("queued", []),
+                    ("queued", [{"total_count": 2, "jobs": [queued]}]),
+                    ("queued", [{"total_count": 1, "jobs": [queued]}, {"total_count": 2, "jobs": [queued]}]),
+                    ("queued", [{"total_count": 1, "jobs": [dict(queued, steps="unreadable")]}]),
+                    ("queued", [{"total_count": 1, "jobs": [dict(queued, steps=None)]}]),
+                    ("queued", [{"total_count": 1, "jobs": [{key: value for key, value in queued.items()
+                                                             if key != "runner_name"}]}]),
+                    ("queued", [{"total_count": 1, "jobs": [dict(queued, runner_name="GitHub Actions 7")]}]),
+                    ("queued", [{"total_count": 1, "jobs": ["not a job"]}]), ("queued", [{"jobs": [queued]}])):
+                with self.subTest(kind=kind, listing=listing):
+                    runs, _ = self.listed(story, kind, listing)
+                    self.assertEqual((runs[0]["status"], runs[0]["unfinished"]), (history.LOST, history.CANCELLED))
+                    self.assertEqual(self.gaps(story, runs), (200, [(history.GAP_UNFINISHED, 300)]))
+
+    def test_only_a_cancelled_attempt_without_a_ledger_reads_its_jobs(self):
+        with Story() as story:
+            b = github_run(RUNS["B"], story.commits["B"], number=3)
+            github = FakeGitHub({RUNS["B"]: {"run": b, "artifacts": [{"name": "ci-record-1", "expired": False}],
+                                             "folders": {"ci-record-1": record_artifact(story.work / "B-1", RUNS["B"],
+                                                                                        1, story.ledger("B"))}}})
+            history.list_candidates(github, "working", story.commits["D"], (401, 1), history.ancestry(story.git_dir))
+        self.assertFalse([call for call in github.calls if call[0] == "jobs"])
 
 
 class Reread(unittest.TestCase):

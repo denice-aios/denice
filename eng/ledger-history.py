@@ -98,7 +98,8 @@ built any of them: then all of them are a gap), with a nearest or without; when 
 existing-working-history. A commit the clone does not hold is a gap, never "no script".
 
 The unfinished build. An ancestor's push run that is still queued or running when this run lists its history, or whose
-latest attempt was cancelled before it left a ledger, between the nearest ancestor and HEAD, makes its commit a gap of
+latest attempt was cancelled after a job of it started (its jobs listing shows a step or a runner; one GitHub shows
+never started built nothing, as no run), between the nearest ancestor and HEAD, makes its commit a gap of
 kind "unfinished" naming the run, its number, the attempt and GitHub's status and conclusion: never "no build ran" there,
 and never this build's date for what that commit added. Nothing waits for it or fetches it from the archive: the
 ledger job reads an attempt Prepare found in progress once more after the build (reread), and its ledger fills the gap
@@ -776,6 +777,10 @@ class GitHub:
         pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/attempts/{attempt}")
         return pages[0] if isinstance(pages, list) and pages and isinstance(pages[0], dict) else None
 
+    def attempt_job_pages(self, run_id, attempt):
+        """Every page of GitHub's jobs listing for one attempt of a run, or None when GitHub does not answer."""
+        return gh_api(f"repos/{self.repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+
     def artifact_entries(self, run_id):
         pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
         return None if pages is None else [a for page in pages for a in page["artifacts"]]
@@ -810,11 +815,42 @@ def candidate(run, status, ledger_path=None, reason=None, attempt=None, unfinish
             "reason": reason, "run": run["id"], "status": status, "unfinished": unfinished}
 
 
-def finished_or_cancelled(found):
+def complete_jobs(pages):
+    """The jobs of a jobs listing GitHub answered completely: every page a mapping with the same total_count and a list
+    of jobs, and as many jobs in all as that count. None for anything else (no answer, a page that cannot be read, or
+    fewer or more jobs than GitHub counts): a listing that may be missing a job tells nothing about that job."""
+    if not isinstance(pages, list) or not pages or not all(isinstance(page, dict) for page in pages):
+        return None
+    counts = [page.get("total_count") for page in pages]
+    if any(type(count) is not int for count in counts) or len(set(counts)) != 1 \
+            or not all(isinstance(page.get("jobs"), list) for page in pages):
+        return None
+    jobs = [job for page in pages for job in page["jobs"]]
+    return jobs if len(jobs) == counts[0] else None
+
+
+def never_started(github, run_id, attempt):
+    """Whether GitHub's jobs listing for that attempt shows that no job of it ever started, the same as no run: GitHub
+    answers it completely (complete_jobs), and every job in it is a mapping whose steps are an empty list and that names
+    no runner (a job that reached a runner always has its first step, Set up job). False for anything else: a read
+    failure, a partial listing, a job with a step or a runner, or a job that cannot be read. An attempt not shown never
+    to have started is never taken as no build; it stays a gap, so no false date is given."""
+    jobs = complete_jobs(github.attempt_job_pages(run_id, attempt))
+    if jobs is None:
+        return False
+    return all(isinstance(job, dict) and job.get("steps") == [] and "runner_id" in job and job["runner_id"] is None
+               and "runner_name" in job and job["runner_name"] is None for job in jobs)
+
+
+def finished_or_cancelled(found, github):
     """The candidate as listed: one that left no ledger (no record, or a record that lists none) on an attempt GitHub
-    concludes "cancelled" becomes lost and CANCELLED, keeping why in its reason; any other stays as it is."""
+    concludes "cancelled" becomes lost and CANCELLED, keeping why in its reason, unless GitHub's jobs listing shows that
+    no job of it ever started (never_started): such an attempt was cancelled while queued, built nothing, and stays an
+    attempt that left no ledger, read as any other (no gap past the nearest ancestor). Any other stays as it is."""
     if found["status"] not in (NO_RECORD, NO_LEDGER) or found["github-conclusion"] != CANCELLED:
         return found
+    if never_started(github, found["run"], found["attempt"]):
+        return dict(found, reason=f"cancelled before any job started ({found['status']}: {found['reason']})")
     return dict(found, reason=f"cancelled ({found['status']}: {found['reason']})", status=LOST, unfinished=CANCELLED)
 
 
@@ -885,7 +921,8 @@ def list_candidates(github, branch, head, current, is_ancestor):
     and the oldest of those push runs GitHub still lists ("oldest": its commit and run), from which on its listing is
     complete. A run GitHub has not finished (its status is not "completed") gives its latest attempt as lost and
     RUNNING, read no further: it has no ledger yet; its earlier attempts finished and are read as any other. An attempt
-    GitHub concludes "cancelled" that left no ledger is lost and CANCELLED (finished_or_cancelled)."""
+    GitHub concludes "cancelled" that left no ledger is lost and CANCELLED unless its complete jobs listing shows that no
+    job of it ever started (finished_or_cancelled)."""
     runs = github.runs(branch)
     if runs is None:
         raise Refused(f"GitHub did not list the push runs of {branch}")
@@ -907,7 +944,7 @@ def list_candidates(github, branch, head, current, is_ancestor):
             continue
         stop = False
         for attempt in attempts:
-            read = finished_or_cancelled(attempt_candidate(github, run, attempt, entries))
+            read = finished_or_cancelled(attempt_candidate(github, run, attempt, entries), github)
             found.append(read)
             stop = stop or (read["status"] == READABLE and is_ancestor(read["commit"], head) is True
                             and not records_gap(read["ledger"]))
