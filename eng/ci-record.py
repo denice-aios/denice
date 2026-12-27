@@ -77,7 +77,8 @@ COVERAGE = re.compile(r"coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 RECORDING = validate.SIDECAR
 LEDGER = "test-ledger.json"
 # What the record says of the test ledger when the ledger job uploaded one that this job could not download (PROVISIONAL
-# names): the ledger job's result and whether this run's artifacts list test-ledger decide it (ledger_part).
+# names): the ledger job's result and whether this run's artifacts list this attempt's test-ledger-<attempt> (each
+# attempt's ledger job uploads its own, ci.yml) decide it (ledger_part).
 LEDGER_ARTIFACT = "test-ledger"
 # This run's artifacts that carry them: each target's coverage record (the coverage job) and each system's recording
 # with its sidecar (eng/run-diagnostics.sh).
@@ -676,15 +677,16 @@ def sidecars(folder):
     return found
 
 
-def ledger_part(found, needs, names):
+def ledger_part(found, needs, names, attempt):
     """The test ledger's entry and why it is there or not (PROVISIONAL names): `ledger` is test-ledger.json when the
     results hold it; "unavailable" when the ledger job ran (succeeded, or failed after writing) and this run's artifacts
-    list test-ledger, or cannot be listed, but the file is not here: an upload that could not be downloaded is a lost
-    ledger, never none; null only when the artifacts are listed and hold no test-ledger, or the ledger job never ran.
-    `ledger_job` names the ledger job's result as this run's needs report it and whether its artifact is listed."""
+    list this attempt's test-ledger-<attempt>, or cannot be listed, but the file is not here: an upload that could not
+    be downloaded is a lost ledger, never none; null only when the artifacts are listed and hold no test-ledger of this
+    attempt (an earlier attempt's is never this attempt's), or the ledger job never ran. `ledger_job` names the ledger
+    job's result as this run's needs report it and whether this attempt's artifact is listed."""
     job = needs.get("ledger") if isinstance(needs, dict) else None
     result = job.get("result", UNAVAILABLE) if isinstance(job, dict) else UNAVAILABLE
-    uploaded = UNAVAILABLE if names is None else LEDGER_ARTIFACT in names
+    uploaded = UNAVAILABLE if names is None else f"{LEDGER_ARTIFACT}-{attempt}" in names
     if found:
         ledger = LEDGER
     elif result == "skipped" or uploaded is False:
@@ -876,7 +878,7 @@ def build_record(env, github, workflow, needs, results=None, parts=None, hardwar
         **results_part(results, github, run_id, names, attempt),
         "hardware_tests": hardware_part(plan, github, run_id, attempt, names, hardware, results, record["source"]["checkout"]),
     })
-    record.update(ledger_part(record["ledger"] == LEDGER, needs, names))
+    record.update(ledger_part(record["ledger"] == LEDGER, needs, names, attempt))
     return record
 
 

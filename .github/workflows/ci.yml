@@ -2276,12 +2276,14 @@ jobs:
           args+=(--plan-units "${PLAN_UNITS:-$none}" --plan-hardware "${PLAN_HARDWARE:-$none}")
           mkdir -p "$RUNNER_TEMP/test-ledger"
           python3 -IB eng/test-ledger.py build "${args[@]}" --recovered --out "$RUNNER_TEMP/test-ledger/test-ledger.json"
-      # linked-checks.json beside it (eng/test-ledger.py LINKED_CHECKS) is the linked-check result the gate lists.
+      # linked-checks.json beside it (eng/test-ledger.py LINKED_CHECKS) is the linked-check result the gate lists. Each
+      # attempt uploads its own, test-ledger-<attempt>, and the gate, the record and the release read only this attempt's:
+      # a rerun ledger job that writes nothing never leaves an earlier attempt's file to be read as this attempt's.
       - name: Keep the test ledger for the release and the record, and its linked-check result for the gate
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-ledger
+          name: test-ledger-${{ github.run_attempt }}
           path: ${{ runner.temp }}/test-ledger
           if-no-files-found: warn
           retention-days: 90
@@ -2421,12 +2423,12 @@ jobs:
           sparse-checkout: |
             .github
             eng
-      - name: Download the ledger job's linked-check result
+      - name: Download the ledger job's linked-check result (this attempt's test-ledger-<attempt> only)
         if: ${{ always() && needs.ledger.result != 'skipped' }}
-        continue-on-error: true    # none (the ledger job wrote no ledger) is said by the next step
+        continue-on-error: true    # none (the ledger job wrote no ledger in this attempt) is said by the next step
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: test-ledger
+          name: test-ledger-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ledger
       - name: List the linked-check problems with the run's other failures
         if: always()
@@ -2902,10 +2904,10 @@ jobs:
         with:
           pattern: ci-plan-*
           path: plan-artifacts
-      - name: Download the test ledger the ledger job built (the release consumes exactly that file)
+      - name: Download the test ledger the ledger job built in this attempt (the release consumes exactly that file)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: test-ledger
+          name: test-ledger-${{ github.run_attempt }}
           path: evidence-artifacts/test-ledger
       - name: Download the six .NET coverage records (for the release record)
         # No merge-multiple: each coverage-json-<rid> artifact lands in its own subdir, so a restored one keeps the
@@ -3349,15 +3351,16 @@ jobs:
           pattern: diagnostics-{macos,linux,windows}
           path: ${{ runner.temp }}/result-artifacts/diagnostics
       - name: Download this attempt's test ledger (the ledger job's file, never rebuilt here)
-        # Whether the record names the ledger, a lost one or none is decided from the ledger job's result and this run's
-        # artifact list (eng/ci-record.py ledger_part), never from this step: a ledger the job uploaded that cannot be
-        # downloaded is "unavailable" (lost, a gap for the next build's history), and null means the job never ran or
-        # uploaded nothing. The step may fail without stopping the record, which must still be written.
+        # Whether the record names the ledger, a lost one or none is decided from the ledger job's result and whether this
+        # run's artifact list holds this attempt's test-ledger-<attempt> (eng/ci-record.py ledger_part), never from this
+        # step: a ledger the job uploaded that cannot be downloaded is "unavailable" (lost, a gap for the next build's
+        # history), and null means the job never ran or uploaded nothing in this attempt; an earlier attempt's is never
+        # this attempt's. The step may fail without stopping the record, which must still be written.
         if: ${{ needs.ledger.result != 'skipped' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          name: test-ledger
+          name: test-ledger-${{ github.run_attempt }}
           path: ${{ runner.temp }}/result-artifacts/ledger
       # Each reused GPU unit's hardware results, read in place from its proof's pinned artifact (.github/actions/ci-proof-read),
       # never restored; eng/ci-record.py hardware_part lists them, and a GPU unit run here's own upload, as the release does.

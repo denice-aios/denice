@@ -642,18 +642,19 @@ class ResultFiles(unittest.TestCase):
 
 class Ledger(unittest.TestCase):
     """The record's ledger entry, from the ledger job's result and this run's artifact list, never from whether the
-    record job's download worked: an uploaded ledger that cannot be downloaded is lost ("unavailable"), never none."""
+    record job's download worked: an uploaded ledger that cannot be downloaded is lost ("unavailable"), never none. Each
+    attempt's ledger job uploads its own, test-ledger-<attempt>: only this attempt's counts."""
 
-    def ledger(self, result, names, present):
+    def ledger(self, result, names, present, attempt=1):
         needs = dict(load("needs.json"), ledger={"result": result, "outputs": {}}) if result else load("needs.json")
         with tempfile.TemporaryDirectory() as folder:
             if present:
                 Path(folder, "test-ledger.json").write_text("{}")
-            found = build(FakeGitHub(names), results=folder, needs=needs)
+            found = build(FakeGitHub(names), env=environment(GITHUB_RUN_ATTEMPT=str(attempt)), results=folder, needs=needs)
         return found["ledger"], found["ledger_job"]
 
     def test_the_ledger_job_s_result_and_the_artifact_list_decide(self):
-        listed = ALL | {"test-ledger"}
+        listed = ALL | {"test-ledger-1"}
         cases = [
             ("success", listed, True, "test-ledger.json", {"result": "success", "uploaded": True}),
             ("success", listed, False, UNAVAILABLE, {"result": "success", "uploaded": True}),
@@ -669,11 +670,21 @@ class Ledger(unittest.TestCase):
             with self.subTest(result=result, names=names, present=present):
                 self.assertEqual(self.ledger(result, names, present), (ledger, job))
 
+    def test_only_this_attempt_s_ledger_counts(self):
+        """A later attempt whose ledger job uploaded nothing (it wrote no ledger, or was not rerun) has no ledger of its
+        own: the earlier attempt's test-ledger-1, or the old name test-ledger, is never this attempt's."""
+        for names in (ALL | {"test-ledger-1"}, ALL | {"test-ledger"}, ALL | {"test-ledger-3"}):
+            with self.subTest(names=names):
+                self.assertEqual(self.ledger("success", names, False, attempt=2),
+                                 (None, {"result": "success", "uploaded": False}))
+        self.assertEqual(self.ledger("success", ALL | {"test-ledger-1", "test-ledger-2"}, True, attempt=2),
+                         ("test-ledger.json", {"result": "success", "uploaded": True}))
+
     def test_a_lost_ledger_is_a_gap_for_the_next_build_s_history(self):
         spec = importlib.util.spec_from_file_location("ledger_history", Path(__file__).resolve().parent / "ledger-history.py")
         history = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(history)
-        ledger, _ = self.ledger("success", ALL | {"test-ledger"}, False)
+        ledger, _ = self.ledger("success", ALL | {"test-ledger-1"}, False)
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "ci-record.json").write_text(json.dumps({"schema": 1, "run": {"id": 7, "attempt": 1},
                                                                   "ledger": ledger}))
