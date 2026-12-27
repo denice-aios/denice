@@ -38,16 +38,28 @@ two verified commits are on different lines of history, there is no nearest.
 
 The gap. The history has a gap when a ledger that was written cannot be read (its ci-record artifact expired, was not
 downloaded, or names a ledger that is missing or wrong) on a commit between the nearest ancestor and this build, when
-there is no nearest though such a lost ledger exists, when two verified ancestors leave no nearest, or when a shallow
-clone cannot say whether a candidate is an ancestor. A lost ledger older than the nearest ancestor is no gap: the
-nearest ancestor's ledger carries everything before it. Without --recovered, a gap writes no file and exits 3, each
+there is no nearest though such a lost ledger exists, when two verified ancestors leave no nearest, when a shallow
+clone cannot say whether a candidate is an ancestor, or when an ancestor's push run between the nearest ancestor and
+this build had not finished when Prepare listed the history (queued or running) or was cancelled before it left a
+ledger: that commit had no build this ledger can date from, never "no build ran", and never this build's date. A
+verified ledger that records an unresolved gap ("history" "history-gap") is never the nearest ancestor: it is no
+evidence that the history before it was complete. Between the nearest ancestor and this build it is a gap naming its run
+and attempt, and only a successful rerun of that build replaces it; a rerun of that build itself is not stopped by it.
+A lost ledger older than the nearest ancestor is no gap: the nearest ancestor's ledger carries everything before it. Without --recovered, a gap writes no file and exits 3, each
 missing piece on its own machine-readable GAP line (gap_line), and with --gaps also in a gaps file:
   GAP attempt run=<id> attempt=<n> commit=<sha> :: ...   an attempt GitHub lists whose ledger cannot be read
   GAP commits count=<n> nearest=<sha> :: ...             ancestors that hold this script and that GitHub lists no run for
   GAP history :: ...                                     what only a deeper fetch of the history can settle
+  GAP unfinished run=<id> number=<n> attempt=<n> status=<status> conclusion=<conclusion> commit=<sha> :: ...
+                                                         an ancestor's attempt still queued or running, or cancelled
+                                                         before it left a ledger: nothing recovers it now
+  GAP incomplete run=<id> attempt=<n> commit=<sha> :: ...  an ancestor's ledger that records an unresolved gap: a
+                                                         successful rerun of that build is required
 CI recovers it once, narrowly, in Prepare: it fetches the history the clone lacks, and eng/ledger-history.py fetch
 fetches only the attempts the gaps name (each one's runs/<run>/<attempt>/ folder), then build runs with --recovered and
 the archive's candidates. A gap of commits is not fetched (the commit index is PENDING approval and off): it stays.
+An unfinished gap is not fetched or waited for (no wait, retry or archive read is approved): it stays, and a later
+build that lists the history after that run has finished reads its ledger.
 An archived copy of a lost attempt's ledger that verifies closes that piece of the gap. With --recovered, a gap that remains assigns no date:
 each method new since the nearest ancestor (every method, with none) gets introduced null with introduced-unknown
 "history-gap", and the file is written so the results can be read, with exit 1.
@@ -104,9 +116,12 @@ RAN = ("passed", "failed", "passed-on-retry")
 EXISTING, GAP = history.EXISTING, history.GAP
 UNRESOLVED = "rename-unresolved"
 READABLE, NO_LEDGER, NO_RECORD, LOST = history.READABLE, history.NO_LEDGER, history.NO_RECORD, history.LOST
+# Why an attempt gave its commit no build (a candidate's "unfinished").
+RUNNING, CANCELLED, UNRECORDED = history.RUNNING, history.CANCELLED, history.UNRECORDED
 GITHUB, ARCHIVE = history.GITHUB, history.ARCHIVE
-GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, WALK_CAP = (history.GAP_ATTEMPT, history.GAP_COMMITS, history.GAP_HISTORY,
-                                                   history.WALK_CAP)
+GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, GAP_UNFINISHED, GAP_INCOMPLETE, WALK_CAP = (
+    history.GAP_ATTEMPT, history.GAP_COMMITS, history.GAP_HISTORY, history.GAP_UNFINISHED, history.GAP_INCOMPLETE,
+    history.WALK_CAP)
 gap, gap_line, read_gaps, read_json = history.gap, history.gap_line, history.read_gaps, history.read_json
 git_answer, tool_check, ancestry, first_parent_walk = (history.git_answer, history.tool_check, history.ancestry,
                                                        history.first_parent_walk)
