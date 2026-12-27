@@ -2303,5 +2303,78 @@ class HardwareResults(unittest.TestCase):
         self.assertIn("Denice.CrossPlatform.Tests Gpu.win-x64 has a result", err, "the pinned read was read")
 
 
+class RequiredLedgerInputs(unittest.TestCase):
+    """Every `ledger: true` artifact (.github/ci-units.yml) of every unit the plan ran here or reused is required, with
+    its test list or catalogs and its results (missing_ledger_inputs): one missing is a problem, and the ledger then
+    removes no method, since a method no catalog read lists may be on the missing leg. A missing input never removes a
+    method."""
+    HIT = HardwareResults.HIT
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def evidence(self, name, rid, rust=False, listed=True, resulted=True):
+        """A downloaded test leg's evidence artifact in its own folder, laid out as its job uploads it."""
+        root = self.folder / name
+        if rust:
+            root.mkdir()
+            if listed:
+                (root / "coverage.nextest-list.json").write_text("{}")
+            if resulted:
+                (root / f"rust-tests-{rid}.json").write_text("{}")
+        else:
+            (root / "evidence" / "test-catalogs" / rid).mkdir(parents=True)
+            if listed:
+                (root / "evidence" / "test-catalogs" / rid / f"{P}.json").write_text("{}")
+            if resulted:
+                (root / "evidence" / f"tests-{rid}.json").write_text("{}")
+
+    def test_each_required_artifact_of_a_unit_run_here_or_reused_must_be_held_whole(self):
+        self.evidence("evidence-windows-2", "win-x64")
+        self.evidence("evidence-rust-linux-x64-1", "linux-x64", rust=True)
+        self.evidence("evidence-macos-osx-arm64-3", "osx-arm64")  # a later attempt's: not this attempt's
+        self.evidence("evidence-linux-2", "linux-arm64", listed=False)
+        self.evidence("evidence-rust-win-x64-2", "win-x64", rust=True, resulted=False)
+        units = {"windows": {"job": "windows", "scheduled": False, "hit": self.HIT},
+                 "rust-gate/linux-x64": {"job": "rust-gate", "scheduled": True, "hit": None},
+                 "target-tests/win-arm64": {"job": "target-tests", "scheduled": False, "hit": self.HIT},
+                 "macos/osx-arm64": {"job": "macos", "scheduled": True, "hit": self.HIT},
+                 "linux": {"job": "linux", "scheduled": True, "hit": None},
+                 "rust-gate/win-x64": {"job": "rust-gate", "scheduled": False, "hit": self.HIT},
+                 "gpu-linux": {"job": "gpu-linux", "scheduled": True, "hit": None}}
+        problems = ledger.missing_ledger_inputs(units, 2, self.folder)
+        self.assertEqual(problems, [
+            "linux ran here, but its evidence-linux-2 holds no test list or catalog, so no test is removed",
+            "macos/osx-arm64 ran here, but this build holds no evidence-macos-osx-arm64-<attempt> up to attempt 2 "
+            "(.github/ci-units.yml `ledger: true`): its tests' catalogs and results are missing, so no test is removed",
+            "rust-gate/win-x64 was reused, but its evidence-rust-win-x64-2 holds no results file, so no test is removed",
+            "target-tests/win-arm64 was reused, but this build holds no evidence-win-arm64-<attempt> up to attempt 2 "
+            "(.github/ci-units.yml `ledger: true`): its tests' catalogs and results are missing, so no test is removed"])
+
+    def test_no_plan_or_units_the_plan_left_out_require_nothing(self):
+        self.assertEqual(ledger.missing_ledger_inputs(None, 1, self.folder), [])
+        self.assertEqual(ledger.missing_ledger_inputs({"gpu-windows": {"scheduled": True, "hit": None}}, 1, self.folder),
+                         [])
+
+    def test_a_reused_unit_whose_artifact_is_missing_fails_and_removes_no_test(self):
+        """Build C read with only its linux-x64 catalog, as when the windows leg was reused and its evidence was not
+        restored: Shortcut, which B lists on win-x64 alone, and Old, which C no longer lists, are kept as B has them."""
+        units = {"windows": {"job": "windows", "gate": True, "scheduled": False, "hit": self.HIT}}
+        catalogs = [("linux-x64", FIXTURE / "C" / f"catalog-{P}-linux-x64.json")]
+        with History() as history:
+            history.chain("B")
+            code, document, err = history.build("C", [history.candidate("B")], catalogs=catalogs,
+                                                extra_arguments=["--plan-units", json.dumps(units)])
+            _, unplanned, _ = history.build("C", [history.candidate("B")], catalogs=catalogs)
+        self.assertEqual(code, 1, err)
+        self.assertIn("::error::test-ledger: windows was reused, but this build holds no evidence-windows-<attempt> up to "
+                      "attempt 1", err)
+        self.assertEqual([entry["method"] for entry in document["tests"] if entry["removed"] is not None], [])
+        self.assertIn(f"an input this build requires is missing, so {WIN} of {P} is neither present nor removed", err)
+        self.assertEqual(test(document, P, WIN)["targets"], ["win-x64"], "kept as the ancestor has it")
+        self.assertIsNotNone(test(unplanned, P, WIN)["removed"], "without the plan's requirement it would be removed")
+
+
 if __name__ == "__main__":
     unittest.main()

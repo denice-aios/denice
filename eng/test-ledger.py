@@ -42,7 +42,10 @@ Commands:
 
       With --plan-units and --plan-hardware (the plan job's outputs) it also reads the GPU hardware runs' results the
       plan names (hardware_results): a GPU unit run here, its own upload; a reused one, its proof's pinned artifact as
-      .github/actions/ci-proof-read read it in place.
+      .github/actions/ci-proof-read read it in place. And it requires, under --artifacts, each `ledger: true` artifact
+      (.github/ci-units.yml) of every unit the plan ran here or reused, with its test list or catalogs and its results
+      (missing_ledger_inputs): one missing is a problem, and the ledger then removes no method, since a method no
+      catalog read lists may be on the missing leg. A missing input never removes a method.
 
       With --work-check it reads this run's work-check record (work.json in the newest work-check-<n> artifact up to
       this attempt, the run and attempt its ci-record.json names, GITHUB_REPOSITORY's) through eng/ci-record.py's own
@@ -113,9 +116,9 @@ since the nearest that holds the script and that no candidate names is a gap of 
 oldest push run GitHub still lists; at or after it, GitHub's listing is complete, so no build ran there. A commit the clone does not hold is a gap, never "no script".
 
 Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
-no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a Rust test
-whose monikers are unavailable, a C# moniker no issue holds or a retired one, C# monikers left unchecked, a
-linked-check problem); 2 when an input cannot be read (no file); 3 when the history has a gap to recover first (no
+no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a test leg's
+evidence the plan requires that is missing, a Rust test whose monikers are unavailable, a C# moniker no issue holds or
+a retired one, C# monikers left unchecked, a linked-check problem); 2 when an input cannot be read (no file); 3 when the history has a gap to recover first (no
 file).
 """
 import argparse
@@ -588,8 +591,9 @@ def removable(project, language, present, catalogs_given, projects):
     return any(p == project for p, _ in present) or project not in projects()
 
 
-def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, git, recovered):
-    """(document, problems)."""
+def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, git, recovered, incomplete=False):
+    """(document, problems). `incomplete`: an input this build requires is missing (missing_ledger_inputs), so no method
+    is removed: a method no catalog read lists may be on the missing one."""
     problems = []
     if gaps and not recovered:
         raise Gap(gaps, facts_["commit"])
@@ -634,7 +638,10 @@ def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, gi
             continue
         kept = dict(old)
         if old["removed"] is None:
-            if not removable(key[0], old.get("language"), present, catalogs_given, projects):
+            if incomplete:
+                problems.append(f"an input this build requires is missing, so {key[1]} of {key[0]} is neither present "
+                                "nor removed; kept as the ancestor has it")
+            elif not removable(key[0], old.get("language"), present, catalogs_given, projects):
                 problems.append(f"no catalog of {key[0]} was read, so {key[1]} is neither present nor removed; kept as "
                                 "the ancestor has it")
             else:
@@ -806,10 +813,12 @@ def build(args, github=None):
     problems += rename_problems
     present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list],
                       read_monikers(args.rust_monikers), problems, rust_renames)
-    hardware, hardware_problems = hardware_results(read_plan_part(args.plan_units, "--plan-units"),
-                                                   read_plan_part(args.plan_hardware, "--plan-hardware"),
+    units = read_plan_part(args.plan_units, "--plan-units")
+    hardware, hardware_problems = hardware_results(units, read_plan_part(args.plan_hardware, "--plan-hardware"),
                                                    facts_["run"], facts_["attempt"], args.artifacts)
     problems += hardware_problems
+    missing = missing_ledger_inputs(units, facts_["attempt"], args.artifacts)
+    problems += missing
     work, checked = None, None
     if args.work_record:
         work = read_json(args.work_record, "a work-check record")
@@ -835,7 +844,8 @@ def build(args, github=None):
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
                                            tool_check(args.git), first_parent_walk(args.git), oldest)
     document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,
-                             {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered)
+                             {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered,
+                             incomplete=bool(missing))
     return document, problems + found, linked_checks_document(checked)
 
 
@@ -887,6 +897,57 @@ def hardware_results(units, pins, run, attempt, artifacts):
         else:
             paths.append(verified[0])
     return paths, problems
+
+
+# --- the test legs' evidence the plan requires --------------------------------------------------------------------------
+
+def ledger_artifacts(catalog=ROOT / ci_record.probe.CATALOG):
+    """{unit id: [artifact name]}: the artifacts each CI unit marks `ledger: true` (.github/ci-units.yml), a test leg's
+    test catalogs and results, which its job uploads when it runs here and the restore job when it is reused."""
+    return {unit["id"]: [artifact["name"] for artifact in unit.get("artifacts") or [] if artifact.get("ledger")]
+            for unit in ci_record.load_yaml(catalog)}
+
+
+def missing_ledger_inputs(units, attempt, artifacts, catalog=ROOT / ci_record.probe.CATALOG):
+    """The problems with the test legs' evidence this build (attempt `attempt`) requires: for every unit the plan
+    (`units`, the plan's units output; None when not given) ran here or reused, each artifact it marks `ledger: true`
+    must be in its own folder under `artifacts`, the newest up to this attempt of one each attempt uploads as
+    <name>-<attempt> (eng/ci-record.py newest_attempt, as discover reads it), and hold its tests' list (a C# leg's
+    test-catalogs/<rid>/ catalogs; a Rust gate leg's <pass>.nextest-list.json at its root) and its results file
+    (tests-<rid>.json or rust-tests-<rid>.json). One missing is a problem naming the unit and the artifact: the ledger
+    then removes no method (ledger, `incomplete`), since a method no catalog read lists may be on the missing leg."""
+    if not units:
+        return []
+    if type(attempt) is not int:
+        raise Refused(f"the run record names no attempt ({attempt!r}), so this attempt's test legs' evidence cannot be "
+                      "told from another attempt's")
+    folder = Path(artifacts) if artifacts else None
+    names = sorted(path.name for path in folder.iterdir() if path.is_dir()) if folder and folder.is_dir() else []
+    per_attempt = ci_record.attempt_artifacts(catalog)
+    problems = []
+    for uid, bases in sorted(ledger_artifacts(catalog).items()):
+        unit = units.get(uid)
+        if not bases or not isinstance(unit, dict) or not (unit.get("scheduled") or unit.get("hit")):
+            continue
+        how = "ran here" if unit.get("scheduled") else "was reused"
+        for base in bases:
+            name = ci_record.newest_attempt(names, base, attempt) if base in per_attempt else (base if base in names
+                                                                                                 else None)
+            if name is None:
+                held = f"{base}-<attempt> up to attempt {attempt}" if base in per_attempt else base
+                problems.append(f"{uid} {how}, but this build holds no {held} (.github/ci-units.yml `ledger: true`): its "
+                                "tests' catalogs and results are missing, so no test is removed")
+                continue
+            root = folder / name
+            files = [path for path in root.rglob("*.json") if path.is_file()]
+            listed = (any(root.glob("*.nextest-list.json")) if RUST_ARTIFACT.fullmatch(name)
+                      else any(path.parent.parent.name == "test-catalogs" for path in files))
+            resulted = any(pattern.fullmatch(path.name) for path in files for pattern in RESULT_NAMES)
+            lacking = [what for what, held in (("test list or catalog", listed), ("results file", resulted)) if not held]
+            if lacking:
+                problems.append(f"{uid} {how}, but its {name} holds no {' and no '.join(lacking)}, so no test is "
+                                "removed")
+    return problems
 
 
 # --- the command line ---------------------------------------------------------------------------------------------------

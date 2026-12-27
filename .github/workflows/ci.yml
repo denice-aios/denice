@@ -2163,7 +2163,10 @@ jobs:
     # gpu-linux, gpu-windows: their hardware runs' results (hardware-tests-<rid>.json, desktop-capability.yml) count too: a
     # GPU unit run here, its own uploads; a proven one, its proof's artifact the plan pinned, read in place by its id.
     needs: [prepare, plan, work-check, restore, version, macos, windows, linux, target-tests, rust-gate, gpu-linux, gpu-windows]
-    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
+    # The plan names the evidence the ledger requires (eng/test-ledger.py --plan-units), and a restore that did not succeed
+    # leaves a proven leg's evidence missing: the ledger is not built from a partial set (the gate fails on either). The
+    # restore job is skipped only when the plan restores nothing.
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -2284,7 +2287,7 @@ jobs:
           retention-days: 90
 
   gate:
-    needs: [plan, work-check, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks, ledger]
+    needs: [plan, work-check, restore, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks, ledger]
     if: always() && github.event_name != 'workflow_dispatch'
     name: gate
     runs-on: ubuntu-latest
@@ -2303,6 +2306,7 @@ jobs:
           STAGE: ${{ needs.plan.outputs.stage }}
           PLAN: ${{ needs.plan.result }}
           WORK_CHECK: ${{ needs.work-check.result }}
+          RESTORE: ${{ needs.restore.result }}
           LEDGER: ${{ needs.ledger.result }}
           # Every unit the plan considered, whether it ran here (scheduled) and its reused proof (hit), and this run's jobs.
           UNITS: ${{ needs.plan.outputs.units }}
@@ -2327,6 +2331,14 @@ jobs:
             echo "::error::work-check did not succeed ($WORK_CHECK): its summary names each issue, the broken rule and the correction"
             exit 1
           fi
+          # The reused units' evidence (the restore job): a reused unit passes on its proof alone below, so a restore that
+          # did not succeed fails here. It is skipped only when the plan, which succeeded, restores nothing.
+          case "$RESTORE" in
+            success|skipped) verdict unit restore PASS "$RESTORE" "ran here" ;;
+            *) verdict unit restore FAIL "$RESTORE" "ran here"
+               echo "::error::restore did not succeed ($RESTORE): a reused unit's evidence is missing from this run"
+               exit 1 ;;
+          esac
           # The test ledger (the ledger job): this build's test history, complete or the run fails; never a warning.
           if [ "$LEDGER" = success ]; then verdict unit ledger PASS success "ran here"; else
             verdict unit ledger FAIL "$LEDGER" "ran here"
