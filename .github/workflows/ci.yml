@@ -2745,14 +2745,22 @@ jobs:
         with:
           pattern: evidence-*
           path: evidence-artifacts
-      - name: Download this attempt's GPU hardware runs' test results (the release refuses any not-run among them)
-        # Each hardware-tests-<rid>-<attempt> artifact lands in its own subdir of evidence-artifacts, where release.py
-        # record reads every hardware-tests-*.json (eng/work/release.py hardware_results). The packaging step takes only
-        # evidence-<build> folders, so these are not packed into evidence.zip.
+      - name: Download the GPU hardware runs' test results (each attempt's, and a reused GPU proof's as restored)
+        # Each hardware-tests-<rid>-<attempt> artifact lands in its own subdir of evidence-artifacts: this run's, one per
+        # attempt that ran the hardware fixtures, and a reused GPU unit's, restored from its proof's run and attempt (the
+        # plan's pinned artifact, with origin.json). release.py record takes those of the GPU units this attempt's plan
+        # ran or reused, each run its own entry in the record (eng/work/release.py hardware_entries). The packaging step
+        # takes only evidence-<build> folders, so these are not packed into evidence.zip.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: hardware-tests-*-${{ github.run_attempt }}
+          pattern: hardware-tests-*
           path: evidence-artifacts
+      - name: Download the plan (which GPU units this attempt ran or reused)
+        # One ci-plan-<attempt> folder per attempt that planned; release.py record reads the newest, at most this attempt.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-plan-*
+          path: plan-artifacts
       - name: Download the test ledger the ledger job built (the release consumes exactly that file)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2908,7 +2916,8 @@ jobs:
           set -euo pipefail
           python3 -IB eng/work/release.py record --branch "$GITHUB_REF_NAME" --tag "$TAG" --version "$DENICE_ASSET_VERSION" \
             --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --dist dist --coverage coverage-artifacts --evidence evidence-artifacts | tee -a "$GITHUB_STEP_SUMMARY"
+            --dist dist --coverage coverage-artifacts --evidence evidence-artifacts --plan plan-artifacts \
+            | tee -a "$GITHUB_STEP_SUMMARY"
           cosign sign-blob --yes --bundle dist/release-record.json.cosign.bundle dist/release-record.json
           python3 -IB eng/work/release.py verify --record dist/release-record.json \
             --bundle dist/release-record.json.cosign.bundle --dist dist \
@@ -2944,7 +2953,19 @@ jobs:
           # Each target's Rust test results, exactly the files the signed release record lists (none until the Rust
           # gate runs its tests under nextest and its CI units are marked tests: true).
           RUST_TESTS=()
-          while IFS= read -r file; do RUST_TESTS+=("$file"); done < <(jq -r '(.rust_tests // {}) | .[] | .file' release-record.json)
+          while IFS= read -r file; do RUST_TESTS+=("$file"); done < <(jq -r '(.rust_tests // {}) | .[] | .file' dist/release-record.json)
+          # Each GPU hardware run's test results the signed release record lists (one per run and attempt it used).
+          HARDWARE_TESTS=()
+          while IFS= read -r file; do HARDWARE_TESTS+=("$file"); done < <(jq -r '(.hardware_tests // {}) | .[] | .[] | .file' dist/release-record.json)
+          # The recordings the signed record lists, each with its sidecar (and the build log's .txt): this build's own
+          # diagnostic when its sidecar proves it standalone, and each delivered Feature's approved take
+          # (eng/work/release.py build_log, uat_recordings). Any other diagnostics-<os> file the packaging step copied,
+          # such as a pending Feature recording, is never uploaded.
+          RECORDINGS=()
+          while IFS= read -r video; do
+            RECORDINGS+=("$video" "${video%.mp4}.json")
+            if [ -f "dist/${video%.mp4}.txt" ]; then RECORDINGS+=("${video%.mp4}.txt"); fi
+          done < <(jq -r '(.recordings // [])[] | .asset' dist/release-record.json)
           {
             printf 'Channel: %s\n\n' "$CHANNEL_LINE"
             if [ "$DENICE_MACOS_SIGNING" = test ] && [ "$DENICE_WINDOWS_SIGNING" = test ]; then
@@ -2978,9 +2999,7 @@ jobs:
             "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe.cosign.bundle \
             install.sh \
             evidence.zip \
-            diagnostics-*.mp4 \
-            diagnostics-*.txt \
-            diagnostics-*.json \
+            ${RECORDINGS[@]+"${RECORDINGS[@]}"} \
             release-record.json \
             release-record.json.cosign.bundle \
             coverage-*.json \
@@ -2988,6 +3007,7 @@ jobs:
             tests-*.json \
             test-ledger.json \
             ${RUST_TESTS[@]+"${RUST_TESTS[@]}"} \
+            ${HARDWARE_TESTS[@]+"${HARDWARE_TESTS[@]}"} \
             ${CERTS[@]+"${CERTS[@]}"} \
             ${TRUST[@]+"${TRUST[@]}"}
 

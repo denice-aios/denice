@@ -30,7 +30,9 @@ TAG = "0.2.117-pre-release"
 RELEASE = f"{REPOSITORY}/releases/{TAG}/"
 RUN, ATTEMPT, EARLIER_RUN = 51172792938, 2, 51156049455
 ATTEMPT_FOLDER = f"{REPOSITORY}/runs/{RUN}/{ATTEMPT}/"
-RELEASE_FILES = ["coverage-linux-x64.json", "diagnostics-linux.json", "release-record.json",
+# A delivered Feature's approved recording the release publishes beside this build's own (eng/work/release.py UAT_ASSET).
+TAKE = "diagnostics-linux-" + "d" * 12
+RELEASE_FILES = ["coverage-linux-x64.json", f"{TAKE}.json", "diagnostics-linux.json", "release-record.json",
                  "release-record.json.cosign.bundle", "releases.json", "releases.json.cosign.bundle",
                  "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
 ATTEMPT_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "diagnostics-linux.json",
@@ -110,8 +112,9 @@ class ReleaseTests(ArchiveTests):
         self.dist.mkdir()
         for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-v0.2.117-pre-release+abc1234-linux-x64.zip.sha256",
                      "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe", "evidence.zip", "diagnostics-linux.mp4",
-                     "diagnostics-linux.txt", "install.sh", "denice-windows-public.cer"):
+                     "diagnostics-linux.txt", "install.sh", "denice-windows-public.cer", f"{TAKE}.mp4"):
             (self.dist / name).write_text(f"{name} contents\n", encoding="utf-8")
+        write_json(self.dist / f"{TAKE}.json", {"os": "linux", "result": "PASS", "features": [410]})
         write_json(self.dist / "coverage-osx-x64.json", {"target": "osx-x64"})
         (self.dist / "versions" / TAG).mkdir(parents=True)
         (self.dist / "versions" / TAG / "SHA256SUMS").write_text("layout\n", encoding="utf-8")
@@ -128,7 +131,9 @@ class ReleaseTests(ArchiveTests):
                        "rust_coverage": {"linux-x64": entry("rust-coverage-linux-x64.json", covered=1, testable=2)},
                        "test_ledger": entry("test-ledger.json"),
                        "recordings": [{"os": "linux", "asset": "diagnostics-linux.mp4",
-                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4")}],
+                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4")},
+                                      {"os": "linux", "asset": f"{TAKE}.mp4", "sha256": sha256(self.dist / f"{TAKE}.mp4"),
+                                       "features": [410], "source": {"run": EARLIER_RUN, "attempt": 1, "head": "c" * 40}}],
                        "evidence": {"asset": "evidence.zip", "sha256": sha256(self.dist / "evidence.zip")}}
         write_json(self.dist / "release-record.json", self.record)
         (self.dist / "release-record.json.cosign.bundle").write_text("record bundle\n", encoding="utf-8")
@@ -147,7 +152,7 @@ class ReleaseTests(ArchiveTests):
         self.assertEqual(sorted(selection.files), RELEASE_FILES)
         refused = dict(selection.refused)
         for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe",
-                     "evidence.zip", "diagnostics-linux.mp4", "diagnostics-linux.txt"):
+                     "evidence.zip", "diagnostics-linux.mp4", "diagnostics-linux.txt", f"{TAKE}.mp4"):
             self.assertEqual(refused[name], "a binary, video or log, kept out of Azure")
         self.assertEqual(refused["versions"], "a folder, such as an install layout")
         self.assertEqual(refused["coverage-osx-x64.json"], "not named by the signed release record")
@@ -178,6 +183,17 @@ class ReleaseTests(ArchiveTests):
                 self.assertIn(f"PROBLEM {name}", output)
                 self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG} is not in the archive", output)
                 self.assertEqual(self.calls(), [])
+
+    def test_an_approved_take_without_its_sidecar_or_with_another_system_s_uploads_nothing(self):
+        (self.dist / f"{TAKE}.json").unlink()
+        code, output = self.release()
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"PROBLEM {TAKE}.json is not in {self.dist}; nothing is uploaded.", output)
+        write_json(self.dist / f"{TAKE}.json", {"os": "windows"})
+        code, output = self.release()
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"PROBLEM {TAKE}.json does not record os linux.", output)
+        self.assertEqual(self.calls(), [])
 
     def test_a_file_unlike_the_record_a_list_without_the_tag_or_a_result_without_its_origin_uploads_nothing(self):
         (self.dist / "coverage-linux-x64.json").write_text("changed after signing\n", encoding="utf-8")
@@ -246,6 +262,49 @@ class ReleaseTests(ArchiveTests):
                       output)
         self.assertEqual(self.blobs(), {})
 
+
+    def hardware_runs(self):
+        """Two GPU hardware runs of linux-x64 the record lists (eng/work/release.py hardware_entries): this build's
+        attempt 2, and attempt 1, each its own file named for its run and attempt; {name: entry}."""
+        entries = {}
+        for attempt in (1, 2):
+            name = f"hardware-tests-linux-x64-{RUN}-{attempt}.json"
+            write_json(self.dist / name, {"schema": 1, "target": "linux-x64", "run": {"id": RUN, "attempt": attempt},
+                                          "tests": [{"method": "M", "outcome": "passed", "runs": {"hardware": {}}}]})
+            entries[name] = {"file": name, "sha256": sha256(self.dist / name), "runs": ["hardware"],
+                             "origin": {"run": RUN, "attempt": attempt, "sha": "b" * 40}, "counts": {"passed": 1}}
+        self.record["hardware_tests"] = {"linux-x64": list(entries.values())}
+        write_json(self.dist / "release-record.json", self.record)
+        return entries
+
+    def test_each_hardware_run_the_record_lists_is_archived_apart_under_its_name(self):
+        """A release that used compact hardware results includes them in its signed record and Azure copy, preserving
+        the target, source build and attempt of each and keeping separate runs distinguishable; the repository owner
+        approved this rule as written."""
+        names = sorted(self.hardware_runs())
+        code, output = self.release()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(sorted(self.blobs()), sorted(RELEASE + name for name in RELEASE_FILES + names))
+        self.assert_no_media()
+
+    def test_a_hardware_run_unlike_the_record_or_its_name_uploads_nothing(self):
+        for case, spoil, problem in (
+                ("changed after signing", lambda entries, name: (self.dist / name).write_text("changed\n", encoding="utf-8"),
+                 "does not match the record"),
+                ("another attempt in its origin", lambda entries, name: entries[name]["origin"].update(attempt=3),
+                 "which does not name its target and the run and attempt that produced it."),
+                ("not in dist", lambda entries, name: (self.dist / name).unlink(), "which the record lists, is not in")):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                entries = self.hardware_runs()
+                name = sorted(entries)[0]
+                spoil(entries, name)
+                write_json(self.dist / "release-record.json", self.record)
+                code, output = self.release()
+                self.assertEqual(code, 1, output)
+                self.assertIn(problem, output)
+                self.assertEqual(self.calls(), [])
 
 class PreflightTests(ArchiveTests):
     def test_every_preflight_creates_a_new_probe_blob(self):

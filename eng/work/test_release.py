@@ -3,6 +3,7 @@
 GitHub replaced by eng/work/test_validate.py's FakeGitHub, and the record's check with the local cosign and a throwaway
 key (nothing is uploaded to a transparency log).
 Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, and cosign on PATH)."""
+import hashlib
 import importlib
 import io
 import json
@@ -24,8 +25,8 @@ test_validate = importlib.import_module("test_validate")
 test_workitem = importlib.import_module("test_workitem")
 validate = importlib.import_module("validate")
 workitem = importlib.import_module("workitem")
-History, merged, node, approved, rules, GOOD_BODY = (test_validate.History, test_validate.merged, test_validate.node,
-                                                     test_validate.approved, test_validate.rules, test_validate.GOOD_BODY)
+merged, node, approved, rules, GOOD_BODY = (test_validate.merged, test_validate.node, test_validate.approved,
+                                            test_validate.rules, test_validate.GOOD_BODY)
 TABS, TASK, BUG = test_workitem.TABS, test_workitem.TASK, test_workitem.BUG
 
 RUN, ATTEMPT = 5170123456, 2
@@ -59,13 +60,17 @@ Verification: The release-proof job runs the installer on win-arm64.
 class ReleaseGitHub(test_validate.FakeGitHub):
     """FakeGitHub with GitHub's answers for the workflow run attempts a release checks restored evidence against
     (actions/runs/<run>/attempts/<attempt>): self.attempts {(run, attempt): head_sha}; any other attempt does not exist.
-    Each read is logged in self.reads."""
+    Each attempt read is logged in self.reads. And the diagnostics artifacts a release downloads approved recordings
+    from: self.artifacts {run: [GitHub's artifact entries]} (actions/runs/<run>/artifacts?name=<name>) and self.zips
+    {artifact id: {member: bytes}} (artifact_members)."""
 
     def __init__(self, *nodes, **options):
         super().__init__(*nodes, **options)
-        self.attempts, self.reads = {}, []
+        self.attempts, self.reads, self.artifacts, self.zips, self.downloaded = {}, [], {}, {}, []
 
     def rest(self, path, what):
+        if match := re.fullmatch(r"actions/runs/(\d+)/artifacts\?name=([a-z-]+)&per_page=100", path):
+            return {"artifacts": [entry for entry in self.artifacts.get(int(match[1]), []) if entry["name"] == match[2]]}
         match = re.fullmatch(r"actions/runs/(\d+)/attempts/(\d+)", path)
         assert match, path
         self.reads.append(path)
@@ -74,11 +79,54 @@ class ReleaseGitHub(test_validate.FakeGitHub):
             raise validate.Unreadable(f"could not read {what} from GitHub: gh: Not Found (HTTP 404)")
         return {"id": key[0], "run_attempt": key[1], "head_sha": self.attempts[key], "status": "completed"}
 
+    def artifact_members(self, artifact, wanted=lambda member: member.endswith((".json", ".txt"))):
+        self.downloaded.append(artifact)
+        return {member: content for member, content in self.zips[artifact].items() if wanted(member)}
+
+
+UAT_RUN = 51200000100
+
+
+def uat(github, head, feature=410, systems=("macos", "windows", "linux"), run=UAT_RUN, take="take"):
+    """Feature `feature`'s recording of the pull request head `head` on each system, approved by a maintainer, and the
+    run's diagnostics-<os> artifact that holds it (its sidecar and video); {system: the video's SHA-256}."""
+    digests = {}
+    for number, system in enumerate(systems):
+        video = f"{take} of #{feature} on {system}".encode()
+        digest = hashlib.sha256(video).hexdigest()
+        github.decide(feature, github.record(head, feature, digest=digest, os_name=system, run=run))
+        artifact = run * 10 + number
+        github.artifacts.setdefault(run, []).append({"id": artifact, "name": f"diagnostics-{system}", "expired": False})
+        github.zips[artifact] = {f"diagnostics-{system}.json": json.dumps({
+            "os": system, "script": "diagnostics/restore-tabs.yaml", "features": [feature], "head_sha": head,
+            "result": "PASS", "recording_sha256": digest,
+            "run_id": run, "run_attempt": 1}).encode(), f"diagnostics-{system}.mp4": video,
+            f"diagnostics-{system}.txt": b"PASS"}
+        digests[system] = digest
+    return digests
+
 
 def release_github(history, *nodes):
     github = ReleaseGitHub(*nodes)
     github.commits = history.commits
     return github
+
+
+class History(test_validate.History):
+    """test_validate's History whose base holds this build's diagnostic: diagnostics/this-build naming
+    graphics-crash.yaml, and the script (as the repository does)."""
+
+    def __init__(self):
+        super().__init__()
+        (Path(self.root) / "diagnostics").mkdir()
+        (Path(self.root) / "diagnostics" / "this-build").write_text("graphics-crash.yaml\n")
+        (Path(self.root) / "diagnostics" / "graphics-crash.yaml").write_text("steps:\n  - crash: graphics\n")
+        (Path(self.root) / "diagnostics" / "restore-tabs.yaml").write_text("features: [410]\nsteps: []\n")
+        self.git("add", "diagnostics")
+        self.git("commit", "-q", "-m", "the diagnostics scripts")
+        for branch in validate.PROTECTED_BRANCHES[1:]:
+            self.git("branch", "-f", branch, "working")
+        self.base = self.git("rev-parse", "HEAD")
 
 
 def tabs():
@@ -100,11 +148,12 @@ def approval_of(raw):
 
 
 class Evidence:
-    """The release job's folders for one version: dist with the six install zips, evidence.zip and the macOS recording
-    with its sidecar; one folder per coverage-json-<rid> artifact; one per evidence artifact holding a target's test
-    results; one per evidence-rust-<OS> artifact."""
+    """The release job's folders for one version: dist with the six install zips, evidence.zip and this build's macOS
+    diagnostic recording with its sidecar (written for the release commit, build_log); one folder per coverage-json-<rid>
+    artifact; one per evidence artifact holding a target's test results; one per evidence-rust-<OS> artifact."""
 
     def __init__(self, version):
+        self.build_log_fields = {}
         self.root = Path(tempfile.mkdtemp())
         self.dist, self.coverage, self.evidence = (self.root / name for name in ("dist", "coverage", "evidence"))
         self.dist.mkdir()
@@ -119,12 +168,6 @@ class Evidence:
             (self.evidence / artifact / "rust-coverage-Linux.lcov").write_text("TN:\n")
             self.coverage_record(self.evidence / artifact / f"rust-coverage-{rid}.json", rid)
         (self.dist / "evidence.zip").write_bytes(b"evidence")
-        (self.dist / "diagnostics-macos.mp4").write_bytes(b"a recording")
-        (self.dist / "diagnostics-macos.json").write_text(json.dumps({
-            "os": "macos", "rid": "osx-arm64", "script": "diagnostics/restore-tabs.yaml", "script_blob": "b" * 40,
-            "features": [410], "version": version, "run_id": RUN - 1, "run_attempt": 1, "event": "pull_request",
-            "head_sha": "c" * 40, "checkout_sha": "d" * 40,
-            "recording_sha256": release.file_sha256(self.dist / "diagnostics-macos.mp4"), "result": "PASS"}))
 
     @staticmethod
     def coverage_record(path, rid):
@@ -152,17 +195,56 @@ class Evidence:
                                     "history": "ancestor", "tests": [{"project": "Denice.Tests", "method": "Denice.Tests.T.M0"}]}))
         return path
 
+    def build_log(self, commit, video=b"this build's graphics crash", **fields):
+        """This build's macOS diagnostic as the release job copies it into dist: diagnostics-macos.mp4 and its sidecar
+        (eng/write-diagnostics-sidecar.sh), a standalone diagnostic of `commit` unless `fields` change it."""
+        (self.dist / "diagnostics-macos.mp4").write_bytes(video)
+        (self.dist / "diagnostics-macos.txt").write_text("RESULT: PASS\n")
+        blob = validate.git("rev-parse", f"{commit}:diagnostics/graphics-crash.yaml", what="read the script's blob").strip()
+        (self.dist / "diagnostics-macos.json").write_text(json.dumps({
+            "os": "macos", "rid": "osx-arm64", "script": "diagnostics/graphics-crash.yaml", "script_blob": blob,
+            "features": [], "version": "0.2.104-internal+abc1234", "run_id": RUN, "run_attempt": ATTEMPT, "event": "push",
+            "head_sha": commit, "checkout_sha": commit, "recording_sha256": hashlib.sha256(video).hexdigest(),
+            "result": "PASS", **fields}))
+
     def args(self, commit):
         if not (self.evidence / "test-ledger").exists():
             self.ledger(commit)
+        if not (self.dist / "diagnostics-macos.json").exists():
+            self.build_log(commit, **self.build_log_fields)
+        if not (self.root / "plan").exists():
+            self.plan()
         return ["--dist", str(self.dist), "--coverage", str(self.coverage), "--evidence", str(self.evidence),
-                "--commit", commit, "--run", str(RUN), "--attempt", str(ATTEMPT)]
+                "--plan", str(self.root / "plan"), "--commit", commit, "--run", str(RUN), "--attempt", str(ATTEMPT)]
+
+    def plan(self, units=None, restore=(), attempt=ATTEMPT):
+        """The plan job's plan.json (its ci-plan-<attempt> artifact) the release reads the GPU units it used from:
+        `units` {unit: {scheduled, hit}} (none by default) and `restore`, the artifacts the plan restored."""
+        path = self.root / "plan" / f"ci-plan-{attempt}" / "plan.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"run_id": str(RUN), "run_attempt": str(attempt), "units": units or {},
+                                    "restore": list(restore)}))
 
     def __enter__(self):
         return self
 
     def __exit__(self, *failure):
         shutil.rmtree(self.root)
+
+
+RAN_HERE = {"scheduled": True, "hit": None}
+
+
+def hardware_run(evidence, rid="linux-x64", outcomes=("passed", "passed-on-retry"), attempt=ATTEMPT, origin=None):
+    """A GPU unit's hardware run's results as the release job downloads them: hardware-tests-<rid>-<attempt>, holding
+    hardware-tests-<rid>.json made by this run's `attempt`, or, restored from a proof (`origin`: run, attempt, sha),
+    named for the proof's attempt with origin.json at its root and made by that run's attempt."""
+    run, attempt, sha = origin or (RUN, attempt, None)
+    folder = evidence.evidence / f"hardware-tests-{rid}-{attempt}"
+    Evidence.test_results(folder / f"hardware-tests-{rid}.json", rid, outcomes, run=run, attempt=attempt)
+    if origin:
+        (folder / "origin.json").write_text(json.dumps({"run": run, "attempt": attempt, "sha": sha}))
+    return folder / f"hardware-tests-{rid}.json"
 
 
 def restore(evidence, artifact, rid, origin):
@@ -188,17 +270,25 @@ def alpha(history, *nodes):
     """fast's first Alpha after 0.2.100-internal: Task #411's separate pull request #470 and the Feature's #482 merge into
     working, and the promotion #500 brings them to fast."""
     history.git("tag", "0.2.100-internal", history.base)
-    test_validate.working_with(history, merged(470, TASK_BODY), merged(482, FEATURE_BODY))
+    heads = test_validate.working_with(history, merged(470, TASK_BODY), merged(482, FEATURE_BODY))
     history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
-    return release_github(history, *nodes)
+    github = release_github(history, *nodes)
+    if 410 in github.nodes:
+        github.uat_head = heads[-1]
+        uat(github, heads[-1])
+    return github
 
 
 class Record(unittest.TestCase):
     def test_the_feature_is_delivered_and_its_task_is_history(self):
         """The specification's acceptance case: the record lists #410 under delivered and #411 under history."""
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
-            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            github = alpha(history, *tabs())
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
             commit, tree = history.tip("fast"), history.git("rev-parse", "fast^{tree}")
+            video = release.file_sha256(evidence.dist / "diagnostics-macos.mp4")
+            takes = {entry["asset"]: release.file_sha256(evidence.dist / entry["asset"]) for entry in document["recordings"]} if code == 0 else {}
+            approved_takes = {take["os"]: take["recording_sha256"] for take in github.recorded[github.uat_head]}
             tests_sha = release.file_sha256(evidence.dist / "tests-linux-x64.json") if code == 0 else None
             ledger_sha = release.file_sha256(evidence.dist / "test-ledger.json") if code == 0 else None
         self.assertEqual(code, 0, out)
@@ -222,8 +312,15 @@ class Record(unittest.TestCase):
             "origin": {"run": RUN, "attempt": ATTEMPT, "sha": commit},
             "counts": {"passed": 1, "passed-on-retry": 1, "skipped": 1}})
         self.assertEqual(document["recordings"], [{
-            "os": "macos", "asset": "diagnostics-macos.mp4", "sha256": document["recordings"][0]["sha256"],
-            "features": [410], "source": {"run": RUN - 1, "attempt": 1, "head": "c" * 40}}])
+            "os": "macos", "asset": "diagnostics-macos.mp4", "sha256": video, "features": [],
+            "source": {"run": RUN, "attempt": ATTEMPT, "head": commit}}] + [{
+            "os": system, "asset": f"diagnostics-{system}-{approved_takes[system][:12]}.mp4", "sha256": approved_takes[system],
+            "features": [410], "source": {"run": UAT_RUN, "attempt": 1, "head": github.uat_head}}
+            for system in ("linux", "macos", "windows")],
+            "this build's standalone diagnostic for the build log, then #410's approved take on each system, each in the "
+            "existing entry shape")
+        self.assertEqual(takes, {entry["asset"]: entry["sha256"] for entry in document["recordings"]},
+                         "each published video is the file its entry names")
         self.assertEqual(document["evidence"]["asset"], "evidence.zip")
         self.assertEqual(sorted(document["rust_coverage"]), ["linux-arm64", "osx-arm64", "win-x64"])
         self.assertEqual(document["test_ledger"], {"file": "test-ledger.json", "sha256": ledger_sha,
@@ -234,12 +331,17 @@ class Record(unittest.TestCase):
         fast's Alpha 0.2.104-internal) and adds its own fix for Bug #450, which its Work: block names."""
         with History() as history, Evidence("0.2.117-pre-release+abc1234") as evidence:
             history.git("tag", "0.2.100-pre-release", history.base)
-            test_validate.working_with(history, merged(482, GOOD_BODY))
+            head = test_validate.working_with(history, merged(482, GOOD_BODY))[0]
             history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
             history.git("tag", "0.2.104-internal", history.tip("fast"))
             own = history.head(history.tip("fast"), "the installer fix made during the promotion")
             history.merge("dev", own, merged(501, FIX_BODY, base="dev"))
-            code, out, document = record(history, release_github(history, *tabs(), fix()), "dev", "0.2.117-pre-release", evidence)
+            github = release_github(history, *tabs(), fix())
+            uat(github, head)
+            code, out, document = record(history, github, "dev", "0.2.117-pre-release", evidence)
+        self.assertEqual([(entry["os"], entry["features"]) for entry in document["recordings"]],
+                         [("macos", []), ("linux", [410]), ("macos", [410]), ("windows", [410])],
+                         "the take approved on the pull request carried through fast is published")
         self.assertEqual(code, 0, out)
         self.assertIn("Previous beta release: 0.2.100-pre-release", out, "an Alpha tag is never a Beta's previous release")
         self.assertEqual([(entry["issue"], entry["prs"]) for entry in document["delivered"]], [(410, [482]), (450, [501])])
@@ -516,8 +618,7 @@ class Record(unittest.TestCase):
         gate." not-run (eng/test-results.py: its run selected it and reported nothing) fails the release, in a target's
         tests or Rust tests or a GPU hardware run's results; a method no run selected has no entry and passes."""
         found = release.release_targets()
-        hardware = lambda e, outcomes: Evidence.test_results(e.evidence / "evidence-linux" / "evidence" /
-                                                             "hardware-tests-linux-x64.json", "linux-x64", outcomes)
+        hardware = lambda e, outcomes: (e.plan({"gpu-linux": RAN_HERE}), hardware_run(e, outcomes=outcomes))
         for name, change, wanted in (
                 ("not-run in a target's tests",
                  lambda e: Evidence.test_results(e.evidence / found.tests["osx-x64"] / "evidence/tests-osx-x64.json",
@@ -553,15 +654,228 @@ class Record(unittest.TestCase):
         for enforcement, code_wanted, prefix in ((ENFORCED, 1, "PROBLEM"), (None, 0, "NOTE")):
             with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
                 history.git("tag", "0.2.100-internal", history.base)
-                test_validate.working_with(history, merged(482, broken.replace("- #410 completes  tabs-r1 tabs-r3",
-                                                                               "- #410 completes  tabs-r1 tabs-r3\n- #411 completes")))
+                head = test_validate.working_with(history, merged(482, broken.replace(
+                    "- #410 completes  tabs-r1 tabs-r3", "- #410 completes  tabs-r1 tabs-r3\n- #411 completes")))[0]
                 history.merge("fast", history.tip("working"), merged(500, "Promote working to fast", base="fast"))
-                code, out, _ = record(history, release_github(history, *tabs()), "fast", "0.2.104-internal", evidence, enforcement)
+                github = release_github(history, *tabs())
+                uat(github, head)
+                code, out, _ = record(history, github, "fast", "0.2.104-internal", evidence, enforcement)
             self.assertEqual(code, code_wanted, out)
             self.assertIn(f"{prefix} PR #482: The description needs an \"Impact:\" line", out)
 
 
 COSIGN = shutil.which("cosign")
+
+
+LINUX_ONLY = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+KEEP_BODY = """Keep the scroll position
+
+Work:
+- #420 completes
+
+Impact: Each tab reopens where it was scrolled to.
+Verification: ScrollTests on Linux.
+"""
+
+
+class BuildLog(unittest.TestCase):
+    """This build's own diagnostic is published for the build log, under its existing names and record entry, only when
+    its sidecar proves it is a standalone diagnostic of this build; anything else stays out, with the reason."""
+
+    def run_release(self, **fields):
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            evidence.build_log_fields = fields
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            commit = history.tip("fast")
+        return code, out, document, commit
+
+    def test_a_standalone_diagnostic_of_this_build_is_published(self):
+        code, out, document, commit = self.run_release()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(entry["asset"], entry["features"], entry["source"]["head"]) for entry in document["recordings"]
+                          if not entry["features"]], [("diagnostics-macos.mp4", [], commit)])
+
+    def test_anything_else_is_not_published(self):
+        for name, fields, why in (
+                ("a pending Feature recording", {"features": [410], "script": "diagnostics/restore-tabs.yaml"},
+                 "it is a pending recording of Feature [410], which packaging never publishes"),
+                ("another script", {"script": "diagnostics/restore-tabs.yaml"},
+                 "its script 'diagnostics/restore-tabs.yaml' is not diagnostics/graphics-crash.yaml, the script "
+                 "diagnostics/this-build names"),
+                ("another blob", {"script_blob": "0" * 40}, "its script's blob '" + "0" * 40 + "' is not "
+                 "diagnostics/graphics-crash.yaml's at"),
+                ("another build", {"head_sha": "c" * 40},
+                 f"it is a recording of '{'c' * 40}', not of this build's commit"),
+                ("another video", {"recording_sha256": "f" * 64},
+                 "diagnostics-macos.mp4 has sha256:")):
+            with self.subTest(name):
+                code, out, document, _ = self.run_release(**fields)
+                self.assertEqual(code, 0, out)
+                self.assertEqual([entry["asset"] for entry in document["recordings"] if not entry["features"]], [],
+                                 "nothing is published for the build log")
+                self.assertNotIn("diagnostics-macos.mp4", [entry["asset"] for entry in document["recordings"]])
+                self.assertIn(f"NOTE diagnostics-macos.json: not published as this build's diagnostic, because {why}", out)
+
+
+class UatRecordings(unittest.TestCase):
+    """Each delivered Feature's approved UAT take on every system it supports must still be on GitHub and be exactly
+    the approved file, and is published from its artifact under diagnostics-<os>-<12 hex>; any other case fails the
+    release. Never replaced by a fresh take or an earlier one."""
+
+    def run_release(self, change=None, nodes=None):
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            github = alpha(history, *(nodes or tabs()))
+            if change:
+                change(github, history)
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+            dist = sorted(path.name for path in evidence.dist.iterdir())
+        return code, out, document, dist, github
+
+    def test_approved_takes_are_verified_and_published_with_their_sidecars(self):
+        code, out, document, dist, github = self.run_release()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(github.downloaded), [UAT_RUN * 10 + n for n in range(3)], "each take's artifact is read")
+        digests = {take["os"]: take["recording_sha256"][:12] for take in github.recorded[github.uat_head]}
+        self.assertEqual([name for name in dist if name.startswith("diagnostics-")], sorted(
+            ["diagnostics-macos.json", "diagnostics-macos.mp4", "diagnostics-macos.txt"]
+            + [f"diagnostics-{system}-{digests[system]}.{kind}" for system in digests for kind in ("json", "mp4")]))
+        self.assertEqual({key for entry in document["recordings"] for key in entry},
+                         {"os", "asset", "sha256", "features", "source"}, "the existing entry shape, nothing added")
+
+    def test_an_expired_approved_take_fails_naming_the_feature_system_and_hash(self):
+        def expire(github, history):
+            for entry in github.artifacts[UAT_RUN]:
+                entry["expired"] = entry["name"] == "diagnostics-windows"
+        code, out, document, _, _ = self.run_release(expire)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"PROBLEM Feature #410's approved Windows recording sha256:[0-9a-f]{64} \(run 51200000100 "
+                              r"attempt 1\) is no longer on GitHub: run 51200000100 has no live diagnostics-windows artifact "
+                              r"holding it \(expired or missing\)\. Rerun the script and get the replacement approved")
+        self.assertIsNone(document, "nothing is written")
+
+    def test_a_take_of_another_attempt_is_not_the_approved_one(self):
+        def other_attempt(github, history):
+            sidecar = json.loads(github.zips[UAT_RUN * 10]["diagnostics-macos.json"])
+            github.zips[UAT_RUN * 10]["diagnostics-macos.json"] = json.dumps(dict(sidecar, run_attempt=2)).encode()
+        code, out, document, _, _ = self.run_release(other_attempt)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"Feature #410's approved macOS recording sha256:[0-9a-f]{64} \(run 51200000100 attempt 1\) "
+                              r"is no longer on GitHub")
+
+    def test_a_video_that_is_not_the_approved_one_fails(self):
+        def swap(github, history):
+            github.zips[UAT_RUN * 10 + 2]["diagnostics-linux.mp4"] = b"another video"
+        code, out, document, _, _ = self.run_release(swap)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"the video in artifact {UAT_RUN * 10 + 2} has sha256:{hashlib.sha256(b'another video').hexdigest()}, "
+                      "not the approved hash. Never release with a recording that is not the approved one.", out)
+        self.assertRegex(out, r"Feature #410's approved Linux recording sha256:[0-9a-f]{64}")
+        self.assertIsNone(document)
+
+    def test_an_artifact_without_the_video_fails(self):
+        def drop(github, history):
+            del github.zips[UAT_RUN * 10 + 1]["diagnostics-windows.mp4"]
+        code, out, document, _, _ = self.run_release(drop)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"artifact {UAT_RUN * 10 + 1} holds its sidecar but not its video.", out)
+
+    def test_a_missing_or_rejected_take_fails(self):
+        def missing(github, history):
+            github.recorded[github.uat_head] = [take for take in github.recorded[github.uat_head] if take["os"] != "windows"]
+
+        def rejected(github, history):
+            github.decide(410, next(take["recording_sha256"] for take in github.recorded[github.uat_head]
+                                    if take["os"] == "linux"), "rejected", reason="the third tab is missing")
+        for change, wanted in ((missing, "#410: UAT needs a Windows recording of this change."),
+                               (rejected, "UAT rejected the Linux recording sha256:")):
+            with self.subTest(wanted):
+                code, out, document, _, _ = self.run_release(change)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"PROBLEM The release cannot verify Feature #410's approved UAT recordings: ", out)
+                self.assertIn(wanted, out)
+
+    def test_only_the_declared_script_s_take_is_the_feature_s_uat(self):
+        """#410 declares diagnostics/restore-tabs.yaml; another script that also names #410 is never its UAT. (2a) That
+        script's approved take alone does not satisfy #410 on macOS; (2b) a newer unapproved take of it beside the
+        declared script's approved take still passes; (2c) a newer unapproved take of the declared script fails though
+        the other script's take is approved. (1) Another Feature's script in a newer run changes nothing for #410."""
+        extra = "diagnostics/tabs-extra.yaml"
+
+        def other_script_only(github, history):
+            for take in github.recorded[github.uat_head]:
+                if take["os"] == "macos":
+                    take["script"] = extra
+
+        def other_unapproved(github, history):
+            github.record(github.uat_head, 410, digest="e" * 64, os_name="macos", run=UAT_RUN + 1, script=extra)
+
+        def declared_unapproved(github, history):
+            github.decide(410, github.record(github.uat_head, 410, digest="f" * 64, os_name="macos", run=UAT_RUN + 1,
+                                             script=extra))
+            github.record(github.uat_head, 410, digest="e" * 64, os_name="macos", run=UAT_RUN + 2)
+
+        def another_feature(github, history):
+            github.record(github.uat_head, 999, digest="9" * 64, os_name="macos", run=UAT_RUN + 1,
+                          script="diagnostics/keep-scroll.yaml")
+        code, out, document, _, _ = self.run_release(other_script_only)
+        self.assertEqual(code, 1, "(2a)")
+        self.assertIn("The release cannot verify Feature #410's approved UAT recordings: #410: UAT needs a macOS "
+                      "recording of this change. Run diagnostics/restore-tabs.yaml on macOS", out)
+        code, out, document, _, _ = self.run_release(other_unapproved)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(entry["source"]["run"] for entry in document["recordings"] if entry["features"]),
+                         [UAT_RUN] * 3, "(2b) the declared script's approved takes")
+        code, out, _, _, _ = self.run_release(declared_unapproved)
+        self.assertEqual(code, 1, "(2c)")
+        self.assertIn(f"approve the macOS recording sha256:{'e' * 12}… (macOS, run {UAT_RUN + 2})", out)
+        code, out, _, _, _ = self.run_release(another_feature)
+        self.assertEqual(code, 0, f"(1) {out}")
+
+    def test_a_later_unapproved_take_is_never_replaced_by_an_earlier_approved_one(self):
+        """The newest take of the finishing pull request is current (work-check's rule); with no approval the release
+        fails, and does not fall back to the approved earlier take."""
+        def retake(github, history):
+            github.record(github.uat_head, 410, digest="e" * 64, os_name="macos", run=UAT_RUN + 1)
+        code, out, document, _, _ = self.run_release(retake)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"The release cannot verify Feature #410's approved UAT recordings: #410: UAT is waiting for a "
+                      f"maintainer or administrator to approve the macOS recording sha256:{'e' * 12}… (macOS, run "
+                      f"{UAT_RUN + 1})", out)
+
+    def test_a_feature_without_its_finishing_pull_request_in_the_range_fails(self):
+        with History() as history:
+            github = release_github(history, *tabs())
+            findings = release.Findings()
+            published = release.uat_recordings(github, [{"type": "Feature", "issue": 410}], [], validate.Brought(),
+                                               history.root, findings)
+        self.assertEqual(published, [])
+        self.assertEqual(findings.problems, ["#410: the release finds no pull request in its range that finished Feature "
+                                             "#410, so it cannot find the recordings approved for it. Never release a "
+                                             "Feature without its approved UAT recordings."])
+
+    def test_two_features_each_need_their_own_approved_take(self):
+        keep = approved(node(420, "Feature", LINUX_ONLY.replace("tabs-r", "keep-r"), title="Keep the scroll position",
+                             work_approval="Approved"))
+
+        def second(github, history, approve=True):
+            history.git("checkout", "-q", "working")
+            head = test_validate.working_with(history, merged(483, KEEP_BODY))[0]
+            history.merge("fast", history.tip("working"), merged(501, "Promote working to fast", base="fast"))
+            github.commits = history.commits
+            uat(github, head, 420, ("linux",), run=UAT_RUN + 5, take="scroll take")
+            if not approve:
+                github.zips[(UAT_RUN + 5) * 10]["diagnostics-linux.mp4"] = b"not the scroll take"
+        code, out, document, _, github = self.run_release(second, (*tabs(), keep))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([entry["issue"] for entry in document["delivered"]], [410, 420])
+        self.assertEqual(sorted((entry["features"], entry["source"]["run"]) for entry in document["recordings"]
+                                if entry["os"] == "linux"), [([410], UAT_RUN), ([420], UAT_RUN + 5)],
+                         "each Feature's own Linux take, under its own name")
+        code, out, _, _, _ = self.run_release(lambda github, history: second(github, history, approve=False), (*tabs(), keep))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"Feature #420's approved Linux recording sha256:[0-9a-f]{64} \(run 51200000105 attempt 1\): "
+                              r"the video in artifact 512000001050 has sha256:")
+        self.assertNotIn("Feature #410's approved", out, "#410's takes still verify")
 
 
 class Verify(unittest.TestCase):
@@ -629,6 +943,116 @@ class Verify(unittest.TestCase):
     def test_a_missing_bundle_cannot_be_read(self):
         self.bundle.unlink()
         self.assertEqual(self.verify()[0], 2)
+
+
+class HardwareResults(unittest.TestCase):
+    """A release that used compact hardware results includes them in its signed record and Azure copy, preserving
+    the target, source build and attempt of each and keeping separate runs distinguishable; the repository owner
+    approved this rule as written. A GPU unit the release's plan
+    ran here or reused brings each run of its hardware results as its own entry: file, hash and origin."""
+    PROOF = (51100000777, 3, "f" * 40)
+
+    def release(self, change, github_change=lambda github: None):
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            github = alpha(history, *tabs())
+            change(evidence)
+            github_change(github)
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+            files = {path.name: release.file_sha256(path) for path in evidence.dist.glob("hardware-tests-*.json")}
+            return code, out, document, files, history.tip("fast")
+
+    def test_a_gpu_leg_that_ran_here_brings_its_results_from_this_run(self):
+        code, out, document, files, commit = self.release(
+            lambda e: (e.plan({"gpu-linux": RAN_HERE}), hardware_run(e)))
+        self.assertEqual(code, 0, out)
+        name = f"hardware-tests-linux-x64-{RUN}-{ATTEMPT}.json"
+        self.assertEqual(document["hardware_tests"], {"linux-x64": [{
+            "file": name, "sha256": files[name], "origin": {"run": RUN, "attempt": ATTEMPT, "sha": commit},
+            "runs": ["p"], "counts": {"passed": 1, "passed-on-retry": 1}}]})
+
+    def test_a_reused_gpu_leg_brings_the_results_of_its_proofs_run_and_attempt(self):
+        run, attempt, sha = self.PROOF
+        restored = {"name": f"hardware-tests-linux-x64-{attempt}", "run_id": str(run), "unit": "gpu-linux",
+                    "from": {"run": run, "attempt": attempt, "sha": sha}, "artifact_id": 17600000001,
+                    "digest": "sha256:" + "1" * 64}
+        hit = {"run_id": str(run), "attempt": str(attempt), "sha": sha}
+        reused = lambda e: (e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}, [restored]),
+                            hardware_run(e, origin=self.PROOF))
+        code, out, document, files, _ = self.release(reused, lambda github: github.attempts.update({(run, attempt): sha}))
+        self.assertEqual(code, 0, out)
+        name = f"hardware-tests-linux-x64-{run}-{attempt}.json"
+        self.assertEqual(document["hardware_tests"]["linux-x64"], [{
+            "file": name, "sha256": files[name], "origin": {"run": run, "attempt": attempt, "sha": sha},
+            "runs": ["p"], "counts": {"passed": 1, "passed-on-retry": 1}}])
+        # The restored folder must name exactly the run, attempt and commit the plan restored it from.
+        other = {**restored, "from": {"run": run, "attempt": attempt, "sha": "e" * 40}}
+        code, out, document, _, _ = self.release(
+            lambda e: (e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}, [other]), hardware_run(e, origin=self.PROOF)),
+            lambda github: github.attempts.update({(run, attempt): sha}))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"hardware-tests-linux-x64-{attempt} names", out)
+        self.assertIsNone(document)
+
+    def test_two_attempts_of_one_target_stay_separate_runs(self):
+        """A rerun that ran the hardware fixtures again: each attempt's run is its own entry and file, and only the
+        newest, the one the gate passed, must pass."""
+        def two(e):
+            e.plan({"gpu-windows": RAN_HERE})
+            hardware_run(e, "win-x64", ("failed", "passed"), attempt=1)
+            hardware_run(e, "win-x64", ("passed", "passed"), attempt=2)
+        code, out, document, files, commit = self.release(two)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(entry["file"], entry["origin"], entry["counts"]) for entry in document["hardware_tests"]["win-x64"]], [
+            (f"hardware-tests-win-x64-{RUN}-1.json", {"run": RUN, "attempt": 1, "sha": commit}, {"failed": 1, "passed": 1}),
+            (f"hardware-tests-win-x64-{RUN}-2.json", {"run": RUN, "attempt": 2, "sha": commit}, {"passed": 2})])
+        self.assertEqual(sorted(files), [f"hardware-tests-win-x64-{RUN}-1.json", f"hardware-tests-win-x64-{RUN}-2.json"])
+        code, out, document, _, _ = self.release(lambda e: (
+            e.plan({"gpu-windows": RAN_HERE}), hardware_run(e, "win-x64", ("passed",), attempt=1),
+            hardware_run(e, "win-x64", ("failed",), attempt=2)))
+        self.assertEqual(code, 1, out)
+        self.assertIn("records 1 failed and 0 unavailable hardware tests on win-x64", out)
+
+    def test_a_used_gpu_leg_without_its_results_fails_the_release(self):
+        run, attempt, sha = self.PROOF
+        restored = {"name": f"hardware-tests-linux-x64-{attempt}", "run_id": str(run), "unit": "gpu-linux",
+                    "from": {"run": run, "attempt": attempt, "sha": sha}, "artifact_id": 1, "digest": "sha256:" + "1" * 64}
+        hit = {"run_id": str(run), "attempt": str(attempt), "sha": sha}
+        for name, change, wanted in (
+                ("ran here", lambda e: e.plan({"gpu-linux": RAN_HERE}),
+                 "gpu-linux ran here, but the release has no hardware results of it for linux-x64."),
+                ("reused, not restored", lambda e: e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}),
+                 f"gpu-linux was reused from run {run} attempt {attempt}, but the release has no hardware results"),
+                ("reused, restored but missing", lambda e: e.plan({"gpu-linux": {"scheduled": False, "hit": hit}}, [restored]),
+                 f"hardware-tests-linux-x64-{attempt}, which the plan restored for gpu-linux, is not among the evidence."),
+                ("the folder without its file", lambda e: (e.plan({"gpu-linux": RAN_HERE}),
+                                                           (e.evidence / f"hardware-tests-linux-x64-{ATTEMPT}").mkdir(parents=True)),
+                 f"hardware-tests-linux-x64-{ATTEMPT} holds no hardware-tests-linux-x64.json")):
+            with self.subTest(name):
+                code, out, document, _, _ = self.release(change)
+                self.assertEqual(code, 1, out)
+                self.assertIn(wanted, out)
+                self.assertIsNone(document, "no record is written")
+
+    def test_a_target_with_no_gpu_leg_has_no_entry(self):
+        """The plan holds gpu-linux but neither ran nor reused it (a stage without it, or results left over in the
+        evidence): no entry, and a hardware file no used unit owns is not carried."""
+        code, out, document, files, _ = self.release(lambda e: (
+            e.plan({"gpu-windows": {"scheduled": False, "hit": None}}), hardware_run(e, "win-x64")))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["hardware_tests"], {})
+        self.assertEqual(files, {})
+
+    def test_the_plan_is_the_newest_attempts_at_most_this_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for attempt, run in ((1, RUN), (2, RUN), (3, RUN)):
+                path = Path(folder, f"ci-plan-{attempt}", "plan.json")
+                path.parent.mkdir()
+                path.write_text(json.dumps({"run_id": str(run), "run_attempt": str(attempt), "units": {}}))
+            self.assertEqual(release.read_plan(folder, RUN, 2)["run_attempt"], "2")
+            with self.assertRaises(validate.Unreadable):
+                release.read_plan(folder, RUN + 1, 2)
+            with self.assertRaises(validate.Unreadable):
+                release.read_plan(Path(folder, "none"), RUN, 2)
 
 
 if __name__ == "__main__":

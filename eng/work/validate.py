@@ -597,17 +597,31 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
 
 
 def check_uat(github, feature, block, head, number, evidence=None):
-    """The UAT problems of the merge that finishes `feature` (section 10). For each system, the current recording is
-    the newest attempt (by its artifact's time) CI made of the change under review (`head`: this pull request's runs or
-    a probe on it) on the system its artifact is named for, whose sidecar names the Feature and whose build contains the
-    change (eng/check-recording.py's feature check), whatever its result: a later failed attempt, or one that produced
-    no video, replaces an earlier approved one. An artifact of the change with no readable sidecar is an attempt whose
-    Features are unknown, so it is current for every Feature on its system until a later attempt replaces it. The
-    decisions are the ones maintainers and administrators recorded on the Feature issue. CI reads both from GitHub,
-    never from Denice.ai."""
+    """The UAT problems of the merge that finishes `feature` (section 10): each system's current recording of the
+    change (current_recordings) must have passed and be approved. The decisions are the ones maintainers and
+    administrators recorded on the Feature issue. CI reads both from GitHub, never from Denice.ai."""
     where = f"pull request #{number}'s runs" if number else "this branch's pull request runs"
     if head is None:
         return [f"#{feature.number}: UAT cannot be checked without the change's head commit."]
+    current = current_recordings(github, feature, head, number, (block.get("demonstration") or {}).get("script"))
+    decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
+    alternative = None
+    if (block.get("demonstration") or {}).get("kind") == "exception":
+        named = (evidence or {}).get(feature.number)
+        alternative = (named, *github.evidence_file(named, head)) if named else None
+    return workitem.uat_problems(feature, block, current, decisions, where, alternative)
+
+
+def current_recordings(github, feature, head, number, script):
+    """{system: attempt}: for each system, the current recording of the change under review (`head`, pull request
+    `number`'s runs or a probe on it), the newest attempt (by its artifact's time) CI made of it on the system its
+    artifact is named for, whose sidecar names the Feature, ran the Feature's declared script (`script`, its approved
+    demonstration.script: another script that names the Feature is never its UAT) and whose build contains the change
+    (eng/check-recording.py's feature check), whatever its result: a later failed attempt, or one that produced no
+    video, replaces an earlier approved one. An artifact of the change with no readable sidecar is an attempt whose
+    Features and script are unknown, so it is current for every Feature on its system until a later attempt replaces
+    it. Work-check judges UAT by these, and the release publishes the approved ones (eng/work/release.py
+    uat_recordings)."""
     since = git("show", "-s", "--format=%cI", head, what=f"read the date of {head}").strip()
     current = {}
     for attempt in github.recordings(head, since):
@@ -617,6 +631,8 @@ def check_uat(github, feature, block, head, number, evidence=None):
                                                                           f"{head}"), "unreadable": None}
                 if check_recording.feature_problems(attempt, feature.number, number or 0, head, workitem.ROOT):
                     continue
+                if attempt.get("script") != script:
+                    continue
                 if attempt.get("os") != attempt["artifact_os"]:
                     attempt = {**attempt, "unreadable": f"its sidecar names system {attempt.get('os')!r}, not "
                                                         f"{attempt['artifact_os']!r}"}
@@ -625,12 +641,7 @@ def check_uat(github, feature, block, head, number, evidence=None):
         held = current.get(attempt["artifact_os"])
         if held is None or instant(attempt["created_at"]) > instant(held["created_at"]):
             current[attempt["artifact_os"]] = attempt
-    decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
-    alternative = None
-    if (block.get("demonstration") or {}).get("kind") == "exception":
-        named = (evidence or {}).get(feature.number)
-        alternative = (named, *github.evidence_file(named, head)) if named else None
-    return workitem.uat_problems(feature, block, current, decisions, where, alternative)
+    return current
 
 
 def first_parent_rows(head, *exclude):

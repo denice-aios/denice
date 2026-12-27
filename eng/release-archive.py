@@ -104,9 +104,11 @@ LIST_BUNDLE = f"{LIST}.cosign.bundle"
 # coverage records, and a system's recording sidecar (eng/write-diagnostics-sidecar.sh), each naming its target or
 # system in the field the file name gives; and the build's test ledger (eng/test-ledger.py), checked by its own shape. A
 # sidecar keeps its probe script's numbered folder (NNN/diagnostics-<os>.json, validate.SIDECAR): the one folder a result
-# file may sit in.
+# file may sit in. A release also publishes each delivered Feature's approved recording with its sidecar,
+# diagnostics-<os>-<12 hex>.json (eng/work/release.py UAT_ASSET), beside this build's own diagnostics-<os>.json.
 RESULT = re.compile(r"(?P<kind>tests|rust-tests|coverage|rust-coverage)-(?P<target>[a-z0-9]+-[a-z0-9]+)\.json"
-                    rf"|{release.validate.SIDECAR.pattern}|(?P<ledger>test-ledger)\.json")
+                    rf"|{release.validate.SIDECAR.pattern}|(?P<ledger>test-ledger)\.json"
+                    r"|diagnostics-(?P<take_os>macos|windows|linux)-[0-9a-f]{12}\.json")
 SCRIPT_FOLDER = re.compile(r"\d{3}")
 # Binaries, installers, videos and logs: never in Azure, whatever the selection says.
 NEVER = (".zip", ".exe", ".mp4", ".txt")
@@ -143,7 +145,8 @@ def shape_problems(path, name):
         return [f"{name} is not readable JSON: {error}"]
     if match["ledger"]:
         return release.test_ledger.shape_problems(document, name)
-    key, want = ("os", match["os"]) if match["os"] else ("target", match["target"])
+    system = match["os"] or match["take_os"]
+    key, want = ("os", system) if system else ("target", match["target"])
     if not isinstance(document, dict) or document.get(key) != want:
         return [f"{name} does not record {key} {want}."]
     return []
@@ -196,8 +199,45 @@ def select_release(dist, listing, tag):
     for name, path in selection.files.items():
         if RESULT.fullmatch(name):
             problems += shape_problems(path, name)
+    select_hardware(record, dist, selection, problems)
     return finish(selection, problems, dist, "the signed release record")
 
+
+
+# A GPU hardware run's results as a release publishes them (eng/work/release.py hardware_entries): one file per run and
+# attempt, named for its target and that run and attempt.
+HARDWARE_RESULT = re.compile(r"hardware-tests-(?P<target>[a-z0-9]+-[a-z0-9]+)-(?P<run>\d+)-(?P<attempt>\d+)\.json")
+
+
+def select_hardware(record, dist, selection, problems):
+    """Adds each GPU hardware run's results the record lists (hardware_tests: {rid: [{file, sha256, origin, ...}]}) to
+    the selection, media-free JSON under the name the record gives it: the target and the run and attempt its name, its
+    origin and its own run block give must agree, and the file must match the record's hash."""
+    for target, runs in sorted((record.get("hardware_tests") or {}).items()):
+        for entry in runs if isinstance(runs, list) else [runs]:
+            entry = entry if isinstance(entry, dict) else {}
+            name, source = str(entry.get("file")), entry.get("origin") if isinstance(entry.get("origin"), dict) else {}
+            match = HARDWARE_RESULT.fullmatch(name)
+            if (match is None or match["target"] != target
+                    or (source.get("run"), source.get("attempt")) != (int(match["run"]), int(match["attempt"]))):
+                problems.append(f"The record's hardware_tests for {target} lists {name}, which does not name its target and "
+                                "the run and attempt that produced it.")
+                continue
+            path = Path(dist) / name
+            if not path.is_file():
+                problems.append(f"{name}, which the record lists, is not in {dist}; nothing is uploaded.")
+                continue
+            if release.file_sha256(path) != entry.get("sha256"):
+                problems.append(f"{name} does not match the record: sha256 {release.file_sha256(path)}, recorded "
+                                f"{entry.get('sha256')}.")
+                continue
+            document = read_json(path)
+            run = document.get("run") if isinstance(document, dict) and isinstance(document.get("run"), dict) else {}
+            if (not isinstance(document, dict) or document.get("target") != target
+                    or (run.get("id"), run.get("attempt")) != (source["run"], source["attempt"])):
+                problems.append(f"{name} does not record target {target} and run {source['run']} attempt {source['attempt']}.")
+                continue
+            selection.files[name] = path
 
 def listed_results(record):
     """Every result file the attempt's record names (eng/ci-record.py results_part); a part it could not read is

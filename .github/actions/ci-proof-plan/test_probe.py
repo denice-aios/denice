@@ -424,15 +424,19 @@ class PullRequestLine(unittest.TestCase):
                     "windows": ["coverage-win-x64", "evidence-windows"], "linux": ["coverage-linux-arm64", "evidence-linux"]}
         self.hits = {uid: ({**hit, "artifacts": recorded.get(uid, [])}, "matching passing proof")
                      for uid in ("macos/osx-arm64", "windows", "linux", "target-tests/linux-x64", "gpu-linux")}
-        self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")
+        self.output_restore = self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")["restore"]
         restored = self.restored_by_unit()
         for uid, names in recorded.items():
             self.assertTrue(self.written["units"][uid]["scheduled"], uid)
             self.assertEqual(sorted(restored[uid]), names, uid)
         # gpu-windows and gpu-linux run here; the windows and linux jobs upload the layouts they read themselves.
         self.assertTrue(self.written["units"]["gpu-windows"]["scheduled"])
-        # A proven unit that does not run here still brings its release artifacts: the recording and the evidence.
-        self.assertEqual(restored["gpu-linux"], ["diagnostics-linux"])
+        # A proven unit that does not run here still brings its release artifacts: the recording, its hardware run's
+        # results (uploaded as hardware-tests-<rid>-<attempt>: the proof's attempt's, with its origin) and the evidence.
+        self.assertEqual(restored["gpu-linux"], ["diagnostics-linux", "hardware-tests-linux-x64-2"])
+        hardware = next(entry for entry in self.output_restore if entry["name"] == "hardware-tests-linux-x64-2")
+        self.assertEqual((hardware["origin_run"], hardware["origin_attempt"], hardware["origin_sha"]), (77, 2, "d" * 40))
+        self.assertEqual(hardware["artifact_id"], FakeActions.of(self.hits).pin(77, "hardware-tests-linux-x64-2")["artifact_id"])
         self.assertIn("evidence-linux-x64", restored["target-tests/linux-x64"])
         kinds = {artifact["name"]: artifact for unit in self.catalog for artifact in unit.get("artifacts", [])}
         for entry in self.written["restore"]:

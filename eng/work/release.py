@@ -4,7 +4,7 @@ publishing push to fast, dev or main ships, written by the release job before th
 cosign, and checked against the push that publishes it.
 
   release.py record --branch <fast|dev|main> --tag <tag> --version <asset version> --commit <sha> --run <id>
-                    --attempt <n> --dist <folder> --coverage <folder> --evidence <folder> [--out <file>]
+                    --attempt <n> --dist <folder> --coverage <folder> --evidence <folder> --plan <folder> [--out <file>]
       write release-record.json (default <dist>/release-record.json) for the push, and copy each coverage record it
       names into the dist folder so the release publishes them beside it
   release.py verify --record <file> --bundle <file> --dist <folder> --commit <sha> --run <id> --attempt <n>
@@ -18,6 +18,7 @@ Exit 0 when nothing is wrong, 1 when the release breaks a rule, 2 when GitHub, g
 """
 import argparse
 from dataclasses import dataclass, field
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -90,9 +91,14 @@ class Targets:
     rust_tests: dict
 
 
+def catalog_units(catalog=CATALOG):
+    """Every CI unit (.github/ci-units.yml)."""
+    return workitem.yaml_tool.read_yaml(Path(catalog).read_text(encoding="utf-8"), str(catalog), validate.Unreadable)
+
+
 def release_targets(catalog=CATALOG):
     """The release's Targets, from the CI units."""
-    units = workitem.yaml_tool.read_yaml(Path(catalog).read_text(encoding="utf-8"), str(catalog), validate.Unreadable)
+    units = catalog_units(catalog)
     by_id = {unit["id"]: unit for unit in units}
 
     def handed(unit, prefix):
@@ -329,11 +335,143 @@ def not_run(document, path):
     return problems
 
 
-def hardware_results(folder, findings):
-    """The GPU hardware runs' results (hardware-tests-<rid>.json, eng/test-results.py) among the evidence: none may
-    record a not-run test."""
-    for path in sorted(Path(folder).glob("**/hardware-tests-*.json")) if Path(folder).is_dir() else []:
-        findings.problems += not_run(read_json(path), path)
+# A GPU unit's hardware run's results (eng/test-results.py), uploaded by each attempt that runs it as
+# hardware-tests-<rid>-<attempt> (desktop-capability.yml): the artifact the CI units mark `attempt: true`.
+HARDWARE = "hardware-tests-"
+# The plan job's artifact, one per attempt that plans (.github/actions/ci-proof-plan/action.yml).
+PLAN = re.compile(r"ci-plan-(\d+)")
+
+
+def hardware_units(catalog=CATALOG):
+    """{GPU unit: (rid, artifact)}: each unit whose hardware run's results go with a release, with its target and the
+    name its hardware-tests-<rid> artifact has before the attempt."""
+    return {unit["id"]: (artifact["name"][len(HARDWARE):], artifact["name"]) for unit in catalog_units(catalog)
+            for artifact in unit.get("artifacts") or [] if artifact.get("attempt") and artifact["name"].startswith(HARDWARE)}
+
+
+def read_plan(folder, run, attempt):
+    """The plan this attempt's jobs ran by: plan.json of the newest attempt, at most this one, that planned (a rerun of
+    failed jobs keeps an earlier attempt's plan), from the ci-plan-<n> artifacts, one folder each under `folder`.
+    Unreadable when there is none, or when it is another run's or attempt's plan."""
+    found = sorted((int(match[1]), path) for path in Path(folder).glob("ci-plan-*/plan.json")
+                   if (match := PLAN.fullmatch(path.parent.name)) and int(match[1]) <= attempt) if Path(folder).is_dir() else []
+    if not found:
+        raise validate.Unreadable(f"{folder} holds no ci-plan-<attempt>/plan.json of attempt {attempt} or earlier, so "
+                                  "the release cannot tell which GPU runs it used.")
+    planned, path = found[-1]
+    plan = read_json(path)
+    named = (plan.get("run_id"), plan.get("run_attempt")) if isinstance(plan, dict) else (None, None)
+    if tuple(str(value) for value in named) != (str(run), str(planned)):
+        raise validate.Unreadable(f"{path} is the plan of run {named[0]} attempt {named[1]}, not of run {run} attempt "
+                                  f"{planned}.")
+    return plan
+
+
+def hardware_entries(folder, plan, provenance, dist, findings):
+    """{rid: [{file, sha256, origin, runs, counts}, ...]}: the hardware run results of each GPU unit the release used
+    (its plan ran the unit here or reused its proof), one entry per run and attempt that produced them, never merged,
+    in run and attempt order, each copied into the dist folder as hardware-tests-<rid>-<run>-<attempt>.json for the
+    release to publish; `runs` names the runs within the file (its tests' runs). A unit that ran here brings each
+    attempt of this run that uploaded hardware-tests-<rid>-<attempt> (this_run_hardware); a reused one, the artifact
+    its plan restored from its proof's run and attempt, by id and digest (restored_hardware). Each file's own run
+    block must name the run and attempt that produced it. A used unit with no hardware results fails the release, and
+    so does a failed, unavailable or not-run test in its newest run, the one the gate passed; an earlier attempt's run
+    is carried as it ran."""
+    entries, units = {}, plan.get("units") or {}
+    for uid, (rid, artifact) in sorted(hardware_units().items()):
+        unit = units.get(uid) or {}
+        if unit.get("scheduled"):
+            how, sources = "ran here", this_run_hardware(folder, artifact, provenance, findings)
+        elif unit.get("hit"):
+            how = f"was reused from run {unit['hit'].get('run_id')} attempt {unit['hit'].get('attempt')}"
+            sources = restored_hardware(folder, artifact, uid, plan, provenance, findings)
+        else:
+            continue
+        runs = []
+        for root, source in sources:
+            path = root / f"{artifact}.json"
+            if not path.is_file():
+                findings.problems.append(f"{root.name} holds no {path.name}, so the release would have no hardware results "
+                                         f"of run {source['run']} attempt {source['attempt']} for {rid}.")
+                continue
+            document = read_json(path)
+            if field_of(document, "target", path) != rid:
+                findings.problems.append(f"{path} records target {document['target']}, not {rid}.")
+            elif provenance.same_run(document, source, path):
+                runs.append((source, path, document))
+        if not runs:
+            findings.problems.append(f"{uid} {how}, but the release has no hardware results of it for {rid}. Never publish "
+                                     "without the required results.")
+            continue
+        _source, newest, document = runs[-1]
+        counts = outcome_counts(document, newest)
+        if counts.get("failed") or counts.get("unavailable"):
+            findings.problems.append(f"{newest} records {counts.get('failed', 0)} failed and {counts.get('unavailable', 0)} "
+                                     f"unavailable hardware tests on {rid}; a release carries only passing results.")
+            continue
+        problems = not_run(document, newest)
+        if problems:
+            findings.problems += problems
+            continue
+        entries[rid] = [hardware_entry(source, path, document, artifact, dist) for source, path, document in runs]
+    return entries
+
+
+def this_run_hardware(folder, artifact, provenance, findings):
+    """[(artifact folder, origin)] of each attempt of this run, up to this one, that uploaded <artifact>-<attempt>: this
+    run's own, so its folder carries no origin.json."""
+    found = []
+    for attempt in range(1, provenance.this_run["attempt"] + 1):
+        root = Path(folder) / f"{artifact}-{attempt}"
+        if not root.is_dir():
+            continue
+        if (root / "origin.json").exists():
+            findings.problems.append(f"{root.name} carries an origin.json, but its unit ran in this run.")
+            continue
+        found.append((root, {**provenance.this_run, "attempt": attempt}))
+    return found
+
+
+def restored_hardware(folder, artifact, uid, plan, provenance, findings):
+    """[(artifact folder, origin)] of the unit's hardware results the plan restored from its proof's run and attempt
+    (.github/actions/ci-proof-plan/plan.py Pins: the artifact's id and digest, checked by the restore job): each folder's
+    origin.json must name exactly the run, attempt and commit the plan restored it from (Provenance)."""
+    found = []
+    for entry in plan.get("restore") or []:
+        if entry.get("unit") != uid or not str(entry.get("name")).startswith(f"{artifact}-"):
+            continue
+        root = Path(folder) / entry["name"]
+        if not root.is_dir():
+            findings.problems.append(f"{entry['name']}, which the plan restored for {uid}, is not among the evidence.")
+            continue
+        try:
+            expected = test_ledger.history.verified_origin(entry.get("from"))
+        except test_ledger.history.Refused as error:
+            raise validate.Unreadable(f"the plan's restore of {entry['name']}: {error}") from error
+        source, restored = provenance.of(root, root / f"{artifact}.json")
+        if not restored or source != expected:
+            findings.problems.append(f"{entry['name']} names {source if restored else 'no origin'}, not the run, attempt and "
+                                     f"commit the plan restored it from ({expected}).")
+            continue
+        found.append((root, source))
+    return found
+
+
+def outcome_counts(document, path):
+    """{outcome: number of tests} of a results file."""
+    counts = {}
+    for test in field_of(document, "tests", path):
+        counts[test["outcome"]] = counts.get(test["outcome"], 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def hardware_entry(source, path, document, artifact, dist):
+    """One hardware run's entry, its file copied into the dist folder under a name its run and attempt keep apart."""
+    copy = Path(dist) / f"{artifact}-{source['run']}-{source['attempt']}.json"
+    shutil.copyfile(path, copy)
+    return {"file": copy.name, "sha256": file_sha256(copy), "origin": source,
+            "runs": sorted({name for test in document["tests"] for name in test.get("runs") or {}}),
+            "counts": outcome_counts(document, path)}
 
 
 def coverage_entries(folder, artifacts, pattern, provenance, dist, findings):
@@ -357,20 +495,184 @@ def coverage_entries(folder, artifacts, pattern, provenance, dist, findings):
     return entries
 
 
-def recordings(dist, findings):
-    """Each recording the release publishes, from its identity sidecar diagnostics-<os>.json in the dist folder
-    (eng/write-diagnostics-sidecar.sh): the system, the .mp4 and its hash, the Features it names and the build that
-    made it."""
+THIS_BUILD = "diagnostics/this-build"
+# This build's own diagnostic in the dist folder (the release job copies diagnostics-<os>.mp4, .txt and .json there).
+BUILD_LOG_SIDECAR = re.compile(r"diagnostics-(?:macos|windows|linux)\.json")
+# A published approved UAT take and its sidecar (PROVISIONAL name): diagnostics-<os>-<first 12 hex of its SHA-256>.mp4 and
+# .json, so it never shares a name with the build log's diagnostics-<os>.mp4 or with another take on the system.
+UAT_ASSET = "diagnostics-{os}-{short}"
+
+
+def build_log(dist, commit, findings):
+    """This build's own diagnostic recordings the release publishes for the build log (the recording a build outputs
+    must go into the release output; the repository owner approved this rule as written on Dec 4, 2026), each from
+    its identity sidecar diagnostics-<os>.json in the dist folder
+    (eng/write-diagnostics-sidecar.sh): the system, the .mp4 and its hash, the Features it names and the build that made
+    it. Only a recording its sidecar proves is a standalone diagnostic of this build is published (DeniceCloud: "A
+    standalone release diagnostic for the build log (check diagnostics/this-build) is distinct from a pending Feature
+    recording"; revision 118: "A pending video must never be copied into public release assets as a side effect of
+    packaging"): standalone_problems. Any other is left out, with a note saying why."""
+    expected = this_build_script(commit)
     found = []
-    for sidecar in sorted(Path(dist).glob("diagnostics-*.json")):
+    for sidecar in sorted(path for path in Path(dist).glob("diagnostics-*.json") if BUILD_LOG_SIDECAR.fullmatch(path.name)):
         data = read_json(sidecar)
-        video = asset(dist, sidecar.with_suffix(".mp4").name, findings, f"the recording {sidecar.name} names")
-        if video is None:
+        video = Path(dist) / sidecar.with_suffix(".mp4").name
+        why = standalone_problems(data, video, expected, commit)
+        if why:
+            findings.notes.append(f"{sidecar.name}: not published as this build's diagnostic, because {why}.")
             continue
-        found.append({"os": field_of(data, "os", sidecar), **video, "features": field_of(data, "features", sidecar),
+        found.append({"os": field_of(data, "os", sidecar), "asset": video.name, "sha256": data["recording_sha256"],
+                      "features": data["features"],
                       "source": {"run": field_of(data, "run_id", sidecar), "attempt": field_of(data, "run_attempt", sidecar),
-                                 "head": field_of(data, "head_sha", sidecar)}})
+                                 "head": data["head_sha"]}})
     return found
+
+
+def this_build_script(commit):
+    """(path, blob id) of the one script diagnostics/this-build names at `commit` (eng/run-diagnostics.sh runs
+    diagnostics/<that name>)."""
+    name = "".join(validate.git("show", f"{commit}:{THIS_BUILD}", what=f"read {THIS_BUILD} at {commit}").split())
+    path = f"diagnostics/{name}"
+    return path, validate.git("rev-parse", f"{commit}:{path}", what=f"read the blob of {path} at {commit}").strip()
+
+
+def standalone_problems(sidecar, video, expected, commit):
+    """Why a recording is not a standalone diagnostic of this build, or None when it is: its script names no Feature
+    (features is []; a script that names one makes a pending Feature recording, never published by packaging), it is
+    the script diagnostics/this-build names, as that script's blob at the release commit, its build is the release
+    commit, and the .mp4 beside the sidecar is the recording it names by SHA-256."""
+    path, blob = expected
+    if not isinstance(sidecar, dict):
+        return "its sidecar is not a JSON object"
+    if sidecar.get("features") != []:
+        return (f"it is a pending recording of Feature {sidecar.get('features')}, which packaging never publishes"
+                if isinstance(sidecar.get("features"), list) else "its sidecar names no features list")
+    if sidecar.get("script") != path:
+        return f"its script {sidecar.get('script')!r} is not {path}, the script {THIS_BUILD} names"
+    if sidecar.get("script_blob") != blob:
+        return f"its script's blob {sidecar.get('script_blob')!r} is not {path}'s at {commit} ({blob})"
+    if sidecar.get("head_sha") != commit:
+        return f"it is a recording of {sidecar.get('head_sha')!r}, not of this build's commit {commit}"
+    if not video.is_file():
+        return f"{video.name} is missing"
+    if sidecar.get("recording_sha256") != file_sha256(video):
+        return f"{video.name} has sha256:{file_sha256(video)}, not the recording_sha256 its sidecar names"
+    return None
+
+
+def finishing_pull(feature, entries, brought):
+    """The pull request that finished the Feature, whose recordings work-check judged UAT by (validate.check_uat runs
+    on the merge into working that finishes it): the last one, in merge order, of the range's pull requests that are
+    not moves and complete the Feature or one of its Tasks. None when the range brings none."""
+    tasks = {child.number for child in feature.children}
+    completing = {pr for pr, entry in entries if entry.role == "completes" and (entry.issue == feature.number or entry.issue in tasks)}
+    found = [pull for pull in brought.pulls if pull["number"] in completing and not pull.get("move")]
+    return found[-1] if found else None
+
+
+def uat_recordings(github, delivered, entries, brought, dist, findings):
+    """The approved UAT recording of each Feature the release delivers, on every system it supports, still on GitHub,
+    exactly the approved file, and published from the artifact that holds it (revision 118: "Feature UAT requires the
+    exact approved hash for every required OS and must never be replaced by a fresh take"; "Fail the release if required
+    evidence is absent. Verify the published file against the recorded hash."; "The release job takes recordings only by
+    their sidecar and lists each with its source build in the release record"). Each system's take is the one
+    work-check judged UAT by: the current recording of the pull request that finished the Feature
+    (validate.current_recordings), passed and approved on the Feature issue (workitem.uat_problems; any problem there
+    fails the release). Its artifact is found by the run and attempt its sidecar names and its video checked by SHA-256
+    (verify_take); the video and its sidecar go into the dist folder as UAT_ASSET. A Feature whose demonstration is an
+    approved exception has no recording. Never another take in place of a missing one. Each entry is the record's
+    recording entry {os, asset, sha256, features, source {run, attempt, head}}, features the delivered Features the take
+    is approved for (one entry for a take approved for several)."""
+    found = {}
+    for item in delivered:
+        if item["type"] != "Feature":
+            continue
+        n = item["issue"]
+        feature = github.issue(n)
+        block = workitem.read_block(feature)
+        if (block.get("demonstration") or {}).get("kind") == "exception":
+            findings.notes.append(f"#{n}: its UAT is an approved exception, so the release publishes no recording for it.")
+            continue
+        pull = finishing_pull(feature, entries, brought)
+        if pull is None:
+            findings.problems.append(f"#{n}: the release finds no pull request in its range that finished Feature #{n}, so "
+                                     "it cannot find the recordings approved for it. Never release a Feature without its "
+                                     "approved UAT recordings.")
+            continue
+        current = validate.current_recordings(github, feature, pull["head_sha"], pull["number"],
+                                              (block.get("demonstration") or {}).get("script"))
+        decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
+        problems = workitem.uat_problems(feature, block, current, decisions, f"pull request #{pull['number']}'s runs")
+        if problems:
+            findings.problems += [f"The release cannot verify Feature #{n}'s approved UAT recordings: {problem}"
+                                  for problem in problems]
+            continue
+        for system in block.get("systems") or []:
+            take = current[workitem.RECORDING_OS[system]]
+            digest = take["recording_sha256"]
+            if digest not in found:
+                verified = verify_take(github, take, n, system, findings)
+                if verified is None:
+                    continue
+                found[digest] = publish_take(take, *verified, dist, findings)
+            if found[digest] is not None:
+                found[digest]["features"] = sorted({*found[digest]["features"], n})
+    return sorted((entry for entry in found.values() if entry is not None), key=lambda entry: (entry["os"], entry["asset"]))
+
+
+def publish_take(take, video, sidecar_bytes, sidecar, dist, findings):
+    """Writes a verified take's video and its sidecar into the dist folder as UAT_ASSET; its recording entry, or None
+    with the problem when another take already has that name (two hashes sharing their first 12 hex digits)."""
+    os_name, digest = take["artifact_os"], take["recording_sha256"]
+    stem = UAT_ASSET.format(os=os_name, short=digest[:12])
+    if (Path(dist) / f"{stem}.mp4").exists():
+        findings.problems.append(f"{stem}.mp4 is already the name of another recording in {dist}; the release cannot "
+                                 f"publish sha256:{digest} under it.")
+        return None
+    (Path(dist) / f"{stem}.mp4").write_bytes(video)
+    (Path(dist) / f"{stem}.json").write_bytes(sidecar_bytes)
+    return {"os": os_name, "asset": f"{stem}.mp4", "sha256": digest, "features": [],
+            "source": {"run": take["run_id"], "attempt": take.get("run_attempt"), "head": sidecar.get("head_sha")}}
+
+
+def verify_take(github, take, feature, system, findings):
+    """One approved take, if it is still on GitHub and is the approved file: the live diagnostics-<os> artifact of the
+    run its sidecar names holds the sidecar of that attempt with the approved SHA-256, and beside it the video, whose own
+    SHA-256 is the approved one. (video, sidecar bytes, sidecar), or None with the problem naming the Feature, the
+    system and the hash when the take has expired, is missing or does not match."""
+    os_name, digest, run, attempt = take["artifact_os"], take["recording_sha256"], take["run_id"], take.get("run_attempt")
+    name = f"diagnostics-{os_name}"
+    what = f"Feature #{feature}'s approved {system} recording sha256:{digest} (run {run} attempt {attempt})"
+    listed = github.rest(f"actions/runs/{run}/artifacts?name={name}&per_page=100", f"the {name} artifacts of run {run}")
+    for artifact in listed.get("artifacts", []):
+        if artifact.get("name") != name or artifact.get("expired"):
+            continue
+        members = github.artifact_members(artifact["id"], lambda member: member.endswith((".json", ".mp4")))
+        for member, content in sorted(members.items()):
+            match = validate.SIDECAR.fullmatch(member)
+            if match is None or match["os"] != os_name:
+                continue
+            try:
+                sidecar = json.loads(content)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(sidecar, dict) or (sidecar.get("recording_sha256"), sidecar.get("run_attempt")) != (digest, attempt):
+                continue
+            video = members.get(member[:-len(".json")] + ".mp4")
+            if video is None:
+                findings.problems.append(f"{what}: artifact {artifact['id']} holds its sidecar but not its video. Rerun the "
+                                         "script and get the replacement approved.")
+                return None
+            actual = hashlib.sha256(video).hexdigest()
+            if actual != digest:
+                findings.problems.append(f"{what}: the video in artifact {artifact['id']} has sha256:{actual}, not the "
+                                         "approved hash. Never release with a recording that is not the approved one.")
+                return None
+            return video, content, sidecar
+    findings.problems.append(f"{what} is no longer on GitHub: run {run} has no live {name} artifact holding it (expired or "
+                             "missing). Rerun the script and get the replacement approved; the release takes no other "
+                             "recording in its place.")
+    return None
 
 
 def files_named(root, name):
@@ -463,13 +765,14 @@ def record(args, github, out):
         findings.problems.append(f"The version {args.version} is not the tag {tag} with build metadata.")
     tree = validate.git("rev-parse", f"{commit}^{{tree}}", what=f"read {commit}'s tree").strip()
     provenance = Provenance(github, {"run": args.run, "attempt": args.attempt, "sha": commit}, findings)
-    delivered, history = [], []
+    delivered, history, entries, brought = [], [], [], validate.Brought()
     previous = previous_release(branch, tag, commit, findings)
     if previous is not None:
         print(f"Previous {CHANNELS[branch]} release: {previous[0]} ({previous[1][:12]}).", file=out)
         enforcement = validate.read_enforcement(previous[1])
         people = workitem.read_people(validate.read_rule_file("people.yaml", previous[1], out))
-        entries = read_work(github, validate.brought_pulls(github, previous[1], commit, branch), enforcement, findings)
+        brought = validate.brought_pulls(github, previous[1], commit, branch)
+        entries = read_work(github, brought, enforcement, findings)
         delivered, history = work_items(github, entries, people, findings, previous[1], commit)
     found = release_targets()
     targets = {rid: asset(args.dist, f"denice-v{args.version}-{rid}.zip", findings, f"the {rid} install zip")
@@ -482,14 +785,16 @@ def record(args, github, out):
         "history": history,
         "tests": test_entries(args.evidence, found.tests, "tests-{rid}.json", provenance, args.dist, findings),
         "rust_tests": test_entries(args.evidence, found.rust_tests, "rust-tests-{rid}.json", provenance, args.dist, findings),
+        "hardware_tests": hardware_entries(args.evidence, read_plan(args.plan, args.run, args.attempt), provenance,
+                                           args.dist, findings),
         "test_ledger": ledger_entry(args.evidence, provenance, args.dist, findings),
         "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", provenance, args.dist, findings),
         "rust_coverage": coverage_entries(args.evidence, found.rust, "rust-coverage-{rid}.json", provenance, args.dist,
                                           findings),
-        "recordings": recordings(args.dist, findings),
+        "recordings": build_log(args.dist, commit, findings)
+                      + uat_recordings(github, delivered, entries, brought, args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),
     }
-    hardware_results(args.evidence, findings)
     if not findings.problems:
         path = Path(args.out or Path(args.dist) / RECORD)
         path.write_text(json.dumps(document, sort_keys=True, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -564,6 +869,8 @@ def main(argv=None, github=None, out=sys.stdout):
     write.add_argument("--coverage", required=True, help="the coverage-json-<rid> artifacts, one folder each")
     write.add_argument("--evidence", required=True,
                        help="the evidence artifacts: test results, evidence-rust-<OS> and the test ledger's, one folder each")
+    write.add_argument("--plan", required=True,
+                       help="the ci-plan-<attempt> artifacts, one folder each: which GPU units this attempt ran or reused")
     write.add_argument("--out")
     check = commands.add_parser("verify", help="check a signed release record against the publishing push")
     check.add_argument("--record", required=True)

@@ -25,6 +25,11 @@
 # that recorded it, the restore job writes the producing run, attempt and commit into it as origin.json
 # (.github/actions/ci-proof-restore). The others are read file by file and must stay exactly as produced: the Linux media
 # check refuses any file not in its checksum list, and an install layout ships what it holds.
+#
+# An artifact marked `attempt: true` is uploaded as <name>-<attempt>, by each attempt that makes it: a GPU unit's hardware
+# run's test results, hardware-tests-<rid>-<attempt> (desktop-capability.yml). The plan restores the proof's attempt's
+# (.github/actions/ci-proof-plan/plan.py), and a release carries each one it used with its run and attempt
+# (eng/work/release.py hardware_entries).
 - id: macos/osx-arm64
   job: macos
   matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
@@ -157,6 +162,7 @@
   forces: [linux-media/linux-x64]
   artifacts:
     - {name: diagnostics-linux, for: release, origin: true}
+    - {name: hardware-tests-linux-x64, for: release, origin: true, attempt: true}
 - id: gpu-windows
   job: gpu-windows
   gate: true
@@ -164,3 +170,4 @@
   version: true
   artifacts:
     - {name: diagnostics-windows, for: release, origin: true}
+    - {name: hardware-tests-win-x64, for: release, origin: true, attempt: true}

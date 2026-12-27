@@ -167,8 +167,11 @@ def run_plan(probe=None):
     # (its id and digest, Pins) (plan.json); the restore job's matrix takes the name, the run, the id and the digest,
     # and, for an artifact the catalog marks `origin: true`, the origin, which it writes into the artifact as
     # origin.json. A probe's units name their artifacts only, so the marks come from the catalog either way.
-    marked = {artifact["name"] for unit in load_yaml(Path(__file__).resolve().parents[3] / CATALOG)
-              for artifact in unit.get("artifacts", []) if artifact.get("origin")}
+    catalog = load_yaml(Path(__file__).resolve().parents[3] / CATALOG)
+    marked = {artifact["name"] for unit in catalog for artifact in unit.get("artifacts", []) if artifact.get("origin")}
+    # An artifact the catalog marks `attempt: true` is uploaded as <name>-<attempt>, by the attempt that made it
+    # (hardware-tests-<rid>-<attempt>, desktop-capability.yml): the restore takes the proof's attempt's, under that name.
+    per_attempt = {artifact["name"] for unit in catalog for artifact in unit.get("artifacts", []) if artifact.get("attempt")}
 
     def restored_names(uid, scheduled):
         if probe:
@@ -198,12 +201,15 @@ def run_plan(probe=None):
             scheduled.update(by_id[uid].get("forces", []))
         restored, refused = [], {}
         for uid, hit in hits.items():
-            for name in restored_names(uid, scheduled):
+            for base in restored_names(uid, scheduled):
+                name = f"{base}-{hit['attempt']}" if base in per_attempt else base
                 pin, why = pins(hit, name)
                 if pin is None:
                     refused.setdefault(uid, f"its artifact {name} cannot be restored exactly: {why}")
                 else:
                     restored.append({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit), **pin})
+                    if base in marked:
+                        marked.add(name)
         if not refused:
             break
         # A proof whose artifacts cannot be pinned is no proof: the unit runs here, which can change what the others

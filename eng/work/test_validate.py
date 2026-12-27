@@ -110,11 +110,14 @@ class FakeGitHub:
     def pull_request(self, number):
         return self.pulls[number]
 
-    def record(self, head, feature=410, result="PASS", digest=None, os_name="linux", run=51200000001, attempt=1):
-        """A recording CI made of `head` on `os_name` naming `feature`, in the diagnostics-<os> artifact of `run`'s
-        `attempt` (a later run or attempt uploads later); returns its sha256."""
+    def record(self, head, feature=410, result="PASS", digest=None, os_name="linux", run=51200000001, attempt=1,
+               script="diagnostics/restore-tabs.yaml"):
+        """A recording CI made of `head` on `os_name` with `script` (by default #410's declared script) naming
+        `feature`, in the diagnostics-<os> artifact of `run`'s `attempt` (a later run or attempt uploads later); returns
+        its sha256."""
         digest = digest or {"macos": "a", "windows": "b", "linux": "d"}[os_name] * 64
-        self.recorded.setdefault(head, []).append({"os": os_name, "features": [feature], "head_sha": head, "result": result,
+        self.recorded.setdefault(head, []).append({"os": os_name, "script": script, "features": [feature],
+                                                   "head_sha": head, "result": result,
                                                    "recording_sha256": digest, "run_id": run, "run_attempt": attempt,
                                                    **uploaded(os_name, run, attempt)})
         return digest
@@ -1099,7 +1102,8 @@ class Uat(unittest.TestCase):
             github.accept(head, systems=("macos", "windows"))
             base = history.tip("working")
             github.decide(410, github.record(head, os_name="linux", feature=999, digest="1" * 64))     # another Feature
-            github.recorded[head].append({"os": "linux", "features": [410], "head_sha": base, "result": "PASS",
+            github.recorded[head].append({"os": "linux", "script": "diagnostics/restore-tabs.yaml", "features": [410],
+                                          "head_sha": base, "result": "PASS",
                                           "recording_sha256": "2" * 64, "run_attempt": 1,
                                           **uploaded("linux", 51200000002)})                          # an older build
             github.decide(410, "2" * 64)
@@ -1127,9 +1131,9 @@ class Uat(unittest.TestCase):
     CI, OTHER = ".github/workflows/ci.yml", ".github/workflows/desktop-capability.yml"
 
     @staticmethod
-    def sidecar_json(head, digest, features=(410,), os_name="linux"):
-        return json.dumps({"os": os_name, "features": list(features), "head_sha": head, "result": "PASS",
-                           "recording_sha256": digest, "run_attempt": 1})
+    def sidecar_json(head, digest, features=(410,), os_name="linux", script="diagnostics/restore-tabs.yaml"):
+        return json.dumps({"os": os_name, "script": script, "features": list(features), "head_sha": head,
+                           "result": "PASS", "recording_sha256": digest, "run_attempt": 1})
 
     def check_with_artifacts(self, attempts):
         """Runs work-check for a Linux-only #410 whose diagnostics-linux artifacts GitHub.recordings itself reads, in
@@ -1197,7 +1201,8 @@ class Uat(unittest.TestCase):
         identified."""
         self.assertEqual(self.check_with_artifacts(lambda head: [
             (501, 11, {"scripts.txt": "diagnostics/other.yaml\ndiagnostics/restore-tabs.yaml\n",
-                       "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[999]),
+                       "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[999],
+                                                                       script="diagnostics/other.yaml"),
                        "002/diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None)])[0], 0)
         code, out = self.check_with_artifacts(lambda head: [
             (501, 11, {"diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None),
@@ -1206,6 +1211,33 @@ class Uat(unittest.TestCase):
                        "002/diagnostics-linux.txt": "the recording stopped"}, self.CI, None)])
         self.assertEqual(code, 1)
         self.assertIn("cannot be identified (artifact 2 holds 1 diagnostics-linux.json sidecars for 2 scripts)", out)
+
+    def test_only_the_declared_script_s_recording_is_the_feature_s_uat(self):
+        """#410 declares diagnostics/restore-tabs.yaml. In one probe artifact, another script that also names #410
+        (tabs-extra.yaml, in 001/) is never its UAT: (2a) its approved take alone does not satisfy #410; (2b) the
+        declared script's approved take passes beside its unapproved take; (2c) the declared script's unapproved take
+        fails although its take is approved. (1) A probe whose scripts are for different Features still passes.
+        Recordings d…d and 9…9 are approved; e…e is not."""
+        scripts = "diagnostics/tabs-extra.yaml\ndiagnostics/restore-tabs.yaml\n"
+        extra = lambda head, digest: self.sidecar_json(head, digest, script="diagnostics/tabs-extra.yaml")
+        code, out = self.check_with_artifacts(lambda head: [
+            (501, 11, {"diagnostics-linux.json": extra(head, "d" * 64)}, self.CI, None)])
+        self.assertEqual(code, 1, "(2a)")
+        self.assertIn("#410: UAT needs a Linux recording of this change. Run diagnostics/restore-tabs.yaml on Linux", out)
+        self.assertEqual(self.check_with_artifacts(lambda head: [
+            (501, 11, {"scripts.txt": scripts, "001/diagnostics-linux.json": extra(head, "e" * 64),
+                       "002/diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None)])[0], 0, "(2b)")
+        code, out = self.check_with_artifacts(lambda head: [
+            (501, 11, {"scripts.txt": scripts, "001/diagnostics-linux.json": extra(head, "d" * 64),
+                       "002/diagnostics-linux.json": self.sidecar_json(head, "e" * 64)}, self.CI, None)])
+        self.assertEqual(code, 1, "(2c)")
+        self.assertIn(f"#410: UAT is waiting for a maintainer or administrator to approve the Linux recording "
+                      f"sha256:{'e' * 12}…", out)
+        self.assertEqual(self.check_with_artifacts(lambda head: [
+            (501, 11, {"scripts.txt": "diagnostics/keep-scroll.yaml\ndiagnostics/restore-tabs.yaml\n",
+                       "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[420],
+                                                                       script="diagnostics/keep-scroll.yaml"),
+                       "002/diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None)])[0], 0, "(1)")
 
     def test_a_sidecar_naming_another_system_blocks_instead_of_being_skipped(self):
         code, out = self.check_with_artifacts(lambda head: [
