@@ -368,8 +368,8 @@ class GitHub:
         once per run: the release list through the API (one call per 100 releases), each record and its bundle from the
         asset's published download address (release_asset), which costs no API call in the public repository. A name a
         release delivered stays its issue's though the issue is gone. A record's names count only once its cosign
-        bundle (the release-record.json.cosign.bundle asset beside it) verifies it as the release job's own check does
-        (verify_release_record); a record without its bundle, or one that does not verify, is a problem and its names
+        bundle (the release-record.json.cosign.bundle asset beside it) verifies it as signed by ci.yml on the branch that
+        publishes its tag, as the release job's own check does (verify_release_record); a record without its bundle, or one that does not verify, is a problem and its names
         are not trusted."""
         found, problems = {}, []
         page = 1
@@ -387,7 +387,7 @@ class GitHub:
                     continue
                 record = self.release_asset(assets[RELEASE_RECORD], what)
                 refused = verify_release_record(record, self.release_asset(assets[RELEASE_BUNDLE],
-                                                                            f"{RELEASE_BUNDLE} of release {tag}"))
+                                                                            f"{RELEASE_BUNDLE} of release {tag}"), tag)
                 if refused:
                     problems.append(f"{what} does not verify ({refused}), so the requirement names it delivered are not "
                                     "trusted.")
@@ -416,30 +416,28 @@ class GitHub:
 
     def evidence_file(self, named, head):
         """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
-        CI's (.github/workflows/ci.yml) for the change under review, and the live artifact of that name that attempt
-        uploaded must hold the file. GitHub lists a run's artifacts with no attempt, so an attempt's are the ones
-        created while it ran (from its run_started_at to its updated_at; a rerun starts only after the attempt before it
-        ended), and exactly one may carry the name: another attempt's same-named artifact is never read."""
+        CI's (.github/workflows/ci.yml) for the change under review, and the live artifact that attempt uploaded must
+        hold the file. An Evidence line names the artifact as .github/ci-units.yml declares it; an artifact marked
+        `attempt: true` is uploaded as <name>-<attempt> by each attempt of the run that makes it, built or restored, so
+        the named attempt's is the one called <artifact>-<attempt> ("Identify that file by run, attempt, file and
+        sha256"). Another attempt's artifact is never read, and no time decides which attempt made an artifact."""
         attempt = self.rest(f"actions/runs/{named.run}/attempts/{named.attempt}", f"run {named.run} attempt {named.attempt}")
         if attempt.get("path", "").split("@")[0] != CI_WORKFLOW:
             return None, f"run {named.run} is not CI ({CI_WORKFLOW})"
         if attempt.get("head_sha") != head:
             return None, f"run {named.run} built {str(attempt.get('head_sha'))[:12]}, not the change under review ({head[:12]})"
-        listed = self.rest(f"actions/runs/{named.run}/artifacts?name={named.artifact}&per_page=100",
+        name = f"{named.artifact}-{named.attempt}"
+        listed = self.rest(f"actions/runs/{named.run}/artifacts?name={name}&per_page=100",
                            f"the artifacts of run {named.run}").get("artifacts", [])
-        started, ended = attempt.get("run_started_at"), attempt.get("updated_at")
-        if not started or not ended:
-            return None, f"run {named.run} attempt {named.attempt} has no start or end time, so its artifacts are not known"
-        live = [artifact for artifact in listed if artifact.get("name") == named.artifact and not artifact.get("expired")
-                and artifact.get("created_at") and instant(started) <= instant(artifact["created_at"]) <= instant(ended)]
+        live = [artifact for artifact in listed if artifact.get("name") == name and not artifact.get("expired")]
         if not live:
-            return None, f"run {named.run} attempt {named.attempt} has no live artifact {named.artifact}"
+            return None, (f"run {named.run} has no live artifact {name}, the {named.artifact} artifact attempt "
+                          f"{named.attempt} uploaded")
         if len(live) > 1:
-            return None, (f"run {named.run} attempt {named.attempt} has {len(live)} live artifacts named {named.artifact}, "
-                          "so the file cannot be told apart")
+            return None, f"run {named.run} has {len(live)} live artifacts named {name}, so the file cannot be told apart"
         found = self.artifact_bytes(live[0]["id"], named.path)
         if found is None:
-            return None, f"artifact {named.artifact} of run {named.run} holds no {named.path}"
+            return None, f"artifact {name} of run {named.run} holds no {named.path}"
         return hashlib.sha256(found).hexdigest(), None
 
     @functools.lru_cache(maxsize=None)
@@ -565,23 +563,38 @@ def cosign_verify(cosign, path, bundle, identity):
     return result.returncode, (result.stdout + result.stderr).strip()
 
 
-def release_identity(commit):
-    """The cosign identity arguments a published release record is checked with: the release workflow on a publishing
-    branch and GitHub Actions' issuer, read from src/Denice.Updates/ReleaseSignature.cs (AnyReleaseWorkflowPattern,
-    GitHubActionsIssuer) as eng/check-release.sh reads them, and the workflow commit the record names (build.commit), as
-    the release job's own check pins the publishing commit (--certificate-github-workflow-sha)."""
+def release_branch(tag):
+    """(branch, None) for the one publishing branch whose release tag form the tag has (eng/work/release.py TAG_FORMS,
+    which release.py record holds every published tag to, and eng/check-release.sh pins), or (None, why)."""
+    release = importlib.import_module("release")  # here, not at the top: release.py imports this module
+    branches = [branch for branch, form in release.TAG_FORMS.items() if isinstance(tag, str) and form.fullmatch(tag)]
+    if len(branches) != 1:
+        return None, (f"its tag {tag!r} has no release tag form of {', '.join(release.TAG_FORMS)}, so no branch can have "
+                      "signed it")
+    return branches[0], None
+
+
+def release_identity(commit, branch):
+    """The cosign identity arguments a published release record is checked with ("Verify the expected repository,
+    workflow and release ref"): ci.yml on the branch that publishes the tag's channel (release_branch), from
+    src/Denice.Updates/ReleaseSignature.cs's WorkflowPatternStart, with GitHub Actions' issuer (GitHubActionsIssuer), as
+    eng/check-release.sh reads them, and the workflow commit the record names (build.commit), as the release job's own
+    check pins the publishing commit (--certificate-github-workflow-sha)."""
     text = RELEASE_SIGNATURE.read_text(encoding="utf-8")
-    pattern = re.search(r'AnyReleaseWorkflowPattern =\s*@"([^"]+)";', text)
+    start = re.search(r'WorkflowPatternStart = @"([^"]+)";', text)
     issuer = re.search(r'GitHubActionsIssuer = "([^"]+)";', text)
-    if pattern is None or issuer is None:
-        raise Unreadable(f"{RELEASE_SIGNATURE} names no release workflow pattern or issuer")
-    return ["--certificate-identity-regexp", pattern.group(1), "--certificate-oidc-issuer", issuer.group(1),
+    if start is None or issuer is None:
+        raise Unreadable(f"{RELEASE_SIGNATURE} names no release workflow pattern start or issuer")
+    return ["--certificate-identity-regexp", f"{start.group(1)}{branch}$", "--certificate-oidc-issuer", issuer.group(1),
             "--certificate-github-workflow-sha", commit]
 
 
-def verify_release_record(record, bundle, cosign="cosign"):
+def verify_release_record(record, bundle, tag, cosign="cosign"):
     """None when the published release record's bytes verify against its cosign bundle's bytes for Denice's release
-    workflow at the commit the record names; otherwise why not."""
+    workflow on the tag's own publishing branch at the commit the record names; otherwise why not."""
+    branch, why = release_branch(tag)
+    if branch is None:
+        return why
     try:
         commit = json.loads(record)["build"]["commit"]
     except (ValueError, KeyError, TypeError) as error:
@@ -592,7 +605,8 @@ def verify_release_record(record, bundle, cosign="cosign"):
     try:
         (folder / RELEASE_RECORD).write_bytes(record)
         (folder / RELEASE_BUNDLE).write_bytes(bundle)
-        code, output = cosign_verify(cosign, folder / RELEASE_RECORD, folder / RELEASE_BUNDLE, release_identity(commit))
+        code, output = cosign_verify(cosign, folder / RELEASE_RECORD, folder / RELEASE_BUNDLE,
+                                     release_identity(commit, branch))
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return None if code == 0 else f"cosign verify-blob exit {code}: {output.splitlines()[-1] if output else 'no output'}"

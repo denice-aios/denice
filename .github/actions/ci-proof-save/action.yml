@@ -15,6 +15,16 @@ inputs:
     description: Space-separated names of the artifacts this unit uploaded (kept as long as the proof).
     required: false
     default: ''
+  attempt-artifacts:
+    description: >
+      Space-separated names of the artifacts this unit uploaded as <name>-<attempt> (.github/ci-units.yml `attempt:
+      true`): the manifest records each as the newest <name>-<n>, n up to this attempt, that this run holds live
+      (uploaded.py, read with this job's token, so the job needs actions: read, and with .github/actions/ci-proof-plan
+      and eng/ledger-history.py checked out, which proofs.py reads), in place of the bare name where
+      artifacts names it too. That is this attempt's for a job that uploads and saves in one attempt, and the uploading
+      attempt's for a save a later attempt reran alone (ci.yml gpu-proof-save). The save fails when the run holds none.
+    required: false
+    default: ''
   outputs:
     description: JSON object of the unit's outputs the gate or later jobs read.
     required: false
@@ -47,10 +57,13 @@ runs:
         UNIT: ${{ inputs.unit }}
         KEYS: ${{ inputs.keys }}
         ARTIFACTS: ${{ inputs.artifacts }}
+        ATTEMPT_ARTIFACTS: ${{ inputs.attempt-artifacts }}
         OUTPUTS: ${{ inputs.outputs }}
         LEARNED: ${{ inputs.learned }}
         FILES: ${{ inputs.files }}
         RERUNS: ${{ inputs.reruns }}
+        GH_TOKEN: ${{ github.token }}
+        PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
       run: |
         set -euo pipefail
         key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
@@ -64,11 +77,23 @@ runs:
         }
         if [ -n "$FILES" ]; then carry "$FILES" files; fi
         if [ -n "$RERUNS" ]; then carry "$RERUNS" reruns; fi
+        # The names the manifest records: each artifact as uploaded, an `attempt: true` one as the upload of it this run
+        # holds, the newest <name>-<n> up to this attempt (uploaded.py), which fails the save when there is none.
+        recorded=""
+        # shellcheck disable=SC2086 # the artifact names are space-separated words
+        for name in $ARTIFACTS; do
+          case " $ATTEMPT_ARTIFACTS " in *" $name "*) ;; *) recorded="$recorded $name" ;; esac
+        done
+        if [ -n "${ATTEMPT_ARTIFACTS// /}" ]; then
+          # shellcheck disable=SC2086 # the artifact names are space-separated words
+          "$PYTHON" -IB "$GITHUB_ACTION_PATH/uploaded.py" "$RUNNER_TEMP/ci-proof-save-uploaded" $ATTEMPT_ARTIFACTS
+          recorded="$recorded $(cat "$RUNNER_TEMP/ci-proof-save-uploaded")"
+        fi
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
           --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --arg probe "${CI_PROBE:-false}" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \
           --args '{unit: $unit, key: $key, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref, sha: $sha,
-                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional} + (if $probe == "true" then {probe_scope_key: $key} else {} end)' $ARTIFACTS > "$dir/manifest.json"
+                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional} + (if $probe == "true" then {probe_scope_key: $key} else {} end)' $recorded > "$dir/manifest.json"
         cat "$dir/manifest.json"
         prefix=proof
         if [ "${CI_PROBE:-}" = true ]; then prefix=probe-proof; fi

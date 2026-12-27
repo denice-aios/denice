@@ -26,11 +26,18 @@
 # (.github/actions/ci-proof-restore). The others are read file by file and must stay exactly as produced: the Linux media
 # check refuses any file not in its checksum list, and an install layout ships what it holds.
 #
-# An artifact marked `attempt: true` is uploaded as <name>-<attempt>, by each attempt that makes it: a GPU unit's hardware
-# run's test results, hardware-tests-<rid>-<attempt> (desktop-capability.yml). For a reused unit the plan pins the
-# proof's attempt's on every run (.github/actions/ci-proof-plan/plan.py `hardware`), which the ledger and record jobs read
-# in place (.github/actions/ci-proof-read), and restores it only for a release, which carries each one it used with its
-# run and attempt (eng/work/release.py hardware_entries).
+# An artifact marked `attempt: true` is uploaded as <name>-<attempt>, by each attempt that makes it, and a proof that
+# records it records that name (.github/actions/ci-proof-save attempt-artifacts). There are two kinds: a test or Rust
+# gate leg's evidence, evidence-<build>-<attempt> (ci.yml), and a GPU unit's hardware run's test results,
+# hardware-tests-<rid>-<attempt> (desktop-capability.yml). <name>-<n> always means "uploaded by attempt n of the run
+# it is in": a restored copy too. For a reused unit the plan pins the <name>-<n> the proof records, made in attempt n of
+# the proof's run (.github/actions/ci-proof-plan/plan.py made), and the restore job uploads it into this run as <name>-<this attempt>, with
+# origin.json naming the run, attempt and commit that produced it (.github/actions/ci-proof-restore upload-name). A
+# job a later attempt did not rerun keeps the <name>-<n> of its own attempt, so every reader takes the newest n up to
+# its own attempt (eng/ci-record.py newest_attempt, and its `newest` command for a workflow step). A reused GPU unit's
+# hardware results are pinned on every run (plan.py `hardware`), which the ledger and record jobs read in place
+# (.github/actions/ci-proof-read), and restored only for a release, which carries each one it used with its run and
+# attempt (eng/work/release.py hardware_entries).
 - id: macos/osx-arm64
   job: macos
   matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
@@ -40,7 +47,7 @@
   version: true
   artifacts:
     - {name: coverage-osx-arm64, for: coverage/osx-arm64, origin: true}
-    - {name: evidence-macos-osx-arm64, for: release, origin: true, ledger: true}
+    - {name: evidence-macos-osx-arm64, for: release, origin: true, ledger: true, attempt: true}
     - {name: diagnostics-macos, for: release, origin: true}
 - id: macos/osx-x64
   job: macos
@@ -50,7 +57,7 @@
   version: true
   artifacts:
     - {name: coverage-osx-x64, for: coverage/osx-x64, origin: true}
-    - {name: evidence-macos-osx-x64, for: release, origin: true, ledger: true}
+    - {name: evidence-macos-osx-x64, for: release, origin: true, ledger: true, attempt: true}
 - id: windows
   job: windows
   gate: true
@@ -58,7 +65,7 @@
   version: true
   artifacts:
     - {name: coverage-win-x64, for: coverage/win-x64, origin: true}
-    - {name: evidence-windows, for: release, origin: true, ledger: true}
+    - {name: evidence-windows, for: release, origin: true, ledger: true, attempt: true}
     - {name: diagnostics-layout-win-x64, for: gpu-windows}
 - id: linux-media/linux-x64
   job: linux-media
@@ -82,7 +89,7 @@
   upstream: [linux-media/linux-x64, linux-media/linux-arm64]
   artifacts:
     - {name: coverage-linux-arm64, for: coverage/linux-arm64, origin: true}
-    - {name: evidence-linux, for: release, origin: true, ledger: true}
+    - {name: evidence-linux, for: release, origin: true, ledger: true, attempt: true}
     - {name: diagnostics-layout-linux-x64, for: gpu-linux}
 - id: target-tests/win-arm64
   job: target-tests
@@ -91,7 +98,7 @@
   version: true
   artifacts:
     - {name: coverage-win-arm64, for: coverage/win-arm64, origin: true}
-    - {name: evidence-win-arm64, for: release, origin: true, ledger: true}
+    - {name: evidence-win-arm64, for: release, origin: true, ledger: true, attempt: true}
 - id: target-tests/linux-x64
   job: target-tests
   matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
@@ -99,7 +106,7 @@
   version: true
   artifacts:
     - {name: coverage-linux-x64, for: coverage/linux-x64, origin: true}
-    - {name: evidence-linux-x64, for: release, origin: true, ledger: true}
+    - {name: evidence-linux-x64, for: release, origin: true, ledger: true, attempt: true}
 # Each coverage leg's record (coverage-<rid>.json) goes with a release, restored from the proof when the leg is reused.
 - {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64],
    artifacts: [{name: coverage-json-osx-arm64, for: release, origin: true}]}
@@ -137,7 +144,7 @@
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-macOS, for: release, origin: true}
+    - {name: evidence-rust-macOS, for: release, origin: true, attempt: true}
 - id: rust-gate/Windows
   job: rust-gate
   matrix: {os: Windows, runner: windows-latest, rid: win-x64}
@@ -145,7 +152,7 @@
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-Windows, for: release, origin: true}
+    - {name: evidence-rust-Windows, for: release, origin: true, attempt: true}
 - id: rust-gate/Linux
   job: rust-gate
   matrix: {os: Linux, runner: ubuntu-24.04-arm, rid: linux-arm64}
@@ -153,7 +160,7 @@
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:
-    - {name: evidence-rust-Linux, for: release, origin: true}
+    - {name: evidence-rust-Linux, for: release, origin: true, attempt: true}
 # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
 - id: gpu-linux
   job: gpu-linux

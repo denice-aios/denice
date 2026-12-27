@@ -320,6 +320,31 @@ class Planning(unittest.TestCase):
         self.assertEqual(written["omitted"], {"diagnostics": {"reason": "disabled or outside the selected jobs",
                                                               "system": None, "target": None}})
 
+    def test_a_probe_s_evidence_is_pinned_by_its_proof_s_attempt_and_its_proof_save_adds_the_attempt(self):
+        """A probe's test leg names its evidence by the CI units' name. Its job uploads it as <name>-<attempt> and its
+        proof save records it so (the task's attempt_artifacts, ci.yml and .github/actions/ci-proof-save), so the lookup
+        cannot require it by name: its pin, the proof's own attempt's <name>-<attempt>, is its check, and the restore
+        carries the name as its base for the copy this run uploads."""
+        probe = resolve(read_request("version: 1\nsource: {ref: HEAD}\nrun-type: selected\nsystems: [linux-x64]\n"
+                                     "jobs: {execution: reuse, overrides: {tests: {selection: include}}}"),
+                        load_yaml(ROOT / CATALOG), FixtureSource())
+        with tempfile.TemporaryDirectory() as directory, self.planning(directory) as find:
+            plan.run_plan(probe)
+            written = json.loads(Path(directory, "ci-plan/plan.json").read_text())
+            output = dict(line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())
+        task = json.loads(output["tasks"])["target-tests/linux-x64"]["target-tests"]
+        self.assertEqual((task["artifacts"], task["attempt_artifacts"]),
+                         (["coverage-linux-x64", "evidence-linux-x64"], ["evidence-linux-x64"]))
+        required = {call.args[0]: call.kwargs["required_artifacts"] for call in find.call_args_list}
+        self.assertEqual(required["target-tests/linux-x64"], ["coverage-linux-x64"])
+        restored = {entry["name"]: entry for entry in written["restore"] if entry["unit"] == "target-tests/linux-x64"}
+        self.assertEqual(sorted(restored), ["coverage-linux-x64", "evidence-linux-x64-3"])
+        self.assertEqual(restored["evidence-linux-x64-3"]["base"], "evidence-linux-x64")
+        self.assertNotIn("base", restored["coverage-linux-x64"])
+        matrix = {entry["name"]: entry for entry in json.loads(output["restore"])}
+        self.assertEqual(matrix["evidence-linux-x64-3"]["base"], "evidence-linux-x64")
+        self.assertNotIn("base", matrix["coverage-linux-x64"])
+
     def test_a_probe_s_gpu_selection_is_recorded_as_rids(self):
         """A probe's GPU systems are recorded as their targets: `systems` (ci-record.json source.probe.systems) holds
         linux-x64 or win-x64, never gpu-linux or gpu-windows, and each GPU unit that ran or was reused and each GPU entry
@@ -489,17 +514,19 @@ class PullRequestLine(unittest.TestCase):
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"rust-gate/Linux": (hit, "matching passing proof")}
         result = self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")
-        pin = FakeActions.of(self.hits).pin(77, "evidence-rust-Linux")
-        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "artifact_id": pin["artifact_id"], "digest": pin["digest"],
-                       "origin_run": 77, "origin_attempt": 2, "origin_sha": "d" * 40}, result["restore"])
-        self.assertIn({"name": "evidence-rust-Linux", "run_id": "77", "unit": "rust-gate/Linux",
+        # An `attempt: true` artifact: the proof's attempt's is pinned, and its base names the copy this run uploads.
+        pin = FakeActions.of(self.hits).pin(77, "evidence-rust-Linux-2")
+        self.assertIn({"name": "evidence-rust-Linux-2", "run_id": "77", "artifact_id": pin["artifact_id"], "digest": pin["digest"],
+                       "base": "evidence-rust-Linux", "origin_run": 77, "origin_attempt": 2, "origin_sha": "d" * 40},
+                      result["restore"])
+        self.assertIn({"name": "evidence-rust-Linux-2", "run_id": "77", "unit": "rust-gate/Linux", "base": "evidence-rust-Linux",
                        "from": {"run": 77, "attempt": 2, "sha": "d" * 40}, **pin}, self.written["restore"])
         self.assertEqual(len(result["restore"]), len(self.written["restore"]))
         # The Linux media artifacts are checked file by file against their checksum list, so none gets an origin.json.
         media = {"run_id": "78", "attempt": "1", "sha": "e" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"linux-media/linux-x64": (media, "matching passing proof")}
         for entry in self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")["restore"]:
-            self.assertFalse({"origin_run", "origin_attempt", "origin_sha"} & set(entry), entry["name"])
+            self.assertFalse({"origin_run", "origin_attempt", "origin_sha", "base"} & set(entry), entry["name"])
 
     def test_a_proven_test_leg_restores_what_the_ledger_reads_on_every_run_but_a_probe(self):
         """A proven leg skips its tests and evidence upload: its evidence artifact (catalogs and results) is restored
@@ -509,22 +536,27 @@ class PullRequestLine(unittest.TestCase):
         self.assertEqual(sorted(name for names in ledger_read.values() for name in names), [
             "evidence-linux", "evidence-linux-x64", "evidence-macos-osx-arm64", "evidence-macos-osx-x64",
             "evidence-win-arm64", "evidence-windows"], "the six .NET test legs, and nothing else")
-        # Each proof records the evidence it uploaded (a signing unit that runs on a push restores only that).
-        self.hits = {uid: ({**hit, "artifacts": names}, "matching passing proof") for uid, names in ledger_read.items() if names}
+        # Each proof records the evidence it uploaded, as its attempt uploaded it (`attempt: true`: <name>-<attempt>);
+        # a signing unit that runs on a push restores only that.
+        self.hits = {uid: ({**hit, "artifacts": [f"{name}-2" for name in names]}, "matching passing proof")
+                     for uid, names in ledger_read.items() if names}
         for event in (dict(), dict(EVENT="push", GITHUB_REF="refs/heads/working", BASE_REF=""),
                       dict(EVENT="merge_group", BASE_REF="", MERGE_GROUP_BASE="refs/heads/working")):
             with self.subTest(event=event.get("EVENT", "pull_request")):
                 restore = [entry for entry in self.plan(**event)["restore"] if entry["name"].startswith("evidence-")]
-                self.assertEqual(sorted(entry["name"] for entry in restore), [
-                    "evidence-linux", "evidence-linux-x64", "evidence-win-arm64", "evidence-windows"],
-                    "a working run's four test legs, all proven: four evidence restores (the coverage legs' inputs are "
-                    "restored for them as before)")
+                self.assertEqual(sorted((entry["base"], entry["name"]) for entry in restore), [
+                    ("evidence-linux", "evidence-linux-2"), ("evidence-linux-x64", "evidence-linux-x64-2"),
+                    ("evidence-win-arm64", "evidence-win-arm64-2"), ("evidence-windows", "evidence-windows-2")],
+                    "a working run's four test legs, all proven: four evidence restores, each the proof's attempt's (the "
+                    "coverage legs' inputs are restored for them as before)")
                 for entry in restore:
                     self.assertEqual((entry["origin_run"], entry["origin_attempt"], entry["origin_sha"]),
                                      (77, 2, "d" * 40), entry["name"])
+                # Evidence is `attempt: true` too, but only a GPU unit's hardware results are read in place.
+                self.assertEqual(self.written["hardware"], {})
         self.hits = {"windows": (hit, "matching passing proof")}
         self.assertEqual([entry["name"] for entry in self.plan()["restore"] if entry["name"].startswith("evidence-")],
-                         ["evidence-windows"], "a leg that ran here uploads its own; only the proven one is restored")
+                         ["evidence-windows-2"], "a leg that ran here uploads its own; only the proven one is restored")
 
     def restored_by_unit(self):
         found = {}
@@ -539,8 +571,9 @@ class PullRequestLine(unittest.TestCase):
         skip, which is what its proof recorded (ci.yml saves it only when the tests ran), is still restored: its evidence
         (the ledger's and the release's only copy) and its coverage for a coverage leg that runs here."""
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
-        recorded = {"macos/osx-arm64": ["coverage-osx-arm64", "evidence-macos-osx-arm64"],
-                    "windows": ["coverage-win-x64", "evidence-windows"], "linux": ["coverage-linux-arm64", "evidence-linux"]}
+        # As each proof records them: the evidence as its attempt (2) uploaded it, <name>-<attempt> (`attempt: true`).
+        recorded = {"macos/osx-arm64": ["coverage-osx-arm64", "evidence-macos-osx-arm64-2"],
+                    "windows": ["coverage-win-x64", "evidence-windows-2"], "linux": ["coverage-linux-arm64", "evidence-linux-2"]}
         self.hits = {uid: ({**hit, "artifacts": recorded.get(uid, [])}, "matching passing proof")
                      for uid in ("macos/osx-arm64", "windows", "linux", "target-tests/linux-x64", "gpu-linux")}
         self.output_restore = self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")["restore"]
@@ -555,18 +588,22 @@ class PullRequestLine(unittest.TestCase):
         self.assertEqual(restored["gpu-linux"], ["diagnostics-linux", "hardware-tests-linux-x64-2"])
         hardware = next(entry for entry in self.output_restore if entry["name"] == "hardware-tests-linux-x64-2")
         self.assertEqual((hardware["origin_run"], hardware["origin_attempt"], hardware["origin_sha"]), (77, 2, "d" * 40))
+        # The restore job uploads its copy as <base>-<this attempt> (.github/actions/ci-proof-restore upload-name).
+        self.assertEqual(hardware["base"], "hardware-tests-linux-x64")
         self.assertEqual(hardware["artifact_id"], FakeActions.of(self.hits).pin(77, "hardware-tests-linux-x64-2")["artifact_id"])
-        self.assertIn("evidence-linux-x64", restored["target-tests/linux-x64"])
+        self.assertIn("evidence-linux-x64-2", restored["target-tests/linux-x64"])
         kinds = {artifact["name"]: artifact for unit in self.catalog for artifact in unit.get("artifacts", [])}
         for entry in self.written["restore"]:
             if self.written["units"][entry["unit"]]["scheduled"]:
-                artifact = kinds[entry["name"]]
+                artifact = kinds[entry.get("base", entry["name"])]
                 self.assertTrue(artifact["for"] != "release" or artifact.get("ledger"), entry)
 
     def test_a_reused_gpu_unit_s_hardware_results_are_pinned_on_every_run_and_restored_only_for_a_release(self):
         """Each reused GPU unit's hardware run's results, hardware-tests-<rid>-<attempt> from its proof's own attempt,
         are pinned for the ledger and record jobs to read in place (.github/actions/ci-proof-read) on an ordinary run as
-        on a releasing one; only a releasing run also restores them, as the release reads them."""
+        on a releasing one; only a releasing run also restores them, as the release reads them. The proof here was saved
+        before a proof recorded the name of its hardware results (artifacts []), so the name falls back to its own
+        attempt's, and so does the origin."""
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"gpu-linux": (hit, "matching passing proof")}
         pin = FakeActions.of(self.hits).pin(77, "hardware-tests-linux-x64-2")
@@ -580,6 +617,37 @@ class PullRequestLine(unittest.TestCase):
                 self.assertEqual(result["hardware"], expected)
                 self.assertEqual(self.written["hardware"], expected)
                 self.assertEqual("hardware-tests-linux-x64-2" in self.restored_by_unit().get("gpu-linux", []), restores)
+
+    def test_a_gpu_proof_saved_in_a_later_attempt_pins_the_upload_its_manifest_records(self):
+        """gpu-linux passed in attempt 1 of run 77 and uploaded hardware-tests-linux-x64-1; gpu-proof-save failed there and
+        reran alone in attempt 2, so the proof says attempt 2 and records hardware-tests-linux-x64-1 (ci-proof-save
+        attempt-artifacts). The plan pins that upload, made in attempt 1's window, and names attempt 1 as its origin in
+        the hardware pin and in the release's restore (origin.json): the file's own run block names attempt 1. The same
+        name dated in attempt 2's window is not that upload: no pin, so no proof, and the unit runs here."""
+        name = "hardware-tests-linux-x64-1"
+        hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": [name]}
+        self.hits = {"gpu-linux": (hit, "matching passing proof")}
+        releasing = dict(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")
+        made = FakeActions.made(77, name, 1)
+        self.actions = FakeActions.of(self.hits, artifacts={(77, name): [made]})
+        result = self.plan(**releasing)
+        pin = {"artifact_id": made["id"], "digest": made["digest"], "expires_at": made["expires_at"]}
+        self.assertEqual(result["hardware"], {"gpu-linux": {"name": name, "run_id": "77", "origin_run": 77,
+                                                            "origin_attempt": 1, "origin_sha": "d" * 40, **pin}})
+        restored = next(entry for entry in self.written["restore"] if entry["name"] == name)
+        self.assertEqual((restored["unit"], restored["from"], restored["base"], restored["artifact_id"]),
+                         ("gpu-linux", {"run": 77, "attempt": 1, "sha": "d" * 40}, "hardware-tests-linux-x64", made["id"]))
+        leg = next(entry for entry in result["restore"] if entry["name"] == name)
+        self.assertEqual((leg["artifact_id"], leg["origin_run"], leg["origin_attempt"]), (made["id"], 77, 1))
+        self.assertNotIn("hardware-tests-linux-x64-2", [entry["name"] for entry in result["restore"]])
+
+        self.actions = FakeActions.of(self.hits, artifacts={(77, name): [FakeActions.made(77, name, 2)]})
+        result = self.plan(**releasing)
+        self.assertNotIn("gpu-linux", result["proven"])
+        self.assertEqual(result["hardware"], {})
+        self.assertEqual((self.written["units"]["gpu-linux"]["scheduled"], self.written["units"]["gpu-linux"]["hit"]),
+                         (True, None))
+        self.assertNotIn("gpu-linux", self.restored_by_unit())
 
     def test_hardware_results_that_cannot_be_pinned_are_no_proof_as_for_any_unit(self):
         """The same handling as any other unit's artifact that cannot be pinned (test_a_proof_whose_artifact_cannot_be_
@@ -611,7 +679,7 @@ class PullRequestLine(unittest.TestCase):
     def test_each_restore_names_the_artifact_its_proofs_own_attempt_made(self):
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"windows": (hit, "matching passing proof")}
-        name = "evidence-windows"
+        name = "evidence-windows-2"  # `attempt: true`: the proof's attempt's name, and only that attempt's artifact
         made = FakeActions.made(77, name, 2)
         self.actions = FakeActions({77: {"sha": "d" * 40, "attempts": 3, "made_in": 2}}, artifacts={(77, name): [
             FakeActions.made(77, name, 1, id=1), made, FakeActions.made(77, name, 3, id=3),
@@ -624,16 +692,17 @@ class PullRequestLine(unittest.TestCase):
     def test_a_proof_whose_artifact_cannot_be_pinned_is_no_proof(self):
         hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"windows": (hit, "matching passing proof")}
+        name = "evidence-windows-2"  # `attempt: true`: pinned as the proof's attempt's
         refused = {
-            "no artifact": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): []}),
-            "two in the attempt": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
-                FakeActions.made(77, "evidence-windows", 2, id=1), FakeActions.made(77, "evidence-windows", 2, id=2)]}),
-            "no digest": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
-                FakeActions.made(77, "evidence-windows", 2, digest=None)]}),
-            "expired": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
-                FakeActions.made(77, "evidence-windows", 2, expires_at="2026-01-01T00:00:00Z")]}),
-            "no expiry": FakeActions.of(self.hits, artifacts={(77, "evidence-windows"): [
-                FakeActions.made(77, "evidence-windows", 2, expires_at=None)]}),
+            "no artifact": FakeActions.of(self.hits, artifacts={(77, name): []}),
+            "two in the attempt": FakeActions.of(self.hits, artifacts={(77, name): [
+                FakeActions.made(77, name, 2, id=1), FakeActions.made(77, name, 2, id=2)]}),
+            "no digest": FakeActions.of(self.hits, artifacts={(77, name): [
+                FakeActions.made(77, name, 2, digest=None)]}),
+            "expired": FakeActions.of(self.hits, artifacts={(77, name): [
+                FakeActions.made(77, name, 2, expires_at="2026-01-01T00:00:00Z")]}),
+            "no expiry": FakeActions.of(self.hits, artifacts={(77, name): [
+                FakeActions.made(77, name, 2, expires_at=None)]}),
             "another commit": FakeActions({77: {"sha": "e" * 40, "attempts": 2}}),
             "no such attempt": FakeActions({77: {"sha": "d" * 40, "attempts": 1}}),
             "run unreadable": FakeActions({}),
@@ -649,7 +718,7 @@ class PullRequestLine(unittest.TestCase):
         # A pull request run built a merge commit GitHub made and no run record holds: its run and attempt are checked.
         self.actions = FakeActions({77: {"sha": "e" * 40, "attempts": 2, "event": "pull_request"}})
         self.assertIn("windows", self.plan()["proven"])
-        self.assertIn("evidence-windows", self.restored_by_unit()["windows"])
+        self.assertIn(name, self.restored_by_unit()["windows"])
 
     def test_every_matrix_leg_is_scalar_values_and_the_plan_keeps_each_jobs_legs(self):
         """GitHub names a leg `<job> (<values>)` and does not document how it shows an object, so every value the plan
@@ -776,10 +845,15 @@ class ProbeOutcome(unittest.TestCase):
         names = ["probe-gpu-windows-evidence", "diagnostics-windows"]
         if job_outputs.get("diagnostics_passed") == "true":
             names.append("probe-proof-" + self.KEYS["diagnostics/gpu-windows"])
+        return self.outcome_of(units, needs, names)
+
+    def outcome_of(self, units, needs, names):
+        """(exit code, probe-outcome.json) of outcome.py in attempt 2 of run 1, whose artifacts are `names`."""
         listing = json.dumps([{"artifacts": [{"name": name, "id": index, "expired": False} for index, name in enumerate(names)]}])
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
             "PROBE_UNITS": json.dumps(units), "PROBE_NEEDS": json.dumps(needs), "GITHUB_REPOSITORY": "test/repo",
-            "GITHUB_RUN_ID": "1", "GITHUB_SHA": SHA, "GITHUB_WORKFLOW_SHA": SHA, "RUNNER_TEMP": directory,
+            "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": SHA, "GITHUB_WORKFLOW_SHA": SHA,
+            "RUNNER_TEMP": directory,
             "GITHUB_STEP_SUMMARY": f"{directory}/summary",
         }), patch.object(outcome, "run", side_effect=lambda *args, **_: self.answer(args, listing)), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -822,6 +896,21 @@ class ProbeOutcome(unittest.TestCase):
         code, result = self.check("success", gpu_passed="false", hardware_selection_empty="false", diagnostics_passed="true")
         self.assertEqual(code, 1)
         self.assertIn("gpu-windows: hardware tests produced no passing result", result["failures"])
+
+
+    def test_an_attempt_artifact_is_the_newest_upload_up_to_this_attempt(self):
+        """A test leg's evidence is uploaded as <name>-<attempt> (attempt_artifacts): attempt 2 takes evidence-linux-x64-1
+        from a leg it did not rerun, never attempt 3's, and with no upload of its own the bare name does not count."""
+        needs = {name: {"result": "skipped", "outputs": {}} for name in ("windows-start", "windows-stop", "linux-start", "linux-stop")}
+        needs.update({"version": {"result": "success", "outputs": {}}, "target-tests": {"result": "success", "outputs": {}}})
+        units = {"target-tests/linux-x64": {"job": "target-tests", "key": "e" * 64, "hit": None, "selection": "selected",
+                                            "artifacts": ["evidence-linux-x64"], "attempt_artifacts": ["evidence-linux-x64"]}}
+        code, result = self.outcome_of(units, needs, ["evidence-linux-x64-1", "evidence-linux-x64-3"])
+        self.assertEqual(code, 0, result["failures"])
+        self.assertEqual(list(result["units"]["target-tests/linux-x64"]["artifacts"]), ["evidence-linux-x64-1"])
+        code, result = self.outcome_of(units, needs, ["evidence-linux-x64", "evidence-linux-x64-3"])
+        self.assertEqual(code, 1)
+        self.assertIn("target-tests/linux-x64: success; missing evidence-linux-x64-<attempt>", result["failures"])
 
 
 class ProofLookup(unittest.TestCase):
@@ -869,6 +958,54 @@ class ProofLookup(unittest.TestCase):
         self.assertIsNone(self.do_lookup(head_sha="b" * 40))
         self.assertIsNone(self.do_lookup(present=set()))
         self.assertIsNone(self.do_lookup(event="push"))
+
+
+class ProofSave(unittest.TestCase):
+    """ci-proof-save/uploaded.py: the name a proof records for each `attempt: true` artifact is the upload of it the run
+    holds, never a name derived from the saving job's attempt."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("uploaded", ROOT / ".github/actions/ci-proof-save/uploaded.py")
+        cls.uploaded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.uploaded)
+
+    def save(self, held, names, attempt=2):
+        """(exit code, the recorded names or None when none were written, stdout) of uploaded.py in that attempt of run
+        1, whose live artifacts are `held` (None: GitHub did not answer)."""
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "test/repo", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": str(attempt),
+        }), patch.object(self.uploaded, "live_artifacts", return_value=held) as listed, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            output = Path(directory, "uploaded")
+            code = self.uploaded.main([str(output), *names])
+            listed.assert_called_once_with("test/repo", "1")
+            return code, output.read_text() if output.exists() else None, out.getvalue()
+
+    def test_a_save_rerun_in_a_later_attempt_records_the_upload_of_the_attempt_that_made_it(self):
+        """gpu-linux uploaded hardware-tests-linux-x64-1 in attempt 1; gpu-proof-save reran alone in attempt 2. Attempt
+        3's upload is never this attempt's, and the bare name is no upload of an `attempt: true` artifact."""
+        code, recorded, _ = self.save({"hardware-tests-linux-x64-1", "hardware-tests-linux-x64-3", "hardware-tests-linux-x64",
+                                       "evidence-linux-x64-1", "evidence-linux-x64-2"},
+                                      ["hardware-tests-linux-x64", "evidence-linux-x64"])
+        self.assertEqual((code, recorded), (0, "hardware-tests-linux-x64-1 evidence-linux-x64-2"))
+
+    def test_a_save_in_the_attempt_that_uploaded_records_its_own_attempt(self):
+        code, recorded, _ = self.save({"evidence-windows-1", "evidence-windows-2"}, ["evidence-windows"])
+        self.assertEqual((code, recorded), (0, "evidence-windows-2"))
+
+    def test_an_upload_the_run_does_not_hold_fails_the_save(self):
+        code, recorded, out = self.save({"hardware-tests-linux-x64", "hardware-tests-linux-x64-3", "evidence-linux-x64-2"},
+                                        ["hardware-tests-linux-x64", "evidence-linux-x64"])
+        self.assertEqual((code, recorded), (1, None))
+        self.assertIn("::error::run 1 holds no live hardware-tests-linux-x64-<n> uploaded by attempt 2 or an earlier one",
+                      out)
+        self.assertNotIn("evidence-linux-x64-", out)
+
+    def test_a_run_whose_artifacts_cannot_be_read_fails_the_save(self):
+        code, recorded, out = self.save(None, ["evidence-linux-x64"])
+        self.assertEqual((code, recorded), (1, None))
+        self.assertIn("::error::the artifacts of run 1 could not be read", out)
 
 
 class TestReuse(unittest.TestCase):

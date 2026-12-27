@@ -7,9 +7,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from probe import (CATALOG, RequestError, Source, in_stage, placed, read_ci_line, read_request, resolve,  # noqa: E402
-                   system_units)
-from proofs import Definitions, Lookup, load_yaml, obj, origin, run, sha, tree_hash  # noqa: E402
+from probe import (CATALOG, GPU_TARGETS, RequestError, Source, in_stage, placed, read_ci_line,  # noqa: E402
+                   read_request, resolve, system_units)
+from proofs import (Definitions, Lookup, load_yaml, newest_attempt, obj, origin, per_attempt as attempt_artifacts,  # noqa: E402
+                    run, sha, tree_hash)
 
 
 env = os.environ
@@ -24,8 +25,8 @@ PROBE_DIRECTORY = "ci-probe"
 
 class Pins:
     """The exact artifact a restore takes, read from the artifacts API: the one live artifact of that name that the
-    proof's own run uploaded during the proof's own attempt (created at or after that attempt started and before the
-    next one did), from a run that built the proof's commit, with the SHA-256 digest GitHub recorded for it at upload
+    proof's own run uploaded during the attempt that made it (created at or after that attempt started and before the
+    next one did; the source's attempt, run_plan's made), from a run that built the proof's commit, with the SHA-256 digest GitHub recorded for it at upload
     (the API's `digest`), and that GitHub keeps past now (its `expires_at`, also recorded). The restore job, and the
     ledger and record jobs that read a reused GPU unit's hardware results in place (.github/actions/ci-proof-read),
     take that artifact by id, refuse it unless GitHub still records that digest for it and has not let it expire, and
@@ -47,9 +48,9 @@ class Pins:
         started = pages[0].get("run_started_at") if pages else None
         return datetime.datetime.fromisoformat(started) if started else None
 
-    def __call__(self, hit, name):
-        """({artifact_id, digest, expires_at}, None), or (None, why there is no pin)."""
-        source = origin(hit)
+    def __call__(self, source, name):
+        """({artifact_id, digest, expires_at}, None), or (None, why there is no pin). `source` is where the proof's run
+        made the artifact, {run, attempt, sha} (origin's shape, run_plan's made)."""
         run_id, attempt, commit = source["run"], source["attempt"], source["sha"]
         if attempt is None or commit is None:
             return None, "its proof records no attempt or no commit"
@@ -157,6 +158,39 @@ def run_plan(probe=None):
     if not legacy:
         for uid in by_id:
             key(uid)
+    # Each restored artifact with the unit, the proof's run, attempt and commit it comes from, and the exact artifact
+    # (its id and digest, Pins) (plan.json); the restore job's matrix takes the name, the run, the id and the digest,
+    # and, for an artifact the catalog marks `origin: true`, the origin, which it writes into the artifact as
+    # origin.json. A probe's units name their artifacts only, by the catalog's names, so the marks come from the catalog
+    # either way.
+    catalog = load_yaml(Path(__file__).resolve().parents[3] / CATALOG)
+    marked = {artifact["name"] for unit in catalog for artifact in unit.get("artifacts", []) if artifact.get("origin")}
+    # An artifact the catalog marks `attempt: true` (a leg's evidence, evidence-<build>, ci.yml; a GPU unit's hardware
+    # run's results, hardware-tests-<rid>, desktop-capability.yml) is uploaded as <name>-<attempt> by each attempt that
+    # makes it, and a proof that records it records that name (.github/actions/ci-proof-save attempt-artifacts): the
+    # plan pins that upload, from the attempt its name gives (made, below). Its restore matrix entry also carries the catalog's name as
+    # `base`, so the restore job uploads its copy into this run as <base>-<this attempt> (.github/actions/
+    # ci-proof-restore upload-name): <name>-<n> always means "uploaded by attempt n of the run it is in", and each reader
+    # takes the newest n up to its own attempt (eng/ci-record.py newest_attempt).
+    per_attempt = attempt_artifacts(catalog)
+
+    def made(base, hit):
+        """(name, producer): the name the proof's run uploaded the catalog's artifact `base` under, and where it was made,
+        {run, attempt, sha} (origin's shape), the one answer the pin (Pins), the restore's origin (origin.json) and the
+        hardware pin's origin take. Any artifact but an `attempt: true` one is `base`, from the proof's own attempt. An
+        `attempt: true` one is <base>-<n>, which means "uploaded by attempt n of the run it is in" (.github/ci-units.yml),
+        so it was made in attempt n: the name the proof's manifest records (.github/actions/ci-proof-save
+        attempt-artifacts: the upload its run held, n up to the proof's attempt, which need not be the proof's own when a
+        later attempt reran the save alone, ci.yml gpu-proof-save). A proof saved before it recorded that name, or one
+        that does not record the artifact, gives <base>-<the proof's own attempt>."""
+        producer = origin(hit)
+        if base not in per_attempt:
+            return base, producer
+        recorded = newest_attempt(hit["artifacts"], base, producer["attempt"]) if producer["attempt"] is not None else None
+        if recorded is None:
+            return f"{base}-{hit['attempt']}", producer
+        return recorded, origin({**hit, "attempt": recorded[len(base) + 1:]})
+
     lookup = Lookup(env["WORKFLOW"], os.path.join(env["RUNNER_TEMP"], "ci-proof-plan"))
     hits, notes = {}, {}
     for uid in relevant:
@@ -165,20 +199,15 @@ def run_plan(probe=None):
             notes[uid] = "legacy fixture dispatch" if legacy else "fresh execution requested"
             continue
         lookup.job_env = lambda unit=unit: definitions.env(unit["job"])
-        options = {"probe_commit": probe["commit"], "required_artifacts": unit["artifacts"]} if probe else {}
+        # A probe's proof must record the artifacts the probe's unit names. Its `attempt: true` ones it records as
+        # <name>-<the attempt that uploaded it>, which no name here can say before the proof is found: the pin of each
+        # (below, Pins: the one live artifact of that name the proof's own run uploaded during that attempt) is their
+        # check.
+        options = {"probe_commit": probe["commit"],
+                   "required_artifacts": [name for name in unit["artifacts"] if name not in per_attempt]} if probe else {}
         hit, notes[uid] = lookup.find(uid, keys[uid], **options)
         if hit:
             hits[uid] = {k: v for k, v in hit.items() if k != "dir"}
-
-    # Each restored artifact with the unit, the proof's run, attempt and commit it comes from, and the exact artifact
-    # (its id and digest, Pins) (plan.json); the restore job's matrix takes the name, the run, the id and the digest,
-    # and, for an artifact the catalog marks `origin: true`, the origin, which it writes into the artifact as
-    # origin.json. A probe's units name their artifacts only, so the marks come from the catalog either way.
-    catalog = load_yaml(Path(__file__).resolve().parents[3] / CATALOG)
-    marked = {artifact["name"] for unit in catalog for artifact in unit.get("artifacts", []) if artifact.get("origin")}
-    # An artifact the catalog marks `attempt: true` is uploaded as <name>-<attempt>, by the attempt that made it
-    # (hardware-tests-<rid>-<attempt>, desktop-capability.yml): the restore takes the proof's attempt's, under that name.
-    per_attempt = {artifact["name"] for unit in catalog for artifact in unit.get("artifacts", []) if artifact.get("attempt")}
 
     def restored_names(uid, scheduled):
         if probe:
@@ -193,7 +222,8 @@ def run_plan(probe=None):
             # only what its proven tests skip, which is what its proof recorded (the job saves that proof only when its
             # tests ran): its coverage, for a coverage leg that runs here, and its evidence, the test ledger's and the
             # release's only copy (`ledger: true`).
-            return [artifact["name"] for artifact in by_id[uid].get("artifacts", []) if artifact["name"] in hits[uid]["artifacts"]
+            return [artifact["name"] for artifact in by_id[uid].get("artifacts", [])
+                    if made(artifact["name"], hits[uid])[0] in hits[uid]["artifacts"]
                     and (artifact.get("ledger") or (artifact["for"] != "release" and artifact["for"] in scheduled))]
         # A proven test leg skips its tests and its evidence upload, so the artifact the test ledger reads (marked
         # `ledger: true`: the leg's test catalogs and results) is restored on every run the ledger job runs on, every one
@@ -202,14 +232,15 @@ def run_plan(probe=None):
                 if artifact.get("ledger") or artifact["for"] in scheduled or (artifact["for"] == "release" and releasing)]
 
     pins = Pins(lookup)
-    # Each reused unit's `attempt: true` artifact (a GPU unit's hardware run's results, hardware-tests-<rid>-<attempt>) is
+    # Each reused GPU unit's `attempt: true` artifact (its hardware run's results, hardware-tests-<rid>-<attempt>) is
     # pinned on every run but a probe, not only on a releasing one, for the ledger and record jobs to read in place by
     # that id (.github/actions/ci-proof-read); it is restored only as restored_names says (for a release). Its pin is
     # checked with the artifacts the unit restores, so one that cannot be made is handled as theirs is: no proof (below).
-    # A probe's GPU unit names its own evidence artifact (probe-<gpu>-evidence, probe.py), which it restores with the
-    # others, and no hardware-tests artifact.
+    # Only a GPU unit's (GPU_TARGETS, the units the ledger and record read hardware results of): a test leg's evidence,
+    # also `attempt: true`, is restored for the ledger instead. A probe's GPU unit names its own evidence artifact
+    # (probe-<gpu>-evidence, probe.py), which it restores with the others, and no hardware-tests artifact.
     read_in_place = {unit["id"]: [artifact["name"] for artifact in unit.get("artifacts", []) if artifact.get("attempt")]
-                     for unit in catalog}
+                     for unit in catalog if unit["id"] in GPU_TARGETS}
     while True:
         scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
         for uid in sorted(scheduled):
@@ -219,17 +250,17 @@ def run_plan(probe=None):
             restoring = restored_names(uid, scheduled)
             reading = read_in_place.get(uid, []) if uid not in scheduled and not probe else []
             for base in dict.fromkeys([*restoring, *reading]):
-                name = f"{base}-{hit['attempt']}" if base in per_attempt else base
-                pin, why = pins(hit, name)
+                name, producer = made(base, hit)
+                pin, why = pins(producer, name)
                 if pin is None:
                     refused.setdefault(uid, f"its artifact {name} cannot be restored exactly: {why}")
                     continue
                 if base in restoring:
-                    restored.append({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit), **pin})
+                    restored.append({"name": name, "run_id": hit["run_id"], "unit": uid, "from": producer, **pin,
+                                     **({"base": base} if base in per_attempt else {})})
                     if base in marked:
                         marked.add(name)
                 if base in reading:
-                    producer = origin(hit)
                     hardware[uid] = {"name": name, "run_id": hit["run_id"], "origin_run": producer["run"],
                                      "origin_attempt": producer["attempt"], "origin_sha": producer["sha"], **pin}
         if not refused:
@@ -240,9 +271,11 @@ def run_plan(probe=None):
             print(f"{uid}: run {hits.pop(uid)['run_id']}: {why}")
             notes[uid] = why
     # Every matrix value is a string or a number: GitHub names each leg `restore (<values>)`, and how it shows an object
-    # there is not documented, so the origin goes as three values (written into origin.json unchanged).
+    # there is not documented, so the origin goes as three values (written into origin.json unchanged). `name` is the
+    # proof's artifact the restore reads; `base`, for an `attempt: true` one, the name its copy takes in this run with
+    # this attempt (above).
     restore = [{"name": entry["name"], "run_id": entry["run_id"], "artifact_id": entry["artifact_id"],
-                "digest": entry["digest"],
+                "digest": entry["digest"], **({"base": entry["base"]} if "base" in entry else {}),
                 **({"origin_run": entry["from"]["run"], "origin_attempt": entry["from"]["attempt"],
                     "origin_sha": entry["from"]["sha"]} if entry["name"] in marked else {})}
                for entry in restored]
@@ -268,7 +301,10 @@ def run_plan(probe=None):
         test_inputs["probe"] = {"commit": probe["commit"], "scopes": {}}
         for uid, unit in by_id.items():
             kind = unit["kind"]
-            task = {"unit": uid, "run": uid in scheduled, "scope": unit["scope"], "artifacts": unit["artifacts"]}
+            # The artifacts the unit's job uploads, by the catalog's names; those it uploads as <name>-<attempt>
+            # (`attempt: true`) again in attempt_artifacts, for its proof to record so (ci.yml, ci-proof-save).
+            task = {"unit": uid, "run": uid in scheduled, "scope": unit["scope"], "artifacts": unit["artifacts"],
+                    "attempt_artifacts": [name for name in unit["artifacts"] if name in per_attempt]}
             if kind == "diagnostics":
                 task["timeout"] = 20 + 4 * len(unit["scope"]["scripts"])
                 task["script_paths"] = "\n".join(sorted(unit["scope"]["scripts"]))

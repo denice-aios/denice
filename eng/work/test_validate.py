@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -793,7 +794,7 @@ class TestMonikers(unittest.TestCase):
              "browser_download_url": f"{DOWNLOAD}/0.2.100-internal/release-record.json"},
             {"id": 82, "name": "release-record.json.cosign.bundle",
              "browser_download_url": f"{DOWNLOAD}/0.2.100-internal/release-record.json.cosign.bundle"}]}]
-    TAGS = {"0.2.104-internal": 71, "0.2.100-internal": 72}
+    TAGS = {"0.2.104-internal": 71, "0.2.100-internal": 72, "0.2.105": 75, "nightly-1": 76}
     RECORDS = {
         71: {"build": {"commit": "a" * 40, "run": 1, "attempt": 1},
              "delivered": [{"issue": 410, "type": "Feature", "requirements": [
@@ -819,7 +820,11 @@ class TestMonikers(unittest.TestCase):
             if args[0] == "cosign":
                 record = json.loads(Path(args[-1]).read_text())
                 signed.append((record["build"]["commit"], args[4:-1]))
-                code = 1 if record["build"]["commit"] in refuse else 0
+                # A record may name the identity its certificate carries ("signer"): cosign refuses it when the
+                # identity pattern it was given does not match.
+                identity = args[args.index("--certificate-identity-regexp") + 1]
+                mismatch = "signer" in record and not re.search(identity, record["signer"])
+                code = 1 if record["build"]["commit"] in refuse or mismatch else 0
                 return subprocess.CompletedProcess(args, code, "" if code == 0 else "", "Verified OK" if code == 0
                                                    else "Error: none of the expected identities matched")
             calls.append(args)
@@ -840,12 +845,44 @@ class TestMonikers(unittest.TestCase):
                          [f"{self.DOWNLOAD}/{tag}/{name}" for tag in ("0.2.104-internal", "0.2.100-internal")
                           for name in ("release-record.json", "release-record.json.cosign.bundle")],
                          "each record and its bundle from its published download address, no token")
-        pattern = r"^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(fast|dev|main)$"
+        pattern = r"^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/fast$"
         self.assertEqual(signed, [(commit, ["--certificate-identity-regexp", pattern, "--certificate-oidc-issuer",
                                             "https://token.actions.githubusercontent.com",
                                             "--certificate-github-workflow-sha", commit])
                                   for commit in ("a" * 40, "b" * 40)],
                          "the identity src/Denice.Updates/ReleaseSignature.cs names, at the record's own build commit")
+
+    def main_release(self, tag, signer):
+        """The release list with one release, `tag`, whose record (asset 75 or 76) carries a certificate for `signer`."""
+        asset = self.TAGS[tag]
+        releases = [{"tag_name": tag, "assets": [
+            {"id": asset, "name": "release-record.json", "browser_download_url": f"{self.DOWNLOAD}/{tag}/release-record.json"},
+            {"id": asset + 10, "name": "release-record.json.cosign.bundle",
+             "browser_download_url": f"{self.DOWNLOAD}/{tag}/release-record.json.cosign.bundle"}]}]
+        record = {"build": {"commit": "c" * 40, "run": 3, "attempt": 1}, "signer": signer,
+                  "delivered": [{"issue": 410, "type": "Feature", "requirements": [{"id": "tabs-r1", "text": "Reopen."}]}]}
+        return self.released({asset: record}, releases=releases)
+
+    def test_a_record_is_verified_for_its_own_tags_branch_only(self):
+        workflow = "https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/heads/"
+        (found, _), _, signed = self.main_release("0.2.105", workflow + "main")
+        self.assertEqual(found, ({410: ["tabs-r1"]}, []))
+        self.assertEqual(signed[0][1][:2], ["--certificate-identity-regexp", r"^https://github\.com/denice-aios/denice/"
+                                            r"\.github/workflows/ci\.yml@refs/heads/main$"],
+                         "a main tag's record is pinned to main's release workflow (release.TAG_FORMS)")
+        (found, _), _, _ = self.main_release("0.2.105", workflow + "dev")
+        self.assertEqual(found[0], {}, "a main tag's record signed from dev reserves nothing")
+        self.assertEqual(found[1], ["release-record.json of release 0.2.105 does not verify (cosign verify-blob exit 1: "
+                                    "Error: none of the expected identities matched), so the requirement names it "
+                                    "delivered are not trusted."])
+
+    def test_a_tag_of_no_release_form_is_a_problem(self):
+        workflow = "https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/heads/"
+        (found, _), _, signed = self.main_release("nightly-1", workflow + "main")
+        self.assertEqual(signed, [], "no branch can have signed it, so cosign is not asked")
+        self.assertEqual(found, ({}, ["release-record.json of release nightly-1 does not verify (its tag 'nightly-1' has "
+                                      "no release tag form of fast, dev, main, so no branch can have signed it), so the "
+                                      "requirement names it delivered are not trusted."]))
 
     def test_a_record_that_does_not_verify_or_has_no_bundle_is_a_problem_and_reserves_nothing(self):
         (found, _), _, _ = self.released(self.RECORDS, refuse=("b" * 40,))
@@ -1800,74 +1837,68 @@ class GitHubReads(unittest.TestCase):
             calls = [c.args[0][2] for c in run.call_args_list if "diagnostics-linux&" in c.args[0][2]]
         self.assertEqual([c.rsplit("page=", 1)[1] for c in calls], ["1", "2"], "page 2 holds an older artifact and ends it")
 
+    @staticmethod
+    def evidence_answer(run, attempt, name, artifacts, zips):
+        """GitHub's answers for evidence_file: the run's attempt, the run's artifacts called `name` (the only listing
+        asked for) and each artifact's zip."""
+        def fake(args, capture_output, text=False):
+            path = args[2].split("/", 3)[3]
+            if path == f"actions/runs/{run}/attempts/{attempt['number']}":
+                body = json.dumps(attempt)
+            elif path == f"actions/runs/{run}/artifacts?name={name}&per_page=100":
+                body = json.dumps({"artifacts": [a for a in artifacts if a["name"] == name]})
+            elif path.endswith("/zip"):
+                return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
+            else:
+                raise AssertionError(f"unexpected call {path}")
+            return subprocess.CompletedProcess(args, 0, body, "")
+        return patch.object(validate.subprocess, "run", side_effect=fake)
+
     def test_the_agreed_evidence_file_is_read_from_ci_s_run_of_the_change(self):
         named = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
         report = b'{"target": "linux-arm64"}'
         zips = {7: zipped({"rust-coverage-linux-arm64.json": report})}
-        def answer(attempt, artifacts):
-            def fake(args, capture_output, text=False):
-                path = args[2].split("/", 3)[3]
-                if path == "actions/runs/501/attempts/2":
-                    body = json.dumps(attempt)
-                elif path.startswith("actions/runs/501/artifacts?name=evidence-rust-Linux"):
-                    body = json.dumps({"artifacts": artifacts})
-                elif path.endswith("/zip"):
-                    return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
-                else:
-                    raise AssertionError(f"unexpected call {path}")
-                return subprocess.CompletedProcess(args, 0, body, "")
-            return patch.object(validate.subprocess, "run", side_effect=fake)
-        ours = {"path": ".github/workflows/ci.yml", "head_sha": self.HEAD, "run_started_at": "2026-12-26T10:00:00Z",
-                "updated_at": "2026-12-26T11:00:00Z"}
-        live = [{"id": 7, "name": "evidence-rust-Linux", "expired": False, "created_at": "2026-12-26T10:30:00Z"}]
+        ours = {"number": 2, "path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
+        live = [{"id": 7, "name": "evidence-rust-Linux-2", "expired": False}]
         for attempt, artifacts, expected in (
                 (ours, live, (hashlib.sha256(report).hexdigest(), None)),
                 ({**ours, "path": ".github/workflows/other.yml"}, live, (None, "run 501 is not CI (.github/workflows/ci.yml)")),
                 ({**ours, "head_sha": "e" * 40}, live, (None, "run 501 built eeeeeeeeeeee, not the change under review "
                                                             "(cccccccccccc)")),
-                (ours, [{**live[0], "expired": True}], (None, "run 501 attempt 2 has no live artifact evidence-rust-Linux")),
+                (ours, [{**live[0], "expired": True}], (None, "run 501 has no live artifact evidence-rust-Linux-2, the "
+                                                              "evidence-rust-Linux artifact attempt 2 uploaded")),
                 (ours, live, None)):
-            with self.subTest(attempt=attempt, artifacts=artifacts), answer(attempt, artifacts):
+            with self.subTest(attempt=attempt, artifacts=artifacts), \
+                    self.evidence_answer(501, attempt, "evidence-rust-Linux-2", artifacts, zips):
                 if expected is None:
                     named_missing = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "other.json", "0" * 64)
                     self.assertEqual(validate.GitHub().evidence_file(named_missing, self.HEAD),
-                                     (None, "artifact evidence-rust-Linux of run 501 holds no other.json"))
+                                     (None, "artifact evidence-rust-Linux-2 of run 501 holds no other.json"))
                 else:
                     self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
 
     def test_the_agreed_evidence_file_is_read_from_the_named_attempt_only(self):
-        """A rerun uploads an artifact of the same name: the Evidence line's attempt 1 reads attempt 1's artifact even
-        when GitHub lists attempt 2's first, and an attempt with two artifacts of that name is refused."""
+        """Each attempt uploads <artifact>-<attempt>: the Evidence line's attempt 1 reads evidence-rust-Linux-1 whatever
+        attempt 2 or a same-named artifact without the attempt holds, attempt 1 with no upload of its own has no file
+        (attempt 2's is never read in its place), and two live artifacts of attempt 1's name are refused. No time is
+        read: the attempt's answer carries none."""
         named = pullrequest.Evidence(501, 1, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
         first, second = b'{"target": "linux-arm64", "take": 1}', b'{"target": "linux-arm64", "take": 2}'
         zips = {7: zipped({"rust-coverage-linux-arm64.json": first}), 8: zipped({"rust-coverage-linux-arm64.json": second})}
-        attempt_one = {"path": ".github/workflows/ci.yml", "head_sha": self.HEAD, "run_started_at": "2026-12-26T10:00:00Z",
-                       "updated_at": "2026-12-26T11:00:00Z"}
-        rerun = {"id": 8, "name": "evidence-rust-Linux", "expired": False, "created_at": "2026-12-26T12:30:00Z"}
-        own = {"id": 7, "name": "evidence-rust-Linux", "expired": False, "created_at": "2026-12-26T10:30:00Z"}
-
-        def answer(artifacts):
-            def fake(args, capture_output, text=False):
-                path = args[2].split("/", 3)[3]
-                if path == "actions/runs/501/attempts/1":
-                    body = json.dumps(attempt_one)
-                elif path.startswith("actions/runs/501/artifacts?name=evidence-rust-Linux"):
-                    body = json.dumps({"artifacts": artifacts})
-                elif path.endswith("/zip"):
-                    return subprocess.CompletedProcess(args, 0, zips[int(path.split("/")[2])], b"")
-                else:
-                    raise AssertionError(f"unexpected call {path}")
-                return subprocess.CompletedProcess(args, 0, body, "")
-            return patch.object(validate.subprocess, "run", side_effect=fake)
-        with answer([rerun, own]):
+        attempt_one = {"number": 1, "path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
+        rerun = {"id": 8, "name": "evidence-rust-Linux-2", "expired": False}
+        unsuffixed = {"id": 8, "name": "evidence-rust-Linux", "expired": False}
+        own = {"id": 7, "name": "evidence-rust-Linux-1", "expired": False}
+        with self.evidence_answer(501, attempt_one, "evidence-rust-Linux-1", [rerun, unsuffixed, own], zips):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), (hashlib.sha256(first).hexdigest(), None))
-        with answer([rerun]):
+        with self.evidence_answer(501, attempt_one, "evidence-rust-Linux-1", [rerun, unsuffixed], zips):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
-                             (None, "run 501 attempt 1 has no live artifact evidence-rust-Linux"))
-        with answer([own, {**own, "id": 8, "created_at": "2026-12-26T10:40:00Z"}]):
+                             (None, "run 501 has no live artifact evidence-rust-Linux-1, the evidence-rust-Linux artifact "
+                                    "attempt 1 uploaded"))
+        with self.evidence_answer(501, attempt_one, "evidence-rust-Linux-1", [own, {**own, "id": 8}], zips):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
-                             (None, "run 501 attempt 1 has 2 live artifacts named evidence-rust-Linux, so the file "
-                                    "cannot be told apart"))
+                             (None, "run 501 has 2 live artifacts named evidence-rust-Linux-1, so the file cannot be told "
+                                    "apart"))
 
     @staticmethod
     def fields_answer(names, sees=True, more=False):

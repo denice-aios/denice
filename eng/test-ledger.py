@@ -286,21 +286,49 @@ def methods(catalogs, rust_lists, monikers, problems, rust_renames=None):
     return found
 
 
-def results(paths, artifacts=None):
+def this_attempts_inputs(args, facts_):
+    """(catalogs, results, uploaded): the --catalog and --results inputs this attempt reads, and {artifact folder:
+    origin} for each one an earlier attempt of this run uploaded. Each attempt uploads a leg's evidence as
+    <name>-<attempt> (`attempt: true`, .github/ci-units.yml) and the job downloads every attempt's: an input in a folder
+    under --artifacts that eng/ci-record.py entries_read does not select (an earlier upload of a leg rerun since, or a
+    later attempt's) is left out, and a kept <name>-<n> without origin.json is attempt n's of this run (results). A file
+    outside --artifacts (a catalog given on its own) is kept."""
+    folder = Path(args.artifacts) if args.artifacts else None
+    if folder is None or not folder.is_dir():
+        return args.catalog, args.results, {}
+    if type(facts_["attempt"]) is not int:
+        raise Refused(f"the run record names no attempt ({facts_['attempt']!r}), so this attempt's artifacts under "
+                      f"{folder} cannot be told from another attempt's")
+    read = ci_record.entries_read([path.name for path in folder.iterdir()], facts_["attempt"])
+
+    def kept(path):
+        try:
+            return history.artifact_root(folder, path).name in read
+        except history.Refused:
+            return True
+    uploaded = {name: history.origin(facts_["run"], n, facts_["commit"]) for name, n in read.items()
+                if n is not None and n != facts_["attempt"]}
+    return [c for c in args.catalog if kept(c[1])], [path for path in args.results if kept(path)], uploaded
+
+
+def results(paths, artifacts=None, uploaded=None):
     """{(project, method): {"cases": set, "runs": [(rid, outcome, origin)]}} from the targets' result files: each test
     run of a method, from its entry's runs (tests-<rid>.json and rust-tests-<rid>.json both hold one entry per method
     with each run under it, eng/test-results.py entries). Each file sits in an artifact downloaded into `artifacts`
     (the .NET results under evidence/ in it). An artifact restored from the run that produced it (a proven leg:
     .github/actions/ci-proof-restore) has origin.json at its root (ledger-history artifact_origin, as the release record
     reads it): a test that file says ran in its own run (origin null) ran in that origin's run and attempt, never in
-    this build's (test-origin). A test's own origin, from a project reused there, stays."""
+    this build's (test-origin). Without one, an artifact `uploaded` names ({folder: origin}, this_attempts_inputs) is
+    an earlier attempt's of this run, and its tests ran in that attempt. A test's own origin, from a project reused
+    there, stays."""
     if paths and artifacts is None:
         raise Refused("--results needs --artifacts, the folder the artifacts were downloaded into: a restored result's "
                       "origin.json is at its artifact's root")
     found = {}
     for path in paths:
         document = read_json(path, "a test results file")
-        restored = history.artifact_origin(artifacts, path)
+        restored = (history.artifact_origin(artifacts, path)
+                    or (uploaded or {}).get(history.artifact_root(artifacts, path).name))
         try:
             rid = document["target"]
             for test in document["tests"]:
@@ -591,6 +619,7 @@ def moniker_problems(catalogs, work):
 def build(args, github=None):
     """The ledger and its problems; `github` reads this run's artifacts for --work-check (eng/ci-record.py GitHub)."""
     facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
+    args.catalog, args.results, uploaded = this_attempts_inputs(args, facts_)
     runs, oldest = read_candidates(args.candidates)
     problems = []
     rust_renames, rename_problems = read_renames(args.rust_monikers)
@@ -614,7 +643,7 @@ def build(args, github=None):
                         "C# catalogs' monikers were not checked")
     else:
         problems += moniker_problems([tuple(c) for c in args.catalog], work)
-    outcomes = results(args.results + hardware, args.artifacts)
+    outcomes = results(args.results + hardware, args.artifacts, uploaded)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
                                            tool_check(args.git), first_parent_walk(args.git), oldest)
     document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,

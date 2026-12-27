@@ -221,6 +221,48 @@ class Attempts(unittest.TestCase):
         self.assertEqual(record.newest_attempt(names, "ci-plan", 3), "ci-plan-3")
         self.assertEqual(record.newest_attempt(names, "gate", 1), None)
 
+    def test_the_entries_an_attempt_reads(self):
+        """Of each artifact the CI units mark `attempt: true`, the newest <name>-<n> up to the attempt, with its n: a
+        leg rerun in attempt 2 is read from attempt 2, one not rerun keeps attempt 1's, a later attempt's is not read,
+        evidence-linux is never evidence-linux-x64; every other entry is read, with None."""
+        names = ["evidence-linux-1", "evidence-linux-2", "evidence-linux-3", "evidence-linux-x64-1", "evidence-windows-1",
+                 "hardware-tests-linux-x64-2", "coverage-json-linux-x64", "ci-plan-1", "evidence-linux", "tests-linux-x64.json"]
+        self.assertEqual(record.entries_read(names, 2), {
+            "evidence-linux-2": 2, "evidence-linux-x64-1": 1, "evidence-windows-1": 1, "hardware-tests-linux-x64-2": 2,
+            "coverage-json-linux-x64": None, "ci-plan-1": None, "evidence-linux": None, "tests-linux-x64.json": None})
+        self.assertEqual(record.entries_read(names, 1), {
+            "evidence-linux-1": 1, "evidence-linux-x64-1": 1, "evidence-windows-1": 1, "coverage-json-linux-x64": None,
+            "ci-plan-1": None, "evidence-linux": None, "tests-linux-x64.json": None})
+        self.assertEqual(record.entries_read([], 1), {})
+
+    def test_the_marks_come_from_the_catalog_given(self):
+        with tempfile.TemporaryDirectory() as folder:
+            catalog = Path(folder, "ci-units.yml")
+            catalog.write_text("- id: a\n  artifacts:\n    - {name: kept, for: release, attempt: true}\n"
+                               "    - {name: plain, for: release}\n")
+            self.assertEqual(record.entries_read(["kept-1", "kept-2", "plain-1", "plain-2"], 1, catalog),
+                             {"kept-1": 1, "plain-1": None, "plain-2": None})
+
+    def test_the_newest_command_prints_the_folder_an_attempt_reads(self):
+        """`ci-record.py newest`, as the release job's evidence.zip step runs it: the entry of a download of one folder
+        per artifact with the highest attempt up to the given one; evidence-linux is never evidence-linux-x64."""
+        def newest(folder, prefix, attempt):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = record.main(["newest", "--folder", folder, "--prefix", prefix, "--attempt", str(attempt)])
+            return code, out.getvalue(), err.getvalue()
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("evidence-linux-1", "evidence-linux-3", "evidence-linux-x64-2", "evidence-windows-2"):
+                Path(folder, name).mkdir()
+            self.assertEqual(newest(folder, "evidence-linux", 2), (0, "evidence-linux-1\n", ""))
+            self.assertEqual(newest(folder, "evidence-linux", 3), (0, "evidence-linux-3\n", ""))
+            self.assertEqual(newest(folder, "evidence-linux-x64", 3), (0, "evidence-linux-x64-2\n", ""))
+            code, out, err = newest(folder, "evidence-windows", 1)
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("holds no evidence-windows-<attempt> up to attempt 1", err)
+            code, out, err = newest(str(Path(folder, "none")), "evidence-linux", 1)
+            self.assertEqual((code, out), (1, ""))
+
     def test_a_rerun_reads_the_plan_of_the_attempt_that_planned(self):
         github = FakeGitHub({"ci-source", "ci-plan-1", "gate-1"})
         result = build(github, environment(GITHUB_RUN_ATTEMPT="2"))
@@ -483,19 +525,38 @@ class ResultFiles(unittest.TestCase):
 
     def test_each_rust_target_s_test_results_come_from_its_gate_evidence_in_either_layout(self):
         with tempfile.TemporaryDirectory() as folder:
-            for artifact, rid in (("evidence-rust-Linux", "linux-arm64"), ("evidence-rust-win-arm64", "win-arm64")):
+            for artifact, rid in (("evidence-rust-Linux-1", "linux-arm64"), ("evidence-rust-win-arm64-1", "win-arm64")):
                 Path(folder, artifact).mkdir()
                 Path(folder, artifact, f"rust-coverage-{rid}.json").write_text(json.dumps({"covered": 3, "testable": 4}))
                 Path(folder, artifact, f"rust-tests-{rid}.json").write_text(json.dumps({"target": rid, "tests": []}))
-            Path(folder, "evidence-rust-osx-x64").mkdir()
-            Path(folder, "evidence-rust-osx-x64", "rust-tests-osx-x64.json").write_text("{ not json")
-            github = FakeGitHub(ALL | {"evidence-rust-Linux", "evidence-rust-win-arm64", "evidence-rust-osx-x64",
-                                       "evidence-rust-linux-x64"}, folder=folder)
+            Path(folder, "evidence-rust-osx-x64-1").mkdir()
+            Path(folder, "evidence-rust-osx-x64-1", "rust-tests-osx-x64.json").write_text("{ not json")
+            github = FakeGitHub(ALL | {"evidence-rust-Linux-1", "evidence-rust-win-arm64-1", "evidence-rust-osx-x64-1",
+                                       "evidence-rust-linux-x64-1"}, folder=folder)
             result = build(github)
         self.assertEqual(result["rust_tests"], {"linux-arm64": "rust-tests-linux-arm64.json",
                                                 "win-arm64": "rust-tests-win-arm64.json", "osx-x64": UNAVAILABLE,
-                                                "evidence-rust-linux-x64": UNAVAILABLE})
-        self.assertEqual(sorted(result["rust_coverage"]), ["evidence-rust-linux-x64", "linux-arm64", "win-arm64"])
+                                                "evidence-rust-linux-x64-1": UNAVAILABLE})
+        self.assertEqual(sorted(result["rust_coverage"]), ["evidence-rust-linux-x64-1", "linux-arm64", "win-arm64"])
+
+    def test_each_rust_leg_s_evidence_is_the_newest_up_to_this_attempt(self):
+        """Each attempt that runs a Rust gate leg uploads its evidence as evidence-rust-<leg>-<attempt>: the record reads
+        the newest up to its own attempt, so a leg this attempt did not rerun keeps its earlier upload, and neither an
+        earlier upload of a rerun leg nor a later attempt's is read."""
+        with tempfile.TemporaryDirectory() as folder:
+            for artifact, covered in (("evidence-rust-Linux-1", 1), ("evidence-rust-Linux-2", 2), ("evidence-rust-Linux-3", 3),
+                                      ("evidence-rust-Windows-1", 4)):
+                Path(folder, artifact).mkdir()
+                rid = "win-x64" if "Windows" in artifact else "linux-arm64"
+                Path(folder, artifact, f"rust-coverage-{rid}.json").write_text(json.dumps({"covered": covered, "testable": 9}))
+            github = FakeGitHub(ALL | {"evidence-rust-Linux-1", "evidence-rust-Linux-2", "evidence-rust-Linux-3",
+                                       "evidence-rust-Windows-1"}, folder=folder)
+            result = build(github, environment(GITHUB_RUN_ATTEMPT="2"))
+        self.assertEqual(result["rust_coverage"], {
+            "linux-arm64": {"covered": 2, "testable": 9, "file": "rust-coverage-linux-arm64.json"},
+            "win-x64": {"covered": 4, "testable": 9, "file": "rust-coverage-win-x64.json"}})
+        self.assertEqual(sorted(name for name in github.downloads if name.startswith("evidence-rust-")),
+                         ["evidence-rust-Linux-2", "evidence-rust-Windows-1"])
 
     def test_coverage_records_and_recordings_come_from_this_runs_artifacts(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -503,12 +564,12 @@ class ResultFiles(unittest.TestCase):
             Path(folder, "coverage-json-linux-x64", "coverage-linux-x64.json").write_text(json.dumps({"covered": 5, "testable": 8}))
             Path(folder, "diagnostics-linux").mkdir()
             Path(folder, "diagnostics-linux", "diagnostics-linux.json").write_text("{}")
-            Path(folder, "evidence-rust-Linux").mkdir()
-            Path(folder, "evidence-rust-Linux", "rust-coverage-Linux.lcov").write_text("")
-            Path(folder, "evidence-rust-Linux", "rust-coverage-linux-arm64.json").write_text(json.dumps({"covered": 3, "testable": 4}))
-            # coverage-json-win-x64, diagnostics-macos and evidence-rust-Windows are in the run but cannot be downloaded.
+            Path(folder, "evidence-rust-Linux-1").mkdir()
+            Path(folder, "evidence-rust-Linux-1", "rust-coverage-Linux.lcov").write_text("")
+            Path(folder, "evidence-rust-Linux-1", "rust-coverage-linux-arm64.json").write_text(json.dumps({"covered": 3, "testable": 4}))
+            # coverage-json-win-x64, diagnostics-macos and evidence-rust-Windows-1 are in the run but cannot be downloaded.
             github = FakeGitHub(ALL | {"coverage-json-linux-x64", "coverage-json-win-x64", "diagnostics-linux",
-                                       "diagnostics-macos", "evidence-rust-Linux", "evidence-rust-Windows"}, folder=folder)
+                                       "diagnostics-macos", "evidence-rust-Linux-1", "evidence-rust-Windows-1"}, folder=folder)
             result = build(github)
         self.assertEqual(result["coverage"], {
             "linux-x64": {"covered": 5, "testable": 8, "file": "coverage-linux-x64.json"},
@@ -516,7 +577,7 @@ class ResultFiles(unittest.TestCase):
         self.assertEqual(result["recordings"], {"linux": "diagnostics-linux.json", "macos": UNAVAILABLE})
         self.assertEqual(result["rust_coverage"], {
             "linux-arm64": {"covered": 3, "testable": 4, "file": "rust-coverage-linux-arm64.json"},
-            "evidence-rust-Windows": UNAVAILABLE})
+            "evidence-rust-Windows-1": UNAVAILABLE})
 
     def test_a_probe_of_two_scripts_lists_each_scripts_sidecar(self):
         """eng/run-diagnostics.sh with several scripts: 001/ and 002/ each hold a diagnostics-linux.json (the layout
