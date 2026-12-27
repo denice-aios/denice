@@ -712,6 +712,16 @@ class SeparateTaskPullRequest(unittest.TestCase):
         self.task.comments += self.request_and_approval(902, "2026-12-21T10:00:00Z", "2026-12-21T11:00:00Z")
         self.assertEqual(self.check(), [])
 
+    def test_with_both_approvals_failing_the_most_recent_one_s_problem_is_reported(self):
+        """The first approval names the former parent and the re-approval for the new parent comes after the pull request
+        opened: neither counts, and only the re-approval's problem is reported, never the older one's."""
+        self.approve()
+        self.task.parent = Relative(433, "Feature")
+        self.task.comments += self.request_and_approval(902, "2026-12-22T08:00:00Z", "2026-12-22T10:00:00Z")
+        self.assertEqual(self.check(), ["#411: the approval of a separate pull request was posted after the pull request "
+                                        "opened. The developer approves the justification before the pull request is "
+                                        "opened; close this one and open a new pull request."])
+
     def test_an_approval_after_the_pull_request_opened(self):
         self.approve(approved="2026-12-22T10:00:00Z")
         self.assertEqual(self.check(), ["#411: the approval of a separate pull request was posted after the pull request "
