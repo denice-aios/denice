@@ -20,7 +20,9 @@
                                                               (and with --post, write) the completion records the push
                                                               earns; --since-last-complete reads from the last push whose
                                                               completion job succeeded, so work a failed gate held back
-                                                              is recorded once a later gate passes
+                                                              is recorded once a later gate passes (the first push that
+                                                              can write records reads its own range; a walk that cannot
+                                                              recover where the work begins fails, exit 2)
   validate.py all-open [--base <ref>]                         check every open issue; enforcement starts only when all
                                                               pass (a change adding eng/work/enforcement.json is blocked
                                                               until then)
@@ -196,6 +198,35 @@ class Unreadable(RuntimeError):
 
 class NoSuchIssue(Unreadable):
     """GitHub answered, and the repository has no issue with that number."""
+
+
+# Where completion recovery starts (GitHub.completion_start): COMPLETED, the nearest earlier push run whose work-complete
+# job succeeded; PREDATES, the nearest earlier push run from before the job existed, reached past runs that wrote no
+# completion records; FIRST, this push is the first that can write them (the branch has no earlier push run, or the one
+# just before it predates the job).
+COMPLETED, PREDATES, FIRST = "completed", "predates", "first"
+# The push a COMPLETED or PREDATES start reads from, as its NOTE names it.
+START_PUSH = {COMPLETED: "whose completion records were written", PREDATES: "from before the completion job existed"}
+
+
+@dataclass(frozen=True)
+class CompletionStart:
+    """How completion recovery starts: its kind, the commit and run it reads from (FIRST: no commit, and the predating
+    run just before this push, or None when there is none), and the runs walked past, newest first, as (run, why)."""
+    kind: str
+    commit: str = None
+    run: int = None
+    passed: tuple = ()
+
+
+def still_to_recover(passed):
+    """The runs a completion walk passed, newest first, each with why its work is still to recover."""
+    return "; ".join(f"run {run}: {why}" for run, why in passed)
+
+
+def unrecoverable(run, what):
+    """Unreadable for run `run`'s completion job: where the work its records cover begins cannot be recovered."""
+    return Unreadable(f"run {run} cannot recover the work its completion records cover: {what}")
 
 
 def attempts_in(members, name, artifact, where):
@@ -377,20 +408,75 @@ class GitHub:
             self._runs[key] = ours
         return self._runs[key]
 
-    def last_completed_push(self, branch, before_run):
-        """(commit, run) of the newest CI push run on `branch` older than run `before_run` whose work-complete job
-        succeeded in any attempt (it runs only after the gate passed), read page by page from the completed push runs
-        GitHub lists, newest first, and each one's jobs of every attempt, until one is found; None when none has one."""
-        runs = self.pages(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?branch={branch}&event=push&status=completed",
+    def work_complete_conclusions(self, run):
+        """None once a work-complete job of run `run` succeeded in any attempt (no later page is read); otherwise
+        (whether GitHub's complete jobs listing of every attempt names any job, the conclusions of its work-complete
+        jobs). Unreadable when a page of the listing fails before a success."""
+        named, conclusions = False, []
+        for listed in self.pages(f"actions/runs/{run}/jobs?filter=all", f"the jobs of run {run}", "jobs"):
+            for job in listed:
+                named = True
+                if job.get("name") == "work-complete":
+                    if job.get("conclusion") == "success":
+                        return None
+                    conclusions.append(job.get("conclusion") or job.get("status") or "unknown")
+        return named, conclusions
+
+    def completion_start(self, branch, before_run):
+        """Where completion recovery for run `before_run` on `branch` starts (CompletionStart), walking back through the
+        branch's CI push runs GitHub lists, newest first, page by page, and each one's jobs of every attempt. It stops
+        at the nearest run whose work-complete job succeeded (COMPLETED; the job runs only after the gate passed), or at
+        the nearest run that predates the job: it finished, was not cancelled, and its complete jobs listing names jobs
+        but none is work-complete (PREDATES, or FIRST when it is the run just before this push). Every other run is work
+        still to recover and never stops the walk: its work-complete failed, was cancelled or skipped or has not
+        finished, it lists no job (never started, as a run a later push's run replaced in the queue), it was cancelled
+        or is unfinished without the job listed, or its jobs cannot be read. With no earlier push run listed at all it
+        is FIRST. Unreadable, naming the run and what cannot be recovered, when a page of the runs fails or the listing
+        ends past runs still to recover: their work is never dropped."""
+        runs = self.pages(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?branch={branch}&event=push",
                           f"the push runs of {branch}", "workflow_runs")
-        for found in (found for listed in runs for found in listed):
-            if found["id"] >= before_run or found.get("head_branch") != branch:
-                continue
-            jobs = self.pages(f"actions/runs/{found['id']}/jobs?filter=all", f"the jobs of run {found['id']}", "jobs")
-            if any(job.get("name") == "work-complete" and job.get("conclusion") == "success"
-                   for listed in jobs for job in listed):
-                return found["head_sha"], found["id"]
-        return None
+        passed, page = [], 0
+        while True:
+            page += 1
+            try:
+                listed = next(runs, None)
+            except Unreadable as error:
+                walked = f"past run(s) {', '.join(str(run) for run, _ in passed)}" if passed else "past no earlier run"
+                raise unrecoverable(before_run, f"page {page} of the push runs of {branch} could not be read "
+                                                f"({error}), so the walk back, {walked}, reached no push whose completion "
+                                                "job succeeded and none from before that job existed") from error
+            if listed is None:
+                break
+            for found in listed:
+                if found["id"] >= before_run or found.get("head_branch") != branch:
+                    continue
+                try:
+                    answer = self.work_complete_conclusions(found["id"])
+                except Unreadable as error:
+                    passed.append((found["id"], f"its jobs could not be read ({error})"))
+                    continue
+                if answer is None:
+                    return CompletionStart(COMPLETED, found["head_sha"], found["id"], tuple(passed))
+                named, conclusions = answer
+                if conclusions:
+                    why = f"its work-complete job did not succeed ({', '.join(conclusions)})"
+                elif not named:
+                    why = "it lists no job (it never started)"
+                elif found.get("status") != "completed":
+                    why = f"it has not finished ({found.get('status')}) and lists no work-complete job yet"
+                elif found.get("conclusion") == "cancelled":
+                    why = "it was cancelled before a work-complete job was listed"
+                else:
+                    if passed:
+                        return CompletionStart(PREDATES, found["head_sha"], found["id"], tuple(passed))
+                    return CompletionStart(FIRST, run=found["id"])
+                passed.append((found["id"], why))
+        if passed:
+            raise unrecoverable(before_run, f"GitHub lists no push run on {branch} before run {passed[-1][0]} whose "
+                                            "completion job succeeded or that predates that job, so where the work "
+                                            f"still to recover begins is unknown; still to recover: "
+                                            f"{still_to_recover(passed)}")
+        return CompletionStart(FIRST)
 
     @functools.lru_cache(maxsize=None)
     def recordings(self, head, since):
@@ -1136,25 +1222,30 @@ def completion_base(github, branch, run, head, before, out):
     """Where the completion job starts reading (section 6: "After the required checks pass on working, resolve the
     merged work against the approved scope"; requirement feature-completion: Development only once the work "has merged
     into working, and the required CI checks have passed"): the commit of the last earlier push to the branch whose
-    completion job succeeded (GitHub.last_completed_push), so work merged by pushes whose gate failed since then is
-    resolved now that this run's gate, which covers it, passed. Each record names this run and commit only, never a
-    failed run. With no such push GitHub lists, or one whose commit is not an ancestor of `head`, it reads from this
-    push's own `before`, and says so."""
-    found = github.last_completed_push(branch, run)
-    if found is None:
-        print(f"NOTE no earlier push to {branch} with a successful completion job is listed; reading from this push's "
-              f"base {before[:12]}.", file=out)
+    completion job succeeded (GitHub.completion_start), so work merged by pushes whose gate failed since then is
+    resolved now that this run's gate, which covers it, passed; reached past such pushes to one from before the
+    completion job existed, that push's commit. Each record names this run and commit only, never a failed run. When this
+    is the first push that can write completion records, it reads from this push's own `before`, and says so; a walk
+    that cannot recover where the work begins is Unreadable, never this push's own range. A start whose commit is not
+    an ancestor of `head` also reads from `before`, and says so."""
+    start = github.completion_start(branch, run)
+    if start.kind == FIRST:
+        why = (f"run {start.run}, the push before it, predates the completion job" if start.run is not None
+               else f"GitHub lists no earlier push run on {branch}")
+        print(f"NOTE this is the first push to {branch} that can write completion records ({why}); reading from this "
+              f"push's base {before[:12]}.", file=out)
         return before
-    commit, earlier = found
+    commit, earlier = start.commit, start.run
     code, _ = git_answer("merge-base", "--is-ancestor", commit, head, what=f"compare {commit} with {head}",
                          answers=(0, 1))
     if code != 0:
-        print(f"NOTE the last push to {branch} with a successful completion job (run {earlier}, {commit[:12]}) is not an "
+        print(f"NOTE the last push to {branch} {START_PUSH[start.kind]} (run {earlier}, {commit[:12]}) is not an "
               f"ancestor of {head[:12]}; reading from this push's base {before[:12]}.", file=out)
         return before
     if commit != before:
-        print(f"NOTE reading from {commit[:12]} (run {earlier}, the last push to {branch} whose completion records were "
-              f"written), not this push's base {before[:12]}: the pushes since then did not pass their gate, and this "
+        since = f" ({still_to_recover(start.passed)})" if start.passed else ""
+        print(f"NOTE reading from {commit[:12]} (run {earlier}, the last push to {branch} {START_PUSH[start.kind]}), "
+              f"not this push's base {before[:12]}: the pushes since then wrote no completion records{since}, and this "
               "run's passing gate covers their work.", file=out)
     return commit
 
@@ -1215,7 +1306,8 @@ def main(argv=None, github=None, out=sys.stdout):
     complete.add_argument("--post", action="store_true")
     complete.add_argument("--since-last-complete", action="store_true",
                           help="read from the commit of the last push to the branch whose completion job succeeded, so "
-                               "work merged by a push whose gate failed is recorded once a later gate passes")
+                               "work merged by a push whose gate failed is recorded once a later gate passes; fails when "
+                               "where that work begins cannot be recovered")
     every = commands.add_parser("all-open", help="check every open issue (all must pass before enforcement starts)")
     every.add_argument("--base")
     args = parser.parse_args(argv)

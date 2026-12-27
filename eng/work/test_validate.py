@@ -146,10 +146,36 @@ class FakeGitHub:
     def pulls_for_commit(self, sha):
         return self.commits.get(sha, [])
 
-    def last_completed_push(self, branch, before_run):
-        """(commit, run) of the last push to the branch whose completion job succeeded, from self.completed_pushes
-        ({branch: (commit, run)}; none by default)."""
-        return getattr(self, "completed_pushes", {}).get(branch)
+    def pages(self, path, what, key=None):
+        """The listings completion recovery reads, one page each: the branch's push runs, newest first, in
+        self.push_runs (none by default) and each run's jobs of every attempt in self.run_jobs ({run: [job]}; no job
+        by default). An Unreadable in a listing's place is raised as GitHub's failure to read it."""
+        if path.startswith("actions/workflows/"):
+            listed = getattr(self, "push_runs", [])
+        else:
+            listed = getattr(self, "run_jobs", {}).get(int(path.split("/")[2]), [])
+        if isinstance(listed, Exception):
+            raise listed
+        yield listed
+
+    # Completion recovery's walk is the real one, over the listings above.
+    work_complete_conclusions = validate.GitHub.work_complete_conclusions
+    completion_start = validate.GitHub.completion_start
+
+
+def push_run(run, commit, status="completed", conclusion="success"):
+    """A CI push run on working as GitHub lists it."""
+    return {"id": run, "head_branch": "working", "head_sha": commit, "status": status, "conclusion": conclusion}
+
+
+def work_complete(conclusion):
+    """A run's jobs with its work-complete job concluded `conclusion`."""
+    return [{"name": "gate", "conclusion": "success" if conclusion != "skipped" else "failure"},
+            {"name": "work-complete", "conclusion": conclusion}]
+
+
+# A run's jobs from before the work-complete job existed.
+PREDATING_JOBS = [{"name": "gate", "conclusion": "success"}, {"name": "linux", "conclusion": "success"}]
 
 
 def approved(raw):
@@ -1409,9 +1435,12 @@ class CompleteCommand(unittest.TestCase):
                 self.assertIn("No new completion records.", out, "push 2's own range never holds #482")
                 code, out = complete("--since-last-complete")
                 self.assertEqual(code, 0, out)
-                self.assertIn("No new completion records.", out, "GitHub lists no earlier completed push: its own range")
-                self.assertIn("NOTE no earlier push to working with a successful completion job is listed", out)
-                github.completed_pushes = {"working": (history.base, 51234567000)}
+                self.assertIn("No new completion records.", out, "GitHub lists no earlier push run: its own range")
+                self.assertIn("NOTE this is the first push to working that can write completion records (GitHub lists no "
+                              "earlier push run on working)", out)
+                github.push_runs = [push_run(51234567500, failed, conclusion="failure"),
+                                    push_run(51234567000, history.base)]
+                github.run_jobs = {51234567500: work_complete("skipped"), 51234567000: work_complete("success")}
                 code, out = complete("--since-last-complete")
         self.assertEqual(code, 0, out)
         self.assertIn(f"NOTE reading from {history.base[:12]} (run 51234567000", out)
@@ -1426,7 +1455,8 @@ class CompleteCommand(unittest.TestCase):
             tip = history.tip("working")
             stray = history.head(history.base, "a commit not on working")
             github.commits = history.commits
-            github.completed_pushes = {"working": (stray, 51234567000)}
+            github.push_runs = [push_run(51234567000, stray)]
+            github.run_jobs = {51234567000: work_complete("success")}
             with history.published(), \
                     patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
                 code, out = run(github, "complete", "--base-sha", history.base, "--head-sha", tip, "--base", "origin/working",
@@ -1434,6 +1464,119 @@ class CompleteCommand(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("is not an ancestor of", out)
         self.assertIn("/denice development #410", out, "its own range still records what it brought")
+
+    def recover(self, github, history, base, tip):
+        """The completion job for a push from `base` to `tip` on working, reading from the last completed push."""
+        github.commits = history.commits
+        with history.published(), \
+                patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+            return run(github, "complete", "--base-sha", base, "--head-sha", tip, "--base", "origin/working",
+                       "--branch", "working", "--run", "51234567899", "--attempt", "1", "--since-last-complete")
+
+    def test_the_nearest_successful_completion_is_found_past_pushes_that_wrote_no_records(self):
+        """Push 1 merges #482 and every later push until this one wrote no completion records: a cancelled
+        work-complete, a cancelled run that lists no work-complete, a run a later push replaced in the queue (no job),
+        jobs GitHub cannot read, a failed work-complete. None stops the walk; the nearest successful completion, run
+        51234567500 on the base, does, and its older predating run is never read."""
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            failed = history.tip("working")
+            working_with(history, merged(483, "No work: a dependency bump.\n"))
+            tip = history.tip("working")
+            github.push_runs = [push_run(51234567800, failed, conclusion="cancelled"),
+                                push_run(51234567750, failed, conclusion="cancelled"),
+                                push_run(51234567700, failed, conclusion="cancelled"),
+                                push_run(51234567650, failed, conclusion="failure"),
+                                push_run(51234567600, failed, conclusion="failure"),
+                                push_run(51234567500, history.base),
+                                push_run(51234567400, history.base)]
+            github.run_jobs = {51234567800: work_complete("cancelled"), 51234567750: PREDATING_JOBS,
+                               51234567650: validate.Unreadable("could not read the jobs of run 51234567650 from GitHub: "
+                                                                "HTTP 502"),
+                               51234567600: work_complete("failure"), 51234567500: work_complete("success"),
+                               51234567400: PREDATING_JOBS}
+            code, out = self.recover(github, history, failed, tip)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"NOTE reading from {history.base[:12]} (run 51234567500, the last push to working whose "
+                      "completion records were written)", out)
+        for passed, why in ((51234567800, "its work-complete job did not succeed (cancelled)"),
+                            (51234567750, "it was cancelled before a work-complete job was listed"),
+                            (51234567700, "it lists no job (it never started)"),
+                            (51234567650, "its jobs could not be read (could not read the jobs of run 51234567650 from "
+                                          "GitHub: HTTP 502)"),
+                            (51234567600, "its work-complete job did not succeed (failure)")):
+            self.assertIn(f"run {passed}: {why}", out)
+        self.assertLess(out.index("/denice completed #411"), out.index("/denice development #410"))
+        self.assertIn(f"commit {tip}  run 51234567899  attempt 1", out)
+
+    def test_the_first_push_after_one_from_before_the_completion_job_reads_its_own_range(self):
+        """The run just before this push lists jobs and none is work-complete: it predates the job, this push is the
+        first that can write completion records, and it reads from its own base, saying so."""
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            github.push_runs = [push_run(51234567500, history.base, conclusion="failure")]
+            github.run_jobs = {51234567500: PREDATING_JOBS}
+            code, out = self.recover(github, history, history.base, history.tip("working"))
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"NOTE this is the first push to working that can write completion records (run 51234567500, the "
+                      f"push before it, predates the completion job); reading from this push's base "
+                      f"{history.base[:12]}.", out)
+        self.assertIn("/denice development #410", out)
+
+    def test_work_since_a_push_from_before_the_completion_job_is_recovered_past_pushes_that_wrote_no_records(self):
+        """Push 1 merges #482 and its gate fails (work-complete skipped); the push before it predates the job. This push
+        is not the first that can write completion records: it reads from the predating push's commit, so #482's work
+        is never dropped."""
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            failed = history.tip("working")
+            working_with(history, merged(483, "No work: a dependency bump.\n"))
+            tip = history.tip("working")
+            github.push_runs = [push_run(51234567500, failed, conclusion="failure"), push_run(51234567400, history.base)]
+            github.run_jobs = {51234567500: work_complete("skipped"), 51234567400: PREDATING_JOBS}
+            code, out = self.recover(github, history, failed, tip)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"NOTE reading from {history.base[:12]} (run 51234567400, the last push to working from before "
+                      f"the completion job existed), not this push's base {failed[:12]}: the pushes since then wrote no "
+                      "completion records (run 51234567500: its work-complete job did not succeed (skipped))", out)
+        self.assertLess(out.index("/denice completed #411"), out.index("/denice development #410"))
+        self.assertNotIn("first push", out)
+
+    def test_an_unreadable_history_fails_and_never_reads_this_push_s_own_range(self):
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            github.push_runs = validate.Unreadable("could not read the push runs of working from GitHub: HTTP 502")
+            code, out = self.recover(github, history, history.base, history.tip("working"))
+        self.assertEqual(code, 2, out)
+        self.assertIn("run 51234567899 cannot recover the work its completion records cover: page 1 of the push runs of "
+                      "working could not be read (could not read the push runs of working from GitHub: HTTP 502)", out)
+        self.assertNotIn("/denice", out)
+        self.assertNotIn("No new completion records.", out)
+
+    def test_pushes_still_to_recover_with_nothing_older_listed_fail(self):
+        """A push whose jobs GitHub cannot read and an older one whose gate failed, and GitHub lists nothing before
+        them: where their work begins cannot be recovered, so the job fails naming them, never reading its own range."""
+        github = FakeGitHub(*feature_and_task())
+        with History() as history:
+            working_with(history, merged(482, GOOD_BODY))
+            failed = history.tip("working")
+            working_with(history, merged(483, "No work: a dependency bump.\n"))
+            github.push_runs = [push_run(51234567600, failed, conclusion="failure"),
+                                push_run(51234567500, history.base, conclusion="failure")]
+            github.run_jobs = {51234567600: validate.Unreadable("could not read the jobs of run 51234567600 from GitHub: "
+                                                                "HTTP 502"),
+                               51234567500: work_complete("skipped")}
+            code, out = self.recover(github, history, failed, history.tip("working"))
+        self.assertEqual(code, 2, out)
+        self.assertIn("run 51234567899 cannot recover the work its completion records cover: GitHub lists no push run on "
+                      "working before run 51234567500 whose completion job succeeded or that predates that job", out)
+        self.assertIn("run 51234567600: its jobs could not be read (could not read the jobs of run 51234567600 from "
+                      "GitHub: HTTP 502); run 51234567500: its work-complete job did not succeed (skipped)", out)
+        self.assertNotIn("/denice", out)
 
 
 class Mainline(unittest.TestCase):
@@ -2096,34 +2239,61 @@ class GitHubReads(unittest.TestCase):
                              (None, "run 501 has 2 live artifacts named evidence-rust-linux-arm64-1, so the file cannot be told "
                                     "apart"))
 
-    def test_the_last_completed_push_is_found_past_the_first_page_of_runs_and_of_jobs(self):
-        """Completion recovery pages through the push runs and each run's jobs of every attempt: run 800 is on the runs'
-        second page, and its successful work-complete job (attempt 2's, after attempt 1's failed one) on its jobs'
-        second page. Run 1000, this push's own, is never taken; the 99 runs before 800 have no work-complete success."""
-        listing = "actions/workflows/ci.yml/runs?branch=working&event=push&status=completed"
-        runs = {1: [{"id": 1000 - i, "head_branch": "working", "head_sha": f"{1000 - i:040x}"} for i in range(100)],
-                2: [{"id": 800, "head_branch": "working", "head_sha": "8" * 40}]}
-        jobs = {(800, 1): [{"name": "work-complete", "conclusion": "failure"}] + [{"name": f"build-{i}"} for i in range(99)],
-                (800, 2): [{"name": "work-complete", "conclusion": "success"}]}
-        calls = []
+    LISTING = "actions/workflows/ci.yml/runs?branch=working&event=push"
 
+    def push_runs(self, runs, jobs, calls):
+        """GitHub's answers to completion recovery's walk: the push runs' pages in `runs` ({page: [run]}) and each run's
+        jobs pages in `jobs` ({(run, page): [job]}), a page not given empty; a string in a page's place is gh's error
+        for it. Each path asked for is added to `calls`."""
         def fake(args, capture_output, text=False):
             path = args[2].split("/", 3)[3]
             calls.append(path)
             base, page = path.rsplit("&per_page=100&page=", 1)
-            if base == listing:
-                body = {"workflow_runs": runs.get(int(page), [])}
+            if base == self.LISTING:
+                key, listed = "workflow_runs", runs.get(int(page), [])
             elif match := re.fullmatch(r"actions/runs/(\d+)/jobs\?filter=all", base):
-                run = int(match.group(1))
-                body = {"jobs": jobs.get((run, int(page)), [] if run == 800 else [{"name": "gate", "conclusion": "success"}])}
+                key, listed = "jobs", jobs.get((int(match.group(1)), int(page)), [])
             else:
                 raise AssertionError(f"unexpected call {path}")
-            return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
+            if isinstance(listed, str):
+                return subprocess.CompletedProcess(args, 1, "", listed)
+            return subprocess.CompletedProcess(args, 0, json.dumps({key: listed}), "")
+        return patch.object(validate.subprocess, "run", side_effect=fake)
 
-        with patch.object(validate.subprocess, "run", side_effect=fake):
-            self.assertEqual(validate.GitHub().last_completed_push("working", 1000), ("8" * 40, 800))
+    def test_the_last_completed_push_is_found_past_the_first_page_of_runs_and_of_jobs(self):
+        """Completion recovery pages through the push runs and each run's jobs of every attempt: run 800 is on the runs'
+        second page, and its successful work-complete job (attempt 2's, after attempt 1's failed one) on its jobs'
+        second page. Run 1000, this push's own, is never taken; the 99 runs before 800 have a skipped work-complete."""
+        runs = {1: [push_run(1000 - i, f"{1000 - i:040x}", conclusion="failure") for i in range(100)],
+                2: [push_run(800, "8" * 40)]}
+        jobs = {(1000 - i, 1): work_complete("skipped") for i in range(1, 100)}
+        jobs |= {(800, 1): [{"name": "work-complete", "conclusion": "failure"}] + [{"name": f"build-{i}"} for i in range(99)],
+                 (800, 2): [{"name": "work-complete", "conclusion": "success"}]}
+        calls = []
+        with self.push_runs(runs, jobs, calls):
+            start = validate.GitHub().completion_start("working", 1000)
+        self.assertEqual((start.kind, start.commit, start.run), (validate.COMPLETED, "8" * 40, 800))
+        self.assertEqual([run for run, _ in start.passed], list(range(999, 900, -1)))
         self.assertNotIn("actions/runs/1000/jobs?filter=all&per_page=100&page=1", calls, "this push's own run is skipped")
         self.assertEqual(calls[-1], "actions/runs/800/jobs?filter=all&per_page=100&page=2")
+
+    def test_a_push_run_page_that_fails_past_the_first_fails_the_walk(self):
+        """The first page's 100 runs wrote no completion records and the second page cannot be read: where their work
+        begins cannot be recovered."""
+        runs = {1: [push_run(1000 - i, f"{1000 - i:040x}", conclusion="failure") for i in range(1, 101)],
+                2: "HTTP 502: Bad Gateway"}
+        jobs = {(1000 - i, 1): work_complete("skipped") for i in range(1, 101)}
+        with self.push_runs(runs, jobs, []), self.assertRaises(validate.Unreadable) as raised:
+            validate.GitHub().completion_start("working", 1000)
+        self.assertIn("run 1000 cannot recover the work its completion records cover: page 2 of the push runs of working "
+                      "could not be read (could not read the push runs of working from GitHub: HTTP 502: Bad Gateway), so "
+                      "the walk back, past run(s) 999, 998,", str(raised.exception))
+
+    def test_a_branch_without_an_earlier_push_run_is_the_first_that_can_write_records(self):
+        calls = []
+        with self.push_runs({1: [push_run(1000, "a" * 40)]}, {}, calls):
+            self.assertEqual(validate.GitHub().completion_start("working", 1000), validate.CompletionStart(validate.FIRST))
+        self.assertEqual(calls, [f"{self.LISTING}&per_page=100&page=1"])
 
     def test_a_per_attempt_artifact_is_read_by_the_named_attempt_s_upload(self):
         """.github/ci-units.yml marks a Rust gate leg's evidence `attempt: true`, so attempt 2's is
