@@ -5,14 +5,18 @@ cosign, and checked against the push that publishes it.
 
   release.py record --branch <fast|dev|main> --tag <tag> --version <asset version> --commit <sha> --run <id>
                     --attempt <n> --dist <folder> --coverage <folder> --evidence <folder> --plan <folder> [--out <file>]
-      write release-record.json (default <dist>/release-record.json) for the push, and copy each coverage record it
-      names into the dist folder so the release publishes them beside it
+      write release-record.json (default <dist>/release-record.json) for the push, listing by hash every file the
+      release publishes, and copy each coverage record it names into the dist folder so the release publishes them
+      beside it
   release.py verify --record <file> --bundle <file> --dist <folder> --commit <sha> --run <id> --attempt <n>
                     [--cosign <program>] -- <cosign verify-blob identity arguments>
       check the record's cosign signature, that its build is the publishing push, and every file it lists by its hash
   release.py branch <tag>
       print the one publishing branch whose release tag form the tag has (validate.release_branch, over TAG_FORMS), for
       eng/check-release.sh; exit 1, saying why, when there is none
+  release.py files <record>
+      print each file the record lists (listed_files), one per line: the files the release step publishes beside the
+      record and its bundle
 
 --coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
 results, the evidence-rust-<rid> artifacts and the one that carries the build's test-ledger.json), one folder per
@@ -270,6 +274,58 @@ def asset(dist, name, findings, what):
         findings.problems.append(f"{name} ({what}) is not in {dist}. Never publish an incomplete release.")
         return None
     return {"asset": name, "sha256": file_sha256(path)}
+
+
+# The files the release publishes beside a file it lists, each {asset, sha256} inside that file's entry (PROVISIONAL
+# field names, awaiting a decision): its <name>.sha256 checksum, the cosign bundle <name>.cosign.bundle of a setup .exe,
+# a Windows target's setup .exe itself (denice-setup-v<version>-<rid>.exe, the windows job's installers) inside the
+# target's entry, and a test certificate's tester trust script. Revision 118: "Verify every listed supporting file by
+# its hash. Exclude the record itself and its signature from its own hash list"; listed_files walks every nested
+# object, so verify and the release step's upload list (the files the record lists) cover each of them.
+CHECKSUM_FIELD, BUNDLE_FIELD, SETUP_FIELD, TRUST_FIELD = "checksum", "bundle", "setup", "trust"
+# The macOS and Linux install script, PROVISIONAL section name {asset, sha256} (eng/install/install.sh, staged in dist).
+INSTALL = "install.sh"
+# Each system's public test certificate and tester trust script, which the release job stages in dist only while that
+# system is still on its test certificate (docs/signing-switchover.md), PROVISIONAL section name test_certificates.
+TEST_CERTIFICATES = {"macos": ("denice-macos-public.cer", "trust-cert.sh"),
+                     "windows": ("denice-windows-public.cer", "trust-cert.ps1")}
+
+
+def checked_asset(dist, name, findings, what, bundle=False):
+    """{asset, sha256} of a file the release publishes with its .sha256 beside it (CHECKSUM_FIELD) and, when `bundle`,
+    its cosign bundle (BUNDLE_FIELD), each listed by hash; None, with the problem, when the file is missing."""
+    entry = asset(dist, name, findings, what)
+    if entry is None:
+        return None
+    entry[CHECKSUM_FIELD] = asset(dist, f"{name}.sha256", findings, f"the checksum of {what}")
+    if bundle:
+        entry[BUNDLE_FIELD] = asset(dist, f"{name}.cosign.bundle", findings, f"the cosign bundle of {what}")
+    return entry
+
+
+def target_entry(dist, version, rid, findings):
+    """A target's entry: its install zip and the zip's .sha256 and, for a Windows target, its setup .exe with the .exe's
+    .sha256 and cosign bundle (SETUP_FIELD), each by hash."""
+    entry = checked_asset(dist, f"denice-v{version}-{rid}.zip", findings, f"the {rid} install zip")
+    if entry is not None and rid.startswith("win-"):
+        entry[SETUP_FIELD] = checked_asset(dist, f"denice-setup-v{version}-{rid}.exe", findings, f"the {rid} setup",
+                                           bundle=True)
+    return entry
+
+
+def certificate_entries(dist, findings):
+    """{os: {asset, sha256, trust: {asset, sha256}}}: the public test certificate and tester trust script (TRUST_FIELD)
+    of each system whose files are in the dist folder (TEST_CERTIFICATES), by hash. A system with one and not the other
+    fails the release."""
+    found = {}
+    for os_name, (certificate, script) in sorted(TEST_CERTIFICATES.items()):
+        if not any((Path(dist) / name).is_file() for name in (certificate, script)):
+            continue
+        entry = asset(dist, certificate, findings, f"the {os_name} test certificate, beside its trust script {script}")
+        trust = asset(dist, script, findings, f"the {os_name} tester trust script, beside its certificate {certificate}")
+        if entry is not None:
+            found[os_name] = {**entry, TRUST_FIELD: trust}
+    return found
 
 
 class Provenance:
@@ -836,8 +892,7 @@ def record(args, github, out):
 
     def newest(artifacts):
         return {rid: provenance.newest(args.evidence, artifact) for rid, artifact in artifacts.items()}
-    targets = {rid: asset(args.dist, f"denice-v{args.version}-{rid}.zip", findings, f"the {rid} install zip")
-               for rid in sorted(found.coverage)}
+    targets = {rid: target_entry(args.dist, args.version, rid, findings) for rid in sorted(found.coverage)}
     document = {
         "schema": 1, "version": version, "channel": CHANNELS[branch], "tag": tag,
         "build": {"commit": commit, "run": args.run, "attempt": args.attempt, "tree": tree},
@@ -856,6 +911,8 @@ def record(args, github, out):
         "recordings": build_log(args.dist, commit, findings)
                       + uat_recordings(github, delivered, entries, brought, args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),
+        "install": asset(args.dist, INSTALL, findings, "the macOS and Linux install script"),
+        "test_certificates": certificate_entries(args.dist, findings),
     }
     if not findings.problems:
         path = Path(args.out or Path(args.dist) / RECORD)
@@ -866,7 +923,10 @@ def record(args, github, out):
 
 def listed_files(value):
     """Every file the record lists, as (name, sha256): each object, at any depth, that names an asset or a file, so a
-    recording's sidecar and log inside its entry (SIDECAR_FIELD, LOG_FIELD) are listed as its video is."""
+    recording's sidecar and log inside its entry (SIDECAR_FIELD, LOG_FIELD) are listed as its video is, and a file's
+    checksum, cosign bundle, setup or trust script inside its entry (CHECKSUM_FIELD, BUNDLE_FIELD, SETUP_FIELD,
+    TRUST_FIELD) as the file is. The release step in .github/workflows/ci.yml publishes exactly these (the files
+    command prints them), and the record and its bundle."""
     if isinstance(value, dict):
         name = value.get("asset") or value.get("file")
         if name:
@@ -938,6 +998,8 @@ def main(argv=None, github=None, out=sys.stdout):
     check.add_argument("--cosign", default="cosign")
     which = commands.add_parser("branch", help="print the one publishing branch whose release tag form the tag has")
     which.add_argument("tag")
+    listing = commands.add_parser("files", help="print each file the record lists, one per line")
+    listing.add_argument("record")
     for command in (write, check):
         command.add_argument("--commit", required=True)
         command.add_argument("--run", required=True, type=int)
@@ -948,6 +1010,10 @@ def main(argv=None, github=None, out=sys.stdout):
         print(branch or why, file=out)
         return 0 if branch else 1
     try:
+        if args.command == "files":
+            for name, _digest in listed_files(read_json(args.record)):
+                print(name, file=out)
+            return 0
         if args.command == "record":
             findings = record(args, github or validate.GitHub(), out)
         else:
