@@ -285,16 +285,19 @@ class Provenance:
 
     def newest(self, folder, artifact):
         """The folder under `folder` this attempt reads of an artifact each attempt uploads as <artifact>-<n> (the CI
-        units' `attempt: true`): the newest n up to this attempt (eng/ci-record.py newest_attempt), so a job a later
-        attempt did not rerun keeps its earlier upload, and a restored copy is the one the attempt that restored it
-        uploaded. Without an origin.json it is attempt n's of this run (of). <artifact>-<this attempt>, which is not
-        there, when there is none."""
+        units' `attempt: true`): the one the test ledger reads too (eng/test-ledger.py attempts_read, eng/ci-record.py
+        entries_read: the newest n up to this attempt), so a job a later attempt did not rerun keeps its earlier upload,
+        and a restored copy is the one the attempt that restored it uploaded. Without an origin.json it is attempt n's
+        of this run (of). <artifact>-<this attempt>, which is not there, when there is none."""
         attempt = self.this_run["attempt"]
-        names = [path.name for path in Path(folder).iterdir() if path.is_dir()] if Path(folder).is_dir() else []
-        name = test_ledger.ci_record.newest_attempt(names, artifact, attempt)
+        try:
+            read = test_ledger.attempts_read(folder, attempt) if Path(folder).is_dir() else {}
+        except test_ledger.Refused as error:
+            raise validate.Unreadable(str(error)) from error
+        name = next((entry for entry, n in read.items() if n is not None and entry == f"{artifact}-{n}"), None)
         if name is None:
             return f"{artifact}-{attempt}"
-        self.uploaded[Path(folder, name)] = int(name[len(artifact) + 1:])
+        self.uploaded[Path(folder, name)] = read[name]
         return name
 
     def of(self, folder, what):
