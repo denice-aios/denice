@@ -10,7 +10,10 @@
 #      selects or skips) and <pass>.junit.xml (the run's JUnit report, rust/.config/nextest.toml). One pass, coverage,
 #      on every target but Windows ARM64, which runs two, both required: msvc (the default MSVC linker, no coverage),
 #      then rust-lld (coverage, linked with rust-lld). A failing test never hides the later ones (--no-fail-fast): the
-#      files are saved and the gate then fails with the run's exit status;
+#      files are saved and the gate then fails with the run's exit status. For the target DENICE_EXPECT_RID names
+#      (without it, a local run, neither is written), beside the LCOV and also when a test failed: the Checks and
+#      RenamedFrom lines of the test sources, rust-monikers.json (eng/rust-test-monikers.py); and each listed test's
+#      result in each pass, rust-tests-<rid>.json (eng/rust-test-results.py);
 #   4. Denice's custom rules R1-R12 (rust/RULES.md; dylint per pkg-697310396f74): the rules' own tests, then the rules
 #      over every product and test target, failing on any finding (the counterpart of the C# analyzers in the build).
 # Usage: eng/rust-checks.sh [<lcov-output-path>]
@@ -21,6 +24,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CARGO="${CARGO:-cargo}"
+PYTHON=python3
+command -v python3 >/dev/null 2>&1 || PYTHON=python
 # Test files are not product lines: the one filter of the measured set, for the threshold and every report.
 IGNORE='(_tests\.rs|/tests/)'
 LCOV="${1:-$REPO_ROOT/evidence/rust-coverage.lcov}"
@@ -55,6 +60,23 @@ end_pass() {
   cp "$JUNIT" "$EVIDENCE/$1.junit.xml"
   if [ "$2" -ne 0 ]; then echo "::error::rust-checks: the $1 pass failed (exit $2); its list and JUnit report are saved" >&2; fi
   return "$2"
+}
+
+# write_test_results <pass>...: the monikers report, rust-monikers.json, then rust-tests-<rid>.json, each listed test's
+# result in each pass, joined from the passes' lists and JUnit reports and that report, all beside the LCOV. A report with
+# a malformed line or an unread module is still written; rust-test-results.py then marks the tests it cannot vouch for
+# unavailable and fails, so the monikers script's own exit status adds nothing. Returns rust-test-results.py's status.
+write_test_results() {
+  if [ -z "${DENICE_EXPECT_RID:-}" ]; then
+    echo "rust-checks: DENICE_EXPECT_RID is not set, so no monikers report or per-test results file is written"
+    return
+  fi
+  local pass passes=()
+  for pass in "$@"; do passes+=(--pass "$pass" "$EVIDENCE/$pass.nextest-list.json" "$EVIDENCE/$pass.junit.xml"); done
+  rm -f "$EVIDENCE/rust-monikers.json" "$EVIDENCE/rust-tests-$DENICE_EXPECT_RID.json"
+  "$PYTHON" -IB "$REPO_ROOT/eng/rust-test-monikers.py" --rust "$REPO_ROOT/rust" --out "$EVIDENCE/rust-monikers.json" || true
+  "$PYTHON" -IB "$REPO_ROOT/eng/rust-test-results.py" "$DENICE_EXPECT_RID" "$EVIDENCE/rust-tests-$DENICE_EXPECT_RID.json" \
+    --monikers "$EVIDENCE/rust-monikers.json" "${passes[@]}"
 }
 
 echo "rust-checks: formatting"
@@ -94,6 +116,9 @@ RUSTFLAGS="-D warnings" "$CARGO" clippy --workspace --all-targets --locked
   )
   end_pass "$coverage_pass" "$status" || failed=$?
   if [ "$status" -eq 0 ]; then "$CARGO" llvm-cov report --ignore-filename-regex "$IGNORE" --summary-only; fi
+  passes=("$coverage_pass")
+  if [[ $coverage_pass == rust-lld ]]; then passes=(msvc rust-lld); fi
+  write_test_results "${passes[@]}" || failed=$((failed ? failed : 1))
   exit "$failed"
 )
 echo "rust-checks: custom rules R1-R12 — their own tests, then the product code"
