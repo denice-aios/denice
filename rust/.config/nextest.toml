@@ -1,0 +1,14 @@
+# cargo-nextest's configuration for the Rust workspace (eng/rust-checks.sh runs the tests with cargo-nextest 0.9.154,
+# pinned in eng/dev-tools.json). The default profile writes a JUnit report of each run to target/nextest/default/junit.xml
+# (the store folder, relative to this workspace, is fixed here, so every pass, with or without cargo-llvm-cov, writes it
+# there); eng/rust-checks.sh saves it beside that run's test list before the next run replaces it.
+#
+# The report holds each test's result and attempts only, never its output: per-test results are joined from the list
+# and this report, raw runner output is not published, and a failing test's output is already in the job's log.
+[store]
+dir = "target/nextest"
+
+[profile.default.junit]
+path = "junit.xml"
+store-success-output = false
+store-failure-output = false
