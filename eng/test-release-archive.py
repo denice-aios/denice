@@ -56,6 +56,20 @@ FIND = f"{REPOSITORY}/find/"
 CREATED, STARTED, DAY = "2026-12-26T09:57:41Z", "2026-12-26T09:58:03Z", "2026-12-26"
 ENTRY = f"{RUN}-{ATTEMPT}/attempt.json"
 MEDIA = (".zip", ".exe", ".mp4", ".txt")
+# The other files the release record lists by hash (eng/work/release.py target_entry, INSTALL, certificate_entries),
+# with the reason the release copy keeps each out of Azure: an install zip or setup .exe is on the never list, and a
+# checksum, the setup's cosign bundle, the install script, a test certificate and a trust script are not release
+# metadata.
+ASSET_VERSION = f"{TAG}+abc1234"
+BINARY, NOT_METADATA = "a binary, video or log, kept out of Azure", "not release metadata"
+PUBLISHED_ONLY = {
+    f"denice-v{ASSET_VERSION}-linux-x64.zip": BINARY, f"denice-v{ASSET_VERSION}-linux-x64.zip.sha256": NOT_METADATA,
+    f"denice-v{ASSET_VERSION}-win-x64.zip": BINARY, f"denice-v{ASSET_VERSION}-win-x64.zip.sha256": NOT_METADATA,
+    f"denice-setup-v{ASSET_VERSION}-win-x64.exe": BINARY,
+    f"denice-setup-v{ASSET_VERSION}-win-x64.exe.sha256": NOT_METADATA,
+    f"denice-setup-v{ASSET_VERSION}-win-x64.exe.cosign.bundle": NOT_METADATA, "install.sh": NOT_METADATA,
+    "denice-macos-public.cer": NOT_METADATA, "trust-cert.sh": NOT_METADATA,
+    "denice-windows-public.cer": NOT_METADATA, "trust-cert.ps1": NOT_METADATA}
 
 # The fake az, shared with eng/test-ledger-history.py (list, upload and download, with its failure switches).
 _spec = importlib.util.spec_from_file_location("test_ledger_history", ROOT / "eng" / "test-ledger-history.py")
@@ -144,9 +158,7 @@ class ReleaseTests(ArchiveTests):
         super().setUp()
         self.dist, self.listing = self.root / "dist", self.root / "release-list"
         self.dist.mkdir()
-        for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-v0.2.117-pre-release+abc1234-linux-x64.zip.sha256",
-                     "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe", "evidence.zip", "diagnostics-linux.mp4",
-                     "diagnostics-linux.txt", "install.sh", "denice-windows-public.cer", f"{TAKE}.mp4"):
+        for name in (*PUBLISHED_ONLY, "evidence.zip", "diagnostics-linux.mp4", "diagnostics-linux.txt", f"{TAKE}.mp4"):
             (self.dist / name).write_text(f"{name} contents\n", encoding="utf-8")
         write_json(self.dist / f"{TAKE}.json", {"os": "linux", "result": "PASS", "features": [410]})
         write_json(self.dist / "coverage-osx-x64.json", {"target": "osx-x64"})
@@ -159,9 +171,20 @@ class ReleaseTests(ArchiveTests):
         # A recording's sidecar and this build's result log, listed by hash inside its entry (eng/work/release.py
         # SIDECAR_FIELD, LOG_FIELD).
         listed = lambda name: {"asset": name, "sha256": sha256(self.dist / name)}
+        # Each published file with its .sha256, and a Windows target's setup .exe with its .sha256 and cosign bundle,
+        # inside its entry (eng/work/release.py CHECKSUM_FIELD, SETUP_FIELD, BUNDLE_FIELD); each test certificate with
+        # its trust script (TRUST_FIELD).
+        checked = lambda name, **more: {**listed(name), "checksum": listed(f"{name}.sha256"), **more}
+        setup = f"denice-setup-v{ASSET_VERSION}-win-x64.exe"
         self.record = {"schema": 1, "tag": TAG, "version": TAG,
-                       "targets": {"linux-x64": {"asset": "denice-v0.2.117-pre-release+abc1234-linux-x64.zip",
-                                                 "sha256": sha256(self.dist / "denice-v0.2.117-pre-release+abc1234-linux-x64.zip")}},
+                       "targets": {"linux-x64": checked(f"denice-v{ASSET_VERSION}-linux-x64.zip"),
+                                   "win-x64": checked(f"denice-v{ASSET_VERSION}-win-x64.zip",
+                                                      setup=checked(setup, bundle=listed(f"{setup}.cosign.bundle")))},
+                       "install": listed("install.sh"),
+                       "test_certificates": {"macos": {**listed("denice-macos-public.cer"),
+                                                       "trust": listed("trust-cert.sh")},
+                                             "windows": {**listed("denice-windows-public.cer"),
+                                                         "trust": listed("trust-cert.ps1")}},
                        "tests": {"linux-x64": entry("tests-linux-x64.json")},
                        "rust_tests": {"linux-x64": entry("rust-tests-linux-x64.json")},
                        "coverage": {"linux-x64": entry("coverage-linux-x64.json", covered=1, testable=2)},
@@ -187,12 +210,34 @@ class ReleaseTests(ArchiveTests):
         selection = archive_module().select_release(self.dist, self.listing, TAG)
         self.assertEqual(sorted(selection.files), RELEASE_FILES)
         refused = dict(selection.refused)
-        for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe",
-                     "evidence.zip", "diagnostics-linux.mp4", "diagnostics-linux.txt", f"{TAKE}.mp4"):
-            self.assertEqual(refused[name], "a binary, video or log, kept out of Azure")
+        for name in ("evidence.zip", "diagnostics-linux.mp4", "diagnostics-linux.txt", f"{TAKE}.mp4"):
+            self.assertEqual(refused[name], BINARY)
         self.assertEqual(refused["versions"], "a folder, such as an install layout")
         self.assertEqual(refused["coverage-osx-x64.json"], "not named by the signed release record")
-        self.assertEqual(refused["denice-windows-public.cer"], "not release metadata")
+        self.assertEqual({name: refused[name] for name in PUBLISHED_ONLY}, PUBLISHED_ONLY)
+
+    def test_every_other_file_the_record_lists_stays_out_of_azure_named_as_refused(self):
+        """The record lists by hash every file the release publishes (eng/work/release.py listed_files): beside the
+        result files and recordings, each install zip and setup .exe with its .sha256, the setup's cosign bundle,
+        install.sh, and each test certificate with its trust script. The release copy keeps its never list: a binary or
+        installer is refused as one, as the build log is, and the rest are not release metadata, so no selection rule
+        takes them. Each is named as refused, the copy still succeeds, and nothing of them reaches Azure."""
+        module = archive_module()
+        listed = {name for name, _ in module.release.listed_files(self.record)}
+        self.assertLessEqual(set(PUBLISHED_ONLY), listed, "the record carries every kind")
+        selection = module.select_release(self.dist, self.listing, TAG)
+        refused = dict(selection.refused)
+        self.assertEqual({name: refused.get(name) for name in PUBLISHED_ONLY}, PUBLISHED_ONLY)
+        self.assertEqual(sorted(listed - set(selection.files) - set(PUBLISHED_ONLY)),
+                         sorted(["diagnostics-linux.mp4", "diagnostics-linux.txt", "evidence.zip", f"{TAKE}.mp4"]),
+                         "every other listed file is a result file the copy takes, or media it refuses")
+        code, output = self.release()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("PROBLEM", output)
+        for name, reason in PUBLISHED_ONLY.items():
+            self.assertIn(f"REFUSED {name}: {reason}", output)
+        self.assertEqual(sorted(self.blobs()), [RELEASE + name for name in RELEASE_FILES])
+        self.assert_no_media()
 
     def test_a_release_with_reused_results_is_archived_in_the_given_tier_without_executables_or_video(self):
         code, output = self.release(tier="Cool")

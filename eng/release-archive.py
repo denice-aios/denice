@@ -33,7 +33,9 @@ Layout (provisional), in one container:
                                        created_at, as GitHub gives it in UTC), written after the attempt's folder
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
                                        test ledger, coverage and recording sidecars the release record lists, each
-                                       matching the hash it lists (a recording's listed log stays out: NEVER)
+                                       matching the hash it lists (the record's other files stay out: a listed
+                                       binary, installer, video or log by NEVER, and a checksum, setup cosign bundle,
+                                       install.sh, test certificate or trust script as not release metadata)
   <repository>/commits/<sha>/<branch>/<run>-<attempt>/attempt.json
                                        the commit index, only with --commit-index (PENDING): for each archived push
                                        attempt whose record lists a ledger, a copy of its attempt.json under the commit
@@ -208,9 +210,14 @@ def unlisted_sidecar(recording):
 
 
 def select_release(dist, listing, tag):
-    """A published version's files, all required; an ArchiveError naming every missing or wrong one. Every file the
-    record lists is copied only when it matches the hash the record gives it; a listed binary, video or log (a recording's
-    result log diagnostics-<os>.txt, release.LOG_FIELD) stays out (NEVER) and is named as refused (finish)."""
+    """A published version's files, all required; an ArchiveError naming every missing or wrong one. Of the files the
+    record lists (release.listed_files), the result files (RESULT) are copied, each only when it matches the hash the
+    record gives it, and the record and the signed list are copied with their cosign bundles. Every other listed file
+    stays out and is named as refused (finish), never as a problem: a binary, installer, video or log (an install zip, a
+    setup .exe, a recording's video, its result log diagnostics-<os>.txt, release.LOG_FIELD) by the never list
+    (NEVER), and a file that is not release metadata (a .sha256 checksum, a setup .exe's cosign bundle, install.sh, a
+    test certificate or its trust script: release.CHECKSUM_FIELD, BUNDLE_FIELD, SETUP_FIELD, INSTALL, TEST_CERTIFICATES)
+    because no selection rule takes it."""
     selection, problems = Selection(), []
     for folder, name in ((dist, release.RECORD), (dist, release.BUNDLE), (listing, LIST), (listing, LIST_BUNDLE)):
         required(folder, name, selection, problems)
