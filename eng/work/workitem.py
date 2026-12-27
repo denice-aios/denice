@@ -361,6 +361,11 @@ def check_approval(issue, block, people):
             if name and name not in kept:
                 state.problems.append(f"{n}: {name} was in the approved text and is now missing. Move it to "
                                       "\"retired:\" instead of deleting it.")
+        active = set(requirement_ids(block.get("requirements") or []))
+        for name in requirement_ids(approved.get("retired") or []):
+            if name and name in active:
+                # requirement moniker: "Retired monikers are never reused", within the issue that retired them too.
+                state.problems.append(f"{n}: {name} was retired in {n} and can never be reused. Choose a new moniker.")
     challenged = {}
     for comment in sorted(issue.comments, key=lambda c: c.created):
         body = comment.body.strip()

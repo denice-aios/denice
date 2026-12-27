@@ -331,6 +331,19 @@ class Approvals(unittest.TestCase):
         item.body = body(retired)
         self.assertEqual(self.state(item).problems, [])
 
+    def test_a_retired_requirement_cannot_return(self):
+        """Retired monikers are never reused, in the issue that retired them too: moving an approved retired:
+        entry back into requirements: is refused, with the old text or new."""
+        without = TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):]
+        retired = without + "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n"
+        item = self.approved_tabs(retired)
+        self.assertEqual(self.state(item).problems, [])
+        for text in ("Preserve separate tabs containing the same address.", "Keep every tab, even duplicates."):
+            with self.subTest(text):
+                item.body = body(TABS.replace("Preserve separate tabs containing the same address.", text))
+                self.assertIn("#410: tabs-r3 was retired in #410 and can never be reused. Choose a new moniker.",
+                              self.state(item).problems)
+
     def test_challenge_blocks_until_resolved_or_reapproved(self):
         item = self.approved_tabs()
         # The repository is public: a challenge from anyone outside people.yaml does not hold the work.
