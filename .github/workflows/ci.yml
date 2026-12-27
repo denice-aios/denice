@@ -3084,7 +3084,7 @@ jobs:
           python3 -IB eng/work/release.py record --branch "$GITHUB_REF_NAME" --tag "$TAG" --version "$DENICE_ASSET_VERSION" \
             --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --dist dist --coverage coverage-artifacts --evidence evidence-artifacts --plan plan-artifacts \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+            --diagnostics diagnostics-artifacts | tee -a "$GITHUB_STEP_SUMMARY"
           cosign sign-blob --yes --bundle dist/release-record.json.cosign.bundle dist/release-record.json
           python3 -IB eng/work/release.py verify --record dist/release-record.json \
             --bundle dist/release-record.json.cosign.bundle --dist dist \

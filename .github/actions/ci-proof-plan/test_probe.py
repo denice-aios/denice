@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1452,6 +1453,31 @@ class ReleaseWorkflow(unittest.TestCase):
         code, err, entries = self.pack(no_artifact)
         self.assertEqual((code, entries), (1, None))
         self.assertIn("missing evidence-artifacts/evidence-windows-<attempt> up to attempt 2", err)
+
+    def test_the_record_step_gives_every_argument_release_py_record_requires(self):
+        """The "Write and sign the release record" step's `release.py record` command gives each option the record
+        parser requires, as the parser itself names them when given none, each with a value; its --diagnostics is the
+        folder the release job downloads the diagnostics-<os> artifacts into."""
+        refused = subprocess.run([sys.executable, "-IB", str(ROOT / "eng/work/release.py"), "record"],
+                                 capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        named = re.search(r"the following arguments are required: (.+)", refused.stderr)
+        self.assertIsNotNone(named, refused.stderr)
+        required = named.group(1).strip().split(", ")
+        self.assertIn("--diagnostics", required)
+        script = self.steps["Write and sign the release record"]["run"]
+        command = re.search(r"release\.py record\b((?:[^\n]*\\\n)*[^\n]*)", script)
+        self.assertIsNotNone(command, script)
+        words = shlex.split(command.group(1).replace("\\\n", " ").split("|")[0])
+        given = {word: value for word, value in zip(words, words[1:] + [None]) if word.startswith("--")}
+        for option in required:
+            with self.subTest(option=option):
+                self.assertIn(option, given)
+                self.assertTrue(given[option] and not given[option].startswith("--"), f"{option} has no value")
+        downloads = [step["with"]["path"] for step in self.steps.values()
+                     if str(step.get("uses", "")).startswith("actions/download-artifact@")
+                     and str((step.get("with") or {}).get("pattern", "")).startswith("diagnostics-")]
+        self.assertEqual(downloads, [given["--diagnostics"]])
 
 
 if __name__ == "__main__":
