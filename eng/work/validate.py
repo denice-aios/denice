@@ -1226,8 +1226,8 @@ def completion_base(github, branch, run, head, before, out):
     resolved now that this run's gate, which covers it, passed; reached past such pushes to one from before the
     completion job existed, that push's commit. Each record names this run and commit only, never a failed run. When this
     is the first push that can write completion records, it reads from this push's own `before`, and says so; a walk
-    that cannot recover where the work begins is Unreadable, never this push's own range. A start whose commit is not
-    an ancestor of `head` also reads from `before`, and says so."""
+    that cannot recover where the work begins is Unreadable, never this push's own range, and so is a start whose
+    commit is not an ancestor of `head`: the work after it cannot be placed."""
     start = github.completion_start(branch, run)
     if start.kind == FIRST:
         why = (f"run {start.run}, the push before it, predates the completion job" if start.run is not None
@@ -1239,9 +1239,8 @@ def completion_base(github, branch, run, head, before, out):
     code, _ = git_answer("merge-base", "--is-ancestor", commit, head, what=f"compare {commit} with {head}",
                          answers=(0, 1))
     if code != 0:
-        print(f"NOTE the last push to {branch} {START_PUSH[start.kind]} (run {earlier}, {commit[:12]}) is not an "
-              f"ancestor of {head[:12]}; reading from this push's base {before[:12]}.", file=out)
-        return before
+        raise unrecoverable(run, f"the last push to {branch} {START_PUSH[start.kind]}, run {earlier} at {commit}, is not "
+                                 f"an ancestor of this push ({head}), so the work after it cannot be placed")
     if commit != before:
         since = f" ({still_to_recover(start.passed)})" if start.passed else ""
         print(f"NOTE reading from {commit[:12]} (run {earlier}, the last push to {branch} {START_PUSH[start.kind]}), "

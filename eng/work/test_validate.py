@@ -1448,23 +1448,6 @@ class CompleteCommand(unittest.TestCase):
         self.assertIn(f"commit {tip}  run 51234567899  attempt 1", out)
         self.assertNotIn(f"commit {failed}", out, "the failed push is never credited")
 
-    def test_a_last_completed_push_off_this_branch_s_history_is_not_read_from(self):
-        github = FakeGitHub(*feature_and_task())
-        with History() as history:
-            working_with(history, merged(482, GOOD_BODY))
-            tip = history.tip("working")
-            stray = history.head(history.base, "a commit not on working")
-            github.commits = history.commits
-            github.push_runs = [push_run(51234567000, stray)]
-            github.run_jobs = {51234567000: work_complete("success")}
-            with history.published(), \
-                    patch.object(validate, "read_file", side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
-                code, out = run(github, "complete", "--base-sha", history.base, "--head-sha", tip, "--base", "origin/working",
-                                "--branch", "working", "--run", "51234567899", "--attempt", "1", "--since-last-complete")
-        self.assertEqual(code, 0, out)
-        self.assertIn("is not an ancestor of", out)
-        self.assertIn("/denice development #410", out, "its own range still records what it brought")
-
     def recover(self, github, history, base, tip):
         """The completion job for a push from `base` to `tip` on working, reading from the last completed push."""
         github.commits = history.commits
@@ -1544,6 +1527,31 @@ class CompleteCommand(unittest.TestCase):
                       "completion records (run 51234567500: its work-complete job did not succeed (skipped))", out)
         self.assertLess(out.index("/denice completed #411"), out.index("/denice development #410"))
         self.assertNotIn("first push", out)
+
+    def test_a_start_off_this_push_s_history_fails_and_never_reads_this_push_s_own_range(self):
+        """The nearest successful completion, and in turn a predating push reached past a failed one, is on a commit
+        that is not an ancestor of this push: the work after it cannot be placed, so the job fails naming that run and
+        commit, never falling back to this push's base."""
+        for kind, runs, jobs in (
+                ("whose completion records were written", lambda stray, failed: [push_run(51234567000, stray)],
+                 {51234567000: work_complete("success")}),
+                ("from before the completion job existed",
+                 lambda stray, failed: [push_run(51234567500, failed, conclusion="failure"), push_run(51234567000, stray)],
+                 {51234567500: work_complete("skipped"), 51234567000: PREDATING_JOBS})):
+            with self.subTest(kind):
+                github = FakeGitHub(*feature_and_task())
+                with History() as history:
+                    working_with(history, merged(482, GOOD_BODY))
+                    tip = history.tip("working")
+                    stray = history.head(history.base, "a commit not on working")
+                    github.push_runs, github.run_jobs = runs(stray, tip), jobs
+                    code, out = self.recover(github, history, history.base, tip)
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"run 51234567899 cannot recover the work its completion records cover: the last push to "
+                              f"working {kind}, run 51234567000 at {stray}, is not an ancestor of this push ({tip}), so "
+                              "the work after it cannot be placed", out)
+                self.assertNotIn("/denice", out, "never this push's own range")
+                self.assertNotIn("No new completion records.", out)
 
     def test_an_unreadable_history_fails_and_never_reads_this_push_s_own_range(self):
         github = FakeGitHub(*feature_and_task())
