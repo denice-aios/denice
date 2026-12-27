@@ -158,15 +158,19 @@ class Evidence:
     """The release job's folders for one version: dist with the six install zips and their .zip.sha256, the two Windows
     setup .exe files with their .exe.sha256 and cosign bundles, install.sh, both systems' test certificates and trust
     scripts, evidence.zip and this build's macOS diagnostic recording with its sidecar (written for the release commit,
-    build_log); one folder per coverage-json-<rid> artifact; one per evidence artifact holding a target's test results;
-    one per evidence-rust-<rid> artifact, with its per-crate coverage record and, for one the CI units mark
-    `tests: true`, its target's Rust test results; each evidence artifact uploaded by this attempt (uploaded)."""
+    build_log), and the diagnostics-<os> artifact folders it is copied from; one folder per coverage-json-<rid>
+    artifact; one per evidence artifact holding a target's test results; one per evidence-rust-<rid> artifact, with its
+    per-crate coverage record and, for one the CI units mark `tests: true`, its target's Rust test results; each
+    evidence artifact uploaded by this attempt (uploaded). Unless `unit_recordings` is turned off, each other recording
+    the plan requires is supplied as the unit that makes it would leave it (supply_recordings)."""
 
     def __init__(self, version):
-        self.build_log_fields = {}
+        self.build_log_fields, self.unit_recordings = {}, True
         self.root = Path(tempfile.mkdtemp())
-        self.dist, self.coverage, self.evidence = (self.root / name for name in ("dist", "coverage", "evidence"))
+        self.dist, self.coverage, self.evidence, self.diagnostics = (
+            self.root / name for name in ("dist", "coverage", "evidence", "diagnostics"))
         self.dist.mkdir()
+        self.diagnostics.mkdir()
         found = release.release_targets()
         for rid, artifact in found.coverage.items():
             self.checked(f"denice-v{version}-{rid}.zip", f"install layout for {rid}")
@@ -220,19 +224,49 @@ class Evidence:
                                     "history": "ancestor", "tests": [{"project": "Denice.Tests", "method": "Denice.Tests.T.M0"}]}))
         return path
 
-    def build_log(self, commit, video=b"this build's graphics crash", log="RESULT: PASS\n", **fields):
-        """This build's macOS diagnostic as the release job copies it into dist: diagnostics-macos.mp4, its result log
-        diagnostics-macos.txt (none when `log` is None) and its sidecar (eng/write-diagnostics-sidecar.sh), a standalone
-        diagnostic of `commit` unless `fields` change it."""
-        (self.dist / "diagnostics-macos.mp4").write_bytes(video)
+    def build_log(self, commit, video=b"this build's graphics crash", log="RESULT: PASS\n", os_name="macos", made=None,
+                  origin=None, **fields):
+        """A system's diagnostic (macOS's by default) as the release job downloads its diagnostics-<os> artifact and
+        copies it into dist: diagnostics-<os>.mp4, its result log diagnostics-<os>.txt (none when `log` is None) and its
+        sidecar (eng/write-diagnostics-sidecar.sh), a standalone diagnostic of `commit` made by this run's attempt unless
+        `made` (run, attempt, commit) or `fields` change it. With `origin` (run, attempt, sha) it is the copy the restore
+        made of a proof's, with origin.json at the artifact's root (left out of dist, as the release job leaves it), and
+        made by that run's attempt unless `made` says otherwise."""
+        folder = self.diagnostics / f"diagnostics-{os_name}"
+        folder.mkdir(parents=True, exist_ok=True)
+        run, attempt, head = made or origin or (RUN, ATTEMPT, commit)
+        (folder / f"diagnostics-{os_name}.mp4").write_bytes(video)
         if log is not None:
-            (self.dist / "diagnostics-macos.txt").write_text(log)
+            (folder / f"diagnostics-{os_name}.txt").write_text(log)
         blob = validate.git("rev-parse", f"{commit}:diagnostics/graphics-crash.yaml", what="read the script's blob").strip()
-        (self.dist / "diagnostics-macos.json").write_text(json.dumps({
-            "os": "macos", "rid": "osx-arm64", "script": "diagnostics/graphics-crash.yaml", "script_blob": blob,
-            "features": [], "version": "0.2.104-internal+abc1234", "run_id": RUN, "run_attempt": ATTEMPT, "event": "push",
-            "head_sha": commit, "checkout_sha": commit, "recording_sha256": hashlib.sha256(video).hexdigest(),
-            "result": "PASS", **fields}))
+        (folder / f"diagnostics-{os_name}.json").write_text(json.dumps({
+            "os": os_name, "rid": RECORDING_RIDS[os_name], "script": "diagnostics/graphics-crash.yaml",
+            "script_blob": blob, "features": [], "version": "0.2.104-internal+abc1234", "run_id": run,
+            "run_attempt": attempt, "event": "push", "head_sha": head, "checkout_sha": head,
+            "recording_sha256": hashlib.sha256(video).hexdigest(), "result": "PASS", **fields}))
+        if origin:
+            (folder / "origin.json").write_text(json.dumps(dict(zip(("run", "attempt", "sha"), origin))))
+        for path in folder.iterdir():
+            if path.name != "origin.json":
+                shutil.copyfile(path, self.dist / path.name)
+
+    def supply_recordings(self, commit):
+        """Each diagnostics recording the plan the release reads requires (release.recording_units: its unit ran here
+        or was reused) that dist lacks, as the release job downloads it: this run's own for a unit that ran here; for a
+        reused one, the copy the restore made of its proof's (the unit's hit), and the plan's restore entry for it."""
+        path = max((self.root / "plan").glob("ci-plan-*/plan.json"), key=lambda found: int(found.parent.name[8:]))
+        plan = json.loads(path.read_text())
+        for uid, os_name in release.recording_units().items():
+            unit = plan["units"].get(uid) or {}
+            if (self.dist / f"diagnostics-{os_name}.json").exists():
+                continue
+            if unit.get("scheduled"):
+                self.build_log(commit, os_name=os_name)
+            elif unit.get("hit"):
+                proof = (int(unit["hit"]["run_id"]), int(unit["hit"]["attempt"]), unit["hit"]["sha"])
+                self.build_log(commit, os_name=os_name, origin=proof)
+                plan["restore"].append(restored_entry(uid, f"diagnostics-{os_name}", proof))
+        path.write_text(json.dumps(plan))
 
     def args(self, commit):
         if not (self.evidence / "test-ledger").exists():
@@ -241,16 +275,20 @@ class Evidence:
             self.build_log(commit, **self.build_log_fields)
         if not (self.root / "plan").exists():
             self.plan()
+        if self.unit_recordings:
+            self.supply_recordings(commit)
         return ["--dist", str(self.dist), "--coverage", str(self.coverage), "--evidence", str(self.evidence),
-                "--plan", str(self.root / "plan"), "--commit", commit, "--run", str(RUN), "--attempt", str(ATTEMPT)]
+                "--plan", str(self.root / "plan"), "--diagnostics", str(self.diagnostics), "--commit", commit,
+                "--run", str(RUN), "--attempt", str(ATTEMPT)]
 
     def plan(self, units=None, restore=(), attempt=ATTEMPT):
-        """The plan job's plan.json (its ci-plan-<attempt> artifact) the release reads the GPU units it used from:
-        `units` {unit: {scheduled, hit}} (none by default) and `restore`, the artifacts the plan restored."""
+        """The plan job's plan.json (its ci-plan-<attempt> artifact) the release reads the units it used from: the
+        macos job's unit that records macOS's diagnostic, which every releasing plan runs, and `units` {unit:
+        {scheduled, hit}} (no GPU unit by default); `restore`, the artifacts the plan restored."""
         path = self.root / "plan" / f"ci-plan-{attempt}" / "plan.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"run_id": str(RUN), "run_attempt": str(attempt), "units": units or {},
-                                    "restore": list(restore)}))
+        path.write_text(json.dumps({"run_id": str(RUN), "run_attempt": str(attempt),
+                                    "units": {MACOS_RECORDING: RAN_HERE, **(units or {})}, "restore": list(restore)}))
 
     def __enter__(self):
         return self
@@ -260,6 +298,17 @@ class Evidence:
 
 
 RAN_HERE = {"scheduled": True, "hit": None}
+# The unit that records macOS's diagnostic, and the target each system's diagnostic is recorded on.
+MACOS_RECORDING = next(uid for uid, os_name in release.recording_units().items() if os_name == "macos")
+RECORDING_RIDS = {"macos": "osx-arm64", "linux": "linux-x64", "windows": "win-x64"}
+
+
+def restored_entry(uid, name, proof):
+    """The plan's restore entry (plan.json restore) for the unit's artifact `name` it restored from its proof (run,
+    attempt, sha), pinned by id and digest."""
+    run, attempt, sha = proof
+    return {"name": name, "run_id": str(run), "unit": uid, "from": {"run": run, "attempt": attempt, "sha": sha},
+            "artifact_id": 17600000002, "digest": "sha256:" + "2" * 64}
 
 
 def hardware_run(evidence, rid="linux-x64", outcomes=("passed", "passed-on-retry"), attempt=ATTEMPT, origin=None):
@@ -879,20 +928,122 @@ Verification: ScrollTests on Linux.
 
 class BuildLog(unittest.TestCase):
     """This build's own diagnostic is published for the build log, under its existing names and record entry, only when
-    its sidecar proves it is a standalone diagnostic of this build; anything else stays out, with the reason."""
+    its sidecar proves it is a standalone diagnostic of the build that made it; anything else stays out, with the
+    reason. A system whose recording the plan requires and the release does not publish fails it."""
+    PROOF = (51100000777, 3, "f" * 40)
 
-    def run_release(self, **fields):
+    def run_release(self, change=None, github_change=lambda github: None, **fields):
+        """(exit code, output, record, release commit) of fast's first Alpha; `change(evidence, commit)` alters the
+        evidence first."""
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             evidence.build_log_fields = fields
-            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            github = alpha(history, *tabs())
             commit = history.tip("fast")
+            if change:
+                change(evidence, commit)
+            github_change(github)
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
         return code, out, document, commit
+
+    def reused_linux(self, evidence, commit, restore=True, **recording):
+        """A plan that reused gpu-linux from PROOF: its hardware results restored from it, and its diagnostics-linux
+        recording as `recording` makes it (build_log), with the plan's restore entry for it unless `restore` is off."""
+        run, attempt, sha = self.PROOF
+        evidence.plan({"gpu-linux": {"scheduled": False, "hit": {"run_id": str(run), "attempt": str(attempt), "sha": sha}}},
+                      [restored_entry("gpu-linux", f"hardware-tests-linux-x64-{attempt}", self.PROOF)]
+                      + ([restored_entry("gpu-linux", "diagnostics-linux", self.PROOF)] if restore else []))
+        hardware_run(evidence, origin=self.PROOF)
+        evidence.build_log(commit, os_name="linux", **recording)
+
+    def proof_attempt(self, github):
+        run, attempt, sha = self.PROOF
+        github.attempts[(run, attempt)] = sha
 
     def test_a_standalone_diagnostic_of_this_build_is_published(self):
         code, out, document, commit = self.run_release()
         self.assertEqual(code, 0, out)
-        self.assertEqual([(entry["asset"], entry["features"], entry["source"]["head"]) for entry in document["recordings"]
-                          if not entry["features"]], [("diagnostics-macos.mp4", [], commit)])
+        self.assertEqual([(entry["asset"], entry["features"], entry["source"]["head"], entry["origin"])
+                          for entry in document["recordings"] if not entry["features"]],
+                         [("diagnostics-macos.mp4", [], commit, {"run": RUN, "attempt": ATTEMPT, "sha": commit})])
+
+    def test_a_reused_gpu_unit_s_recording_restored_from_its_proof_is_published_with_its_origin(self):
+        """For reused GPU evidence, the release takes the copy its plan restored from the proof, as it takes the unit's
+        hardware results: its origin.json names exactly the proof's run, attempt and commit, and the record names that
+        origin. The recording is the proof's, made on the proof's commit, never a new run."""
+        run, attempt, sha = self.PROOF
+        code, out, document, _ = self.run_release(
+            lambda e, commit: self.reused_linux(e, commit, origin=self.PROOF), self.proof_attempt)
+        self.assertEqual(code, 0, out)
+        (entry,) = [entry for entry in document["recordings"] if entry["os"] == "linux"]
+        self.assertEqual((entry["asset"], entry["source"], entry["origin"]),
+                         ("diagnostics-linux.mp4", {"run": run, "attempt": attempt, "head": sha},
+                          {"run": run, "attempt": attempt, "sha": sha}))
+        self.assertEqual((entry["sidecar"]["asset"], entry["log"]["asset"]), ("diagnostics-linux.json", "diagnostics-linux.txt"))
+
+    def test_a_reused_gpu_unit_s_recording_without_its_proof_s_origin_fails(self):
+        """A recording of another commit is published only as the copy the plan restored: a mismatched or absent
+        origin.json, no restore entry for it, or a sidecar of another run or attempt than its origin fails the release,
+        and nothing is written."""
+        run, attempt, sha = self.PROOF
+        missing = (f"gpu-linux was reused from run {run} attempt {attempt}, but the release publishes no diagnostics "
+                   "recording of it for linux. Never publish without the required Diagnostics results.")
+        expected = {"run": run, "attempt": attempt, "sha": sha}
+        for name, recording, restore, wanted in (
+                ("another commit in its origin", {"made": self.PROOF, "origin": (run, attempt, "e" * 40)}, True,
+                 f"diagnostics-linux names {{'run': {run}, 'attempt': {attempt}, 'sha': '{'e' * 40}'}}, not the run, "
+                 f"attempt and commit the plan restored diagnostics-linux from ({expected})."),
+                ("another attempt in its origin", {"made": self.PROOF, "origin": (run, 1, sha)}, True,
+                 f"diagnostics-linux names {{'run': {run}, 'attempt': 1, 'sha': '{sha}'}}, not the run"),
+                ("no origin", {"made": self.PROOF}, True,
+                 f"diagnostics-linux names no origin, not the run, attempt and commit the plan restored diagnostics-linux "
+                 f"from ({expected})."),
+                ("no restore entry", {"origin": self.PROOF}, False,
+                 f"diagnostics-linux.json: not published as this build's diagnostic, because gpu-linux was reused from run "
+                 f"{run} attempt {attempt}, and no copy of diagnostics-linux the plan restored from that proof is among "
+                 "the evidence"),
+                ("a sidecar of another attempt", {"made": (run, 1, sha), "origin": self.PROOF}, True,
+                 f"diagnostics-linux.json names run {run} attempt 1 as its own, but it comes from run {run} attempt "
+                 f"{attempt}.")):
+            with self.subTest(name):
+                code, out, document, _ = self.run_release(
+                    lambda e, commit: self.reused_linux(e, commit, restore, **recording), self.proof_attempt)
+                self.assertEqual(code, 1, out)
+                self.assertIn(wanted, out)
+                self.assertIn(f"PROBLEM {missing}", out)
+                self.assertIsNone(document, "nothing is written")
+
+    def test_a_required_system_without_its_recording_fails_the_release(self):
+        """Each system whose recording the plan requires, because it ran or reused the unit that makes it, must be in
+        the record: missing, or refused (here, a copy carrying an origin.json from a unit that ran here), it fails the
+        release, and nothing is written."""
+        run, attempt, sha = self.PROOF
+        hit = {"run_id": str(run), "attempt": str(attempt), "sha": sha}
+
+        def no_recording(units, restore=()):
+            def change(evidence, commit):
+                evidence.unit_recordings = False
+                evidence.plan(units, restore)
+                hardware_run(evidence, origin=None if units["gpu-linux"]["scheduled"] else self.PROOF)
+            return change
+        for name, change, wanted in (
+                ("ran here, none", no_recording({"gpu-linux": RAN_HERE}),
+                 "PROBLEM gpu-linux ran here, but the release publishes no diagnostics recording of it for linux."),
+                ("reused, none restored",
+                 no_recording({"gpu-linux": {"scheduled": False, "hit": hit}},
+                              [restored_entry("gpu-linux", f"hardware-tests-linux-x64-{attempt}", self.PROOF)]),
+                 f"PROBLEM gpu-linux was reused from run {run} attempt {attempt}, but the release publishes no "
+                 "diagnostics recording of it for linux."),
+                ("ran here, a restored copy",
+                 lambda e, commit: (e.plan({"gpu-linux": RAN_HERE}), hardware_run(e),
+                                    e.build_log(commit, os_name="linux", origin=self.PROOF)),
+                 "NOTE diagnostics-linux.json: not published as this build's diagnostic, because diagnostics-linux "
+                 "carries an origin.json, but its unit gpu-linux ran in this run.")):
+            with self.subTest(name):
+                code, out, document, _ = self.run_release(change, self.proof_attempt)
+                self.assertEqual(code, 1, out)
+                self.assertIn(wanted, out)
+                self.assertIn("PROBLEM gpu-linux", out)
+                self.assertIsNone(document, "nothing is written")
 
     def test_anything_else_is_not_published(self):
         for name, fields, why in (
@@ -909,11 +1060,12 @@ class BuildLog(unittest.TestCase):
                  "diagnostics-macos.mp4 has sha256:")):
             with self.subTest(name):
                 code, out, document, _ = self.run_release(**fields)
-                self.assertEqual(code, 0, out)
-                self.assertEqual([entry["asset"] for entry in document["recordings"] if not entry["features"]], [],
-                                 "nothing is published for the build log")
-                self.assertNotIn("diagnostics-macos.mp4", [entry["asset"] for entry in document["recordings"]])
                 self.assertIn(f"NOTE diagnostics-macos.json: not published as this build's diagnostic, because {why}", out)
+                # macOS's recording is required on every release, so leaving it out fails the release.
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"PROBLEM {MACOS_RECORDING} ran here, but the release publishes no diagnostics recording of "
+                              "it for macos.", out)
+                self.assertIsNone(document, "nothing is written")
 
 
     def test_a_published_diagnostic_lists_its_sidecar_and_result_log_by_hash(self):
@@ -935,9 +1087,14 @@ class BuildLog(unittest.TestCase):
         self.assertIsNone(document, "nothing is written")
 
     def test_a_diagnostic_that_is_not_published_needs_no_result_log(self):
-        code, out, document, _ = self.run_release(log=None, features=[410], script="diagnostics/restore-tabs.yaml")
+        """A pending Feature recording of a system the plan does not require is left out, without its result log."""
+        code, out, document, _ = self.run_release(lambda e, commit: e.build_log(
+            commit, os_name="linux", log=None, features=[410], script="diagnostics/restore-tabs.yaml"))
         self.assertEqual(code, 0, out)
-        self.assertNotIn("diagnostics-macos.txt", out)
+        self.assertIn("NOTE diagnostics-linux.json: not published as this build's diagnostic, because it is a pending "
+                      "recording of Feature [410]", out)
+        self.assertNotIn("diagnostics-linux.txt", out)
+        self.assertNotIn("diagnostics-linux.mp4", [entry["asset"] for entry in document["recordings"]])
 
 
 class UatRecordings(unittest.TestCase):

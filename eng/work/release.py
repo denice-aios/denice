@@ -4,7 +4,8 @@ publishing push to fast, dev or main ships, written by the release job before th
 cosign, and checked against the push that publishes it.
 
   release.py record --branch <fast|dev|main> --tag <tag> --version <asset version> --commit <sha> --run <id>
-                    --attempt <n> --dist <folder> --coverage <folder> --evidence <folder> --plan <folder> [--out <file>]
+                    --attempt <n> --dist <folder> --coverage <folder> --evidence <folder> --plan <folder>
+                    --diagnostics <folder> [--out <file>]
       write release-record.json (default <dist>/release-record.json) for the push, listing by hash every file the
       release publishes, and copy each coverage record it names into the dist folder so the release publishes them
       beside it
@@ -21,6 +22,8 @@ cosign, and checked against the push that publishes it.
 --coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
 results, the evidence-rust-<rid> artifacts and the one that carries the build's test-ledger.json), one folder per
 artifact; each attempt uploads a target's evidence as <name>-<attempt>, and the record reads the newest up to its own.
+--diagnostics holds the downloaded diagnostics-<os> artifacts, one folder each, whose recordings the release job copies
+into the dist folder: a restored one's origin.json is read there (build_log).
 The previous release in the channel is the nearest earlier tag of the same channel that the commit holds.
 Exit 0 when nothing is wrong, 1 when the release breaks a rule, 2 when GitHub, git or a file cannot be read.
 """
@@ -453,20 +456,20 @@ def hardware_entries(folder, plan, provenance, dist, findings):
     in run and attempt order, each copied into the dist folder as hardware-tests-<rid>-<run>-<attempt>.json for the
     release to publish; `runs` names the runs within the file (its tests' runs). A unit that ran here brings each
     attempt of this run that uploaded hardware-tests-<rid>-<attempt> (this_run_hardware); a reused one, the artifact
-    its plan restored from its proof's run and attempt, by id and digest (restored_hardware). Each file's own run
+    its plan restored from its proof's run and attempt, by id and digest (restored_artifacts). Each file's own run
     block must name the run and attempt that produced it. A used unit with no hardware results fails the release, and
     so does a failed, unavailable or not-run test in its newest run, the one the gate passed; an earlier attempt's run
     is carried as it ran."""
     entries, units = {}, plan.get("units") or {}
     for uid, (rid, artifact) in sorted(hardware_units().items()):
         unit = units.get(uid) or {}
-        if unit.get("scheduled"):
-            how, sources = "ran here", this_run_hardware(folder, artifact, provenance, int(plan["run_attempt"]), findings)
-        elif unit.get("hit"):
-            how = f"was reused from run {unit['hit'].get('run_id')} attempt {unit['hit'].get('attempt')}"
-            sources = restored_hardware(folder, artifact, uid, plan, provenance, findings)
-        else:
+        how = used(unit)
+        if how is None:
             continue
+        if unit.get("scheduled"):
+            sources = this_run_hardware(folder, artifact, provenance, int(plan["run_attempt"]), findings)
+        else:
+            sources = restored_artifacts(folder, artifact, uid, plan, provenance, findings)
         runs = []
         for root, source in sources:
             path = root / f"{artifact}.json"
@@ -497,6 +500,16 @@ def hardware_entries(folder, plan, provenance, dist, findings):
     return entries
 
 
+def used(unit):
+    """How the plan used a unit ({scheduled, hit}, plan.json units), as the release's problems say it: "ran here", "was
+    reused from run <proof's run> attempt <its attempt>", or None when it neither ran nor reused it."""
+    if unit.get("scheduled"):
+        return "ran here"
+    if unit.get("hit"):
+        return f"was reused from run {unit['hit'].get('run_id')} attempt {unit['hit'].get('attempt')}"
+    return None
+
+
 def this_run_hardware(folder, artifact, provenance, planned, findings):
     """[(artifact folder, origin)] of each attempt of this run, up to this one, that uploaded <artifact>-<attempt> by
     running the unit: this run's own, so its folder carries no origin.json. A folder with origin.json is a copy a
@@ -520,20 +533,24 @@ def this_run_hardware(folder, artifact, provenance, planned, findings):
     return found
 
 
-def restored_hardware(folder, artifact, uid, plan, provenance, findings):
-    """[(artifact folder, origin)] of the unit's hardware results the plan restored from its proof's run and attempt
-    (.github/actions/ci-proof-plan/plan.py Pins: the artifact's id and digest, checked by the restore job): each folder's
-    origin.json must name exactly the run, attempt and commit the plan restored it from (Provenance). The plan names
-    the proof's artifact (<artifact>-<proof's attempt>); the restore uploads its copy into this run as <artifact>-<n>,
-    n the attempt that restored it, so the copy read is the newest up to this attempt (Provenance.newest)."""
+def restored_artifacts(folder, artifact, uid, plan, provenance, findings, per_attempt=True):
+    """[(artifact folder, origin)] of the unit's artifact (its hardware results, or its diagnostics recording) the plan
+    restored from its proof's run and attempt (.github/actions/ci-proof-plan/plan.py Pins: the artifact's id and digest,
+    checked by the restore job): each folder's origin.json must name exactly the run, attempt and commit the plan
+    restored it from (Provenance). For an `attempt: true` artifact (`per_attempt`, the hardware results) the plan names
+    the proof's <artifact>-<proof's attempt>; the restore uploads its copy into this run as <artifact>-<n>, n the
+    attempt that restored it, so the copy read is the newest up to this attempt (Provenance.newest). Any other (a GPU
+    unit's diagnostics-<os>) the plan names, and the restore uploads, as <artifact>."""
     found = []
     for entry in plan.get("restore") or []:
-        if entry.get("unit") != uid or not str(entry.get("name")).startswith(f"{artifact}-"):
+        name = str(entry.get("name"))
+        if entry.get("unit") != uid or not (name.startswith(f"{artifact}-") if per_attempt else name == artifact):
             continue
-        root = Path(folder) / provenance.newest(folder, artifact)
+        root = Path(folder) / (provenance.newest(folder, artifact) if per_attempt else artifact)
         if not root.is_dir():
             findings.problems.append(f"{entry['name']}, which the plan restored for {uid}, is not among the evidence: no "
-                                     f"{artifact}-<attempt> up to attempt {provenance.this_run['attempt']}.")
+                                     + (f"{artifact}-<attempt> up to attempt {provenance.this_run['attempt']}."
+                                        if per_attempt else f"{artifact} in {folder}."))
             continue
         try:
             expected = test_ledger.history.verified_origin(entry.get("from"))
@@ -587,8 +604,10 @@ def coverage_entries(folder, artifacts, pattern, provenance, dist, findings):
 
 
 THIS_BUILD = "diagnostics/this-build"
-# This build's own diagnostic in the dist folder (the release job copies diagnostics-<os>.mp4, .txt and .json there).
-BUILD_LOG_SIDECAR = re.compile(r"diagnostics-(?:macos|windows|linux)\.json")
+# A unit's diagnostics recording, the diagnostics-<os> artifact the CI units hand to the release, and its identity
+# sidecar in the dist folder: the release job copies each expected system's diagnostics-<os>.mp4, .txt and .json there.
+BUILD_LOG_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|windows|linux)")
+BUILD_LOG_SIDECAR = re.compile(BUILD_LOG_ARTIFACT.pattern + r"\.json")
 # A published approved UAT take and its sidecar (PROVISIONAL name): diagnostics-<os>-<first 12 hex of its SHA-256>.mp4 and
 # .json, so it never shares a name with the build log's diagnostics-<os>.mp4 or with another take on the system.
 UAT_ASSET = "diagnostics-{os}-{short}"
@@ -599,35 +618,82 @@ UAT_ASSET = "diagnostics-{os}-{short}"
 SIDECAR_FIELD, LOG_FIELD = "sidecar", "log"
 
 
-def build_log(dist, commit, findings):
+def recording_units(catalog=CATALOG):
+    """{unit: os}: each unit whose diagnostics-<os> recording goes with a release (the CI units' `for: release`): the
+    systems whose recording the release job expects when the plan holds that unit."""
+    return {unit["id"]: match["os"] for unit in catalog_units(catalog) for artifact in unit.get("artifacts") or []
+            if artifact.get("for") == "release" and (match := BUILD_LOG_ARTIFACT.fullmatch(artifact["name"]))}
+
+
+def build_log(dist, diagnostics, plan, provenance, commit, findings):
     """This build's own diagnostic recordings the release publishes for the build log (the recording a build outputs
     must go into the release output; the repository owner approved this rule as written on Dec 4, 2026), each from
     its identity sidecar diagnostics-<os>.json in the dist folder
-    (eng/write-diagnostics-sidecar.sh): the system, the .mp4 and its hash, the Features it names and the build that made
-    it. Only a recording its sidecar proves is a standalone diagnostic of this build is published (DeniceCloud: "A
-    standalone release diagnostic for the build log (check diagnostics/this-build) is distinct from a pending Feature
-    recording"; revision 118: "A pending video must never be copied into public release assets as a side effect of
-    packaging"): standalone_problems. Any other is left out, with a note saying why. A published one's sidecar and result
-    log diagnostics-<os>.txt are listed by hash in its entry (SIDECAR_FIELD, LOG_FIELD); a missing log fails the release
-    ("Never publish an incomplete release. This includes ... required Diagnostics results")."""
-    expected = this_build_script(commit)
-    found = []
+    (eng/write-diagnostics-sidecar.sh): the system, the .mp4 and its hash, the Features it names, the build that made
+    it, and its origin, as a hardware result's (recording_origin). Only a recording its sidecar proves is a standalone
+    diagnostic of the build that made it is published (DeniceCloud: "A standalone release diagnostic for the build log
+    (check diagnostics/this-build) is distinct from a pending Feature recording"; revision 118: "A pending video must
+    never be copied into public release assets as a side effect of packaging"): standalone_problems. Any other is left
+    out, with a note saying why. A published one's sidecar and result log diagnostics-<os>.txt are listed by hash in
+    its entry (SIDECAR_FIELD, LOG_FIELD); a missing log fails the release ("Never publish an incomplete release. This
+    includes ... required Diagnostics results"). So does each system whose recording the plan requires, because it ran
+    or reused the unit that makes it (recording_units), and that the release does not publish: a reused unit's recording
+    is the copy its plan restored from the proof, never a new run."""
+    expected, units = this_build_script(commit), plan.get("units") or {}
+    required = {os_name: (uid, how) for uid, os_name in sorted(recording_units().items())
+                if (how := used(units.get(uid) or {})) is not None}
+    found, published = [], set()
     for sidecar in sorted(path for path in Path(dist).glob("diagnostics-*.json") if BUILD_LOG_SIDECAR.fullmatch(path.name)):
+        os_name = BUILD_LOG_SIDECAR.fullmatch(sidecar.name)["os"]
         data = read_json(sidecar)
         video = Path(dist) / sidecar.with_suffix(".mp4").name
-        why = standalone_problems(data, video, expected, commit)
+        uid = required.get(os_name, (None, None))[0]
+        source, why = recording_origin(diagnostics, f"diagnostics-{os_name}", uid, units.get(uid) or {}, plan, data,
+                                       sidecar, provenance, findings)
+        why = why or standalone_problems(data, video, expected, commit, source)
         if why:
             findings.notes.append(f"{sidecar.name}: not published as this build's diagnostic, because {why}.")
             continue
+        published.add(os_name)
         os_name = field_of(data, "os", sidecar)
         found.append({"os": os_name, "asset": video.name, "sha256": data["recording_sha256"],
                       "features": data["features"],
                       "source": {"run": field_of(data, "run_id", sidecar), "attempt": field_of(data, "run_attempt", sidecar),
                                  "head": data["head_sha"]},
+                      "origin": source,
                       SIDECAR_FIELD: asset(dist, sidecar.name, findings, f"the sidecar of this build's {os_name} diagnostic"),
                       LOG_FIELD: asset(dist, sidecar.with_suffix(".txt").name, findings,
                                        f"the result of this build's {os_name} diagnostic")})
+    for os_name, (uid, how) in sorted(required.items()):
+        if os_name not in published:
+            findings.problems.append(f"{uid} {how}, but the release publishes no diagnostics recording of it for {os_name}. "
+                                     "Never publish without the required Diagnostics results.")
     return found
+
+
+def recording_origin(diagnostics, artifact, uid, unit, plan, sidecar, path, provenance, findings):
+    """(origin, None) of the diagnostics recording the release job copied into the dist folder from its artifact
+    <diagnostics>/<artifact>, whose sidecar `path` holds `sidecar`, or (None, why it is refused). One whose unit the plan
+    reused is the copy it restored from the proof's run and attempt, accepted as that unit's hardware results are:
+    its origin.json must name exactly the run, attempt and commit the plan restored it from (restored_artifacts), and
+    its sidecar must name that run and attempt as its own (Provenance.same_run). Any other is this run's own
+    (Provenance.of), so it must carry no origin.json."""
+    folder = Path(diagnostics) / artifact
+    if not unit.get("scheduled") and unit.get("hit"):
+        sources = restored_artifacts(diagnostics, artifact, uid, plan, provenance, findings, per_attempt=False)
+        if not sources:
+            return None, (f"{uid} {used(unit)}, and no copy of {artifact} the plan restored from that proof is among the "
+                          "evidence with an origin.json naming its run, attempt and commit")
+        source = sources[0][1]
+        own = sidecar if isinstance(sidecar, dict) else {}
+        if not provenance.same_run({"run": {"id": own.get("run_id"), "attempt": own.get("run_attempt")}}, source, path):
+            return None, (f"it is not the recording of run {source['run']} attempt {source['attempt']}, which its "
+                          "origin.json names")
+        return source, None
+    if (folder / "origin.json").exists():
+        return None, f"{artifact} carries an origin.json, but " + (
+            f"its unit {uid} ran in this run" if unit.get("scheduled") else "the plan reused no unit that makes it")
+    return provenance.of(folder, folder / f"{artifact}.json")[0], None
 
 
 def this_build_script(commit):
@@ -638,11 +704,12 @@ def this_build_script(commit):
     return path, validate.git("rev-parse", f"{commit}:{path}", what=f"read the blob of {path} at {commit}").strip()
 
 
-def standalone_problems(sidecar, video, expected, commit):
-    """Why a recording is not a standalone diagnostic of this build, or None when it is: its script names no Feature
-    (features is []; a script that names one makes a pending Feature recording, never published by packaging), it is
-    the script diagnostics/this-build names, as that script's blob at the release commit, its build is the release
-    commit, and the .mp4 beside the sidecar is the recording it names by SHA-256."""
+def standalone_problems(sidecar, video, expected, commit, source):
+    """Why a recording is not a standalone diagnostic of the build that made it, or None when it is: its script names no
+    Feature (features is []; a script that names one makes a pending Feature recording, never published by packaging),
+    it is the script diagnostics/this-build names, as that script's blob at the release commit, its build is the commit
+    its origin names (`source`, recording_origin: the release commit, or the proof's for a restored copy), and the .mp4
+    beside the sidecar is the recording it names by SHA-256."""
     path, blob = expected
     if not isinstance(sidecar, dict):
         return "its sidecar is not a JSON object"
@@ -653,8 +720,10 @@ def standalone_problems(sidecar, video, expected, commit):
         return f"its script {sidecar.get('script')!r} is not {path}, the script {THIS_BUILD} names"
     if sidecar.get("script_blob") != blob:
         return f"its script's blob {sidecar.get('script_blob')!r} is not {path}'s at {commit} ({blob})"
-    if sidecar.get("head_sha") != commit:
-        return f"it is a recording of {sidecar.get('head_sha')!r}, not of this build's commit {commit}"
+    if sidecar.get("head_sha") != source["sha"]:
+        made = ("this build's commit" if source["sha"] == commit
+                else f"the commit of run {source['run']} attempt {source['attempt']}, which it was restored from,")
+        return f"it is a recording of {sidecar.get('head_sha')!r}, not of {made} {source['sha']}"
     if not video.is_file():
         return f"{video.name} is missing"
     if sidecar.get("recording_sha256") != file_sha256(video):
@@ -893,6 +962,7 @@ def record(args, github, out):
     def newest(artifacts):
         return {rid: provenance.newest(args.evidence, artifact) for rid, artifact in artifacts.items()}
     targets = {rid: target_entry(args.dist, args.version, rid, findings) for rid in sorted(found.coverage)}
+    plan = read_plan(args.plan, args.run, args.attempt)
     document = {
         "schema": 1, "version": version, "channel": CHANNELS[branch], "tag": tag,
         "build": {"commit": commit, "run": args.run, "attempt": args.attempt, "tree": tree},
@@ -902,13 +972,12 @@ def record(args, github, out):
         "tests": test_entries(args.evidence, newest(found.tests), "tests-{rid}.json", provenance, args.dist, findings),
         "rust_tests": test_entries(args.evidence, newest(found.rust_tests), "rust-tests-{rid}.json", provenance, args.dist,
                                    findings),
-        "hardware_tests": hardware_entries(args.evidence, read_plan(args.plan, args.run, args.attempt), provenance,
-                                           args.dist, findings),
+        "hardware_tests": hardware_entries(args.evidence, plan, provenance, args.dist, findings),
         "test_ledger": ledger_entry(args.evidence, provenance, args.dist, findings),
         "coverage": coverage_entries(args.coverage, found.coverage, "coverage-{rid}.json", provenance, args.dist, findings),
         "rust_coverage": coverage_entries(args.evidence, newest(found.rust), "rust-coverage-{rid}.json", provenance,
                                           args.dist, findings),
-        "recordings": build_log(args.dist, commit, findings)
+        "recordings": build_log(args.dist, args.diagnostics, plan, provenance, commit, findings)
                       + uat_recordings(github, delivered, entries, brought, args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),
         "install": asset(args.dist, INSTALL, findings, "the macOS and Linux install script"),
@@ -990,6 +1059,9 @@ def main(argv=None, github=None, out=sys.stdout):
                        help="the evidence artifacts: test results, evidence-rust-<rid> and the test ledger's, one folder each")
     write.add_argument("--plan", required=True,
                        help="the ci-plan-<attempt> artifacts, one folder each: which GPU units this attempt ran or reused")
+    write.add_argument("--diagnostics", required=True,
+                       help="the diagnostics-<os> artifacts, one folder each, whose recordings the release job copied into "
+                            "--dist")
     write.add_argument("--out")
     check = commands.add_parser("verify", help="check a signed release record against the publishing push")
     check.add_argument("--record", required=True)
