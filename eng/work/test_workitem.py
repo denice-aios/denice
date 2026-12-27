@@ -666,10 +666,14 @@ class SeparateTaskPullRequest(unittest.TestCase):
         self.task = issue(411, "Task", TASK, parent=Relative(410, "Feature"))
 
     def approve(self, requested="2026-12-21T08:00:00Z", approved="2026-12-21T09:00:00Z"):
+        self.task.comments = self.request_and_approval(900, requested, approved)
+
+    def request_and_approval(self, request_id, requested, approved):
+        """A request naming the Task's current parent, and the developer's approval of it."""
         text = pullrequest.task_pr_request(self.task, "The tab list format is needed by the session sync work first.")
         digest = workitem.fingerprint(pullrequest.TASK_REQUEST.match(text).group(1))
-        self.task.comments = [Comment(900, DEVELOPER, text, requested),
-                              Comment(901, DEVELOPER, f"/denice approve task-pr 900 sha256:{digest}", approved)]
+        return [Comment(request_id, DEVELOPER, text, requested),
+                Comment(request_id + 1, DEVELOPER, f"/denice approve task-pr {request_id} sha256:{digest}", approved)]
 
     def check(self):
         return pullrequest.task_pr_approval(self.task, PEOPLE, self.OPENED)
@@ -690,6 +694,12 @@ class SeparateTaskPullRequest(unittest.TestCase):
         self.assertEqual(self.check(), ["#411: the approved request names parent Feature #410, but #411's parent is now "
                                         "#433. Post a new request for this parent and get it approved before opening the "
                                         "pull request."])
+
+    def test_a_new_approval_for_the_new_parent_counts(self):
+        self.approve()
+        self.task.parent = Relative(433, "Feature")
+        self.task.comments += self.request_and_approval(902, "2026-12-21T10:00:00Z", "2026-12-21T11:00:00Z")
+        self.assertEqual(self.check(), [])
 
     def test_an_approval_after_the_pull_request_opened(self):
         self.approve(approved="2026-12-22T10:00:00Z")
