@@ -203,6 +203,20 @@ class Requests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(RequestError):
                 checked_filter(value, "filters")
 
+    def test_a_check_leg_takes_the_target_of_the_runner_the_probe_picks(self):
+        """Each check leg runs on the runner of a selected system of its OS (CHECK_RUNNERS). rust-gate's leg names a
+        target (rid): it takes the picked runner's, so its matrix, DENICE_EXPECT_RID and coverage file name the system
+        it runs on. devsetup-checks' legs name no target and gain none."""
+        for system, os_name, runner in (("linux-x64", "Linux", "ubuntu-24.04"), ("linux-arm64", "Linux", "ubuntu-24.04-arm"),
+                                        ("win-arm64", "Windows", "windows-11-arm"), ("win-x64", "Windows", "windows-latest"),
+                                        ("osx-x64", "macOS", "macos-15-intel"), ("osx-arm64", "macOS", "macos-latest")):
+            with self.subTest(system=system):
+                units = {unit["id"]: unit for unit in
+                         self.resolve(f"run-type: pr\nsystems: [{system}]\ndiagnostics: none")["units"]}
+                self.assertEqual([uid for uid in units if uid.startswith("rust-gate/")], [f"rust-gate/{os_name}"])
+                self.assertEqual(units[f"rust-gate/{os_name}"]["matrix"], {"os": os_name, "runner": runner, "rid": system})
+                self.assertEqual(units[f"devsetup-checks/{os_name}"]["matrix"], {"os": os_name, "runner": runner})
+
 
 class Planning(unittest.TestCase):
     selected = {"id": "requirements", "ci_unit": "requirements", "kind": "requirements",
@@ -259,6 +273,20 @@ class Planning(unittest.TestCase):
                 self.assertNotIn(gpu, tasks[gpu])
                 self.assertTrue(tasks[gpu]["diagnostics"]["run"])
                 self.assertEqual(tasks[gpu]["diagnostics"]["script_paths"], "diagnostics/show-os-and-chip.yaml")
+
+    def test_a_probe_s_check_leg_is_planned_with_the_runner_s_target(self):
+        """Only linux-x64 selected: rust-gate/Linux runs on ubuntu-24.04, and the plan's unit, its legs and the matrix
+        ci.yml's rust-gate job receives all name linux-x64, never the CI units' linux-arm64."""
+        probe = resolve(read_request("version: 1\nsource: {ref: HEAD}\nrun-type: pr\nsystems: [linux-x64]\n"
+                                     "diagnostics: none"), load_yaml(ROOT / CATALOG), FixtureSource())
+        with tempfile.TemporaryDirectory() as directory, self.planning(directory):
+            plan.run_plan(probe)
+            written = json.loads(Path(directory, "ci-plan/plan.json").read_text())
+            output = dict(line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())
+        leg = {"os": "Linux", "runner": "ubuntu-24.04", "rid": "linux-x64"}
+        self.assertEqual(written["units"]["rust-gate/Linux"]["matrix"], leg)
+        self.assertEqual(written["legs"]["rust-gate"], [leg])
+        self.assertEqual(json.loads(output["matrices"])["rust-gate"], [leg])
 
     def test_seeded_result_reuse_and_fresh_share_key_changed_scope_does_not(self):
         with tempfile.TemporaryDirectory() as directory:
