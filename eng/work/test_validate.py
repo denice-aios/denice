@@ -2033,7 +2033,10 @@ class GitHubReads(unittest.TestCase):
     @staticmethod
     def evidence_answer(run, attempt, name, artifacts, zips):
         """GitHub's answers for evidence_file: the run's attempt, the run's artifacts called `name` (the only listing
-        asked for) and each artifact's zip."""
+        asked for) and each artifact's zip. The CI units' `attempt: true` marks are read from .github/ci-units.yml first,
+        before GitHub's answers stand in for every command."""
+        validate.attempt_artifacts()
+
         def fake(args, capture_output, text=False):
             path = args[2].split("/", 3)[3]
             if path == f"actions/runs/{run}/attempts/{attempt['number']}":
@@ -2092,6 +2095,39 @@ class GitHubReads(unittest.TestCase):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
                              (None, "run 501 has 2 live artifacts named evidence-rust-linux-arm64-1, so the file cannot be told "
                                     "apart"))
+
+    def test_a_per_attempt_artifact_is_read_by_the_named_attempt_s_upload(self):
+        """.github/ci-units.yml marks a Rust gate leg's evidence `attempt: true`, so attempt 2's is
+        evidence-rust-linux-arm64-2, never the same name without the attempt."""
+        self.assertIn("evidence-rust-linux-arm64", validate.attempt_artifacts())
+        named = pullrequest.Evidence(501, 2, "evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", "0" * 64)
+        own, other = b'{"take": 2}', b'{"take": "unsuffixed"}'
+        zips = {7: zipped({"rust-coverage-linux-arm64.json": own}), 8: zipped({"rust-coverage-linux-arm64.json": other})}
+        attempt = {"number": 2, "path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
+        artifacts = [{"id": 8, "name": "evidence-rust-linux-arm64", "expired": False},
+                     {"id": 7, "name": "evidence-rust-linux-arm64-2", "expired": False}]
+        with self.evidence_answer(501, attempt, "evidence-rust-linux-arm64-2", artifacts, zips):
+            self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), (hashlib.sha256(own).hexdigest(), None))
+
+    def test_a_plain_artifact_is_read_by_its_exact_name(self):
+        """An artifact .github/ci-units.yml does not mark `attempt: true` (a target's coverage-json-<rid>) has one name in
+        its run: the Evidence line's attempt adds nothing to it, an attempt-suffixed name is never read in its place, and
+        the run's expired or duplicate copies are refused as for any artifact."""
+        self.assertNotIn("coverage-json-linux-arm64", validate.attempt_artifacts())
+        named = pullrequest.Evidence(501, 2, "coverage-json-linux-arm64", "coverage-linux-arm64.json", "0" * 64)
+        report, decoy = b'{"target": "linux-arm64"}', b'{"target": "suffixed"}'
+        zips = {7: zipped({"coverage-linux-arm64.json": report}), 8: zipped({"coverage-linux-arm64.json": decoy})}
+        attempt = {"number": 2, "path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
+        plain = {"id": 7, "name": "coverage-json-linux-arm64", "expired": False}
+        suffixed = {"id": 8, "name": "coverage-json-linux-arm64-2", "expired": False}
+        for artifacts, expected in (
+                ([suffixed, plain], (hashlib.sha256(report).hexdigest(), None)),
+                ([suffixed, {**plain, "expired": True}], (None, "run 501 has no live artifact coverage-json-linux-arm64")),
+                ([plain, {**plain, "id": 8}], (None, "run 501 has 2 live artifacts named coverage-json-linux-arm64, so the "
+                                                     "file cannot be told apart"))):
+            with self.subTest(artifacts=artifacts), \
+                    self.evidence_answer(501, attempt, "coverage-json-linux-arm64", artifacts, zips):
+                self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
 
     @staticmethod
     def fields_answer(names, sees=True, more=False, options=({"name": "In review"}, {"name": "Approved"})):

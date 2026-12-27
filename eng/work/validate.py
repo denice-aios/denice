@@ -54,14 +54,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 pullrequest = importlib.import_module("pullrequest")
 workitem = importlib.import_module("workitem")
 Comment, Issue, Relative, WorkError = workitem.Comment, workitem.Issue, workitem.Relative, workitem.WorkError
+
+
+def load_script(name, file):
+    """A script of eng/ whose file name is not a module name (it has a hyphen), loaded as module `name`."""
+    spec = importlib.util.spec_from_file_location(name, workitem.ROOT / "eng" / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 # The recording check (eng/check-recording.py) decides whether a recording names the Feature and contains the change.
-_spec = importlib.util.spec_from_file_location("check_recording", workitem.ROOT / "eng" / "check-recording.py")
-check_recording = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(check_recording)
+check_recording = load_script("check_recording", "check-recording.py")
 # The requirement names each Rust test checks, read from its `/// Checks:` lines by the script the ledger uses.
-_spec = importlib.util.spec_from_file_location("rust_test_monikers", workitem.ROOT / "eng" / "rust-test-monikers.py")
-rust_test_monikers = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(rust_test_monikers)
+rust_test_monikers = load_script("rust_test_monikers", "rust-test-monikers.py")
+
+
+@functools.lru_cache(maxsize=None)
+def attempt_artifacts():
+    """The names of the artifacts the CI units mark `attempt: true` (.github/ci-units.yml), through the CI record's
+    reader (eng/ci-record.py attempt_artifacts), loaded on first use: it imports this module, so not at the top.
+    Unreadable when yq cannot read the file."""
+    try:
+        return load_script("ci_record", "ci-record.py").attempt_artifacts()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise Unreadable(f"could not read the artifacts .github/ci-units.yml marks `attempt: true`: {error}") from error
+
 
 REPOSITORY = ("denice-aios", "denice")
 # Work moves between these branches by promotion (working to fast, fast to dev, dev to main) and back-merge; a move's work
@@ -455,21 +473,23 @@ class GitHub:
         """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
         CI's (.github/workflows/ci.yml) for the change under review, and the live artifact that attempt uploaded must
         hold the file. An Evidence line names the artifact as .github/ci-units.yml declares it; an artifact marked
-        `attempt: true` is uploaded as <name>-<attempt> by each attempt of the run that makes it, built or restored, so
-        the named attempt's is the one called <artifact>-<attempt> ("Identify that file by run, attempt, file and
-        sha256"). Another attempt's artifact is never read, and no time decides which attempt made an artifact."""
+        `attempt: true` there (attempt_artifacts) is uploaded as <name>-<attempt> by each attempt of the run that makes
+        it, built or restored, so the named attempt's is the one called <artifact>-<attempt> ("Identify that file by
+        run, attempt, file and sha256"): another attempt's artifact is never read, and no time decides which attempt made
+        an artifact. Any other artifact has one name in its run, so it is the run's live artifact of exactly that name."""
         attempt = self.rest(f"actions/runs/{named.run}/attempts/{named.attempt}", f"run {named.run} attempt {named.attempt}")
         if attempt.get("path", "").split("@")[0] != CI_WORKFLOW:
             return None, f"run {named.run} is not CI ({CI_WORKFLOW})"
         if attempt.get("head_sha") != head:
             return None, f"run {named.run} built {str(attempt.get('head_sha'))[:12]}, not the change under review ({head[:12]})"
-        name = f"{named.artifact}-{named.attempt}"
+        per_attempt = named.artifact in attempt_artifacts()
+        name = f"{named.artifact}-{named.attempt}" if per_attempt else named.artifact
         listed = self.rest(f"actions/runs/{named.run}/artifacts?name={name}&per_page=100",
                            f"the artifacts of run {named.run}").get("artifacts", [])
         live = [artifact for artifact in listed if artifact.get("name") == name and not artifact.get("expired")]
         if not live:
-            return None, (f"run {named.run} has no live artifact {name}, the {named.artifact} artifact attempt "
-                          f"{named.attempt} uploaded")
+            uploaded = f", the {named.artifact} artifact attempt {named.attempt} uploaded" if per_attempt else ""
+            return None, f"run {named.run} has no live artifact {name}{uploaded}"
         if len(live) > 1:
             return None, f"run {named.run} has {len(live)} live artifacts named {name}, so the file cannot be told apart"
         found = self.artifact_bytes(live[0]["id"], named.path)
