@@ -121,8 +121,12 @@ def run_plan(probe=None):
             # Retain evidence as well as any artifact another job consumes.
             artifact_names = by_id[uid]["artifacts"]
         elif uid not in scheduled or by_id[uid].get("signs"):
+            # A proven test leg skips its tests and its evidence upload, so the artifact the test ledger reads (marked
+            # `ledger: true`: the leg's test catalogs and results) is restored on every run the ledger job runs on,
+            # every one but a probe (eng/test-ledger.py, the ledger job in ci.yml).
             artifact_names = [artifact["name"] for artifact in by_id[uid].get("artifacts", [])
-                     if (artifact["for"] == "release" and releasing) or artifact["for"] in scheduled]
+                              if (artifact["for"] == "release" and releasing) or artifact["for"] in scheduled
+                              or artifact.get("ledger")]
         else:
             artifact_names = []
         restored.extend({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit)} for name in artifact_names)

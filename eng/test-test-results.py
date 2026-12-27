@@ -4,7 +4,7 @@ retry reports as CI leaves them, from TRX reports cut down from real CI evidence
 51172792938's evidence-macos-osx-arm64 and run 51120782182's evidence-linux, a few results each, outcomes changed where
 a case needs a failure or a retry), then runs the script as CI does.
   1. A macOS leg's two test runs: a passing, a failing, a retried and a skipped test and a data-driven method with its
-     cases; the whole file equals eng/fixtures/test-results/macos-osx-arm64/expected.json, and no failure message, stack
+     cases, one entry per method with each run under it; the whole file equals eng/fixtures/test-results/macos-osx-arm64/expected.json, and no failure message, stack
      trace or test output is copied into it.
   2. vstest's attachment copy under In/ and an older report of the same run are not read, whichever is newer; a run's
      report with no result does not hide the project's other run.
@@ -20,8 +20,15 @@ a case needs a failure or a retry), then runs the script as CI does.
      monikers in every run; a catalogued method its run selected with no result is not-run, and one no run selected has
      no entry, in the macOS real-time run (the job's filter and the real-time classes) and in a reused project's
      always-run classes; an unreadable filter, a result the filter or the catalog does not account for, a run without a
-     selection, catalogs without selections, always-run results without their filter, a project without a catalog, an
-     unreadable catalog, another schema and two catalogs of one assembly are each an error, and no file is written."""
+     selection, catalogs without selections, always-run results without their filter, an unreadable catalog, another
+     schema and two catalogs of one assembly are each an error, and no file is written. A project without a catalog is
+     written as unavailable, every method it reported, while the others keep their record; with no catalog at all,
+     every project is.
+  8. The GPU hardware run: its report laid out under TestResults with only its project (--project), its retry report
+     (--reruns, one file) naming the report where the run left it, joined by that name; its selection
+     (Category=GpuHardware) makes a catalogued GpuHardware test with no result not-run. A name two reports share is an
+     error.
+One entry per method throughout: its runs by name, and the worst of their outcomes."""
 import importlib.util
 import hashlib
 import json
@@ -85,7 +92,7 @@ def linux_leg():
 
 
 def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=None, passes=None, projects=None,
-        catalogs=(), selections=(), always=None):
+        catalogs=(), selections=(), always=None, extra=()):
     """Runs the script as CI does; (exit code, stderr, the document it wrote or None). The job's test runs (`passes`)
     and the checkout's test projects (`projects`, laid out as tests/<name>/<name>.Tests.csproj in a stand-in checkout)
     default to the ones the fixture's reports hold."""
@@ -104,7 +111,7 @@ def run(cwd, rid, results, output, reruns="evidence/unstable-reruns", environ=No
                               "--repository", str(checkout), *[arg for name in passes for arg in ("--pass", name)],
                               *[arg for catalog in catalogs for arg in ("--catalog", str(catalog))],
                               *[arg for selection in selections for arg in ("--selection", selection)],
-                              *(["--always-filter", always] if always is not None else [])],
+                              *(["--always-filter", always] if always is not None else []), *extra],
                              cwd=cwd, env=env, capture_output=True, text=True, check=False)
     shutil.rmtree(checkout)
     path = Path(cwd) / output
@@ -124,7 +131,12 @@ def write_catalog(path, assembly, monikers, schema=1, traits=None):
 
 
 def by_method(document):
-    return {(test["project"], test["method"], test["pass"]): test for test in document["tests"]}
+    return {(test["project"], test["method"]): test for test in document["tests"]}
+
+
+def by_run(document):
+    """Each test run's result of each method: {(project, method, run name): result}."""
+    return {(test["project"], test["method"], name): result for test in document["tests"] for name, result in test["runs"].items()}
 
 
 class TempDir(unittest.TestCase):
@@ -147,7 +159,7 @@ class MacLegTests(TempDir):
             self.root, "osx-arm64", "TestResults/osx-arm64", "evidence/tests-osx-arm64.json",
             environ={"GITHUB_RUN_ID": "51172792938", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "macos"})
         self.assertEqual(self.code, 0, self.stderr)
-        self.tests = by_method(self.document)
+        self.tests = by_run(self.document)
 
     def test_the_file_is_the_expected_one(self):
         self.assertEqual(self.document, json.loads((MAC / "expected.json").read_text()))
@@ -161,10 +173,20 @@ class MacLegTests(TempDir):
         self.assertEqual(outcome[retried], "passed-on-retry")
         self.assertEqual(outcome["AnHttpErrorFromTheDownload_FailsAndRecordsNothing/macos-osx-arm64"], "failed")
 
+    def test_one_entry_per_method_with_the_worst_of_its_runs(self):
+        self.assertEqual(len(self.document["tests"]), len(by_method(self.document)))
+        orb = by_method(self.document)[("Denice.CrossPlatform.Tests",
+                                        "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart")]
+        self.assertEqual({name: run["outcome"] for name, run in orb["runs"].items()},
+                         {"macos-osx-arm64": "passed", "macos-osx-arm64.real-time": "failed"})
+        self.assertEqual(orb["outcome"], "failed")
+
     def test_a_retried_test_keeps_both_attempts(self):
-        retried = self.tests[("Denice.Tests", "Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_"
-                              "WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed", "macos-osx-arm64")]
+        method = ("Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_"
+                  "ThenReturnsAtOnceWhenItHasPassed")
+        retried = self.tests[("Denice.Tests", method, "macos-osx-arm64")]
         self.assertEqual(retried["attempts"], [{"attempt": 1, "outcome": "failed"}, {"attempt": 2, "outcome": "passed"}])
+        self.assertEqual(by_method(self.document)[("Denice.Tests", method)]["outcome"], "passed-on-retry")
         still = self.tests[("Denice.Tests", "Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing",
                             "macos-osx-arm64")]
         self.assertEqual(still["attempts"], [{"attempt": 1, "outcome": "failed"}, {"attempt": 2, "outcome": "failed"}])
@@ -188,7 +210,7 @@ class MacLegTests(TempDir):
         for leaked in ("Assert.True", "descheduled", "budget", "line 88", "RuntimeMethodHandle", "Needs real Mac hardware",
                        "xUnit.net"):
             self.assertNotIn(leaked, text)
-        self.assertTrue(all(test["monikers"] == [] and "message" not in test for test in self.document["tests"]))
+        self.assertTrue(all(test["monikers"] == [] and "message" not in json.dumps(test) for test in self.document["tests"]))
 
     def test_the_attachment_copy_and_the_older_report_are_not_read(self):
         # The copy says the welcome test failed and the older report holds a test the current run does not.
@@ -203,7 +225,7 @@ class MacLegTests(TempDir):
         os.utime(older, (NOW + 30, NOW + 30))
         code, stderr, document = run(self.root, "osx-arm64", "TestResults/osx-arm64", "evidence/again.json")
         self.assertEqual(code, 0, stderr)
-        methods = {method for project, method, _ in by_method(document) if project == "Denice.Tests"}
+        methods = {method for project, method in by_method(document) if project == "Denice.Tests"}
         self.assertEqual(methods, {"Denice.Tests.Composition.LookupTests.ATestThatFailsWhatItDidNotFake_NeedsNoProduction"})
 
 
@@ -232,18 +254,23 @@ class OriginTests(TempDir):
         lay_out(self.root, linux_leg())
         code, stderr, document = run(self.root, "linux-x64", "TestResults/linux-x64", "evidence/tests-linux-x64.json")
         self.assertEqual(code, 0, stderr)
-        origins = {(test["project"], test["pass"]): test["origin"] for test in document["tests"]}
+        origins = {(project, name): run["origin"] for (project, _, name), run in by_run(document).items()}
         self.assertEqual(origins, {("Denice.Analyzers.Tests", "linux-x64"): None, ("Denice.Tests", "linux-x64"): REUSED_ORIGIN,
-                                   ("Denice.Tests.always", "Denice.Tests.always"): None})
+                                   ("Denice.Tests", "Denice.Tests.always"): None})
         self.assertTrue(all(test["outcome"] == "passed" for test in document["tests"]))
+        # The always-run class ran here and in the reused run: one entry, each run with its own origin.
+        version = by_method(document)[("Denice.Tests", "Denice.Tests.VersionStampTests.AssemblyVersionFieldsAreWithinRange")]
+        self.assertEqual({name: run["origin"] for name, run in version["runs"].items()},
+                         {"linux-x64": REUSED_ORIGIN, "Denice.Tests.always": None})
 
     def test_a_projects_own_origin_comes_before_the_artifacts(self):
         lay_out(self.root, {**linux_leg(), "origin.json": WINDOWS / "origin.json"})
         code, stderr, document = run(self.root, "linux-x64", "TestResults/linux-x64", "evidence/tests-linux-x64.json")
         self.assertEqual(code, 0, stderr)
-        origins = {test["project"]: test["origin"] for test in document["tests"]}
-        self.assertEqual(origins, {"Denice.Analyzers.Tests": RESTORED_ORIGIN, "Denice.Tests": REUSED_ORIGIN,
-                                   "Denice.Tests.always": RESTORED_ORIGIN})
+        origins = {(project, name): run["origin"] for (project, _, name), run in by_run(document).items()}
+        self.assertEqual(origins, {("Denice.Analyzers.Tests", "linux-x64"): RESTORED_ORIGIN,
+                                   ("Denice.Tests", "linux-x64"): REUSED_ORIGIN,
+                                   ("Denice.Tests", "Denice.Tests.always"): RESTORED_ORIGIN})
 
     def test_a_restored_artifact_gives_every_project_its_root_origin(self):
         artifact = self.root / "evidence-win-arm64"
@@ -256,8 +283,9 @@ class OriginTests(TempDir):
         code, stderr, document = run(self.root, "win-arm64", artifact / "TestResults/win-arm64", "tests-win-arm64.json",
                                      reruns=artifact / "evidence/unstable-reruns")
         self.assertEqual(code, 0, stderr)
-        self.assertEqual({json.dumps(test["origin"]) for test in document["tests"]}, {json.dumps(RESTORED_ORIGIN)})
-        self.assertEqual(sorted((test["outcome"], [a["outcome"] for a in test["attempts"]]) for test in document["tests"]),
+        runs = by_run(document).values()
+        self.assertEqual({json.dumps(run["origin"]) for run in runs}, {json.dumps(RESTORED_ORIGIN)})
+        self.assertEqual(sorted((run["outcome"], [a["outcome"] for a in run["attempts"]]) for run in runs),
                          [("passed", ["passed"]), ("passed-on-retry", ["failed", "passed"])])
 
 
@@ -419,23 +447,24 @@ class CatalogTests(TempDir):
                    catalogs=self.mac_catalogs() if catalogs is None else catalogs,
                    selections=self.MAC_SELECTIONS if selections is None else selections)
 
-    def test_each_method_gets_its_catalogs_monikers_in_every_test_run(self):
+    def test_each_method_gets_its_catalogs_monikers(self):
         code, stderr, document = self.run_mac()
         self.assertEqual(code, 0, stderr)
-        monikers = {(test["method"], test["pass"]): test["monikers"] for test in document["tests"] if test["monikers"]}
-        self.assertEqual(monikers, {(self.WELCOME, "macos-osx-arm64"): ["tabs-r1", "tabs-r3"],
-                                    (self.NEVER_RAN, "macos-osx-arm64"): ["tabs-r2"],
-                                    (self.ORB, "macos-osx-arm64"): ["orb-r7"],
-                                    (self.ORB, "macos-osx-arm64.real-time"): ["orb-r7"]})
-        # Apart from the monikers and the not-run entries, the file is the one written without catalogs.
+        monikers = {test["method"]: test["monikers"] for test in document["tests"] if test["monikers"]}
+        self.assertEqual(monikers, {self.WELCOME: ["tabs-r1", "tabs-r3"], self.NEVER_RAN: ["tabs-r2"], self.ORB: ["orb-r7"]})
+        # Apart from the monikers and the not-run runs, the file is the one written without catalogs.
         expected = json.loads((MAC / "expected.json").read_text())
-        ran = [dict(test, monikers=[]) for test in document["tests"] if test["outcome"] != "not-run"]
+        ran = []
+        for test in document["tests"]:
+            runs = {name: run for name, run in test["runs"].items() if run["outcome"] != "not-run"}
+            if runs:
+                ran.append(dict(test, monikers=[], runs=runs, outcome=test_results.worst([r["outcome"] for r in runs.values()])))
         self.assertEqual(ran, expected["tests"])
 
     def test_a_selected_method_without_a_result_is_not_run_and_an_unselected_one_has_no_entry(self):
         code, stderr, document = self.run_mac()
         self.assertEqual(code, 0, stderr)
-        not_run = {(test["project"], test["method"], test["pass"]) for test in document["tests"] if test["outcome"] == "not-run"}
+        not_run = {key for key, run in by_run(document).items() if run["outcome"] == "not-run"}
         # The real-time run selects only the real-time classes: the Denice.Tests methods are not in it, and the
         # SoftwareGraphics test is in no run of this leg.
         self.assertEqual(not_run, {("Denice.Tests", self.NEVER_RAN, "macos-osx-arm64"),
@@ -443,9 +472,13 @@ class CatalogTests(TempDir):
                                    ("Denice.CrossPlatform.Tests", self.NATIVE, "macos-osx-arm64"),
                                    ("Denice.CrossPlatform.Tests", self.NATIVE, "macos-osx-arm64.real-time")})
         self.assertNotIn(self.SOFTWARE, {test["method"] for test in document["tests"]})
-        self.assertEqual(by_method(document)[("Denice.Tests", self.NEVER_RAN, "macos-osx-arm64")],
-                         {"attempts": [], "cases": [], "method": self.NEVER_RAN, "monikers": ["tabs-r2"], "origin": None,
-                          "outcome": "not-run", "pass": "macos-osx-arm64", "project": "Denice.Tests"})
+        self.assertEqual(by_method(document)[("Denice.Tests", self.NEVER_RAN)],
+                         {"method": self.NEVER_RAN, "monikers": ["tabs-r2"], "outcome": "not-run", "project": "Denice.Tests",
+                          "runs": {"macos-osx-arm64": {"attempts": [], "cases": [], "origin": None, "outcome": "not-run"}}})
+        # A run that selected the method and reported nothing outweighs its pass in the other run.
+        degraded = by_method(document)[("Denice.CrossPlatform.Tests", self.DEGRADED)]
+        self.assertEqual(({name: run["outcome"] for name, run in degraded["runs"].items()}, degraded["outcome"]),
+                         ({"macos-osx-arm64": "not-run", "macos-osx-arm64.real-time": "passed"}, "not-run"))
 
     def test_without_the_real_time_classes_the_real_time_run_would_miss_every_test(self):
         # The same leg with the real-time run's own classes left out: every Denice.Tests method is selected there and
@@ -453,7 +486,7 @@ class CatalogTests(TempDir):
         code, stderr, document = self.run_mac(selections=self.MAC_SELECTIONS[:2])
         self.assertEqual(code, 0, stderr)
         self.assertIn(("Denice.Tests", self.WELCOME, "macos-osx-arm64.real-time"),
-                      {(t["project"], t["method"], t["pass"]) for t in document["tests"] if t["outcome"] == "not-run"})
+                      {key for key, run in by_run(document).items() if run["outcome"] == "not-run"})
 
     def linux_catalogs(self):
         return [write_catalog(self.root / "catalogs/Denice.Tests.json", "Denice.Tests",
@@ -466,13 +499,13 @@ class CatalogTests(TempDir):
                                      catalogs=self.linux_catalogs(), selections=[f"linux-x64={self.LEG_FILTER}"],
                                      always=self.LEG_FILTER)
         self.assertEqual(code, 0, stderr)
-        always = {test["method"]: test["outcome"] for test in document["tests"] if test["project"] == "Denice.Tests.always"}
+        always = {method: run["outcome"] for (_, method, name), run in by_run(document).items() if name == "Denice.Tests.always"}
         # VersionStampTests ran; BoundariesBuildInfoTests is an always-run class with no result; AllTests is not one.
         self.assertEqual(always, {self.VERSION: "passed", self.BUILD_INFO: "not-run"})
-        self.assertEqual({t["project"]: t["monikers"] for t in document["tests"] if t["method"] == self.VERSION},
-                         {"Denice.Tests": ["version-r1"], "Denice.Tests.always": ["version-r1"]})
+        self.assertEqual([(t["project"], t["monikers"]) for t in document["tests"] if t["method"] == self.VERSION],
+                         [("Denice.Tests", ["version-r1"])])
         # The reused project's own run selected BoundariesBuildInfoTests too, and its restored report has no result.
-        self.assertEqual(by_method(document)[("Denice.Tests", self.BUILD_INFO, "linux-x64")]["outcome"], "not-run")
+        self.assertEqual(by_run(document)[("Denice.Tests", self.BUILD_INFO, "linux-x64")]["outcome"], "not-run")
 
     def refused(self, says, catalogs=None, selections=None):
         code, stderr, document = self.run_mac(catalogs, selections)
@@ -497,7 +530,7 @@ class CatalogTests(TempDir):
         self.refused("no --selection for the test run macos-osx-arm64.real-time", selections=self.MAC_SELECTIONS[:1])
 
     def test_catalogs_without_selections_write_nothing(self):
-        self.refused("catalogs and selections go together", selections=[])
+        self.refused("catalogs need the selections of the test runs", selections=[])
 
     def test_always_run_results_without_their_filter_write_nothing(self):
         lay_out(self.root, linux_leg())
@@ -506,9 +539,30 @@ class CatalogTests(TempDir):
         self.assertEqual((code, document), (1, None), stderr)
         self.assertIn("Denice.Tests.always holds always-run results, but no --always-filter", stderr)
 
-    def test_a_project_without_its_catalog_writes_nothing(self):
-        self.refused("no catalog for Denice.CrossPlatform.Tests: those projects' tests are unknown",
-                     catalogs=self.mac_catalogs()[:1])
+    def test_a_project_without_its_catalog_is_unavailable_and_the_others_keep_their_record(self):
+        code, stderr, document = self.run_mac(catalogs=self.mac_catalogs()[:1])
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("no catalog for Denice.CrossPlatform.Tests: its methods are written as unavailable", stderr)
+        crossplatform = [test for test in document["tests"] if test["project"] == "Denice.CrossPlatform.Tests"]
+        # Each method it reported, as reported in each run, none not-run (which tests it should have run is unknown).
+        self.assertEqual({test["method"]: (test["outcome"], test["monikers"], {n: r["outcome"] for n, r in test["runs"].items()})
+                          for test in crossplatform},
+                         {self.ORB: ("unavailable", "unavailable", {"macos-osx-arm64": "passed", "macos-osx-arm64.real-time": "failed"}),
+                          self.DEGRADED: ("unavailable", "unavailable", {"macos-osx-arm64.real-time": "passed"}),
+                          self.RECORDING: ("unavailable", "unavailable", {"macos-osx-arm64": "skipped"})})
+        with_catalog, _, _ = run(self.root, "osx-arm64", "TestResults/osx-arm64", "evidence/both.json",
+                                 catalogs=self.mac_catalogs(), selections=self.MAC_SELECTIONS)
+        both = json.loads((self.root / "evidence/both.json").read_text())
+        self.assertEqual(with_catalog, 0)
+        self.assertEqual([test for test in document["tests"] if test["project"] == "Denice.Tests"],
+                         [test for test in both["tests"] if test["project"] == "Denice.Tests"])
+
+    def test_selections_without_any_catalog_make_every_project_unavailable(self):
+        code, stderr, document = self.run_mac(catalogs=[])
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual({(test["project"], test["outcome"], test["monikers"]) for test in document["tests"]},
+                         {("Denice.Tests", "unavailable", "unavailable"),
+                          ("Denice.CrossPlatform.Tests", "unavailable", "unavailable")})
 
     def test_an_unreadable_catalog_writes_nothing(self):
         broken = self.root / "catalogs/broken.json"
@@ -523,6 +577,57 @@ class CatalogTests(TempDir):
     def test_two_catalogs_of_one_assembly_write_nothing(self):
         again = write_catalog(self.root / "catalogs/again.json", "Denice.Tests", {self.WELCOME: ["tabs-r9"]})
         self.refused("two catalogs of Denice.Tests are given", catalogs=[*self.mac_catalogs(), again])
+
+
+
+class HardwareRunTests(TempDir):
+    """Case 8: the GPU hardware run (desktop-capability.yml), its report and retry report where its job leaves them."""
+
+    ORB, DEGRADED = CatalogTests.ORB, CatalogTests.DEGRADED
+    RECORDING, SOFTWARE = CatalogTests.RECORDING, CatalogTests.SOFTWARE
+    GPU = {"Category": ["GpuHardware"]}
+
+    def lay_out_hardware_run(self, rerun="Passed"):
+        """evidence/hardware.trx (the OrbCostTests results: one failed, one passed), its copy laid out as the job lays it
+        out, the retry report (evidence/unstable-reruns.json) naming the original, and the rerun's own report."""
+        report = (MAC / "Denice.CrossPlatform.Tests.real-time.trx").read_text(encoding="utf-8-sig")
+        lay_out(self.root, {"evidence/hardware.trx": MAC / "Denice.CrossPlatform.Tests.real-time.trx",
+                            "TestResults/linux-x64/Denice.CrossPlatform.Tests/hardware.trx":
+                                MAC / "Denice.CrossPlatform.Tests.real-time.trx"})
+        rerun_report = self.root / "evidence/unstable-reruns/1/hardware.trx"
+        rerun_report.parent.mkdir(parents=True)
+        rerun_report.write_text(report.replace('outcome="Failed"', f'outcome="{rerun}"'))
+        (self.root / "evidence/unstable-reruns.json").write_text(json.dumps({"label": "linux-x64 GPU fixtures", "failures": [{
+            "test": self.ORB, "outcome": "Failed", "full_name": self.ORB, "trx": "/home/runner/work/denice/denice/evidence/hardware.trx",
+            "rerun": {"outcome": rerun}}]}))
+        return write_catalog(self.root / "catalogs/Denice.CrossPlatform.Tests.json", "Denice.CrossPlatform.Tests",
+                             {self.ORB: ["orb-r7"], self.DEGRADED: [], self.RECORDING: [], self.SOFTWARE: []},
+                             traits={self.ORB: self.GPU, self.DEGRADED: self.GPU, self.RECORDING: self.GPU,
+                                     self.SOFTWARE: {"Category": ["SoftwareGraphics"]}})
+
+    def run_hardware(self, catalog):
+        # The checkout has more test projects than the hardware run covers; --project names the one it does.
+        return run(self.root, "linux-x64", "TestResults/linux-x64", "evidence/hardware-tests-linux-x64.json",
+                   reruns="evidence/unstable-reruns.json", passes=["hardware"],
+                   projects=["Denice.CrossPlatform.Tests", "Denice.Tests"], catalogs=[catalog],
+                   selections=["hardware=Category=GpuHardware"], extra=["--project", "Denice.CrossPlatform.Tests"])
+
+    def test_the_hardware_run_is_joined_with_its_retry_and_its_selection(self):
+        code, stderr, document = self.run_hardware(self.lay_out_hardware_run())
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual({test["method"]: (test["outcome"], test["monikers"], list(test["runs"])) for test in document["tests"]},
+                         {self.ORB: ("passed-on-retry", ["orb-r7"], ["hardware"]), self.DEGRADED: ("passed", [], ["hardware"]),
+                          self.RECORDING: ("not-run", [], ["hardware"])})
+        self.assertEqual(by_run(document)[("Denice.CrossPlatform.Tests", self.ORB, "hardware")]["attempts"],
+                         [{"attempt": 1, "outcome": "failed"}, {"attempt": 2, "outcome": "passed"}])
+
+    def test_a_retry_report_naming_a_report_two_projects_hold_writes_nothing(self):
+        catalog = self.lay_out_hardware_run()
+        lay_out(self.root, {"TestResults/linux-x64/Denice.Tests/hardware.trx": MAC / "Denice.Tests.real-time.trx"})
+        code, stderr, document = self.run_hardware(catalog)
+        self.assertEqual((code, document), (1, None), stderr)
+        self.assertIn("a retry report names /home/runner/work/denice/denice/evidence/hardware.trx, and 2 of this target's "
+                      "reports have its name, not one", stderr)
 
 
 if __name__ == "__main__":

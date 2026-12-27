@@ -145,7 +145,8 @@ class ReuseTests(TempDir):
                          [f"reused.Denice.Tests.{RID}.json", f"reused.Denice.Tests.{RID}/1/{RID}.trx", f"{RID}.json"])
         self.assertEqual(json.loads((restored / f"{RID}.json").read_text()), self.own)
         test = self.results()[("Denice.Tests", RETRIED)]
-        self.assertEqual((test["outcome"], [attempt["outcome"] for attempt in test["attempts"]], test["origin"]),
+        run = test["runs"][RID]
+        self.assertEqual((test["outcome"], [attempt["outcome"] for attempt in run["attempts"]], run["origin"]),
                          ("passed-on-retry", ["failed", "passed"], ORIGIN))
 
     def test_without_the_restored_retry_report_the_same_test_reads_as_failed(self):
@@ -159,10 +160,10 @@ class ReuseTests(TempDir):
         self.assertEqual(list((self.leg / reruns.REPORTS).glob("reused.Denice.Engine.Tests*")), [])
         self.assertEqual(reruns.restore(self.root / "proof-engine", "Denice.Engine.Tests"), [])
         tests = self.results()
-        self.assertEqual({(test["outcome"], json.dumps(test["origin"])) for (project, _), test in tests.items()
-                          if project == "Denice.Engine.Tests"}, {("passed", json.dumps(ORIGIN))})
-        self.assertEqual({test["origin"] for (project, _), test in tests.items() if project == "Denice.Analyzers.Tests"},
-                         {None})
+        self.assertEqual({(test["outcome"], json.dumps(run["origin"])) for (project, _), test in tests.items()
+                          if project == "Denice.Engine.Tests" for run in test["runs"].values()}, {("passed", json.dumps(ORIGIN))})
+        self.assertEqual({run["origin"] for (project, _), test in tests.items() if project == "Denice.Analyzers.Tests"
+                          for run in test["runs"].values()}, {None})
 
     def test_the_save_action_gets_the_target_and_project_of_each_project_that_ran(self):
         self.assertEqual(json.loads(self.output["save"]), [{"unit": "windows/test/Denice.Core.Tests",

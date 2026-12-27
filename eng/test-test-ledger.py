@@ -56,7 +56,7 @@ CORE, ENTRY = "denice-core", "denice-entry::bin/denice-entry"
 HH, RO, DEEP = ("version::tests::higher_height_wins", "version::tests::release_outranks_its_own_pre_release",
                 "version::tests::nested::deep")
 NUL = "hosting::tests::nul_in_an_argument_is_refused"
-# The archive's answer when it holds no ledger of this repository's push runs (eng/release-archive.py ledgers).
+# The archive's answer when it holds no ledger of this repository's push runs (eng/ledger-history.py fetch).
 NO_ARCHIVED_LEDGER = {"runs": [], "schema": 1, "source": "archive"}
 
 
@@ -546,6 +546,55 @@ class Gaps(unittest.TestCase):
         self.assertIn("are on different lines of history", err)
 
 
+class ProvenLegs(unittest.TestCase):
+    """A proven test leg skips its tests: its catalogs and results reach the ledger only in its evidence artifact,
+    restored from the proof's run with origin.json at the artifact's root (.github/ci-units.yml `ledger: true`). The
+    ledger job finds catalogs at */test-catalogs/<rid>/*.json and results as tests-<rid>.json, as here."""
+    PROOF = {"run": 150, "attempt": 2, "sha": "f" * 40}
+
+    def artifacts(self, history, proven):
+        """B's evidence, one artifact per target as the ledger job downloads them; `proven` targets restored with
+        origin.json. ([(rid, catalog)], [results])."""
+        catalogs, results = [], []
+        for rid in TARGETS:
+            folder = history.work / "ledger-inputs" / f"evidence-{rid}"
+            (folder / "test-catalogs" / rid).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(FIXTURE / "B" / f"catalog-{P}-{rid}.json", folder / "test-catalogs" / rid / f"{P}.json")
+            shutil.copyfile(FIXTURE / "B" / f"tests-{rid}.json", folder / f"tests-{rid}.json")
+            if rid in proven:
+                (folder / "origin.json").write_text(json.dumps(self.PROOF))
+            catalogs.append((rid, folder / "test-catalogs" / rid / f"{P}.json"))
+            results.append(folder / f"tests-{rid}.json")
+        return catalogs, results
+
+    def build(self, proven):
+        with History() as history:
+            history.build("A")
+            catalogs, results = self.artifacts(history, proven)
+            code, document, err = history.build("B", [history.candidate("A")], catalogs=catalogs, results=results)
+            self.assertEqual(code, 0, err)
+            return document, history.facts("B")
+
+    def test_a_target_whose_catalog_comes_only_from_a_restored_artifact(self):
+        document, _ = self.build(proven={"win-x64"})
+        shortcut = test(document, P, WIN)
+        self.assertEqual(shortcut["targets"], ["win-x64"], "listed from the restored catalog alone")
+        self.assertEqual((shortcut["first-run"]["run"], shortcut["first-run"]["attempt"]), (150, 2),
+                         "it first ran in the proof's run, as origin.json says, not in this build")
+        self.assertEqual(test(document, P, DUP)["targets"], ["linux-x64", "win-x64"])
+
+    def test_every_leg_proven_gives_the_same_tests_as_every_leg_run(self):
+        ran, facts_b = self.build(proven=set())
+        proven, _ = self.build(proven=set(TARGETS))
+        drop = lambda document: [{key: value for key, value in entry.items() if key != "first-run"}
+                                 for entry in document["tests"]]
+        self.assertEqual(drop(proven), drop(ran), "the same methods, targets, cases and introductions")
+        for entry in proven["tests"]:
+            if entry["first-run"] is not None:
+                self.assertEqual((entry["first-run"]["run"], entry["first-run"]["attempt"]), (150, 2), entry["method"])
+        self.assertEqual(test(ran, P, DUP)["first-run"]["run"], facts_b["run"], "run here, it first ran here")
+
+
 class Inputs(unittest.TestCase):
     def test_a_rust_test_whose_monikers_are_unavailable_is_a_problem(self):
         with History() as history:
@@ -966,6 +1015,28 @@ class WorkAttribution(unittest.TestCase):
             code, document, err = self.build_b(history, "unavailable")
         self.assertEqual(code, 0, err)
         self.assertEqual(test(document, P, DUP)["introduced"]["work"], "unavailable")
+
+
+class PerMethodResults(unittest.TestCase):
+    """tests-<rid>.json holds one entry per method with each test run under it (eng/test-results.py): every run counts,
+    with its own origin, and the first run is the earliest of them."""
+
+    def test_each_run_of_a_method_counts_with_its_own_origin(self):
+        earlier = {"run": 150, "attempt": 2, "sha": "a" * 40}
+        passed = [{"attempt": 1, "outcome": "passed"}]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tests-linux-x64.json"
+            path.write_text(json.dumps({"run": {"attempt": 1, "id": 300, "job": "linux"}, "schema": 1, "target": "linux-x64",
+                                        "tests": [{"method": K, "monikers": [], "outcome": "passed", "project": P, "runs": {
+                                            f"{P}.always": {"attempts": passed, "cases": [], "origin": None, "outcome": "passed"},
+                                            "linux-x64": {"attempts": passed, "cases": [{"attempts": passed, "id": "sha256:1",
+                                                                                          "outcome": "passed"}],
+                                                          "origin": earlier, "outcome": "passed"}}}]}))
+            found = ledger.results([path])
+        self.assertEqual(found[(P, K)], {"cases": {"sha256:1"},
+                                         "runs": [("linux-x64", "passed", None), ("linux-x64", "passed", earlier)]})
+        self.assertEqual(ledger.first_run(found[(P, K)]["runs"], {"run": 300, "attempt": 1}),
+                         {"attempt": 2, "outcome": "passed", "run": 150, "targets": {"linux-x64": "passed"}})
 
 
 if __name__ == "__main__":

@@ -5,8 +5,10 @@ description: >-
   which promise?"). Each test project must have a report for each of the job's test runs, so a missing one fails the
   step and writes no file: a missing result gives no verdict. Each test assembly's catalog (its `test-catalog` listing)
   is written to evidence/test-catalogs/<rid>/ first (eng/test-catalogs.py) and joined by method, with the filter each
-  test run selected its tests with, so a selected test with no result is not-run. The caller runs it whether its tests
-  passed or failed, once its reuse step has run, so a failure is recorded.
+  test run selected its tests with, so a selected test with no result is not-run. A project whose catalog cannot be
+  written has its methods written as unavailable, and the step then fails. The caller runs it whether its tests passed
+  or failed, once its reuse step has run, so a failure is recorded. The GPU hardware jobs (desktop-capability.yml) run
+  it for their one run of one project, with their own output, catalogs, retry report and dotnet.
 inputs:
   rid:
     description: The target the tests ran on.
@@ -25,27 +27,57 @@ inputs:
       (the macOS real-time run: its real-time classes).
     required: false
     default: ''
+  projects:
+    description: The test projects the job's runs cover, separated by spaces; empty for every test project.
+    required: false
+    default: ''
+  reruns:
+    description: The folder of the job's retry reports (eng/rerun-unstable-tests.py), or its one retry report.
+    required: false
+    default: evidence/unstable-reruns
+  output:
+    description: The results file to write; empty for evidence/tests-<rid>.json.
+    required: false
+    default: ''
+  catalogs:
+    description: The folder to write each test assembly's catalog into; empty for evidence/test-catalogs/<rid>.
+    required: false
+    default: ''
+  dotnet:
+    description: The dotnet that starts each test assembly for its catalog.
+    required: false
+    default: dotnet
 runs:
   using: composite
   steps:
-    - name: Write tests-${{ inputs.rid }}.json
+    - name: Write ${{ inputs.output || format('evidence/tests-{0}.json', inputs.rid) }}
       shell: bash
       env:
         RID: ${{ inputs.rid }}
         PASSES: ${{ inputs.passes }}
         FILTER: ${{ inputs.filter }}
         SELECTIONS: ${{ inputs.selections }}
-        PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        PROJECTS: ${{ inputs.projects }}
+        RERUNS: ${{ inputs.reruns }}
+        OUTPUT: ${{ inputs.output || format('evidence/tests-{0}.json', inputs.rid) }}
+        CATALOGS: ${{ inputs.catalogs || format('evidence/test-catalogs/{0}', inputs.rid) }}
+        DOTNET: ${{ inputs.dotnet }}
+        # The Windows GPU VM's pinned Python (desktop-capability.yml), else the runner's.
+        DEFAULT_PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
       run: |
         set -euo pipefail
-        catalogs="evidence/test-catalogs/$RID"
-        "$PYTHON" -IB eng/test-catalogs.py "TestResults/$RID" "$catalogs"
+        python="${DENICE_PYTHON:-$DEFAULT_PYTHON}"
+        # A project whose catalog cannot be written is written as unavailable; the step fails after the results.
+        listed=0
+        "$python" -IB eng/test-catalogs.py "TestResults/$RID" "$CATALOGS" --dotnet "$DOTNET" || listed=$?
         args=(--always-filter "$FILTER")
         for name in $PASSES; do args+=(--pass "$name" --selection "$name=$FILTER"); done
+        for name in $PROJECTS; do args+=(--project "$name"); done
         while IFS= read -r line; do
           line="${line%$'\r'}"
           if [ -n "$line" ]; then args+=(--selection "$line"); fi
         done <<< "$SELECTIONS"
-        for catalog in "$catalogs"/*.json; do args+=(--catalog "$catalog"); done
-        "$PYTHON" -IB eng/test-results.py "$RID" "TestResults/$RID" "evidence/tests-$RID.json" \
-          --reruns evidence/unstable-reruns "${args[@]}"
+        shopt -s nullglob
+        for catalog in "$CATALOGS"/*.json; do args+=(--catalog "$catalog"); done
+        "$python" -IB eng/test-results.py "$RID" "TestResults/$RID" "$OUTPUT" --reruns "$RERUNS" "${args[@]}"
+        exit "$listed"

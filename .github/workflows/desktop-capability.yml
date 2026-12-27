@@ -581,6 +581,41 @@ jobs:
           $work = Join-Path $env:LOCALAPPDATA ('Denice\SandboxRuns\' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
           "work=$work" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           ./eng/windows/run-sandbox-smoke.ps1 -PayloadDirectory payload -WorkDirectory $work -HardwareFixtures:($env:WINDOWS_CHECK -eq 'hardware-fixtures') -TimeoutSeconds 600
+      # The hardware run's results (eng/test-results.py), as a test job writes its target's: each Category=GpuHardware
+      # method's outcome in the run named hardware, joined to the payload's own catalog by the run's filter, so a
+      # selected test with no result is not-run, and a retried failure keeps both attempts (the run's retry report,
+      # evidence/unstable-reruns.json). The report is laid out where the script reads a test project's reports; the
+      # original stays in evidence/. They go to evidence/hardware-tests-win-x64.json, uploaded with the evidence and
+      # alone as hardware-tests-win-x64-<attempt>.
+      - name: Lay out the win-x64 hardware run's report for its test results
+        id: hardwareresults
+        if: ${{ !cancelled() && steps.fixtures.outcome != 'skipped' && steps.fixtures.outputs.selection != 'empty' }}
+        shell: bash
+        run: |
+          mkdir -p TestResults/win-x64/Denice.CrossPlatform.Tests
+          if [ -f evidence/hardware.trx ]; then cp evidence/hardware.trx TestResults/win-x64/Denice.CrossPlatform.Tests/hardware.trx; fi
+      - name: Write the win-x64 hardware run's test results (evidence/hardware-tests-win-x64.json)
+        if: ${{ !cancelled() && steps.hardwareresults.outcome == 'success' }}
+        uses: ./.github/actions/test-results
+        with:
+          rid: win-x64
+          passes: hardware
+          filter: ${{ inputs.hardware_filter || 'Category=GpuHardware' }}
+          projects: Denice.CrossPlatform.Tests
+          reruns: evidence/unstable-reruns.json
+          output: evidence/hardware-tests-win-x64.json
+          catalogs: evidence/hardware-catalogs/win-x64
+          dotnet: payload/dotnet/dotnet.exe
+      # The results alone, for the ledger job (ci.yml), which reads every target's results before the gate.
+      - name: Keep the win-x64 hardware run's test results
+        if: ${{ !cancelled() && steps.hardwareresults.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardware-tests-win-x64-${{ github.run_attempt }}
+          path: evidence/hardware-tests-win-x64.json
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90
       - name: Preserve evidence even after failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1010,6 +1045,41 @@ jobs:
       - name: Stop ephemeral Xorg
         if: always() && steps.xorg.outcome != 'skipped'
         run: bash eng/start-linux-gpu-xorg.sh stop evidence
+      # The hardware run's results (eng/test-results.py), as a test job writes its target's: each Category=GpuHardware
+      # method's outcome in the run named hardware, joined to the payload's own catalog by the run's filter, so a
+      # selected test with no result is not-run, and a retried failure keeps both attempts (the run's retry report,
+      # evidence/unstable-reruns.json). The report is laid out where the script reads a test project's reports; the
+      # original stays in evidence/. They go to evidence/hardware-tests-linux-x64.json, uploaded with the evidence and
+      # alone as hardware-tests-linux-x64-<attempt>.
+      - name: Lay out the linux-x64 hardware run's report for its test results
+        id: hardwareresults
+        if: ${{ !cancelled() && steps.fixtures.outcome != 'skipped' && steps.fixtures.outputs.selection != 'empty' }}
+        shell: bash
+        run: |
+          mkdir -p TestResults/linux-x64/Denice.CrossPlatform.Tests
+          if [ -f evidence/hardware.trx ]; then cp evidence/hardware.trx TestResults/linux-x64/Denice.CrossPlatform.Tests/hardware.trx; fi
+      - name: Write the linux-x64 hardware run's test results (evidence/hardware-tests-linux-x64.json)
+        if: ${{ !cancelled() && steps.hardwareresults.outcome == 'success' }}
+        uses: ./.github/actions/test-results
+        with:
+          rid: linux-x64
+          passes: hardware
+          filter: ${{ inputs.hardware_filter || 'Category=GpuHardware' }}
+          projects: Denice.CrossPlatform.Tests
+          reruns: evidence/unstable-reruns.json
+          output: evidence/hardware-tests-linux-x64.json
+          catalogs: evidence/hardware-catalogs/linux-x64
+          dotnet: payload/dotnet/dotnet
+      # The results alone, for the ledger job (ci.yml), which reads every target's results before the gate.
+      - name: Keep the linux-x64 hardware run's test results
+        if: ${{ !cancelled() && steps.hardwareresults.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardware-tests-linux-x64-${{ github.run_attempt }}
+          path: evidence/hardware-tests-linux-x64.json
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90
       - name: Preserve evidence even after failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

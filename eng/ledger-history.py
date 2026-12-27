@@ -11,9 +11,10 @@
 
 This file is self-contained: the standard library and git, gh and az, nothing else from eng/, so Prepare can run it from
 working before the rest of the ledger exists there. eng/test-ledger.py (the ledger) and eng/release-archive.py (the
-archive) import it; the logic below exists only here. It also owns three small helpers others import: the ancestry
-check (eng/check-recording.py), the GitHub read (.github/actions/ci-proof-plan/proofs.py) and the JSON writer
-(eng/coverage_record.py).
+archive) import it; the logic below exists only here, the archive's settings (Archive) included. It also owns four small
+helpers others import: the ancestry check (eng/check-recording.py), the GitHub read
+(.github/actions/ci-proof-plan/proofs.py), the JSON writer (eng/coverage_record.py) and origin.json's shape and reader
+(origin, read_origin: proofs.py, eng/coverage_record.py, eng/work/release.py and the ledger's first runs).
 
 Commands:
 
@@ -48,9 +49,11 @@ Commands:
                          "history-gap" as the ledger would read it before any recovery.
       Exit 0 when the files are written, whether or not there is a gap; 2 when GitHub does not answer.
 
-  fetch --gaps <gaps.json> --out <file> --repository <owner/name> --account <account> --container <container>
-        [--branch <branch>] [--head <sha>] [--git <checkout>] [--az <az>] [--tries <n>] [--retry-delay <s>]
-      Recovers only the attempts the gaps name, in order, from the Azure archive, reading and never writing:
+  fetch (--gaps <gaps.json> | --attempt <run>:<attempt>...) --out <file> --repository <owner/name>
+        --account <account> --container <container> [--branch <branch>] [--head <sha>] [--commit-index]
+        [--git <checkout>] [--az <az>] [--tries <n>] [--retry-delay <s>]
+      The one recovery from the archive (Prepare's; eng/release-archive.py only writes the archive).
+      Recovers only the attempts named, each --attempt and then the gaps file's, in order, reading and never writing:
       <repository>/runs/<run>/<attempt>/ is listed for its blobs' Content-MD5 and only its attempt.json and
       test-ledger.json are downloaded beside --out (archive/<run>/<attempt>/) and checked against it. attempt.json
       (GitHub's answer for the attempt, archived beside its ledger) must be that run and attempt's and a push run of
@@ -60,7 +63,10 @@ Commands:
       "archive", with what it could not give: "refused" (not a trusted push run on the branch) and "unrecoverable"
       (missing or damaged); those stay gaps. The branch and HEAD come from the gaps file unless given. A setting missing
       or az failing after the tries is UNRECOVERABLE: no file, exit 2 (1 for a missing setting), never an empty answer.
-      Gaps of commits (ancestors GitHub lists no run for) are not fetched here: they stay gaps.
+      Gaps of commits (ancestors GitHub lists no run for) stay gaps, unless --commit-index (PENDING approval; nothing in
+      CI passes it): then each commit of the gaps file, nearest first, is looked up by its own prefix,
+      <repository>/commits/<sha>/<branch>/, and the attempts it indexes are fetched the same way, newest first, with
+      the same stop; "unindexed" lists each commit the index holds nothing for.
 
 The ancestor. A candidate is verified when its ledger can be read, names the run, attempt and commit the candidate
 names, and git says its commit is an ancestor of this build's commit (git merge-base --is-ancestor). A commit that is not
@@ -116,6 +122,15 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 # A base branch Prepare may fetch as refs/heads/<branch> (base_branch also refuses ".." and a leading "-").
 PLAIN_BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
 PROVENANCE = ("event", "head_branch", "path", "repository")
+# The archive's settings (Archive).
+TIERS = ("Hot", "Cool", "Cold", "Archive")
+REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# The commit index (PENDING approval; only with --commit-index, here and in eng/release-archive.py run):
+# <repository>/commits/<head_sha>/<branch>/<run>-<attempt>/attempt.json, a copy of GitHub's answer for each archived push
+# attempt whose record lists a ledger, so recovery can look an ancestor commit up by its own prefix, never by listing the
+# container. A branch with "/" in its name is not indexed: its prefix would hold other branches'.
+INDEX_ENTRY = re.compile(r"(?P<run>[1-9][0-9]*)-(?P<attempt>[1-9][0-9]*)/attempt\.json")
+INDEX_BRANCH = re.compile(r"[A-Za-z0-9._-]+")
 
 
 class Refused(Exception):
@@ -133,14 +148,23 @@ class ArchiveError(Exception):
 
 @dataclass
 class Archive:
-    """Where the archive is read: every value comes from the caller, none has a default."""
+    """Where the archive is and how it is reached, for reading here and for writing (eng/release-archive.py): every
+    value comes from the caller, none has a default; the tier only matters to a command that writes."""
     repository: str
     account: str
     container: str
+    tier: str = ""
     az: str = "az"
 
-    def problems(self):
-        return [f"--{name} is not set." for name in ("repository", "account", "container") if not getattr(self, name)]
+    def problems(self, writing=False):
+        """What is missing or wrong."""
+        needed = ("repository", "account", "container") + (("tier",) if writing else ())
+        found = [f"--{name} is not set." for name in needed if not getattr(self, name)]
+        if self.repository and not REPOSITORY.fullmatch(self.repository):
+            found.append(f"--repository {self.repository!r} is not <owner>/<name>.")
+        if self.tier and self.tier not in TIERS:
+            found.append(f"--tier {self.tier!r} is not one of Azure's access tiers {', '.join(TIERS)}.")
+        return found
 
 
 # --- files ------------------------------------------------------------------------------------------------------------
@@ -159,6 +183,37 @@ def write_json(path, document):
     with open(path, "w") as out:
         json.dump(document, out, indent=2)
         out.write("\n")
+
+
+def origin(run, attempt, sha):
+    """{run, attempt, sha}: the run, attempt and commit that produced a result, the shape origin.json keeps (written by
+    .github/actions/ci-test-reuse and ci-proof-restore, read by the coverage record, the test results, the release
+    record and the test ledger). The run is a positive whole number; an attempt or commit not recorded is None."""
+    if isinstance(run, str) and run.isdigit():
+        run = int(run)
+    if type(run) is not int or run <= 0:
+        raise Refused(f"an origin names no run: {run!r}")
+    attempt = int(attempt) if isinstance(attempt, str) and attempt.isdigit() else attempt
+    if attempt is not None and (type(attempt) is not int or attempt <= 0):
+        raise Refused(f"an origin names no attempt: {attempt!r}")
+    if sha is not None and not isinstance(sha, str):
+        raise Refused(f"an origin names no commit: {sha!r}")
+    return {"run": run, "attempt": attempt, "sha": sha}
+
+
+def read_origin(folder):
+    """The origin.json in the folder (an artifact restored from an earlier run, or a reused test project), or None when
+    there is none; Refused when it is not {run, attempt, sha}."""
+    path = Path(folder) / "origin.json"
+    if not path.is_file():
+        return None
+    found = read_json(path, "an origin.json")
+    if not isinstance(found, dict) or any(name not in found for name in ("run", "attempt", "sha")):
+        raise Refused(f"{path} is not an origin.json of run, attempt and sha")
+    try:
+        return origin(found["run"], found["attempt"], found["sha"])
+    except Refused as error:
+        raise Refused(f"{path}: {error}") from error
 
 
 def write_candidates(path, document):
@@ -796,27 +851,60 @@ def fetch_attempt(settings, run, attempt, branch, work, commit=None):
     return info, path
 
 
-def fetch(settings, attempts, branch, head, git, work, out=sys.stdout):
+def index_prefix(repository, commit, branch):
+    """The commit index's prefix for one commit on one branch (PENDING)."""
+    return f"{repository}/commits/{commit}/{branch}/"
+
+
+def indexed_attempts(settings, commit, branch):
+    """The attempts the commit index holds for one commit on one branch, newest first: one listing, of
+    <repository>/commits/<commit>/<branch>/ only (PENDING)."""
+    found = [INDEX_ENTRY.fullmatch(name) for name in stored(settings, index_prefix(settings.repository, commit, branch))]
+    return sorted(((int(m["run"]), int(m["attempt"])) for m in found if m), reverse=True)
+
+
+def fetch(settings, attempts, branch, head, git, work, out=sys.stdout, commits=None):
     """The archive's candidates file for the named attempts, in order (fetch_attempt), until the first ledger that is
-    recovered and whose commit is an ancestor of HEAD (with no HEAD, the first recovered). Every attempt it could not
-    give is listed, "refused" or "unrecoverable". An az failure is an ArchiveError for the caller."""
+    recovered and whose commit is an ancestor of HEAD (with no HEAD, the first recovered). Then, only when the commit
+    index is enabled (`commits` given, PENDING), the named commits nearest first, each looked up in the index by its own
+    prefix and its attempts fetched directly, newest first, until the same stop. Every attempt it could not give is
+    listed, "refused" or "unrecoverable", and, with the index, every commit it holds nothing for, "unindexed". An az
+    failure is an ArchiveError for the caller."""
     is_ancestor = ancestry(git) if head else None
     runs, refused, unrecoverable_ = [], [], []
-    for run, attempt in attempts:
+
+    def recovered(run, attempt, commit=None):
+        """Whether this attempt's ledger was recovered on an ancestor of HEAD (or, with no HEAD, at all)."""
         try:
-            info, path = fetch_attempt(settings, run, attempt, branch, work)
+            info, path = fetch_attempt(settings, run, attempt, branch, work, commit)
         except NotRecovered as failure:
             (refused if failure.refused else unrecoverable_).append({"attempt": attempt, "reason": failure.reason,
                                                                      "run": run})
             print(f"{'REFUSED' if failure.refused else 'UNRECOVERABLE'} run {run} attempt {attempt}: {failure.reason}",
                   file=out)
-            continue
+            return False
         runs.append(candidate(info, READABLE, path.resolve(), attempt=attempt))
         print(f"RECOVERED run {run} attempt {attempt} ({info['head_sha']})", file=out)
-        if head is None or is_ancestor(info["head_sha"], head) is True:
+        return head is None or is_ancestor(info["head_sha"], head) is True
+
+    done = any(recovered(run, attempt) for run, attempt in attempts)
+    document = {"branch": branch, "head": head, "refused": refused, "runs": runs, "schema": SCHEMA, "source": ARCHIVE,
+                "unrecoverable": unrecoverable_}
+    if commits is None:
+        return document
+    document["unindexed"] = []
+    if not INDEX_BRANCH.fullmatch(branch):
+        print(f"NOTE the branch {branch!r} holds \"/\", so the commit index holds nothing for it.", file=out)
+        document["unindexed"] = list(commits)
+        return document
+    for commit in commits:
+        if done:
             break
-    return {"branch": branch, "head": head, "refused": refused, "runs": runs, "schema": SCHEMA, "source": ARCHIVE,
-            "unrecoverable": unrecoverable_}
+        found = indexed_attempts(settings, commit, branch)
+        if not found:
+            document["unindexed"].append(commit)
+        done = any(recovered(run, attempt, commit) for run, attempt in found)
+    return document
 
 
 def unrecoverable(settings):
@@ -826,6 +914,31 @@ def unrecoverable(settings):
 
 
 # --- the command line -------------------------------------------------------------------------------------------------
+
+def named(args):
+    """fetch's (attempts, commits, branch, head): each --attempt RUN:ATTEMPT in order, then the gaps file's attempts;
+    the gaps file's commits (only used with --commit-index); the branch and HEAD as given, else the gaps file's. An
+    ArchiveError when nothing is named or the branch or HEAD is missing."""
+    attempts, commits, document = [], [], {}
+    for text in args.attempt:
+        match = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*)", text)
+        if not match:
+            raise ArchiveError([f"--attempt {text!r} is not RUN:ATTEMPT."])
+        attempts.append((int(match[1]), int(match[2])))
+    if args.gaps:
+        try:
+            document = read_json(args.gaps, "a gaps file")
+            more, commits = read_gaps(args.gaps)
+        except Refused as error:
+            raise ArchiveError([str(error)]) from error
+        attempts += more
+    if not attempts and not (args.commit_index and commits):
+        raise ArchiveError(["Name the attempts to recover (--attempt RUN:ATTEMPT or --gaps); nothing is listed."])
+    branch, head = args.branch or document.get("branch"), args.head or document.get("head")
+    if not isinstance(branch, str) or not branch or not isinstance(head, str) or not COMMIT.fullmatch(head):
+        raise ArchiveError([f"{args.gaps or 'The command'} names no branch and head commit, and none was given."])
+    return list(dict.fromkeys(attempts)), commits, branch, head
+
 
 def count_gaps(path, kind):
     """How many gaps of the kind a gaps file holds, after read_gaps' shape check (fetch's)."""
@@ -850,7 +963,11 @@ def main(argv=None, github=None, out=sys.stdout):
     listing.add_argument("--out", required=True, help="the folder to write candidates.json, ledgers/ and gaps.json into")
     listing.add_argument("--work", help="where the ci-record artifacts are downloaded (default: a new folder)")
     fetching = commands.add_parser("fetch", help="recover the attempts the gaps name from the archive")
-    fetching.add_argument("--gaps", required=True, help="history's gaps.json")
+    fetching.add_argument("--gaps", help="history's (or eng/test-ledger.py build's) gaps file: its attempts, after each "
+                                         "--attempt, and, with --commit-index, its commits")
+    fetching.add_argument("--attempt", action="append", default=[], help="RUN:ATTEMPT to fetch, in order")
+    fetching.add_argument("--commit-index", action="store_true",
+                          help="also look the gaps' commits up in the commit index (PENDING approval; CI does not pass it)")
     fetching.add_argument("--out", required=True, help="the candidates file to write")
     fetching.add_argument("--repository", default="")
     fetching.add_argument("--account", default="")
@@ -882,22 +999,15 @@ def main(argv=None, github=None, out=sys.stdout):
             print(gap_line(piece), file=out)
         print(f"ledger-history: wrote {args.out}: history {summary['history']}, {len(summary['gaps'])} gaps", file=out)
         return 0
-    settings = Archive(args.repository, args.account, args.container, args.az)
+    settings = Archive(args.repository, args.account, args.container, az=args.az)
     try:
         if settings.problems():
             raise ArchiveError([*settings.problems(), unrecoverable(settings)])
-        try:
-            document = read_json(args.gaps, "a gaps file")
-            attempts, _commits = read_gaps(args.gaps)
-        except Refused as error:
-            raise ArchiveError([str(error)]) from error
-        branch, head = args.branch or document.get("branch"), args.head or document.get("head")
-        if not isinstance(branch, str) or not branch or not isinstance(head, str) or not COMMIT.fullmatch(head):
-            raise ArchiveError([f"{args.gaps} names no branch and head commit, and none was given."])
+        attempts, commits, branch, head = named(args)
         work = Path(args.out).resolve().parent / "archive"
         try:
-            found = retrying(lambda: fetch(settings, attempts, branch, head, args.git, work, out), args.tries,
-                             args.retry_delay, out)
+            found = retrying(lambda: fetch(settings, attempts, branch, head, args.git, work, out,
+                                           commits if args.commit_index else None), args.tries, args.retry_delay, out)
         except ArchiveError as error:
             error.problems.append(unrecoverable(settings))
             raise

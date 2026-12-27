@@ -61,6 +61,11 @@ PROTECTED_BRANCHES = ("working", "fast", "dev", "main")
 COMPLETING_BRANCHES = ("working", "main")
 # The artifacts CI uploads a recording and its identity sidecar in (diagnostics-<os>/diagnostics-<os>.json).
 RECORDING_ARTIFACTS = ("diagnostics-macos", "diagnostics-windows", "diagnostics-linux")
+# A recording's identity sidecar within its diagnostics-<os> artifact: diagnostics-<os>.json at the root for one script, or
+# <NNN>/diagnostics-<os>.json for each script of a probe that runs several, listed in scripts.txt (eng/run-diagnostics.sh).
+# The one reading of that layout, for the attempts below, the CI record (eng/ci-record.py) and the archive
+# (eng/release-archive.py).
+SIDECAR = re.compile(r"(?:(?P<script>\d{3})/)?diagnostics-(?P<os>macos|windows|linux)\.json")
 CI_WORKFLOW = ".github/workflows/ci.yml"
 DECIDING_ROLES = ("maintain", "admin")
 ISSUE_QUERY = """
@@ -151,7 +156,8 @@ def attempts_in(members, name, artifact, where):
     script's into a numbered folder (001/<name>.json, ...; eng/run-diagnostics.sh) and lists the scripts in
     scripts.txt. A failed run still uploads what it wrote, and the text comes before the sidecar, so a script with no
     readable sidecar is an attempt that cannot be identified (`unreadable`, with the reason)."""
-    sidecars = sorted(member for member in members if re.fullmatch(rf"(?:\d{{3}}/)?{re.escape(name)}\.json", member))
+    sidecars = sorted(member for member in members
+                      if (match := SIDECAR.fullmatch(member)) and f"diagnostics-{match['os']}" == name)
     listed = [line for line in members.get("scripts.txt", b"").decode("utf-8", "replace").splitlines() if line.strip()]
     found = []
     for member in sidecars:

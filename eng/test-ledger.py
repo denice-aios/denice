@@ -248,17 +248,24 @@ def methods(catalogs, rust_lists, monikers, problems, rust_renames=None):
 
 
 def results(paths):
-    """{(project, method): {"cases": set, "runs": [(rid, outcome, origin)]}} from the targets' result files."""
+    """{(project, method): {"cases": set, "runs": [(rid, outcome, origin)]}} from the targets' result files: each test
+    run of a method, from its entry's runs (tests-<rid>.json and rust-tests-<rid>.json both hold one entry per method
+    with each run under it, eng/test-results.py entries). A results file restored with its artifact from the run that
+    produced it (a proven leg: .github/actions/ci-proof-restore) has origin.json beside it, at the artifact's root: a
+    test that file says ran in its own run (origin null) ran in that origin's run and attempt, never in this build's
+    (test-origin). A test's own origin, from a project reused there, stays."""
     found = {}
     for path in paths:
         document = read_json(path, "a test results file")
+        restored = history.read_origin(Path(path).parent)
         try:
             rid = document["target"]
             for test in document["tests"]:
                 entry = found.setdefault((test["project"], test["method"]), {"cases": set(), "runs": []})
-                entry["runs"].append((rid, test["outcome"], test["origin"]))
-                entry["cases"].update(case["id"] for case in test["cases"])
-        except (KeyError, TypeError) as error:
+                for run in test["runs"].values():
+                    entry["runs"].append((rid, run["outcome"], run["origin"] or restored))
+                    entry["cases"].update(case["id"] for case in run["cases"])
+        except (KeyError, TypeError, AttributeError) as error:
             raise Refused(f"{path} is not a tests-<rid>.json or rust-tests-<rid>.json file: {error!r}") from error
     return found
 

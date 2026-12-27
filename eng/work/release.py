@@ -262,12 +262,12 @@ def asset(dist, name, findings, what):
 
 def origin(folder, this_run):
     """Who produced an artifact: the run, attempt and commit its root origin.json names when it was restored from an
-    earlier run (.github/actions/ci-proof-restore), else this run."""
-    path = Path(folder) / "origin.json"
-    if not path.is_file():
-        return dict(this_run)
-    found = read_json(path)
-    return {name: field_of(found, name, path) for name in ("run", "attempt", "sha")}
+    earlier run (.github/actions/ci-proof-restore; read by eng/ledger-history.py read_origin), else this run."""
+    try:
+        found = test_ledger.history.read_origin(folder)
+    except test_ledger.history.Refused as error:
+        raise validate.Unreadable(str(error)) from error
+    return dict(this_run) if found is None else found
 
 
 def coverage_entries(folder, artifacts, pattern, this_run, dist, findings):

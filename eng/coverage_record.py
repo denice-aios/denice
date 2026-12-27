@@ -3,7 +3,6 @@
 TestResults/<rid>/ folder is read (which reports count, and where each test project's results were produced). The two
 shell scripts run their Python with eng/ on PYTHONPATH; eng/test-results.py adds eng/ to its own path."""
 import importlib.util
-import json
 import os
 from pathlib import Path
 
@@ -56,11 +55,10 @@ def project_origin(project_dir):
     them produced them. A project reused by its test job carries origin.json beside its results (ci-test-reuse); an
     artifact restored whole from an earlier run carries one at its root, three levels up (ci-proof-restore), which
     covers each project without its own."""
-    for path in (os.path.join(project_dir, "origin.json"),
-                 os.path.join(project_dir, os.pardir, os.pardir, os.pardir, "origin.json")):
-        if os.path.isfile(path):
-            with open(path) as source:
-                return json.load(source)
+    for folder in (project_dir, os.path.join(project_dir, os.pardir, os.pardir, os.pardir)):
+        found = ledger_history.read_origin(folder)
+        if found is not None:
+            return found
     return None
 
 

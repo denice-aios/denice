@@ -14,10 +14,12 @@ reused project's always-run classes (<project>.always) are the project's own ass
 Catalogs. Each assembly is started once with `test-catalog` (Denice.TestHelpers TestCatalog), and what it writes is
 saved as <folder>/<assembly>.json, the assembly named by the catalog itself.
 
-Failure. A project whose reports name more than one assembly, or none and whose build wrote no one assembly, a test
-assembly that cannot start, exits with an error or writes something that is not a catalog: it exits 1, and
-eng/test-results.py, without that project's catalog, writes no results: a test is never read as passed for want of its
-catalog.
+Failure. A project whose reports name more than one assembly, or none and whose build wrote no one assembly, or whose
+test assembly cannot start, exits with an error or writes something that is not a catalog, gets no catalog: the other
+projects' catalogs are still written, each such project is named in an error, and it exits 1. eng/test-results.py then
+writes that project's methods as unavailable ("A missing catalog makes the build's results "unavailable" for that test
+project, not passed"), so a test is never read as passed for want of its catalog. A report that cannot be read writes
+no catalog at all, as eng/test-results.py writes no results for it.
 """
 import argparse
 import importlib.util
@@ -47,24 +49,26 @@ def built_assembly(project, repository):
     return str(found[0]) if len(found) == 1 else None
 
 
-def assemblies(results, repository):
-    """Each test project's assembly: {project: path}."""
+def named_assemblies(results):
+    """The test assemblies each test project's results name: {project: {path}}."""
     named = {}
     for (project, _), path in sorted(select_reports(results).items()):
         root = ElementTree.parse(path).getroot()
         named.setdefault(project.removesuffix(ALWAYS), set()).update(
             method.get("codeBase") for method in root.iter(NS + "TestMethod"))
-    found = {}
-    for project, paths in sorted(named.items()):
-        if not paths:
-            paths = {built_assembly(project, repository)}
-        if paths == {None}:
-            raise Refused(f"{project} reported no result to name its test assembly, and its build output under "
-                          f"{repository} holds no one {project}.dll")
-        if len(paths) != 1 or None in paths:
-            raise Refused(f"the reports of {project} name {sorted(map(str, paths))} as its test assembly, not one")
-        found[project] = paths.pop()
-    return found
+    return named
+
+
+def assembly_of(project, paths, repository):
+    """The project's one test assembly: the one its results name, or the one its build wrote when they name none."""
+    if not paths:
+        paths = {built_assembly(project, repository)}
+    if paths == {None}:
+        raise Refused(f"{project} reported no result to name its test assembly, and its build output under "
+                      f"{repository} holds no one {project}.dll")
+    if len(paths) != 1 or None in paths:
+        raise Refused(f"the reports of {project} name {sorted(map(str, paths))} as its test assembly, not one")
+    return next(iter(paths))
 
 
 def write(assembly, folder, dotnet):
@@ -93,14 +97,20 @@ def main(argv=None):
                         help="the checkout whose build output holds a test assembly no result names")
     args = parser.parse_args(argv)
     try:
-        found = assemblies(args.results, args.repository)
-        Path(args.folder).mkdir(parents=True, exist_ok=True)
-        written = [write(assembly, args.folder, args.dotnet) for assembly in found.values()]
-    except Refused as error:
+        named = named_assemblies(args.results)
+    except (Refused, ElementTree.ParseError, OSError) as error:
         sys.exit(f"::error::test-catalogs: {error}")
-    for path in written:
-        print(f"test-catalogs: wrote {path}", file=sys.stderr)
-    return 0
+    Path(args.folder).mkdir(parents=True, exist_ok=True)
+    problems = []
+    for project, paths in sorted(named.items()):
+        try:
+            print(f"test-catalogs: wrote {write(assembly_of(project, paths, args.repository), args.folder, args.dotnet)}",
+                  file=sys.stderr)
+        except Refused as error:
+            problems.append(error)
+    for problem in problems:
+        print(f"::error::test-catalogs: {problem}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

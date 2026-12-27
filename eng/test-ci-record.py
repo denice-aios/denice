@@ -357,9 +357,75 @@ class ResultFiles(unittest.TestCase):
             "linux-arm64": {"covered": 3, "testable": 4, "file": "rust-coverage-linux-arm64.json"},
             "evidence-rust-Windows": UNAVAILABLE})
 
+    def test_a_probe_of_two_scripts_lists_each_scripts_sidecar(self):
+        """eng/run-diagnostics.sh with several scripts: 001/ and 002/ each hold a diagnostics-linux.json (the layout
+        validate.attempts_in reads), in the artifact and in the gathered results alike."""
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as results:
+            for script in ("001", "002"):
+                for where in (Path(folder, "diagnostics-linux", script), Path(results, script)):
+                    where.mkdir(parents=True)
+                    (where / "diagnostics-linux.json").write_text(json.dumps({"os": "linux"}))
+            Path(folder, "diagnostics-linux", "scripts.txt").write_text("a\nb\n")
+            Path(folder, "diagnostics-macos").mkdir()
+            Path(folder, "diagnostics-macos", "diagnostics-macos.json").write_text("{ not json")
+            github = FakeGitHub(ALL | {"diagnostics-linux", "diagnostics-macos"}, folder=folder)
+            from_artifacts = build(github)["recordings"]
+            from_both = build(github, results=results)["recordings"]
+        expected = {"linux/001": "001/diagnostics-linux.json", "linux/002": "002/diagnostics-linux.json",
+                    "macos": UNAVAILABLE}
+        self.assertEqual(from_artifacts, expected)
+        self.assertEqual(from_both, expected)
+
     def test_unlisted_artifacts_make_coverage_and_recordings_unavailable(self):
         result = build(FakeGitHub(None))
         self.assertEqual((result["coverage"], result["rust_coverage"], result["recordings"]), (UNAVAILABLE,) * 3)
+
+
+class Ledger(unittest.TestCase):
+    """The record's ledger entry, from the ledger job's result and this run's artifact list, never from whether the
+    record job's download worked: an uploaded ledger that cannot be downloaded is lost ("unavailable"), never none."""
+
+    def ledger(self, result, names, present):
+        needs = dict(load("needs.json"), ledger={"result": result, "outputs": {}}) if result else load("needs.json")
+        with tempfile.TemporaryDirectory() as folder:
+            if present:
+                Path(folder, "test-ledger.json").write_text("{}")
+            found = build(FakeGitHub(names), results=folder, needs=needs)
+        return found["ledger"], found["ledger_job"]
+
+    def test_the_ledger_job_s_result_and_the_artifact_list_decide(self):
+        listed = ALL | {"test-ledger"}
+        cases = [
+            ("success", listed, True, "test-ledger.json", {"result": "success", "uploaded": True}),
+            ("success", listed, False, UNAVAILABLE, {"result": "success", "uploaded": True}),
+            ("failure", listed, False, UNAVAILABLE, {"result": "failure", "uploaded": True}),
+            ("success", None, False, UNAVAILABLE, {"result": "success", "uploaded": UNAVAILABLE}),
+            ("failure", ALL, False, None, {"result": "failure", "uploaded": False}),
+            ("cancelled", ALL, False, None, {"result": "cancelled", "uploaded": False}),
+            ("skipped", listed, False, None, {"result": "skipped", "uploaded": True}),
+            ("skipped", None, False, None, {"result": "skipped", "uploaded": UNAVAILABLE}),
+            (None, None, False, UNAVAILABLE, {"result": UNAVAILABLE, "uploaded": UNAVAILABLE}),
+        ]
+        for result, names, present, ledger, job in cases:
+            with self.subTest(result=result, names=names, present=present):
+                self.assertEqual(self.ledger(result, names, present), (ledger, job))
+
+    def test_a_lost_ledger_is_a_gap_for_the_next_build_s_history(self):
+        spec = importlib.util.spec_from_file_location("ledger_history", Path(__file__).resolve().parent / "ledger-history.py")
+        history = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(history)
+        ledger, _ = self.ledger("success", ALL | {"test-ledger"}, False)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "ci-record.json").write_text(json.dumps({"schema": 1, "run": {"id": 7, "attempt": 1},
+                                                                  "ledger": ledger}))
+
+            class Artifacts:
+                def download(self, run_id, name):
+                    return folder
+
+            run = {"id": 7, "head_sha": "a" * 40, "created_at": "2026-12-26T09:00:00Z", "run_number": 3}
+            found = history.attempt_candidate(Artifacts(), run, 1, [{"name": "ci-record-1", "expired": False}])
+        self.assertEqual(found["status"], history.LOST)
 
 
 if __name__ == "__main__":

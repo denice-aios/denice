@@ -5,7 +5,8 @@ the script as CI does with a stand-in dotnet that logs how each test assembly wa
   1. Each test assembly the reports name is started once with test-catalog, a reused project's always-run classes
      included, and its catalog is written as <assembly>.json.
   2. A project whose reports hold no result takes the one assembly it built, never its reference assembly.
-  3. A project with no result and no one built assembly, and an assembly whose listing fails, are errors."""
+  3. A project with no result and no one built assembly, and an assembly whose listing fails, are errors that name
+     the project's assembly; every other project's catalog is still written."""
 import importlib.util
 import json
 from pathlib import Path
@@ -71,11 +72,14 @@ print(json.dumps({{"assembly": name, "schema": 1, "tests": []}}))
         self.assertEqual((process.returncode, started), (1, []), process.stderr)
         self.assertIn("Denice.Tests reported no result to name its test assembly, and its build output under", process.stderr)
 
-    def test_a_listing_that_fails_is_an_error(self):
-        process, _ = self.write_catalogs(fail="Denice.Tests")
+    def test_a_listing_that_fails_is_an_error_and_the_others_are_written(self):
+        # The first assembly fails; the one after it is still started and written.
+        process, started = self.write_catalogs(fail="Denice.Analyzers.Tests")
         self.assertEqual(process.returncode, 1, process.stderr)
-        self.assertIn("::error::test-catalogs: the catalog of /home/runner/work/denice/denice/tests/Denice.Tests/"
-                      "bin/Release/net10.0/Denice.Tests.dll exited 1: no catalog", process.stderr)
+        self.assertIn("::error::test-catalogs: the catalog of /home/runner/work/denice/denice/analyzers/Denice.Analyzers.Tests/"
+                      "bin/Release/net10.0/Denice.Analyzers.Tests.dll exited 1: no catalog", process.stderr)
+        self.assertEqual(len(started), 2)
+        self.assertEqual([path.name for path in (self.root / "catalogs").iterdir()], ["Denice.Tests.json"])
 
 
 if __name__ == "__main__":

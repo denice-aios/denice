@@ -8,110 +8,130 @@
   "target": "linux-x64",
   "tests": [
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [
-        {
-          "attempts": [
-            {
-              "attempt": 1,
-              "outcome": "passed"
-            }
-          ],
-          "id": "sha256:0000000000000001",
-          "outcome": "passed"
-        },
-        {
-          "attempts": [
-            {
-              "attempt": 1,
-              "outcome": "passed"
-            }
-          ],
-          "id": "sha256:0000000000000002",
-          "outcome": "passed"
-        },
-        {
-          "attempts": [
-            {
-              "attempt": 1,
-              "outcome": "passed"
-            }
-          ],
-          "id": "sha256:0000000000000003",
-          "outcome": "passed"
-        }
-      ],
       "method": "Denice.Tests.ParserTests.Parses",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "linux-x64",
-      "project": "Denice.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:0000000000000001",
+              "outcome": "passed"
+            },
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:0000000000000002",
+              "outcome": "passed"
+            },
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:0000000000000003",
+              "outcome": "passed"
+            }
+          ],
+          "origin": null,
           "outcome": "passed"
         }
-      ],
-      "cases": [],
+      }
+    },
+    {
       "method": "Denice.Tests.RestoreTabsTests.DuplicateTabsReopen",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "linux-x64",
-      "project": "Denice.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
           "outcome": "passed"
         }
-      ],
-      "cases": [],
+      }
+    },
+    {
       "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "linux-x64",
-      "project": "Denice.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "failed"
-        }
-      ],
-      "cases": [],
-      "method": "Denice.Tests.RestoreTabsTests.SelectedTab",
-      "monikers": [],
-      "origin": null,
-      "outcome": "failed",
-      "pass": "linux-x64",
-      "project": "Denice.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
           "outcome": "passed"
         }
-      ],
-      "cases": [],
+      }
+    },
+    {
+      "method": "Denice.Tests.RestoreTabsTests.SelectedTab",
+      "monikers": [],
+      "outcome": "failed",
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "failed"
+        }
+      }
+    },
+    {
       "method": "Denice.Tests.ReusedTests.NewButReused",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "linux-x64",
-      "project": "Denice.Tests"
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed"
+        }
+      }
     }
   ]
 }

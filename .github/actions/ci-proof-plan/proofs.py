@@ -88,10 +88,10 @@ class Definitions:
 
 
 def origin(hit):
-    """Where a reused proof's result was produced: {run, attempt, sha} from its manifest. A field an older manifest
-    does not record is None."""
+    """Where a reused proof's result was produced: {run, attempt, sha} from its manifest, in origin.json's shape
+    (eng/ledger-history.py origin). A field an older manifest does not record is None."""
     attempt = str(hit.get("attempt") or "")
-    return {"run": int(hit["run_id"]), "attempt": int(attempt) if attempt.isdigit() else None, "sha": hit.get("sha")}
+    return ledger_history.origin(hit["run_id"], int(attempt) if attempt.isdigit() else None, hit.get("sha"))
 
 
 def proof_prefix(probe):

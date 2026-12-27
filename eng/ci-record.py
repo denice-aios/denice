@@ -37,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/actions/ci-proof-plan"))
 probe = importlib.import_module("probe")
 proofs = importlib.import_module("proofs")
+sys.path.insert(0, str(ROOT / "eng/work"))
+validate = importlib.import_module("validate")
 SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
 gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
 
@@ -48,11 +50,15 @@ PARTS = ("run", "source")
 # What GitHub reports for a job or step that has not finished, as the record names it.
 PENDING = {"queued": "queued", "waiting": "queued", "pending": "queued", "requested": "queued", "in_progress": "running"}
 # The result files the record lists by name: a target's tests (eng/test-results.py), its .NET coverage summary
-# (eng/coverage-gate.sh), a system's recording sidecar (eng/run-diagnostics.sh) and the test ledger.
+# (eng/coverage-gate.sh), a system's recording sidecars (eng/run-diagnostics.sh: validate.SIDECAR, at the artifact's root
+# or in a probe's numbered script folders) and the test ledger.
 TESTS = re.compile(r"tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 COVERAGE = re.compile(r"coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
-RECORDING = re.compile(r"diagnostics-(?P<os>macos|linux|windows)\.json")
+RECORDING = validate.SIDECAR
 LEDGER = "test-ledger.json"
+# What the record says of the test ledger when the ledger job uploaded one that this job could not download (PROVISIONAL
+# names): the ledger job's result and whether this run's artifacts list test-ledger decide it (ledger_part).
+LEDGER_ARTIFACT = "test-ledger"
 # This run's artifacts that carry them: each target's coverage record (the coverage job) and each system's recording
 # with its sidecar (eng/run-diagnostics.sh).
 COVERAGE_ARTIFACT = re.compile(r"coverage-json-(?P<rid>[a-z0-9]+-[a-z0-9]+)")
@@ -262,11 +268,49 @@ def coverage_entry(summary, file):
     return {**totals, "file": file}
 
 
+def recording_key(match):
+    """A recording sidecar's key in the record (PROVISIONAL for the numbered form): its system ("linux") for the one at
+    its artifact's root, or the system and the script's folder ("linux/002") for each script of a probe that runs
+    several. The value is the sidecar's path within the results, the same folder and name."""
+    return match["os"] if match["script"] is None else f"{match['os']}/{match['script']}"
+
+
+def sidecars(folder):
+    """{key: path within the folder} for each recording sidecar in a folder, at its root or in a numbered script folder
+    (validate.SIDECAR)."""
+    found = {}
+    for path in sorted(Path(folder).rglob("*.json")):
+        relative = path.relative_to(folder).as_posix()
+        if match := RECORDING.fullmatch(relative):
+            found[recording_key(match)] = relative
+    return found
+
+
+def ledger_part(found, needs, names):
+    """The test ledger's entry and why it is there or not (PROVISIONAL names): `ledger` is test-ledger.json when the
+    results hold it; "unavailable" when the ledger job ran (succeeded, or failed after writing) and this run's artifacts
+    list test-ledger, or cannot be listed, but the file is not here: an upload that could not be downloaded is a lost
+    ledger, never none; null only when the artifacts are listed and hold no test-ledger, or the ledger job never ran.
+    `ledger_job` names the ledger job's result as this run's needs report it and whether its artifact is listed."""
+    job = needs.get("ledger") if isinstance(needs, dict) else None
+    result = job.get("result", UNAVAILABLE) if isinstance(job, dict) else UNAVAILABLE
+    uploaded = UNAVAILABLE if names is None else LEDGER_ARTIFACT in names
+    if found:
+        ledger = LEDGER
+    elif result == "skipped" or uploaded is False:
+        ledger = None
+    else:
+        ledger = UNAVAILABLE
+    return {"ledger": ledger, "ledger_job": {"result": result, "uploaded": uploaded}}
+
+
 def results_part(folder, github=None, run_id=None, names=None):
     """The result files of this run, by file name: the coverage records and recording sidecars from this run's
     artifacts, and any result file in the results folder. A target or system without a file has no entry (its job has
     not written one). An artifact the run holds that cannot be downloaded or read is listed as unavailable, never left
-    out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable."""
+    out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable. A recording artifact of
+    several scripts lists each script's sidecar (recording_key). `ledger` here says only whether the results hold the
+    ledger (ledger_part decides the record's entry)."""
     parts = {"tests": {}, "rust_tests": {}, "coverage": {}, "rust_coverage": {}, "recordings": {}, "ledger": None}
     if github is not None:
         if names is None:
@@ -277,9 +321,12 @@ def results_part(folder, github=None, run_id=None, names=None):
                     file = f"coverage-{coverage['rid']}.json"
                     parts["coverage"][coverage["rid"]] = coverage_entry(read_json(github.download(run_id, name), file), file)
                 elif recording := RECORDING_ARTIFACT.fullmatch(name):
-                    file = f"{name}.json"
-                    readable = available(read_json(github.download(run_id, name), file))
-                    parts["recordings"][recording["os"]] = file if readable else UNAVAILABLE
+                    downloaded = github.download(run_id, name)
+                    found = {} if downloaded is None else sidecars(downloaded)
+                    if not found:
+                        parts["recordings"][recording["os"]] = UNAVAILABLE
+                    for key, file in found.items():
+                        parts["recordings"][key] = file if available(read_json(downloaded, file)) else UNAVAILABLE
                 elif RUST_ARTIFACT.fullmatch(name):
                     folder = github.download(run_id, name)
                     if folder is None:
@@ -293,6 +340,8 @@ def results_part(folder, github=None, run_id=None, names=None):
                             parts["rust_tests"][rust["rid"]] = path.name if readable else UNAVAILABLE
     if folder is None:
         return parts
+    if isinstance(parts["recordings"], dict):
+        parts["recordings"].update(sidecars(folder))
     for path in sorted(Path(folder).rglob("*.json")):
         if tests := TESTS.fullmatch(path.name):
             parts["tests"][tests["rid"]] = path.name
@@ -300,8 +349,6 @@ def results_part(folder, github=None, run_id=None, names=None):
             parts["rust_tests"][rust["rid"]] = path.name
         elif (coverage := COVERAGE.fullmatch(path.name)) and isinstance(parts["coverage"], dict):
             parts["coverage"][coverage["rid"]] = coverage_entry(read_json(path.parent, path.name), path.name)
-        elif (recording := RECORDING.fullmatch(path.name)) and isinstance(parts["recordings"], dict):
-            parts["recordings"][recording["os"]] = path.name
         elif path.name == LEDGER:
             parts["ledger"] = LEDGER
     return parts
@@ -338,6 +385,7 @@ def build_record(env, github, workflow, needs, results=None, parts=None):
         "units": units_part(plan, gate, outcome, jobs, workflow, needs),
         **results_part(results, github, run_id, names),
     })
+    record.update(ledger_part(record["ledger"] == LEDGER, needs, names))
     return record
 
 

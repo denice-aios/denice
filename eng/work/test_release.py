@@ -108,11 +108,14 @@ class Evidence:
 
     @staticmethod
     def test_results(path, rid, outcomes=("passed", "passed-on-retry", "skipped")):
+        """A target's test results, one method per outcome, each with its one run under it, as tests-<rid>.json
+        (eng/test-results.py) and rust-tests-<rid>.json (eng/rust-test-results.py) both hold them."""
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"schema": 1, "target": rid, "run": {"id": RUN, "attempt": ATTEMPT, "job": "tests"},
-                                    "tests": [{"project": "Denice.Tests", "method": f"Denice.Tests.T.M{i}", "pass": "p",
-                                               "outcome": outcome, "attempts": [], "cases": [], "monikers": [],
-                                               "origin": None} for i, outcome in enumerate(outcomes)]}))
+                                    "tests": [{"project": "Denice.Tests", "method": f"Denice.Tests.T.M{i}", "outcome": outcome,
+                                               "monikers": [], "runs": {"p": {"attempts": [], "cases": [], "origin": None,
+                                                                              "outcome": outcome}}}
+                                              for i, outcome in enumerate(outcomes)]}))
 
     def ledger(self, commit, run=RUN, attempt=ATTEMPT):
         """The build's test-ledger.json (eng/test-ledger.py) in the artifact that carries it."""

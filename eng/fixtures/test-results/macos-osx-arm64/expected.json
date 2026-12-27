@@ -8,112 +8,99 @@
   "target": "osx-arm64",
   "tests": [
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "skipped"
-        }
-      ],
-      "cases": [],
       "method": "Denice.CrossPlatform.Tests.DesktopExecutionTests.RecordingCarriesAudioAcrossARecovery",
       "monikers": [],
-      "origin": null,
       "outcome": "skipped",
-      "pass": "macos-osx-arm64",
-      "project": "Denice.CrossPlatform.Tests"
+      "project": "Denice.CrossPlatform.Tests",
+      "runs": {
+        "macos-osx-arm64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "skipped"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "skipped"
+        }
+      }
     },
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [],
       "method": "Denice.CrossPlatform.Tests.OrbCostTests.ADegradedFrame_CostsLittleMoreThanAnIdleOne",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "macos-osx-arm64.real-time",
-      "project": "Denice.CrossPlatform.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
+      "project": "Denice.CrossPlatform.Tests",
+      "runs": {
+        "macos-osx-arm64.real-time": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
           "outcome": "passed"
         }
-      ],
-      "cases": [],
-      "method": "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart",
-      "monikers": [],
-      "origin": null,
-      "outcome": "passed",
-      "pass": "macos-osx-arm64",
-      "project": "Denice.CrossPlatform.Tests"
+      }
     },
     {
-      "attempts": [
-        {
-          "attempt": 1,
+      "method": "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart",
+      "monikers": [],
+      "outcome": "failed",
+      "project": "Denice.CrossPlatform.Tests",
+      "runs": {
+        "macos-osx-arm64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed"
+        },
+        "macos-osx-arm64.real-time": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
           "outcome": "failed"
         }
-      ],
-      "cases": [],
-      "method": "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart",
-      "monikers": [],
-      "origin": null,
-      "outcome": "failed",
-      "pass": "macos-osx-arm64.real-time",
-      "project": "Denice.CrossPlatform.Tests"
+      }
     },
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [],
       "method": "Denice.Tests.ScreenChannelTests.TheWelcomeComesFirstWithTheProtocolAndEverySchema",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "macos-osx-arm64",
-      "project": "Denice.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "failed"
-        },
-        {
-          "attempt": 2,
+      "project": "Denice.Tests",
+      "runs": {
+        "macos-osx-arm64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
           "outcome": "passed"
         }
-      ],
-      "cases": [],
+      }
+    },
+    {
       "method": "Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed",
       "monikers": [],
-      "origin": null,
       "outcome": "passed-on-retry",
-      "pass": "macos-osx-arm64",
-      "project": "Denice.Tests"
-    },
-    {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "failed"
-        },
-        {
-          "attempt": 2,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [
-        {
+      "project": "Denice.Tests",
+      "runs": {
+        "macos-osx-arm64": {
           "attempts": [
             {
               "attempt": 1,
@@ -124,55 +111,92 @@
               "outcome": "passed"
             }
           ],
-          "outcome": "passed-on-retry",
-          "id": "sha256:3d140866f13375ce"
-        },
-        {
-          "attempts": [
-            {
-              "attempt": 1,
-              "outcome": "passed"
-            }
-          ],
-          "outcome": "passed",
-          "id": "sha256:8995dda1aa669c64"
-        },
-        {
-          "attempts": [
-            {
-              "attempt": 1,
-              "outcome": "passed"
-            }
-          ],
-          "outcome": "passed",
-          "id": "sha256:bc9bac63fb1fcbe2"
+          "cases": [],
+          "origin": null,
+          "outcome": "passed-on-retry"
         }
-      ],
-      "method": "Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents",
-      "monikers": [],
-      "origin": null,
-      "outcome": "passed-on-retry",
-      "pass": "macos-osx-arm64",
-      "project": "Denice.Tests"
+      }
     },
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "failed"
-        },
-        {
-          "attempt": 2,
-          "outcome": "failed"
+      "method": "Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents",
+      "monikers": [],
+      "outcome": "passed-on-retry",
+      "project": "Denice.Tests",
+      "runs": {
+        "macos-osx-arm64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            },
+            {
+              "attempt": 2,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "failed"
+                },
+                {
+                  "attempt": 2,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:3d140866f13375ce",
+              "outcome": "passed-on-retry"
+            },
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:8995dda1aa669c64",
+              "outcome": "passed"
+            },
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:bc9bac63fb1fcbe2",
+              "outcome": "passed"
+            }
+          ],
+          "origin": null,
+          "outcome": "passed-on-retry"
         }
-      ],
-      "cases": [],
+      }
+    },
+    {
       "method": "Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing",
       "monikers": [],
-      "origin": null,
       "outcome": "failed",
-      "pass": "macos-osx-arm64",
-      "project": "Denice.Tests"
+      "project": "Denice.Tests",
+      "runs": {
+        "macos-osx-arm64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            },
+            {
+              "attempt": 2,
+              "outcome": "failed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "failed"
+        }
+      }
     }
   ]
 }

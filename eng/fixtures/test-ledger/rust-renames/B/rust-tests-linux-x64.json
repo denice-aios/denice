@@ -8,52 +8,64 @@
   "target": "linux-x64",
   "tests": [
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [],
       "method": "session::tests::duplicate_addresses",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "coverage",
       "project": "denice-core",
-      "skip-reason": null
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
     },
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [],
       "method": "session::tests::keeps_order",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "coverage",
       "project": "denice-core",
-      "skip-reason": null
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
     },
     {
-      "attempts": [
-        {
-          "attempt": 1,
-          "outcome": "passed"
-        }
-      ],
-      "cases": [],
       "method": "tests::starts",
       "monikers": [],
-      "origin": null,
       "outcome": "passed",
-      "pass": "coverage",
       "project": "denice-entry::bin/denice-entry",
-      "skip-reason": null
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
     }
   ]
 }

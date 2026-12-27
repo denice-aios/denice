@@ -37,6 +37,7 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
                                also create a new empty blob, <repository>/preflight/<name>-<random>/probe, every time
   gather --from <folder> --to <folder>
                                copies the result files found anywhere under --from (downloaded artifacts) into --to, flat
+                               but for a probe script's sidecar, which keeps its numbered folder (001/, 002/, ...)
   run --run <id> --attempt <n> --artifact <folder> --attempt-info <file> --artifact-list <file>
                                archives one closed attempt from its downloaded ci-record artifact: ci-record.json at its
                                root and the result files in results/. The artifact is untrusted (a pull request's own code
@@ -63,31 +64,12 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
   release --tag <tag> --dist <folder> --list <folder>
                                archives a published version from the release job's dist folder and the published signed
                                list
-  ledgers --head <sha> --branch <branch> (--attempt <run>:<attempt>... | --gaps <file>) --to <folder> --out <file>
-          [--git <checkout>] [--commit-index]
-                               reads, never writes, only what eng/test-ledger.py's gaps name, for it to recover a gap
-                               in its history; it never lists the container. Each named attempt, in order (each
-                               --attempt, then the gaps file's), is fetched directly: <repository>/runs/<run>/<attempt>/
-                               is listed for its blobs' Content-MD5 and only its attempt.json and test-ledger.json are
-                               downloaded into --to and checked against it. attempt.json (GitHub's own answer for the
-                               attempt, archived beside it) must be that run and attempt's, and a push run of
-                               .github/workflows/ci.yml on --branch in --repository (event, head_branch, path and
-                               repository, each required); the ledger must have the ledger's shape. That fetch is
-                               Prepare's own, eng/ledger-history.py fetch. Then, only with --commit-index (PENDING), each
-                               commit of the gaps file, nearest first: <repository>/commits/<sha>/<branch>/ alone is listed and
-                               the attempts it indexes are fetched the same way, newest first. It stops after the first
-                               ledger recovered whose commit is an ancestor of --head (git merge-base --is-ancestor in
-                               --git). Each recovered ledger is a candidate with the run, attempt and commit (head_sha)
-                               of attempt.json, never the ledger's word. The candidates file it writes (--out) says
-                               "source": "archive" and lists what it could not give: "refused" (attempt.json is not a
-                               trusted push run on the branch), "unrecoverable" (missing or damaged) and "unindexed"
-                               (commits the index holds nothing for); those stay gaps. Only --repository, --account and
-                               --container are needed; a setting missing or az failing after the tries is
-                               UNRECOVERABLE: no file is written, never an empty answer that would read as no history.
-run, release and ledgers retry a failed az call from the original files (--tries, --retry-delay); when run or release
+run and release retry a failed az call from the original files (--tries, --retry-delay); when run or release
 still cannot make the copy, they print the attempt or version that is missing from the archive.
 Exit 0 when done and verified, 1 when a file or setting is missing or wrong, a blob would be overwritten or the listing
 does not match, 2 when a file cannot be read or az still fails.
+The archive is read back only by eng/ledger-history.py fetch, the one recovery of the test ledger's history (Prepare's),
+which also owns the archive's settings (Archive), its az calls and the commit index's layout.
 """
 import argparse
 from dataclasses import dataclass, field
@@ -106,13 +88,9 @@ release = importlib.import_module("release")
 # The archive's reads and the ledger history's fetch, shared with Prepare (eng/ledger-history.py), the same module the
 # release record's ledger uses.
 history = release.test_ledger.history
-ArchiveError, NotRecovered = history.ArchiveError, history.NotRecovered
-content_md5, az, stored, retrying, download = (history.content_md5, history.az, history.stored, history.retrying,
-                                               history.download)
-fetch_attempt, unrecoverable = history.fetch_attempt, history.unrecoverable
+ArchiveError, Settings = history.ArchiveError, history.Archive
+content_md5, az, stored, retrying = history.content_md5, history.az, history.stored, history.retrying
 
-TIERS = ("Hot", "Cool", "Cold", "Archive")
-REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TAG = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")
 RUN_RECORD = "ci-record.json"
 ATTEMPT_INFO = "attempt.json"
@@ -124,40 +102,18 @@ LIST = "releases.json"
 LIST_BUNDLE = f"{LIST}.cosign.bundle"
 # The result files: a target's .NET and Rust tests (eng/test-results.py, eng/rust-test-results.py), its .NET and Rust
 # coverage records, and a system's recording sidecar (eng/write-diagnostics-sidecar.sh), each naming its target or
-# system in the field the file name gives; and the build's test ledger (eng/test-ledger.py), checked by its own shape.
+# system in the field the file name gives; and the build's test ledger (eng/test-ledger.py), checked by its own shape. A
+# sidecar keeps its probe script's numbered folder (NNN/diagnostics-<os>.json, validate.SIDECAR): the one folder a result
+# file may sit in.
 RESULT = re.compile(r"(?P<kind>tests|rust-tests|coverage|rust-coverage)-(?P<target>[a-z0-9]+-[a-z0-9]+)\.json"
-                    r"|diagnostics-(?P<os>macos|linux|windows)\.json|(?P<ledger>test-ledger)\.json")
+                    rf"|{release.validate.SIDECAR.pattern}|(?P<ledger>test-ledger)\.json")
+SCRIPT_FOLDER = re.compile(r"\d{3}")
 # Binaries, installers, videos and logs: never in Azure, whatever the selection says.
 NEVER = (".zip", ".exe", ".mp4", ".txt")
 # The caps on an attempt's untrusted files (provisional): one file, and the whole attempt.
 MAX_FILE = 8 * 1024 * 1024
 MAX_ATTEMPT = 32 * 1024 * 1024
 UNAVAILABLE = "unavailable"
-# The commit index: <repository>/commits/<head_sha>/<branch>/<run>-<attempt>/attempt.json, a copy of GitHub's answer for
-# each archived push attempt whose record lists a ledger, so recovery can look an ancestor commit up by its own prefix,
-# never by listing the container. A branch with "/" in its name is not indexed: its prefix would hold other branches'.
-INDEX_ENTRY = re.compile(r"(?P<run>[1-9][0-9]*)-(?P<attempt>[1-9][0-9]*)/attempt\.json")
-BRANCH = re.compile(r"[A-Za-z0-9._-]+")
-
-
-@dataclass
-class Settings:
-    """Where the archive is and how it is reached; every value comes from the caller, none has a default."""
-    repository: str
-    account: str
-    container: str
-    tier: str
-    az: str = "az"
-
-    def problems(self, writing=True):
-        """What is missing or wrong; the tier only matters to a command that writes."""
-        needed = ("repository", "account", "container") + (("tier",) if writing else ())
-        found = [f"--{name} is not set." for name in needed if not getattr(self, name)]
-        if self.repository and not REPOSITORY.fullmatch(self.repository):
-            found.append(f"--repository {self.repository!r} is not <owner>/<name>.")
-        if self.tier and self.tier not in TIERS:
-            found.append(f"--tier {self.tier!r} is not one of Azure's access tiers {', '.join(TIERS)}.")
-        return found
 
 
 @dataclass
@@ -312,10 +268,12 @@ def select_run(artifact, attempt_info, artifact_list, run, attempt, work):
         if path.is_symlink():
             problems.append(f"{relative} is a link; the artifact may hold only files.")
         elif path.is_dir():
-            if path != results:
+            if path != results and not (path.parent == results and SCRIPT_FOLDER.fullmatch(path.name)):
                 problems.append(f"{relative}/ is not an allowed folder.")
-        elif path == artifact / RUN_RECORD or (path.parent == results and RESULT.fullmatch(path.name)):
+        elif path == artifact / RUN_RECORD:
             selection.files[path.name] = path
+        elif path.is_relative_to(results) and RESULT.fullmatch(path.relative_to(results).as_posix()):
+            selection.files[path.relative_to(results).as_posix()] = path
         else:
             problems.append(f"{relative} is not an allowed file.")
     if RUN_RECORD not in selection.files:
@@ -372,22 +330,34 @@ def finish(selection, problems, folder, record_name):
     return selection
 
 
+def result_name(path):
+    """A downloaded file's name among the results, or None when it is not a result file: its own name, or, for a probe
+    script's sidecar, its numbered folder and name (001/diagnostics-linux.json), so several scripts' sidecars of one
+    system stay apart."""
+    numbered = f"{path.parent.name}/{path.name}"
+    if SCRIPT_FOLDER.fullmatch(path.parent.name) and RESULT.fullmatch(numbered):
+        return numbered
+    return path.name if RESULT.fullmatch(path.name) else None
+
+
 def gather(source, target, out):
-    """Copies every result file found under the source folder into the target folder, flat, within the file cap; two
-    different files of one name stop it."""
+    """Copies every result file found under the source folder into the target folder, flat but for a probe script's
+    numbered folder (result_name), within the file cap; two different files of one name stop it."""
     problems, target = [], Path(target)
     target.mkdir(parents=True, exist_ok=True)
     for path in sorted(Path(source).rglob("*")):
-        if path.is_symlink() or not path.is_file() or RESULT.fullmatch(path.name) is None:
+        name = None if path.is_symlink() or not path.is_file() else result_name(path)
+        if name is None:
             continue
-        copy = target / path.name
+        copy = target / name
         if path.stat().st_size > MAX_FILE:
             problems.append(f"{path} is {path.stat().st_size} bytes, over the {MAX_FILE}-byte cap.")
         elif copy.exists() and copy.read_bytes() != path.read_bytes():
-            problems.append(f"{path} differs from another {path.name} already gathered.")
+            problems.append(f"{path} differs from another {name} already gathered.")
         elif not copy.exists():
+            copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, copy)
-            print(f"GATHERED {path.name}", file=out)
+            print(f"GATHERED {name}", file=out)
     if problems:
         raise ArchiveError(problems)
 
@@ -446,45 +416,6 @@ def with_retries(make, settings, folder, missing, tries, delay, out):
         raise
 
 
-def indexed_attempts(settings, commit, branch):
-    """The attempts the commit index holds for one commit on one branch, newest first: one listing, of
-    <repository>/commits/<commit>/<branch>/ only."""
-    prefix = f"{settings.repository}/commits/{commit}/{branch}/"
-    found = [INDEX_ENTRY.fullmatch(name) for name in stored(settings, prefix)]
-    return sorted(((int(m["run"]), int(m["attempt"])) for m in found if m), reverse=True)
-
-
-def recover(settings, attempts, commits, branch, head, git, work, out):
-    """The archive's candidates file for eng/test-ledger.py: the named attempts as Prepare fetches them
-    (eng/ledger-history.py fetch), then, only when the commit index is enabled (commits given), the named commits
-    nearest first, each looked up in the index by its own prefix and its attempts fetched directly, until the first
-    ledger that is recovered and whose commit is an ancestor of HEAD. Every attempt it could not give is listed, and so
-    is every commit the index holds nothing for. An az failure is an ArchiveError for the caller."""
-    document = history.fetch(settings, attempts, branch, head, git, work, out)
-    document["unindexed"] = []
-    is_ancestor = history.ancestry(git)
-    if any(is_ancestor(found["commit"], head) is True for found in document["runs"]):
-        return document
-    for commit in commits:
-        found = indexed_attempts(settings, commit, branch)
-        if not found:
-            document["unindexed"].append(commit)
-        for run, attempt in found:
-            try:
-                info, path = fetch_attempt(settings, run, attempt, branch, work, commit)
-            except NotRecovered as failure:
-                document["refused" if failure.refused else "unrecoverable"].append(
-                    {"attempt": attempt, "reason": failure.reason, "run": run})
-                print(f"{'REFUSED' if failure.refused else 'UNRECOVERABLE'} run {run} attempt {attempt}: "
-                      f"{failure.reason}", file=out)
-                continue
-            document["runs"].append(history.candidate(info, history.READABLE, path.resolve(), attempt=attempt))
-            print(f"RECOVERED run {run} attempt {attempt} ({info['head_sha']})", file=out)
-            if is_ancestor(info["head_sha"], head) is True:
-                return document
-    return document
-
-
 def index_attempt(settings, run, attempt, artifact, attempt_info, tries, delay, out):
     """After `run` archived a push attempt whose record lists a ledger, and read its folder back, its entry in the
     commit index: a copy of GitHub's answer (attempt.json) at
@@ -499,10 +430,10 @@ def index_attempt(settings, run, attempt, artifact, attempt_info, tries, delay, 
     sha, branch = info.get("head_sha"), info.get("head_branch")
     if not isinstance(sha, str) or not release.test_ledger.COMMIT.fullmatch(sha):
         raise ArchiveError([f"{ATTEMPT_INFO} names no commit for run {run} attempt {attempt}, so it cannot be indexed."])
-    if not isinstance(branch, str) or not BRANCH.fullmatch(branch):
+    if not isinstance(branch, str) or not history.INDEX_BRANCH.fullmatch(branch):
         print(f"NOTE run {run} attempt {attempt} is not indexed: its branch {branch!r} is not a plain name.", file=out)
         return
-    folder = f"{settings.repository}/commits/{sha}/{branch}/{run}-{attempt}/"
+    folder = f"{history.index_prefix(settings.repository, sha, branch)}{run}-{attempt}/"
     with_retries(lambda: Selection(files={ATTEMPT_INFO: Path(attempt_info)}), settings, folder,
                  f"the commit index entry of {settings.repository} run {run} attempt {attempt}", tries, delay, out)
 
@@ -520,45 +451,6 @@ def preflight(settings, probe, out):
             empty = Path(work) / "probe"
             empty.write_bytes(b"")
             write(Selection(files={"probe": empty}), settings, f"{settings.repository}/preflight/{probe}/", out)
-
-
-def named(args):
-    """(attempts, commits) to recover: each --attempt RUN:ATTEMPT in order, then those of the --gaps file
-    (eng/test-ledger.py build --gaps; its commits come only from there)."""
-    attempts, commits = [], []
-    for text in args.attempt:
-        match = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*)", text)
-        if not match:
-            raise ArchiveError([f"--attempt {text!r} is not RUN:ATTEMPT."])
-        attempts.append((int(match[1]), int(match[2])))
-    if args.gaps:
-        try:
-            more, commits = history.read_gaps(args.gaps)
-        except history.Refused as error:
-            raise ArchiveError([str(error)]) from error
-        attempts += more
-    if not BRANCH.fullmatch(args.branch):
-        raise ArchiveError([f"--branch {args.branch!r} is not a plain branch name."])
-    commits = commits if args.commit_index else []
-    if not attempts and not commits:
-        raise ArchiveError(["Name the attempts to recover (--attempt RUN:ATTEMPT or --gaps); nothing is listed."])
-    return list(dict.fromkeys(attempts)), commits
-
-
-def read_ledgers(settings, args, out):
-    """The ledgers command: the archive's candidates file for what was named, or UNRECOVERABLE and no file."""
-    attempts, commits = named(args)
-    try:
-        document = retrying(lambda: recover(settings, attempts, commits, args.branch, args.head, args.git, args.to, out),
-                            args.tries, args.retry_delay, out)
-        if not args.commit_index:
-            del document["unindexed"]
-    except ArchiveError as error:
-        error.problems.append(unrecoverable(settings))
-        raise
-    history.write_candidates(args.out, document)
-    print(f"{args.out}: {len(document['runs'])} ledgers recovered from the archive.", file=out)
-    return 0
 
 
 def main(argv=None, out=sys.stdout):
@@ -584,21 +476,9 @@ def main(argv=None, out=sys.stdout):
     version.add_argument("--tag", required=True)
     version.add_argument("--dist", required=True)
     version.add_argument("--list", required=True)
-    ledgers = commands.add_parser("ledgers")
-    ledgers.add_argument("--head", required=True, help="this build's commit")
-    ledgers.add_argument("--to", required=True, help="where the archived ledgers are downloaded")
-    ledgers.add_argument("--out", required=True, help="the candidates file to write")
-    for command in (ledgers,):
-        command.add_argument("--branch", required=True, help="the branch whose push runs' ledgers may be recovered")
-        command.add_argument("--attempt", action="append", default=[], help="RUN:ATTEMPT to fetch, in order")
-        command.add_argument("--gaps", help="eng/test-ledger.py's gaps file: its attempts, then its commits")
-        command.add_argument("--git", default=str(Path(__file__).resolve().parents[1]),
-                             help="the checkout whose history decides ancestry")
     attempt.add_argument("--commit-index", action="store_true",
                          help="also write the commit index entry (PENDING approval; CI does not pass it)")
-    ledgers.add_argument("--commit-index", action="store_true",
-                         help="also look the gaps' commits up in the commit index (PENDING approval; CI does not pass it)")
-    for command in (attempt, version, ledgers):
+    for command in (attempt, version):
         command.add_argument("--tries", type=int, default=3)
         command.add_argument("--retry-delay", type=float, default=30)
     args = parser.parse_args(argv)
@@ -608,16 +488,12 @@ def main(argv=None, out=sys.stdout):
     try:
         if args.command == "gather":
             return gather(args.source, args.target, out) or 0
-        reading = args.command == "ledgers"
-        problems = settings.problems(writing=not reading)
+        problems = settings.problems(writing=True)
         if args.command == "release" and not TAG.fullmatch(args.tag):
             problems.append(f"--tag {args.tag!r} is not a release tag.")
         if problems:
             raise ArchiveError([*problems, "Every archive setting is required; none has a default.",
-                                *([f"MISSING {missing} is not in the archive."] if missing else []),
-                                *([unrecoverable(settings)] if reading else [])])
-        if args.command == "ledgers":
-            return read_ledgers(settings, args, out)
+                                *([f"MISSING {missing} is not in the archive."] if missing else [])])
         if args.command == "preflight":
             preflight(settings, args.probe, out)
         elif args.command == "run":

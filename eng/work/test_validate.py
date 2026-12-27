@@ -50,6 +50,15 @@ def node(number, kind, block, title="A title", parent=None, children=(), comment
     }
 
 
+def zipped(members):
+    """An artifact's zip, as GitHub serves it: {member name: text}."""
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for name, text in members.items():
+            archive.writestr(name, text)
+    return data.getvalue()
+
+
 def uploaded(os_name, run, attempt=1):
     """Where an attempt's diagnostics artifact sits, as GitHub.recordings gives it: the system and run, and an upload
     time that grows with the run and the attempt."""
@@ -1131,13 +1140,6 @@ class Uat(unittest.TestCase):
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
         real = subprocess.run
 
-        def zipped(members):
-            data = io.BytesIO()
-            with zipfile.ZipFile(data, "w") as archive:
-                for name, text in members.items():
-                    archive.writestr(name, text)
-            return data.getvalue()
-
         def setup(github, history, head):
             artifacts, zips, runs = [], {}, {}
             for number, (run, hour, members, path, commit) in enumerate(attempts(head), 1):
@@ -1347,14 +1349,6 @@ class GitHubReads(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, body, "")
         return patch.object(validate.subprocess, "run", side_effect=fake)
 
-    @staticmethod
-    def zipped(members):
-        data = io.BytesIO()
-        with zipfile.ZipFile(data, "w") as archive:
-            for name, text in members.items():
-                archive.writestr(name, text)
-        return data.getvalue()
-
     def artifact(self, number, run, head, created, expired=False):
         return {"id": number, "name": "diagnostics-linux", "expired": expired, "created_at": created,
                 "workflow_run": {"id": run, "head_sha": head, "head_branch": "x"}}
@@ -1367,8 +1361,8 @@ class GitHubReads(unittest.TestCase):
             self.artifact(2, 502, "e" * 40, "2026-12-26T17:00:00Z"),                    # another commit
             self.artifact(3, 503, self.HEAD, "2026-12-26T16:00:00Z"),                   # another workflow
             self.artifact(4, 504, self.HEAD, "2026-12-26T15:00:00Z", expired=True)]}    # gone
-        zips = {1: self.zipped({"diagnostics-linux.json": sidecar, "diagnostics-linux.mp4": "video"}),
-                3: self.zipped({"diagnostics-linux.json": sidecar})}
+        zips = {1: zipped({"diagnostics-linux.json": sidecar, "diagnostics-linux.mp4": "video"}),
+                3: zipped({"diagnostics-linux.json": sidecar})}
         runs = {501: {"path": ".github/workflows/ci.yml"}, 503: {"path": ".github/workflows/other.yml"}}
         with self.answer(listings, zips, runs):
             found = validate.GitHub().recordings(self.HEAD, "2026-12-26T09:00:00-06:00")
@@ -1389,7 +1383,7 @@ class GitHubReads(unittest.TestCase):
     def test_the_agreed_evidence_file_is_read_from_ci_s_run_of_the_change(self):
         named = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
         report = b'{"target": "linux-arm64"}'
-        zips = {7: self.zipped({"rust-coverage-linux-arm64.json": report})}
+        zips = {7: zipped({"rust-coverage-linux-arm64.json": report})}
         def answer(attempt, artifacts):
             def fake(args, capture_output, text=False):
                 path = args[2].split("/", 3)[3]

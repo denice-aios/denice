@@ -7,14 +7,15 @@ elements nextest-runner/src/reporter/aggregator/junit.rs writes. The test names 
 the fixture's own: no Rust test is marked #[ignore] today). Each test runs the script as eng/rust-checks.sh does.
   1. A macOS coverage pass: a passing, a failing and retried, a flaky, an errored and an ignored test and the custom
      harness's cases; the whole file equals eng/fixtures/rust-test-results/osx-arm64/expected.json, and no failure
-     message, test output or path from the JUnit report is copied into it.
+     message, test output or path from the JUnit report is copied into it. One entry per test, its pass under it.
   2. The spec's example: 101 tests listed, 100 reported. The last one marked ignored is skipped; the last one expected to
      run is unavailable: the file is still written, with every other result, and the script fails.
   3. Retries and skips in each form nextest writes them: rerunFailure and rerunError, flakyFailure and flakyError, a
      flaky test the profile counts failed, a reported skip, a skip for another reason than ignored, and an ignored test
      the run was to run (--run-ignored) with no result.
-  4. Windows ARM64: both passes, msvc and rust-lld, each from its own files; either missing, or a pass another target
-     runs, is an error. Every other target runs the one pass, coverage.
+  4. Windows ARM64: both passes, msvc and rust-lld, each from its own files, under one entry per test whose outcome is
+     the worse of the two (a pass with no result makes it unavailable); either missing, or a pass another target runs,
+     is an error. Every other target runs the one pass, coverage.
   5. An origin.json beside a pass's test list gives that pass's entries its origin.
   6. A missing or damaged test list or JUnit report, a list whose count disagrees with its tests, and a report that
      disagrees with its list: each is an error, and no file is written.
@@ -57,7 +58,9 @@ def run(cwd, rid, output, passes, environ=None, monikers=MONIKERS):
 
 
 def by_test(document):
-    return {(test["project"], test["method"], test["pass"]): test for test in document["tests"]}
+    """Each pass's result of each test, with the test's monikers: {(binary, test name, pass): result}."""
+    return {(test["project"], test["method"], name): dict(result, monikers=test["monikers"])
+            for test in document["tests"] for name, result in test["runs"].items()}
 
 
 def tries(*outcomes):
@@ -139,7 +142,7 @@ class MacPassTests(TempDir):
     def test_an_ignored_test_is_skipped_with_its_reason_and_no_attempt(self):
         ignored = self.tests[("denice-core", "layout::tests::a_full_install_survives_a_power_cut", "coverage")]
         self.assertEqual((ignored["outcome"], ignored["skip-reason"], ignored["attempts"]), ("skipped", "ignored", []))
-        self.assertTrue(all(test["skip-reason"] is None for test in self.document["tests"] if test["outcome"] != "skipped"))
+        self.assertTrue(all(test["skip-reason"] is None for test in self.tests.values() if test["outcome"] != "skipped"))
 
     def test_project_is_the_test_binary(self):
         self.assertEqual({project for project, _, _ in self.tests},
@@ -152,7 +155,12 @@ class MacPassTests(TempDir):
                        "leaked handles", "not captured", "exit code 101", "/Users/runner", "llvm-cov-target",
                        "path+file", "2026-12-24T18"):
             self.assertNotIn(leaked, text)
-        self.assertTrue(all(test["cases"] == [] and test["origin"] is None for test in self.document["tests"]))
+        self.assertTrue(all(test["cases"] == [] and test["origin"] is None for test in self.tests.values()))
+
+    def test_one_entry_per_test_with_its_pass_under_it(self):
+        self.assertEqual(len({(test["project"], test["method"]) for test in self.document["tests"]}), len(self.document["tests"]))
+        self.assertTrue(all(list(test["runs"]) == ["coverage"] and test["outcome"] == test["runs"]["coverage"]["outcome"]
+                            for test in self.document["tests"]))
 
 
 class SpecExampleTests(TempDir):
@@ -172,7 +180,7 @@ class SpecExampleTests(TempDir):
         self.assertEqual(code, 0, stderr)
         outcomes = [test["outcome"] for test in document["tests"]]
         self.assertEqual((len(outcomes), outcomes.count("passed"), outcomes[-1]), (101, 100, "skipped"))
-        self.assertEqual(document["tests"][-1]["skip-reason"], "ignored")
+        self.assertEqual(document["tests"][-1]["runs"]["coverage"]["skip-reason"], "ignored")
 
     def test_the_last_test_expected_to_run_is_unavailable(self):
         code, stderr, document = self.example((False, None))
@@ -181,8 +189,8 @@ class SpecExampleTests(TempDir):
         self.assertIn("'version::tests::case_101'", stderr)
         outcomes = [test["outcome"] for test in document["tests"]]
         self.assertEqual((len(outcomes), outcomes.count("passed"), outcomes[-1]), (101, 100, "unavailable"))
-        self.assertEqual(document["tests"][-1]["attempts"], [])
-        self.assertIsNone(document["tests"][-1]["skip-reason"])
+        self.assertEqual(document["tests"][-1]["runs"]["coverage"]["attempts"], [])
+        self.assertIsNone(document["tests"][-1]["runs"]["coverage"]["skip-reason"])
 
 
 class RetryAndSkipTests(TempDir):
@@ -191,8 +199,8 @@ class RetryAndSkipTests(TempDir):
     def outcomes(self, cases, report):
         test_pass = self.write_pass("coverage", listing("denice-core", cases), junit("denice-core", report))
         code, stderr, document = run(self.root, "osx-x64", "evidence/rust-tests-osx-x64.json", [test_pass])
-        return code, stderr, {test["method"]: (test["outcome"], test["attempts"], test["skip-reason"])
-                              for test in document["tests"]} if document else None
+        return code, stderr, {method: (test["outcome"], test["attempts"], test["skip-reason"])
+                              for (_, method, _), test in by_test(document).items()} if document else None
 
     def test_each_retry_form(self):
         fail = '<failure type="test failure with exit code 101">boom</failure>'
@@ -240,16 +248,27 @@ class WindowsArm64Tests(TempDir):
     def test_both_passes_are_recorded(self):
         code, stderr, document = run(self.root, "win-arm64", "rust-tests-win-arm64.json", [self.LLD, self.MSVC], RUN)
         self.assertEqual(code, 0, stderr)
-        self.assertEqual([(test["method"], test["pass"], test["outcome"]) for test in document["tests"]], [
-            ("platform::tests::this_platform_is_one_of_the_six_released", "msvc", "passed"),
-            ("platform::tests::this_platform_is_one_of_the_six_released", "rust-lld", "failed"),
-            ("version::tests::higher_height_wins", "msvc", "passed"),
-            ("version::tests::higher_height_wins", "rust-lld", "passed"),
-            ("runs the highest version with the arguments and returns its code", "msvc", "passed"),
-            ("runs the highest version with the arguments and returns its code", "rust-lld", "passed"),
+        # One entry per test, both passes under it, and the worst of them as its outcome.
+        self.assertEqual([(test["method"], {name: run["outcome"] for name, run in test["runs"].items()}, test["outcome"])
+                          for test in document["tests"]], [
+            ("platform::tests::this_platform_is_one_of_the_six_released", {"msvc": "passed", "rust-lld": "failed"}, "failed"),
+            ("version::tests::higher_height_wins", {"msvc": "passed", "rust-lld": "passed"}, "passed"),
+            ("runs the highest version with the arguments and returns its code", {"msvc": "passed", "rust-lld": "passed"},
+             "passed"),
         ])
         self.assertEqual(document["target"], "win-arm64")
         self.assertNotIn("wrong target", json.dumps(document))
+
+    def test_a_pass_with_no_result_makes_the_test_unavailable_over_its_other_pass(self):
+        name = "version::tests::higher_height_wins"
+        passes = [self.write_pass(pass_name, listing("denice-core", {name: (False, None)}), junit("denice-core", report))
+                  for pass_name, report in (("msvc", {name: []}), ("rust-lld", {}))]
+        code, stderr, document = run(self.root, "win-arm64", "rust-tests-win-arm64.json", passes)
+        self.assertEqual(code, 1, stderr)
+        self.assertIn(f"denice-core '{name}' (rust-lld)", stderr)
+        test = document["tests"][0]
+        self.assertEqual(({pass_name: run["outcome"] for pass_name, run in test["runs"].items()}, test["outcome"]),
+                         ({"msvc": "passed", "rust-lld": "unavailable"}, "unavailable"))
 
     def refused(self, rid, passes, says):
         code, stderr, document = run(self.root, rid, "rust-tests.json", passes)
@@ -281,7 +300,7 @@ class OriginTests(TempDir):
         code, stderr, document = run(self.root, "osx-arm64", "rust-tests-osx-arm64.json",
                                      [("coverage", restored / "nextest-list.json", restored / "junit.xml")])
         self.assertEqual(code, 0, stderr)
-        self.assertEqual({json.dumps(test["origin"]) for test in document["tests"]}, {json.dumps(RESTORED_ORIGIN)})
+        self.assertEqual({json.dumps(test["origin"]) for test in by_test(document).values()}, {json.dumps(RESTORED_ORIGIN)})
 
 
 class RefusalTests(TempDir):

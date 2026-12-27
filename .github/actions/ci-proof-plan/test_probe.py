@@ -323,6 +323,29 @@ class PullRequestLine(unittest.TestCase):
         for entry in self.plan(EVENT="push", GITHUB_REF="refs/heads/main", BASE_REF="")["restore"]:
             self.assertNotIn("from", entry, entry["name"])
 
+    def test_a_proven_test_leg_restores_what_the_ledger_reads_on_every_run_but_a_probe(self):
+        """A proven leg skips its tests and evidence upload: its evidence artifact (catalogs and results) is restored
+        with its origin on pull requests, pushes and merge groups, not only on releasing runs."""
+        hit = {"run_id": "77", "attempt": "2", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
+        ledger_read = {unit["id"]: [a["name"] for a in unit.get("artifacts", []) if a.get("ledger")] for unit in self.catalog}
+        self.assertEqual(sorted(name for names in ledger_read.values() for name in names), [
+            "evidence-linux", "evidence-linux-x64", "evidence-macos-osx-arm64", "evidence-macos-osx-x64",
+            "evidence-win-arm64", "evidence-windows"], "the six .NET test legs, and nothing else")
+        self.hits = {uid: (hit, "matching passing proof") for uid, names in ledger_read.items() if names}
+        for event in (dict(), dict(EVENT="push", GITHUB_REF="refs/heads/working", BASE_REF=""),
+                      dict(EVENT="merge_group", BASE_REF="", MERGE_GROUP_BASE="refs/heads/working")):
+            with self.subTest(event=event.get("EVENT", "pull_request")):
+                restore = [entry for entry in self.plan(**event)["restore"] if entry["name"].startswith("evidence-")]
+                self.assertEqual(sorted(entry["name"] for entry in restore), [
+                    "evidence-linux", "evidence-linux-x64", "evidence-win-arm64", "evidence-windows"],
+                    "a working run's four test legs, all proven: four evidence restores (the coverage legs' inputs are "
+                    "restored for them as before)")
+                for entry in restore:
+                    self.assertEqual(entry["from"], {"run": 77, "attempt": 2, "sha": "d" * 40}, entry["name"])
+        self.hits = {"windows": (hit, "matching passing proof")}
+        self.assertEqual([entry["name"] for entry in self.plan()["restore"] if entry["name"].startswith("evidence-")],
+                         ["evidence-windows"], "a leg that ran here uploads its own; only the proven one is restored")
+
     def test_restored_artifacts_leave_the_ci_line_in_the_plan(self):
         hit = {"run_id": "77", "attempt": "1", "sha": "d" * 40, "result": "success", "outputs": {}, "artifacts": []}
         self.hits = {"linux": (hit, "matching passing proof")}

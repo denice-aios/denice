@@ -16,6 +16,11 @@
 # later stages reuse the proofs. A pull request adds systems to its own run with a `CI: +name ...` line in its description (the probe's
 # system names, .github/actions/ci-proof-plan/probe.py); the line is never part of a proof key.
 #
+# An artifact marked `ledger: true` holds a .NET test leg's test catalogs and results (evidence/test-catalogs/<rid>/ and
+# evidence/tests-<rid>.json), which the test ledger reads on every run but a probe: when the leg is proven, the plan
+# restores it from the proof whatever the stage, with its origin.json, so the ledger lists the leg's tests and dates
+# their first run to the run that produced them (eng/test-ledger.py).
+#
 # An artifact marked `origin: true` is one whose readers expect origin.json: when the plan restores it from the proof
 # that recorded it, the restore job writes the producing run, attempt and commit into it as origin.json
 # (.github/actions/ci-proof-restore). The others are read file by file and must stay exactly as produced: the Linux media
@@ -29,7 +34,7 @@
   version: true
   artifacts:
     - {name: coverage-osx-arm64, for: coverage/osx-arm64, origin: true}
-    - {name: evidence-macos-osx-arm64, for: release, origin: true}
+    - {name: evidence-macos-osx-arm64, for: release, origin: true, ledger: true}
     - {name: diagnostics-macos, for: release, origin: true}
 - id: macos/osx-x64
   job: macos
@@ -39,7 +44,7 @@
   version: true
   artifacts:
     - {name: coverage-osx-x64, for: coverage/osx-x64, origin: true}
-    - {name: evidence-macos-osx-x64, for: release, origin: true}
+    - {name: evidence-macos-osx-x64, for: release, origin: true, ledger: true}
 - id: windows
   job: windows
   gate: true
@@ -47,7 +52,7 @@
   version: true
   artifacts:
     - {name: coverage-win-x64, for: coverage/win-x64, origin: true}
-    - {name: evidence-windows, for: release, origin: true}
+    - {name: evidence-windows, for: release, origin: true, ledger: true}
     - {name: diagnostics-layout-win-x64, for: gpu-windows}
 - id: linux-media/linux-x64
   job: linux-media
@@ -71,7 +76,7 @@
   upstream: [linux-media/linux-x64, linux-media/linux-arm64]
   artifacts:
     - {name: coverage-linux-arm64, for: coverage/linux-arm64, origin: true}
-    - {name: evidence-linux, for: release, origin: true}
+    - {name: evidence-linux, for: release, origin: true, ledger: true}
     - {name: diagnostics-layout-linux-x64, for: gpu-linux}
 - id: target-tests/win-arm64
   job: target-tests
@@ -80,7 +85,7 @@
   version: true
   artifacts:
     - {name: coverage-win-arm64, for: coverage/win-arm64, origin: true}
-    - {name: evidence-win-arm64, for: release, origin: true}
+    - {name: evidence-win-arm64, for: release, origin: true, ledger: true}
 - id: target-tests/linux-x64
   job: target-tests
   matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
@@ -88,7 +93,7 @@
   version: true
   artifacts:
     - {name: coverage-linux-x64, for: coverage/linux-x64, origin: true}
-    - {name: evidence-linux-x64, for: release, origin: true}
+    - {name: evidence-linux-x64, for: release, origin: true, ledger: true}
 # Each coverage leg's record (coverage-<rid>.json) goes with a release, restored from the proof when the leg is reused.
 - {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64],
    artifacts: [{name: coverage-json-osx-arm64, for: release, origin: true}]}

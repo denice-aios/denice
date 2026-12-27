@@ -3,45 +3,59 @@
 "Which test checked which promise?", the Join). Each .NET test job runs it after its test run, whether the tests passed
 or failed.
 
-    python3 -IB eng/test-results.py <rid> <TestResults/rid> <tests-rid.json> --pass <report name> ... [--reruns <folder>]
-        [--catalog <file> ... --selection <report name>=<filter> ... [--always-filter <filter>]]
+    python3 -IB eng/test-results.py <rid> <TestResults/rid> <tests-rid.json> --pass <report name> ... [--reruns <path>]
+        [--project <name> ...] [--catalog <file> ... --selection <report name>=<filter> ... [--always-filter <filter>]]
 
 Reports. Each test project writes its TRX reports into TestResults/<rid>/<project>/ (Directory.Build.props), one for
 each test run of the job: the macOS legs run two (macos-<rid>.trx, every test with coverage, and
 macos-<rid>.real-time.trx, the real-time tests again without it), the other jobs one, and the always-run classes of a
-reused project write theirs to TestResults/<rid>/<project>.always/ (ci-test-reuse). Every run's report counts. The
-copies the vstest TRX logger makes under In/ are skipped, and of several reports with one name in one project folder
-only the newest counts, the rule eng/coverage-gate.sh applies to coverage reports (both from eng/coverage_record.py).
+reused project write theirs to TestResults/<rid>/<project>.always/ (ci-test-reuse). The GPU hardware run
+(desktop-capability.yml) writes evidence/hardware.trx, which its job lays out as TestResults/<rid>/<project>/
+hardware.trx, covering only that project (--project). Every run's report counts. The copies the vstest TRX logger makes
+under In/ are skipped, and of several reports with one name in one project folder only the newest counts, the rule
+eng/coverage-gate.sh applies to coverage reports (both from eng/coverage_record.py).
 
-Entries. One for each test project folder, pass (one test run of the job: its report's name without .trx) and test
-method (class and method, from the report's test definition), sorted by project, method and pass. Each carries:
-- outcome: passed, failed, passed-on-retry (failed, then passed when eng/rerun-unstable-tests.py ran it again), skipped
-  (the TRX outcome NotExecuted, which xUnit reports for a skipped test) or not-run (see Selections). Over several results
-  the worst counts: failed, then passed-on-retry, then passed, then skipped;
-- attempts: the first attempt's outcome and, when a result was run again, the second's, from the retry report; empty
-  for a not-run method, which no attempt started;
-- cases: for a data-driven method, each result under it, with its own outcome and attempts, named by a hash of the
-  name the runner reported (that name holds the data row's arguments, which are test inputs); empty for a method with
-  one result under its own name;
-- monikers: the requirement ids the test checks, its [Checks] monikers as the catalogs list them; empty without a
-  catalog. A moniker is never guessed from a test's name;
-- origin: the run, attempt and commit that produced the project's results, as its origin.json says (eng/coverage_record.py
-  project_origin); null when the run that writes this file produced them.
+Entries. One for each test method (its project, the test assembly, and its class and method, from the report's test
+definition), sorted by project and method; a reused project's always-run classes (<project>.always) are the project's
+own methods. Each carries:
+- outcome: the worst of its runs' outcomes: failed, then not-run, then passed-on-retry, then passed, then skipped; or
+  unavailable for a method of a project with no catalog (see Catalogs);
+- monikers: the requirement ids the test checks, its [Checks] monikers as the catalogs list them; "unavailable" for a
+  project with no catalog; empty without catalogs (a local run). A moniker is never guessed from a test's name;
+- runs: each test run's result of it, by the run's name (its report's name without .trx: the job's run, such as
+  macos-osx-arm64, linux-x64 or hardware, or <project>.always), each with:
+  - outcome: passed, failed, passed-on-retry (failed, then passed when eng/rerun-unstable-tests.py ran it again),
+    skipped (the TRX outcome NotExecuted, which xUnit reports for a skipped test) or not-run (see Selections); over
+    several results in one run the worst counts;
+  - attempts: the first attempt's outcome and, when a result was run again, the second's, from the retry report; empty
+    for not-run, which no attempt started;
+  - cases: for a data-driven method, each result under it, with its own outcome and attempts, named by a hash of the
+    name the runner reported (that name holds the data row's arguments, which are test inputs); empty for a method with
+    one result under its own name;
+  - origin: the run, attempt and commit that produced the run's results, as its project folder's origin.json says
+    (eng/coverage_record.py project_origin); null when the run that writes this file produced them. It is kept for each
+    run because two runs of one method can come from different builds: a reused project's results from an earlier run,
+    its always-run classes from this one.
 No failure message is written. A TRX failure message is free text: xUnit's assertion text holds the values the test
 compared, and an exception's message can hold paths and test data. Nothing in the report marks a message as safe
 structured text, so none can be told safe, and the spec allows no logs, stack traces or test inputs.
 
-Retries. eng/rerun-unstable-tests.py writes one JSON report per test run into evidence/unstable-reruns/ (--reruns), and
+Retries. eng/rerun-unstable-tests.py writes one JSON report per test run, into evidence/unstable-reruns/ for the test
+jobs and as evidence/unstable-reruns.json for the GPU hardware run (--reruns, a folder of reports or one report), and
 each rerun's own results into the folder of the same name, numbered from 1 in the order of its failures. A failure is
-joined to its first-run result by that run's TRX report, the method and the name the runner reported. The rerun passed
-only when the retry report says so, and its own TRX must then hold that pass.
+joined to its first-run result by that run's TRX report (by its place under TestResults/<rid>/, or, for a report outside
+TestResults, by its name), the method and the name the runner reported. The rerun passed only when the retry report says
+so, and its own TRX must then hold that pass.
 
 Catalogs. Each test project's entry point writes its test catalog when started with `test-catalog`
 (Denice.TestHelpers TestCatalog): {"assembly", "schema": 1, "tests": [{"method", "monikers", "traits", ...}]}.
 eng/test-catalogs.py writes one for each test assembly the target's reports name, as <folder>/<assembly>.json; each
 --catalog is one such file.
 A method's monikers are joined by its project and method (class and method, which its results carry too); a project's
-always-run classes (<project>.always) take the project's catalog.
+always-run classes (<project>.always) take the project's catalog. Given selections, a project with results and no
+catalog has every method it reported written as unavailable, with its runs as reported and no not-run: "A missing
+catalog makes the build's results "unavailable" for that test project, not passed" (the spec). The other projects keep
+their record, and the file is still written.
 
 Selections. Each test run of the job (--pass) ran the tests its VSTest filter selected, given as --selection
 <report name>=<filter>; several for one run all apply (the macOS real-time run: the job's filter and the real-time
@@ -53,14 +67,16 @@ runner was asked to start it and reported nothing. A method no run selected has 
 state for it, and it was never meant to run. A result the catalog does not list, or that its run's filter does not
 select, means the catalog or the evaluator disagrees with the runner, so nothing is written.
 
-Catalogs and selections go together: given either, both are needed, every test run needs a selection and every project
-with results a catalog. Without either (a local run) no entry is not-run and every monikers list is empty.
+Catalogs need selections: given catalogs, every test run of a catalogued project needs a selection. Without catalogs
+or selections (a local run) no entry is not-run or unavailable and every monikers list is empty.
 
-Failure. With no TRX report, a test project (tests/<name>/<name>.Tests.csproj) with no report for one of the job's
-test runs (--pass), a report, retry report or catalog that cannot be read, two catalogs of one assembly, a project with
-results but no catalog, a test run without a selection, a filter the evaluator cannot read, a result its catalog or its
-filter does not account for, or reports that hold no test result, it writes no file and exits 1: a missing result gives
-no verdict, never an empty pass, and a test is never read as passed for want of evidence.
+Failure. With no TRX report, a test project (tests/<name>/<name>.Tests.csproj, or each --project) with no report for one
+of the job's test runs (--pass), a report, retry report or catalog that cannot be read, a retry report naming a report
+outside TestResults that is not one of this target's, two catalogs of one assembly, catalogs without selections, a test
+run of a catalogued project without a selection, a filter the evaluator cannot read, a result its catalog or its filter
+does not account for, two results of one run of a method (a project folder and its .always), or reports that hold no test result, it writes no file
+and exits 1: a missing result gives no verdict, never an empty pass, and a test is never read as passed for want of
+evidence.
 """
 import argparse
 import ast
@@ -92,8 +108,13 @@ ALWAYS = ".always"
 REUSE = HERE.parent / ".github" / "actions" / "ci-test-reuse" / "reuse.py"
 # The outcomes the vstest TRX logger writes for one result, as this file names them. Any other is refused.
 OUTCOMES = {"Passed": "passed", "Failed": "failed", "NotExecuted": "skipped"}
-# The worst first: over several results, the first of these that any result has is the outcome.
-SEVERITY = ["failed", "passed-on-retry", "passed", "skipped"]
+# A method of a project with no catalog: its project's record is incomplete (which tests should have run is unknown).
+# A Rust run's test with no result is unavailable too (eng/rust-test-results.py).
+UNAVAILABLE = "unavailable"
+# The worst first: over several results or runs, the first of these that any has is the outcome. A run whose result is
+# unavailable, or that selected a method and reported nothing for it (not-run), gives no verdict, so it outweighs the
+# method's passes in other runs.
+SEVERITY = ["failed", UNAVAILABLE, "not-run", "passed-on-retry", "passed", "skipped"]
 
 
 class Refused(Exception):
@@ -151,6 +172,19 @@ def report_key(trx, rid):
     return None
 
 
+def first_run_report(trx, rid, reports):
+    """The (project folder, report name) of the first-run report a retry report's failure names: by its place under
+    TestResults (report_key), or, for a report outside TestResults (the GPU hardware run's evidence/hardware.trx, which
+    its job lays out as TestResults/<rid>/<project>/hardware.trx for this script), the one of `reports` with its name."""
+    parts = trx.replace("\\", "/").split("/")
+    if "TestResults" in parts:
+        return report_key(trx, rid)
+    named = [key for key in reports if key[1] == parts[-1]]
+    if len(named) != 1:
+        raise Refused(f"a retry report names {trx}, and {len(named)} of this target's reports have its name, not one")
+    return named[0]
+
+
 def rerun_outcome(failure, folder, report):
     """The second attempt of one rerun failure: passed only when the retry report says so and the rerun's own TRX holds
     the pass."""
@@ -166,16 +200,18 @@ def rerun_outcome(failure, folder, report):
     return "passed"
 
 
-def read_reruns(reruns, rid):
-    """Every rerun of this target's failed results: {(project folder, report name, method, name): outcome}."""
+def read_reruns(reruns, rid, reports):
+    """Every rerun of this target's failed results: {(project folder, report name, method, name): outcome}, from the
+    retry reports in the folder `reruns`, or the one retry report `reruns` is."""
     found = {}
-    for report in sorted(Path(reruns).glob("*.json")):
+    path = Path(reruns)
+    for report in [path] if path.is_file() else sorted(path.glob("*.json")):
         try:
             failures = json.loads(report.read_text(encoding="utf-8"))["failures"]
             # The folder eng/rerun-unstable-tests.py keeps each rerun's own results in, named as its report.
             work = report.with_suffix("")
             for number, failure in enumerate(failures, start=1):
-                key = report_key(failure["trx"], rid)
+                key = first_run_report(failure["trx"], rid, reports)
                 if "rerun" in failure and key is not None:
                     found[key + (failure["full_name"], failure["test"])] = rerun_outcome(failure, work / str(number), report)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -398,9 +434,8 @@ def case_id(name):
     return "sha256:" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
 
 
-def entry(project, test_pass, method, origin, results, monikers):
-    """One method's entry from its results: [(name, first outcome, rerun outcome or None)], with the monikers the
-    catalogs list for it."""
+def run_result(method, origin, results):
+    """One test run's result of a method from its results there: [(name, first outcome, rerun outcome or None)]."""
     data_driven = len(results) > 1 or results[0][0] != method
     # A case is named by a hash of the name the runner reported: that name carries the data row's arguments, and the
     # spec allows no test inputs in the results. The hash still tells the same case apart from run to run.
@@ -410,26 +445,38 @@ def entry(project, test_pass, method, origin, results, monikers):
     return {
         "attempts": attempts([first for _, first, _ in results], [second for _, _, second in results if second]),
         "cases": cases,
-        "method": method,
-        # The requirement ids the test checks, from its catalog; never guessed from names.
-        "monikers": monikers,
         "origin": origin,
         "outcome": worst([result_outcome(first, second) for _, first, second in results]),
-        "pass": test_pass,
-        "project": project,
     }
 
 
-def not_run(project, test_pass, method, origin, monikers):
-    """The entry of a catalogued method its run selected and reported nothing for."""
-    return {"attempts": [], "cases": [], "method": method, "monikers": monikers, "origin": origin, "outcome": "not-run",
-            "pass": test_pass, "project": project}
+def not_run(origin):
+    """The result of a test run that selected a catalogued method and reported nothing for it: no attempt started."""
+    return {"attempts": [], "cases": [], "origin": origin, "outcome": "not-run"}
+
+
+def entries(runs, monikers, unavailable=()):
+    """One entry per method, sorted by project and method, from each test run's result of it: `runs` is
+    [(project, method, run name, result)], each result a dict with its outcome; monikers(project, method) gives the
+    requirement ids the test checks (never guessed from names). The entry's outcome is the worst of its runs', or
+    UNAVAILABLE for a method of a project in `unavailable`. eng/rust-test-results.py writes its entries through this
+    too, so both files keep one shape."""
+    found = {}
+    for project, method, name, result in runs:
+        mine = found.setdefault((project, method), {})
+        if name in mine:
+            raise Refused(f"{project} {method!r} has two results of the test run {name}")
+        mine[name] = result
+    return [{"method": method, "monikers": monikers(project, method),
+             "outcome": UNAVAILABLE if project in unavailable else worst([run["outcome"] for run in mine.values()]),
+             "project": project, "runs": dict(sorted(mine.items()))}
+            for (project, method), mine in sorted(found.items())]
 
 
 def missing_reports(reports, projects, passes):
     """Each (project, pass) of the target's test runs with no report: every test project (eng/coverage_record.py
-    expected_test_projects) writes one report per test run of the job, so a missing one is a run whose results are
-    unknown, never a project with nothing to say."""
+    expected_test_projects, or the projects the job's runs cover) writes one report per test run of the job, so a
+    missing one is a run whose results are unknown, never a project with nothing to say."""
     present = {(project, Path(name).stem) for project, name in reports}
     return [f"{project} ({test_pass})" for project in projects for test_pass in passes if (project, test_pass) not in present]
 
@@ -437,7 +484,8 @@ def missing_reports(reports, projects, passes):
 def build(rid, results, reruns, passes, projects, catalogs=(), selections=None, always=None, environ=os.environ):
     """The tests-<rid>.json document for one target, whose job ran the test runs `passes` (each run's report name
     without .trx) over the test projects `projects`, joined to the test catalogs `catalogs` by the filters each run
-    selected with ({report name: [filter]}; `always`, the job's filter for the always-run classes)."""
+    selected with ({report name: [filter]}; `always`, the job's filter for the always-run classes). Given selections, a
+    project with results and no catalog is UNAVAILABLE."""
     reports = select_reports(results) if Path(results).is_dir() else {}
     if not reports:
         raise Refused(f"no TRX report under {results}: the target's tests wrote no result, so there is no verdict")
@@ -445,43 +493,47 @@ def build(rid, results, reruns, passes, projects, catalogs=(), selections=None, 
     if missing:
         raise Refused(f"no report under {results} for {', '.join(missing)}: those test runs' results are unknown, so "
                       "the target has no complete verdict")
-    if bool(catalogs) != (selections is not None):
-        raise Refused("catalogs and selections go together: without both, which tests should have run is unknown")
+    if catalogs and selections is None:
+        raise Refused("catalogs need the selections of the test runs: without them, which tests should have run is unknown")
     known = read_catalogs(catalogs)
-    unknown = sorted({project for project, _ in reports if project.removesuffix(ALWAYS) not in known}) if catalogs else []
-    if unknown:
-        raise Refused(f"no catalog for {', '.join(unknown)}: those projects' tests are unknown, so the target has no "
-                      "complete record")
-    runs = sorted({(project, Path(name).stem) for project, name in reports})
-    filters = selections_of(runs, selections, always) if catalogs else {}
-    retried = read_reruns(reruns, rid)
+    joined = selections is not None
+    catalogued = sorted({(folder, Path(name).stem) for folder, name in reports if folder.removesuffix(ALWAYS) in known})
+    filters = selections_of(catalogued, selections, always) if joined else {}
+    retried = read_reruns(reruns, rid, reports)
     methods, origins = {}, {}
-    for (project, name), path in sorted(reports.items()):
-        origin = origins[project] = coverage_record.project_origin(os.path.join(results, project))
+    for (folder, name), path in sorted(reports.items()):
+        origin = origins[folder] = coverage_record.project_origin(os.path.join(results, folder))
         for method, test, first in read_report(path):
-            second = retried.get((project, name, method, test)) if first == "failed" else None
-            found = methods.setdefault((project, method, Path(name).stem), {"origin": origin, "results": []})
+            second = retried.get((folder, name, method, test)) if first == "failed" else None
+            found = methods.setdefault((folder, Path(name).stem, method), {"origin": origin, "results": []})
             found["results"].append((test, first, second))
     if not methods:
         raise Refused(f"the TRX reports under {results} hold no test result, so there is no verdict")
 
-    def catalogued(project, method):
-        return known[project.removesuffix(ALWAYS)].get(method) if catalogs else {"monikers": [], "traits": {}}
-
-    for project, method, test_pass in methods:
-        test = catalogued(project, method)
+    for folder, test_pass, method in methods:
+        if (folder, test_pass) not in filters:
+            continue
+        test = known[folder.removesuffix(ALWAYS)].get(method)
         if test is None:
-            raise Refused(f"{project} reported {method}, which its catalog does not list: the catalog is not this build's")
-        if catalogs and not all(selection.selects(method, test["traits"]) for selection in filters[(project, test_pass)]):
-            raise Refused(f"{project} reported {method} in {test_pass}, but its filter does not select it: the evaluator "
+            raise Refused(f"{folder} reported {method}, which its catalog does not list: the catalog is not this build's")
+        if not all(selection.selects(method, test["traits"]) for selection in filters[(folder, test_pass)]):
+            raise Refused(f"{folder} reported {method} in {test_pass}, but its filter does not select it: the evaluator "
                           "disagrees with the runner")
-    tests = [entry(project, test_pass, method, found["origin"], found["results"], catalogued(project, method)["monikers"])
-             for (project, method, test_pass), found in methods.items()]
-    for (project, test_pass), run_filters in filters.items():
-        for method, test in known[project.removesuffix(ALWAYS)].items():
-            if (project, method, test_pass) not in methods and all(f.selects(method, test["traits"]) for f in run_filters):
-                tests.append(not_run(project, test_pass, method, origins[project], test["monikers"]))
-    tests.sort(key=lambda test: (test["project"], test["method"], test["pass"]))
+    # One entry per method: a reused project's always-run classes (<project>.always) are the project's own methods.
+    runs = [(folder.removesuffix(ALWAYS), method, test_pass, run_result(method, found["origin"], found["results"]))
+            for (folder, test_pass, method), found in methods.items()]
+    for (folder, test_pass), run_filters in filters.items():
+        for method, test in known[folder.removesuffix(ALWAYS)].items():
+            if (folder, test_pass, method) not in methods and all(f.selects(method, test["traits"]) for f in run_filters):
+                runs.append((folder.removesuffix(ALWAYS), method, test_pass, not_run(origins[folder])))
+    uncatalogued = {project for project, _, _, _ in runs if project not in known} if joined else set()
+
+    def monikers(project, method):
+        if not joined:
+            return []
+        return UNAVAILABLE if project in uncatalogued else known[project][method]["monikers"]
+
+    tests = entries(runs, monikers, uncatalogued)
     return {"run": coverage_record.run_block(environ), "schema": SCHEMA, "target": rid, "tests": tests}
 
 
@@ -502,7 +554,7 @@ def main(argv=None):
     parser.add_argument("results", help="the target's TestResults/<rid> folder")
     parser.add_argument("output", help="the file to write, tests-<rid>.json")
     parser.add_argument("--reruns", default="evidence/unstable-reruns",
-                        help="the folder of eng/rerun-unstable-tests.py's retry reports")
+                        help="the folder of eng/rerun-unstable-tests.py's retry reports, or one retry report")
     parser.add_argument("--pass", dest="passes", action="append", required=True,
                         help="a test run of the job, by its report name without .trx; every test project needs its report")
     parser.add_argument("--catalog", dest="catalogs", action="append", default=[],
@@ -513,17 +565,21 @@ def main(argv=None):
                         help="the job's filter the always-run classes of a reused project ran under (empty for none)")
     parser.add_argument("--repository", default=str(HERE.parent),
                         help="the checkout whose tests/<name>/<name>.Tests.csproj are the projects every run reports on")
+    parser.add_argument("--project", dest="projects", action="append",
+                        help="a test project the job's runs cover, when they cover fewer than every one in the checkout")
     args = parser.parse_args(argv)
     try:
         selections = selection_arguments(args.selections) if args.selections is not None else None
-        document = build(args.rid, args.results, args.reruns, args.passes,
-                         coverage_record.expected_test_projects(args.repository), args.catalogs, selections,
+        projects = args.projects or coverage_record.expected_test_projects(args.repository)
+        document = build(args.rid, args.results, args.reruns, args.passes, projects, args.catalogs, selections,
                          args.always_filter)
     except Refused as error:
         sys.exit(f"::error::test-results {args.rid}: {error}")
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     coverage_record.write(args.output, document)
     print(f"test-results: wrote {args.output}: {len(document['tests'])} test methods on {args.rid}", file=sys.stderr)
+    for project in sorted({test["project"] for test in document["tests"] if test["outcome"] == UNAVAILABLE}):
+        print(f"test-results: no catalog for {project}: its methods are written as {UNAVAILABLE}", file=sys.stderr)
     return 0
 
 
