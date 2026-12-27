@@ -43,7 +43,7 @@ try {
     $dotnetPin = (Get-Content -Raw (Join-Path $repo 'global.json') | ConvertFrom-Json).sdk.version
     $productChannel = if ((Get-Content -Raw (Join-Path $repo 'rust/rust-toolchain.toml')) -match '(?m)^channel\s*=\s*"([^"]*)"') { $Matches[1] }
     $rulesChannel = if ((Get-Content -Raw (Join-Path $repo 'rust/lints/denice_rules/rust-toolchain.toml')) -match '(?m)^channel\s*=\s*"([^"]*)"') { $Matches[1] }
-    $tools = 'cargo-llvm-cov', 'cargo-dylint', 'dylint-link'
+    $tools = 'cargo-llvm-cov', 'cargo-nextest', 'cargo-dylint', 'dylint-link'
     $triple = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
     # This machine's Git for Windows, which the cargo tools install under.
     $realGit = @($saved['ProgramW6432'], $saved['ProgramFiles']) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Git\bin\bash.exe')) } | Select-Object -First 1

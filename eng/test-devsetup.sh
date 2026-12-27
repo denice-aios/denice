@@ -142,7 +142,7 @@ fi
 # The cargo tools: a stand-in program per tool in an archive laid out as its project's, as our copy, with the fixture's
 # pin for this machine set to its SHA-256.
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-cargo_tools="cargo-llvm-cov cargo-dylint dylint-link"
+cargo_tools="cargo-llvm-cov cargo-nextest cargo-dylint dylint-link"
 if [ "$os" = linux ]; then cargo_tools="$cargo_tools cargo-zigbuild"; fi
 mkdir -p "$fakes/mirror"
 for tool in $cargo_tools; do
@@ -198,7 +198,7 @@ everything() { # every tool installed in its default place
   ( cd "$fixture/rust" && "$HOME/.cargo/bin/rustup" toolchain install )
   ( cd "$fixture/rust/lints/denice_rules" && "$HOME/.cargo/bin/rustup" toolchain install )
   local tool
-  for tool in cargo-llvm-cov cargo-dylint dylint-link cargo-zigbuild; do
+  for tool in cargo-llvm-cov cargo-nextest cargo-dylint dylint-link cargo-zigbuild; do
     stub "$HOME/.cargo/bin/$tool" "echo $tool"
     echo "$tool $(pin "$tool")" >> "$HOME/.cargo/.denice-cargo-tools"
   done
