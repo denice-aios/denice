@@ -1734,9 +1734,10 @@ jobs:
         env:
           DENICE_EXPECT_RID: ${{ matrix.rid }}
         run: eng/rust-checks.sh evidence/rust-coverage-${{ matrix.rid }}.lcov
-      # Each test pass's list and JUnit report (eng/rust-checks.sh: coverage; msvc and rust-lld on win-arm64) sit at the
-      # artifact's root beside the LCOV, uploaded also when a test failed, so every result of the run is kept.
-      - name: Upload the Rust gate evidence (coverage, and each test pass's test list and JUnit report)
+      # Each test pass's list and JUnit report (eng/rust-checks.sh: coverage; msvc and rust-lld on win-arm64), the monikers
+      # report and the per-test results joined from them (rust-tests-<rid>.json) sit at the artifact's root beside the
+      # LCOV, uploaded also when a test failed, so every result of the run is kept.
+      - name: Upload the Rust gate evidence (coverage, each test pass's test list and JUnit report, per-test results)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1745,6 +1746,8 @@ jobs:
             evidence/rust-coverage-${{ matrix.rid }}.lcov
             evidence/*.nextest-list.json
             evidence/*.junit.xml
+            evidence/rust-tests-${{ matrix.rid }}.json
+            evidence/rust-monikers.json
           if-no-files-found: error
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
@@ -1819,6 +1822,25 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: evidence-rust-${{ matrix.rid }}
           learned: ${{ steps.learn.outputs.learned }}
+      # TEMPORARY, for the one approved comparison probe (never merged): the runner nextest replaces, on the build the gate
+      # just used, against nextest's results; each pass separately (msvc, then rust-lld, on win-arm64). It fails on any
+      # difference in test names, results or covered lines, on a missing result, and under 75% coverage (eng/rust-parity.py).
+      - name: Compare nextest with the old runner on the same build (temporary, probe only)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: '"$PYTHON" -IB eng/rust-parity.py run "${{ matrix.rid }}" evidence evidence/parity'
+      - name: Upload the comparison (temporary, probe only)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-parity-${{ matrix.rid }}
+          path: |
+            evidence/parity/parity-${{ matrix.rid }}.json
+            evidence/rust-tests-${{ matrix.rid }}.json
+          if-no-files-found: error
+          retention-days: 90
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
