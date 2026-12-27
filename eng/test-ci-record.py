@@ -505,7 +505,7 @@ def api_jobs(names, first=170000000000):
 
 
 def mapped_records(names, workflow, plan):
-    return record.jobs_part(record.map_jobs(api_jobs(names), workflow, plan), workflow, "51200000000", plan["stage"])
+    return record.jobs_part(record.map_jobs(api_jobs(names), workflow, plan), workflow, "51200000000", plan["stage"], plan)
 
 
 class JobMapping(unittest.TestCase):
@@ -607,6 +607,56 @@ class JobMapping(unittest.TestCase):
         self.assertIn("plan.json records no legs, so the legs each job received are not known",
                       problems["coverage (win-x64)"][0])
 
+
+PROBE_1674 = FIXTURE.parent / "probe-1674"
+
+
+class ProbeBuildTargets(unittest.TestCase):
+    """A probe's build unit's job takes its target from what the plan records it built (scope.rids), not from the CI
+    units. probe-1674 is probe run 51924233005 (run number 1674): systems [linux-x64], tests filtered, diagnostics none.
+    jobs.json holds the names GitHub gave its jobs (JARVIS ci_run); plan.json its units as the probe-outcome job's
+    PROBE_UNITS shows them, each with the CI units' matrix plan.json adds, and the legs, restore and omitted entry
+    plan.py writes for that request."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = record.read_workflow(ROOT, REPOSITORY)
+
+    def records(self, plan):
+        names = json.loads((PROBE_1674 / "jobs.json").read_text(encoding="utf-8"))
+        return {entry["name"]: entry for entry in mapped_records(names, self.workflow, plan)}
+
+    def test_probe_1674_s_linux_job_built_linux_x64_only(self):
+        plan = json.loads((PROBE_1674 / "plan.json").read_text(encoding="utf-8"))
+        found = self.records(plan)
+        self.assertEqual((found["linux"]["job"], found["linux"]["system"], found["linux"]["target"]),
+                         ("linux", "linux", "linux-x64"), "the CI units alone would say linux-arm64")
+        for name, placed in (("target-tests (linux-x64, ubuntu-24.04, X64, Category!=GpuHardware&Category!=Proof)",
+                              ("linux", "linux-x64")),
+                             ("linux-media (linux-x64, ubuntu-24.04)", ("linux", "linux-x64")),
+                             ("gpu-linux", ("linux", "linux-x64")), ("windows", ("windows", "win-x64"))):
+            with self.subTest(name=name):
+                self.assertEqual((found[name]["system"], found[name]["target"]), placed)
+
+    def test_a_build_of_several_targets_keeps_place_s_target_only_when_it_built_it(self):
+        plan = json.loads((PROBE_1674 / "plan.json").read_text(encoding="utf-8"))
+        for rids, target in ((["linux-arm64", "linux-x64"], "linux-arm64"), (["linux-x64", "linux-x64"], "linux-x64"),
+                             ([], None)):
+            with self.subTest(rids=rids):
+                plan["units"]["build/linux"]["scope"]["rids"] = rids
+                found = self.records(plan)["linux"]
+                self.assertEqual((found["system"], found["target"]), ("linux", target))
+        # Several targets, none of them the one the CI units name for the job: no guess.
+        expected = {"job": "linux", "top": "linux", "matrix": None, "needs": []}
+        plan["units"]["build/linux"]["scope"]["rids"] = ["linux-x64", "linux-riscv64"]
+        self.assertEqual(record.placed(expected, self.workflow.units, plan), ("linux", None))
+
+    def test_an_ordinary_run_s_jobs_keep_the_ci_units_targets(self):
+        """An ordinary plan's units record no scope, so the linux job keeps linux-arm64, the target it tests."""
+        expected = {"job": "linux", "top": "linux", "matrix": None, "needs": []}
+        plan = working_plan(self.workflow.units)
+        self.assertEqual(record.placed(expected, self.workflow.units, plan), ("linux", "linux-arm64"))
+        self.assertEqual(record.placed(expected, self.workflow.units, record.UNAVAILABLE), ("linux", "linux-arm64"))
 
 class Names(unittest.TestCase):
     def test_a_static_matrix_expands_with_exclude_and_include(self):

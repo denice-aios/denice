@@ -487,6 +487,31 @@ def place(expected, units):
     return (system if system in SYSTEM_NAMES else None), None
 
 
+def built_targets(expected, plan):
+    """The targets the plan records a job built when the job runs a probe's build unit: that unit's scope.rids, the one
+    scope that names rids (.github/actions/ci-proof-plan/probe.py resolve, `add(uid, "build", {"rids": rids})`); None for
+    a matrix leg, or when the plan holds no unit of the job with rids (an ordinary run's units record no scope)."""
+    if expected["matrix"] is not None or not available(plan):
+        return None
+    built = [unit["scope"]["rids"] for unit in (plan.get("units") or {}).values()
+             if unit.get("job") == expected["top"] and unit.get("matrix") is None
+             and isinstance((unit.get("scope") or {}).get("rids"), list)]
+    return sorted({rid for rids in built for rid in rids}) if built else None
+
+
+def placed(expected, units, plan):
+    """(system, target) of a job (place), but for a job that runs a probe's build unit, whose target is what the plan
+    records it built (built_targets): the one rid it built; place's target when that is one of several it built; else
+    null, never a guess. Probe 1674's linux job built linux-x64 only, where place says linux-arm64 from the CI units."""
+    system, target = place(expected, units)
+    built = built_targets(expected, plan)
+    if built is None:
+        return system, target
+    target = built[0] if len(built) == 1 else target if target in built else None
+    rid = RID.fullmatch(target) if target else None
+    return (SYSTEM_OF_RID[rid["os"]] if rid else system), target
+
+
 def map_jobs(jobs, workflow, plan):
     """[(GitHub job, its expected job or None, [reasons])]: each job matched by its exact name to exactly one expected
     job (expected_jobs) whose name no other job of the attempt shares."""
@@ -522,9 +547,9 @@ def state(item):
     return item.get("conclusion") if item.get("status") == "completed" else PENDING.get(item.get("status"), item.get("status"))
 
 
-def jobs_part(mapped, workflow, run_id, stage):
+def jobs_part(mapped, workflow, run_id, stage, plan):
     """Each job of this attempt: its run, attempt and id; its workflow job (`job`), the ids of every job of this attempt
-    its needs name, its system and target (place) and the run's stage; its result, times and steps. What cannot be
+    its needs name, its system and target (placed) and the run's stage; its result, times and steps. What cannot be
     worked out exactly is "unavailable", with each reason in "unavailable"."""
     if mapped is None:
         return UNAVAILABLE
@@ -542,7 +567,7 @@ def jobs_part(mapped, workflow, run_id, stage):
         if expected is None:
             key = needs = system = target = UNAVAILABLE
         else:
-            key, (system, target) = expected["job"], place(expected, workflow.units)
+            key, (system, target) = expected["job"], placed(expected, workflow.units, plan)
             missing = [need for need in expected["needs"] if not ids.get(need)]
             reasons += [f"it needs {need}, which no job of this attempt is" for need in missing]
             needs = UNAVAILABLE if missing else sorted({i for need in expected["needs"] for i in ids[need]})
@@ -727,7 +752,7 @@ def build_record(env, github, workflow, needs, results=None, parts=None):
     record.update({
         "version": env.get("VERSION") or UNAVAILABLE,
         "targets": targets_part(plan),
-        "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"]),
+        "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"], plan),
         "units": units_part(plan, gate, outcome, mapped, needs),
         **results_part(results, github, run_id, names),
     })
