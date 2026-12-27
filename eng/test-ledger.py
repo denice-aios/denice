@@ -53,7 +53,10 @@ Commands:
       requirement name an issue holds and not a retired one (workitem.test_moniker_problems over the record's
       requirement_names, workitem.owner_from_record): an unknown or retired one is a problem naming its project, method
       and targets. Catalogs that list a moniker with no record, or a record without requirement_names, are a problem
-      too: the monikers are never taken as checked.
+      too: the monikers are never taken as checked. A record given that is not the shape eng/work/validate.py
+      write_record writes (an object whose finishing is a list, whose enforced is true or false and whose
+      requirement_names is the names' map; JSON null is none of these) is a problem: nothing is checked, and
+      linked-checks.json says not checked (work_record_problem).
       Each Feature the record says the change finishes (`finishing`) needs a linked check, a C# [Checks] or Rust
       /// Checks: moniker of a test this build lists, for every active requirement of its approved text except those its
       approved exception names exactly in its verified evidence (linked_check_problems, step 8 of the merge check); before
@@ -676,6 +679,22 @@ def read_work_check(facts_, github):
                                    ci_record.newest_attempt(names or (), "work-check", facts_["attempt"]), "work.json")
 
 
+def work_record_problem(work):
+    """Why `work`, a work-check record that was given and read, is not the record eng/work/validate.py write_record
+    writes, or None when it is: a JSON object whose `finishing` is a list of Feature entries (linked_check_entry, each an
+    object), whose `enforced` is true or false and whose `requirement_names` is the owner map (workitem.owner_record,
+    an object). Anything else, JSON null included, is never read as "nothing finishing"."""
+    if not isinstance(work, dict):
+        return f"is {'null' if work is None else type(work).__name__}, not a work-check record"
+    wrong = [what for what, fits in (
+        ("finishing is not a list of Feature entries",
+         isinstance(work.get("finishing"), list) and all(isinstance(item, dict) for item in work["finishing"])),
+        ("enforced is not true or false", isinstance(work.get("enforced"), bool)),
+        ("requirement_names is not the requirement names' map", isinstance(work.get("requirement_names"), dict)))
+        if not fits]
+    return "; ".join(wrong) or None
+
+
 def moniker_problems(catalogs, work):
     """The problems with the requirement names every target's C# catalog says its tests check: each must be a name the
     issues hold, not a retired one, by work-check's record (`work`, its requirement_names; None when no record was
@@ -830,6 +849,9 @@ def build(args, github=None):
     if work == UNAVAILABLE:
         problems.append(f"run {facts_['run']} attempt {facts_['attempt']}'s work-check record could not be read, so the "
                         "C# catalogs' monikers were not checked")
+    elif (args.work_record or args.work_check) and (malformed := work_record_problem(work)) is not None:
+        problems.append(f"run {facts_['run']} attempt {facts_['attempt']}'s work-check record {malformed}, so neither the "
+                        "C# catalogs' monikers nor the linked checks were checked")
     else:
         problems += moniker_problems([tuple(c) for c in args.catalog], work)
         linked, notes = linked_check_problems(present, work, {"C# test catalog": bool(args.catalog),

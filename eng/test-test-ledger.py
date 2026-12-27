@@ -64,7 +64,7 @@ NUL = "hosting::tests::nul_in_an_argument_is_refused"
 NO_ARCHIVED_LEDGER = {"runs": [], "schema": 1, "source": "archive"}
 # Work-check's record (eng/work/validate.py write_record) as each build's ledger job reads it: every requirement name the
 # issues hold, here the C# catalogs' tabs-r3 and tabs-r4, both #410's.
-WORK_RECORD = {"pull_requests": [], "work": [], "problems": [], "enforced": True,
+WORK_RECORD = {"pull_requests": [], "work": [], "problems": [], "enforced": True, "finishing": [],
                "requirement_names": {"tabs-r3": {"issue": 410, "kind": "active"},
                                      "tabs-r4": {"issue": 410, "kind": "active"}}}
 
@@ -1729,7 +1729,8 @@ class CatalogMonikers(unittest.TestCase):
             history.build("A")
             code, _, err = history.build("B", [history.candidate("A")], work={"work": []})
         self.assertEqual(code, 1, err)
-        self.assertIn("the work-check record has no readable requirement_names", err)
+        self.assertIn("requirement_names is not the requirement names' map, so neither the C# catalogs' monikers nor the "
+                      "linked checks were checked", err)
 
     def test_a_build_with_no_moniker_needs_no_record(self):
         with History() as history:
@@ -1818,11 +1819,9 @@ class LinkedChecks(unittest.TestCase):
         self.assertIn(self.missing("tabs-r9"), err)
 
     def test_a_change_that_finishes_no_feature_needs_none(self):
-        for finishing in ([], None):
-            with self.subTest(finishing=finishing):
-                code, _, err = self.build_b(finishing)
-                self.assertEqual(code, 0, err)
-                self.assertNotIn("has no linked check", err)
+        code, _, err = self.build_b([])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("has no linked check", err)
 
     def test_before_enforcement_starts_each_is_a_note(self):
         code, _, err = self.build_b([self.FEATURE], enforced=False)
@@ -1929,6 +1928,69 @@ class LinkedCheckStatus(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(summary, [self.HEADING, f"- **NO EVIDENCE**: {said(result)}"])
                 self.assertEqual(annotations, [f"::warning title=Linked checks not reported::{said(result)}"])
+
+
+class MalformedWorkRecord(unittest.TestCase):
+    """A work-check record that parses but is not the record eng/work/validate.py write_record writes (an object whose
+    finishing is a list of Feature entries, whose enforced is true or false and whose requirement_names is the names'
+    map) is a problem that fails the ledger, never "nothing finishing": nothing is checked, and the gate says NOT CHECKED
+    beside the failed ledger, never PASS."""
+    SHAPES = {
+        "null": (None, "is null, not a work-check record"),
+        "a list": ([WORK_RECORD], "is list, not a work-check record"),
+        "a string": ("work", "is str, not a work-check record"),
+        "no finishing": ({k: v for k, v in WORK_RECORD.items() if k != "finishing"},
+                         "finishing is not a list of Feature entries"),
+        "finishing null": (dict(WORK_RECORD, finishing=None), "finishing is not a list of Feature entries"),
+        "finishing an object": (dict(WORK_RECORD, finishing={"feature": 410}), "finishing is not a list of Feature entries"),
+        "a Feature entry that is not an object": (dict(WORK_RECORD, finishing=[410]),
+                                                  "finishing is not a list of Feature entries"),
+        "no enforced": ({k: v for k, v in WORK_RECORD.items() if k != "enforced"}, "enforced is not true or false"),
+        "enforced a string": (dict(WORK_RECORD, enforced="true"), "enforced is not true or false"),
+        "no requirement_names": ({k: v for k, v in WORK_RECORD.items() if k != "requirement_names"},
+                                 "requirement_names is not the requirement names' map"),
+        "requirement_names a list": (dict(WORK_RECORD, requirement_names=["tabs-r3"]),
+                                     "requirement_names is not the requirement names' map"),
+    }
+
+    def test_each_malformed_record_fails_the_ledger_and_the_gate_says_not_checked(self):
+        for case, (record, why) in self.SHAPES.items():
+            with self.subTest(case=case), History() as history:
+                folder = history.work / "test-ledger"
+                given = history.work / "work.json"
+                given.write_text(json.dumps(record))
+                history.build("A")
+                code, document, err = history.build("B", [history.candidate("A")], out=folder / "test-ledger.json",
+                                                    work=None, extra_arguments=["--work-record", str(given)])
+                self.assertEqual(code, 1, err)
+                self.assertIsNotNone(document, "the ledger is still written")
+                self.assertIn(f"::error::test-ledger: run {RUNS['B']} attempt 1's work-check record {why}", err)
+                self.assertIn("so neither the C# catalogs' monikers nor the linked checks were checked", err)
+                self.assertIsNone(json.loads((folder / ledger.LINKED_CHECKS).read_text())["problems"])
+                _, summary, _ = LinkedCheckStatus.status(folder)
+                self.assertEqual(summary[1:], ["- **NOT CHECKED**: the ledger job (failure) read no work-check record, so "
+                                               "no linked check was checked (not a pass); its log names why"])
+
+    def test_a_null_record_from_this_run_s_artifact_is_never_taken_for_no_record(self):
+        class Artifacts:
+            def __init__(self, repository, work):
+                self.work = Path(work)
+
+            def artifacts(self, run_id):
+                return {"work-check-1"}
+
+            def download(self, run_id, name):
+                folder = self.work / name
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "work.json").write_text("null")
+                return folder
+
+        with History() as history, unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
+                unittest.mock.patch.object(ledger.ci_record, "GitHub", Artifacts):
+            history.build("A")
+            code, _, err = history.build("A", work=None, extra_arguments=["--work-check"])  # A names no moniker
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"run {RUNS['A']} attempt 1's work-check record is null, not a work-check record", err)
 
 
 class PerMethodResults(unittest.TestCase):
