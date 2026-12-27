@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Tests for eng/work/workitem.py: one fixture per rule in the specification's tables 1.2 and 1.4 and section 2.
+Run: python3 -IB eng/work/test_workitem.py (needs the pinned yq, eng/devsetup.sh install probe)."""
+import importlib
+import json
+from pathlib import Path
+import sys
+import unittest
+
+HERE = Path(__file__).resolve().parent
+# Python started with -I does not search the script's folder.
+sys.path.insert(0, str(HERE))
+workitem = importlib.import_module("workitem")
+Comment, Issue, Relative, WorkError = workitem.Comment, workitem.Issue, workitem.Relative, workitem.WorkError
+
+VOCABULARY = workitem.Vocabulary.read((HERE / "vocabulary.yaml").read_text(encoding="utf-8"))
+PEOPLE = workitem.read_people((HERE / "people.yaml").read_text(encoding="utf-8"))
+DEVELOPER = sorted(PEOPLE)[0]
+
+TABS = """schema: 1
+classification: User benefit
+summary: Denice reopens every browser tab after a crash, in its original order.
+benefits:
+  - element: Saves time
+    explanation: Reopens the pages you were using without searching for them.
+  - element: Organizes
+    explanation: Puts every tab back in its original position.
+systems: [macOS, Windows, Linux]
+requirements:
+  - id: tabs-r1
+    text: Reopen every tab that was open when the browser stopped.
+    check: Crash the browser with three tabs open; all three reopen.
+  - id: tabs-r3
+    text: Preserve separate tabs containing the same address.
+    check: Open the same address twice, crash; two tabs reopen.
+demonstration:
+  kind: script
+  script: diagnostics/restore-tabs.yaml
+  viewers-see: Three tabs, two with the same address, reopen in order after the crash.
+release-needed: true
+notes: private engineering note
+"""
+AIOS = """schema: 1
+classification: AIOS Guarantee
+summary: Denice writes each agent decision before the action runs.
+guarantees: [Record decisions]
+without: A decision an agent took cannot be reviewed afterwards.
+with: Every decision is written before it runs, so a reviewer can replay it.
+requirements:
+  - id: decisions-r1
+    text: Write each decision before the action it authorizes runs.
+"""
+PLATFORM = """schema: 1
+classification: Platform
+summary: The Rust checks run on all six targets.
+without: A Windows ARM64 regression ships unnoticed because only three targets are tested.
+with: Each of the six targets passes its own tests and coverage floor.
+requirements:
+  - id: rust6-r1
+    text: Each target reaches 75% line coverage on its own.
+"""
+OBVIOUS = """schema: 1
+classification: Obvious feature
+summary: Find a setting by typing part of its name.
+capability: Find a setting by typing part of its name.
+requirements:
+  - id: search-r1
+    text: Typing part of a setting's name lists the matching settings.
+"""
+TASK = """schema: 1
+summary: Save the order of the open tabs so they can be restored.
+requirements: [tabs-r1]
+"""
+BUG = """schema: 1
+summary: The Windows ARM64 installer starts again.
+observed: On Windows 11 ARM64, denice-setup exits with code 216.
+expected: The installer starts and installs Denice.
+fix-evidence: Run the installer on win-arm64 in the release-proof job; it exits 0.
+"""
+
+
+def body(block):
+    return f"Engineering notes outside the block.\n\n```denice-work\n{block}```\n"
+
+
+def issue(number, kind, block, title="A title", **extra):
+    return Issue(number, title, body(block), kind, **extra)
+
+
+def edit(block, old, new):
+    assert old in block, old
+    return block.replace(old, new)
+
+
+def problems(item, block_text=None, parent_block=None):
+    return workitem.check_block(item, workitem.read_block(item), VOCABULARY, parent_block)
+
+
+class Examples(unittest.TestCase):
+    """Each valid example from section 1.3 passes."""
+
+    def test_each_classification_and_type_passes(self):
+        feature = Relative(410, "Feature")
+        cases = [issue(410, "Feature", TABS, children=[Relative(411, "Task")]), issue(431, "Feature", AIOS),
+                 issue(432, "Feature", PLATFORM), issue(433, "Feature", OBVIOUS),
+                 issue(450, "Bug", BUG)]
+        for item in cases:
+            with self.subTest(number=item.number):
+                self.assertEqual(problems(item), [])
+        task = issue(411, "Task", TASK, parent=feature)
+        self.assertEqual(problems(task, parent_block=workitem.read_block(cases[0])), [])
+
+    def test_shared_dependency_is_not_a_parent(self):
+        dependent = issue(440, "Feature", OBVIOUS.replace("search-r1", "forms-r1"), blocked_by=[420])
+        self.assertEqual(problems(dependent), [])
+
+
+class TypeRules(unittest.TestCase):
+    """One fixture per row of the per-type rules table (section 1.2)."""
+
+    def expect(self, item, message, parent_block=None):
+        found = problems(item, parent_block=parent_block)
+        self.assertIn(message, found)
+
+    def test_aios_guarantee(self):
+        self.expect(issue(431, "Feature", edit(AIOS, "guarantees: [Record decisions]", "guarantees: []")),
+                    "#431: an AIOS Guarantee Feature names at least one guarantee under \"guarantees:\".")
+        self.expect(issue(431, "Feature", edit(AIOS, "[Record decisions]", "[Keep secrets]")),
+                    "#431: \"Keep secrets\" is not an AIOS guarantee. Use " + ", ".join(VOCABULARY.guarantees) + ".")
+        self.expect(issue(431, "Feature", edit(AIOS, "without: A decision an agent took cannot be reviewed afterwards.\n", "")),
+                    "#431: an AIOS Guarantee Feature explains what happens without the work in \"without:\".")
+
+    def test_platform(self):
+        self.expect(issue(432, "Feature", edit(PLATFORM, "with: Each", "withx: Each")),
+                    "#432: an Platform Feature explains what happens with the work in \"with:\".")
+        self.expect(issue(432, "Feature", PLATFORM + "guarantees: [No bypass]\n"),
+                    "#432: only an AIOS Guarantee Feature names guarantees. Remove \"guarantees:\".")
+
+    def test_obvious_feature(self):
+        self.expect(issue(433, "Feature", edit(OBVIOUS, "capability: Find a setting by typing part of its name.\n", "")),
+                    "#433: an Obvious feature names the capability in \"capability:\".")
+
+    def test_user_benefit(self):
+        without = TABS[:TABS.index("benefits:")] + TABS[TABS.index("systems:"):]
+        self.expect(issue(410, "Feature", without), "#410: a User benefit Feature names at least one benefit under \"benefits:\".")
+        self.expect(issue(410, "Feature", edit(TABS, "Saves time", "Feels nice")),
+                    "#410: benefit 1: \"Feels nice\" is not one of Bain's consumer Elements of Value in "
+                    "eng/work/vocabulary.yaml. Adding an element needs a repository administrator's approval.")
+        self.expect(issue(410, "Feature", edit(TABS, "    explanation: Puts every tab back in its original position.\n", "")),
+                    "#410: benefit 2 needs an \"explanation\" of how the Feature delivers it.")
+
+    def test_feature_has_no_parent_and_only_task_children(self):
+        self.expect(issue(410, "Feature", TABS, parent=Relative(400, "Feature")),
+                    "#410: a Feature is a top-level issue. Remove it from #400's sub-issues.")
+        self.expect(issue(410, "Feature", TABS, children=[Relative(450, "Bug")]),
+                    "#410: only Tasks can be sub-issues of a Feature; #450 is a Bug.")
+        self.expect(issue(410, "Feature", edit(TABS, "classification: User benefit\n", "")),
+                    "#410: the Feature needs \"classification:\", one of " + ", ".join(VOCABULARY.classifications) + ".")
+        self.expect(issue(410, "Feature", TABS[:TABS.index("requirements:")] + "requirements: []\n"),
+                    "#410: the Feature needs at least one requirement under \"requirements:\".")
+
+    def test_task(self):
+        parent_block = workitem.read_block(issue(410, "Feature", TABS))
+        self.expect(issue(412, "Task", TASK), "#412 (Task) has no parent Feature. Add it as a sub-issue of its Feature: gh api -X POST "
+                    "repos/denice-aios/denice/issues/<Feature number>/sub_issues -f sub_issue_id=<id of #412>")
+        self.expect(issue(412, "Task", TASK, parent=Relative(450, "Bug")),
+                    "#412 (Task) has parent #450, which is a Bug. A Task's parent is a Feature.")
+        self.expect(issue(412, "Task", TASK + "classification: Platform\n", parent=Relative(410, "Feature")),
+                    "#412: a Task cannot have \"classification\". Remove it.")
+        self.expect(issue(412, "Task", TASK, parent=Relative(410, "Feature"), children=[Relative(413, "Task")]),
+                    "#412: a Task has no sub-issues; remove #413.")
+        self.expect(issue(412, "Task", edit(TASK, "[tabs-r1]", "[tabs-r9]"), parent=Relative(410, "Feature")),
+                    "#412: tabs-r9 is not a requirement of #410. A Task works within its parent's approved "
+                    "requirements; refer the scope change to the developer.", parent_block)
+
+    def test_bug(self):
+        self.expect(issue(450, "Bug", edit(BUG, "observed: On Windows 11 ARM64, denice-setup exits with code 216.\n", "")),
+                    "#450: the Bug needs \"observed:\" describing the observed behavior.")
+        self.expect(issue(450, "Bug", BUG + "benefits:\n  - element: Saves time\n    explanation: x\n"),
+                    "#450: a Bug cannot have \"benefits\". Remove it.")
+        self.expect(issue(450, "Bug", BUG, parent=Relative(410, "Feature")),
+                    "#450: a Bug stands on its own. Remove it from #410's sub-issues.")
+
+    def test_every_type(self):
+        self.expect(issue(460, None, BUG), "#460: the issue has no work type. Set its GitHub issue type to Feature, Task or Bug.")
+        self.expect(issue(450, "Bug", edit(BUG, "summary: The Windows ARM64 installer starts again.\n", "")),
+                    "#450 has no public summary. Add \"summary:\" to its denice-work block and approve it.")
+        self.expect(issue(450, "Bug", BUG + "colour: red\n"), "#450: \"colour\" is not a denice-work field. Remove it or correct its name.")
+        self.expect(issue(450, "Bug", edit(BUG, "schema: 1", "schema: 2")), "#450: the denice-work block needs \"schema: 1\".")
+        self.expect(issue(410, "Feature", edit(TABS, "[macOS, Windows, Linux]", "[macOS, BeOS]")),
+                    "#410: \"BeOS\" is not a system. Use macOS, Windows, Linux.")
+
+    def test_cancellation(self):
+        self.expect(issue(410, "Feature", TABS, state="CLOSED", state_reason="NOT_PLANNED"),
+                    "#410: the issue was closed as not planned without a reason. Add \"cancellation:\" with the approved reason.")
+        # The reason is drafted and approved before the issue closes, so an open issue may carry it.
+        self.assertEqual(problems(issue(410, "Feature", TABS + "cancellation: Superseded by #490.\n")), [])
+        cancelled = TABS + "cancellation: Superseded by #490.\nfeatured: true\nheadline: h\nintroduction: i\n"
+        self.expect(issue(410, "Feature", cancelled, state="CLOSED", state_reason="NOT_PLANNED"),
+                    "#410: cancelled work cannot be featured. Set \"featured: false\".")
+
+    def test_featured_needs_its_wording(self):
+        self.expect(issue(410, "Feature", TABS + "featured: true\nheadline: Your tabs come back\n"),
+                    "#410: a featured Feature needs \"introduction:\".")
+
+
+class Blocks(unittest.TestCase):
+    def test_missing_block(self):
+        with self.assertRaisesRegex(WorkError, r"^#410: the issue has no denice-work block"):
+            workitem.read_block(Issue(410, "t", "no block here", "Feature"))
+
+    def test_two_blocks(self):
+        with self.assertRaisesRegex(WorkError, "has 2 denice-work blocks"):
+            workitem.read_block(Issue(410, "t", body(TASK) + body(TASK), "Feature"))
+
+    def test_invalid_yaml_names_the_issue_and_line(self):
+        with self.assertRaisesRegex(WorkError, r"^#410 denice-work block: expected one valid YAML document \(line [0-9]+: "):
+            workitem.read_block(Issue(410, "t", body("schema: 1\nsummary: [unclosed\n"), "Feature"))
+
+
+class Names(unittest.TestCase):
+    """The validator messages in table 1.4."""
+
+    def names(self, **blocks):
+        return workitem.check_names({int(k[1:]): workitem.read_block(issue(int(k[1:]), "Feature", v)) for k, v in blocks.items()})
+
+    def test_missing_identifier(self):
+        self.assertIn("#410: requirement 2 has no id. Add \"id: <slug>-r<n>\" to it.",
+                      self.names(n410=edit(TABS, "  - id: tabs-r3\n    text", "  - text")))
+
+    def test_invalid_identifier(self):
+        self.assertIn("#410: \"Tabs_R3\" is not a valid moniker. Use lower-case letters, digits and hyphens ending in "
+                      "-r<number>, e.g. tabs-r3.", self.names(n410=edit(TABS, "id: tabs-r3", "id: Tabs_R3")))
+
+    def test_duplicated_identifier(self):
+        self.assertIn("#440: tabs-r3 is already used by #410. Choose an unused moniker.",
+                      self.names(n410=TABS, n440=edit(OBVIOUS, "search-r1", "tabs-r3")))
+
+    def test_retired_identifier_reused(self):
+        retired = TABS + "retired:\n  - id: tabs-r2\n    text: Restore the window size.\n"
+        self.assertIn("#440: tabs-r2 was retired in #410 and can never be reused. Choose a new moniker.",
+                      self.names(n410=retired, n440=edit(OBVIOUS, "search-r1", "tabs-r2")))
+
+    def test_valid_names_pass(self):
+        self.assertEqual(self.names(n410=TABS, n431=AIOS, n432=PLATFORM, n433=OBVIOUS), [])
+
+
+def request_comment(item, cid=1, created="2026-12-20T10:00:00Z"):
+    return Comment(cid, DEVELOPER, workitem.approval_request(item, workitem.read_block(item)), created)
+
+
+def approve(digest, cid=2, created="2026-12-20T11:00:00Z", author=DEVELOPER, edited=False):
+    return Comment(cid, author, f"/denice approve public sha256:{digest}", created, edited)
+
+
+def current_hash(item):
+    return workitem.fingerprint(workitem.public_text(item, workitem.read_block(item)))
+
+
+class Approvals(unittest.TestCase):
+    """Section 2: approval of exact public text."""
+
+    def state(self, item):
+        return workitem.check_approval(item, workitem.read_block(item), PEOPLE)
+
+    def approved_tabs(self, block=TABS, **extra):
+        item = issue(410, "Feature", block, **extra)
+        item.comments = [request_comment(item), approve(current_hash(item))]
+        return item
+
+    def test_public_text_is_canonical_json(self):
+        item = issue(410, "Feature", TABS, title="Restore all browser tabs — crash safe")
+        text = workitem.public_text(item, workitem.read_block(item))
+        data = json.loads(text)
+        self.assertEqual(text, json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+        self.assertIn("—", text)
+        self.assertEqual((data["issue"], data["type"], data["title"]), (410, "Feature", "Restore all browser tabs — crash safe"))
+        self.assertNotIn("notes", data)
+        self.assertNotIn("release-needed", data)
+
+    def test_current_text_approved(self):
+        state = self.state(self.approved_tabs())
+        self.assertTrue(state.current)
+        self.assertEqual(state.problems, [])
+
+    def test_private_edit_keeps_the_approval(self):
+        item = self.approved_tabs()
+        item.body = body(edit(TABS, "private engineering note", "a different private note")) + "\nMore notes."
+        self.assertTrue(self.state(item).current)
+
+    def test_public_edit_needs_a_new_approval_and_keeps_the_old_text(self):
+        item = self.approved_tabs()
+        item.body = body(edit(TABS, "in its original order", "in any order"))
+        state = self.state(item)
+        self.assertFalse(state.current)
+        self.assertIn("in its original order", state.approved)
+        item.work_approval = workitem.WORK_APPROVED
+        self.assertTrue(any("changed after it was approved" in p for p in workitem.check_ready(item, state)))
+
+    def test_title_edit_needs_a_new_approval(self):
+        item = self.approved_tabs()
+        item.title = "Restore some browser tabs"
+        self.assertFalse(self.state(item).current)
+
+    def test_unlisted_edited_and_unrequested_approvals_do_not_count(self):
+        item = issue(410, "Feature", TABS)
+        digest = current_hash(item)
+        for comments, note in (
+            ([request_comment(item), approve(digest, author="someone-else")], "not listed"),
+            ([request_comment(item), approve(digest, edited=True)], "edited after it was posted"),
+            ([approve(digest)], "no approval request"),
+        ):
+            with self.subTest(note=note):
+                item.comments = comments
+                state = self.state(item)
+                self.assertIsNone(state.approved)
+                self.assertTrue(any(note in n for n in state.notes))
+
+    def test_deleted_approval_removes_the_approval(self):
+        item = self.approved_tabs()
+        item.comments = item.comments[:1]
+        self.assertIsNone(self.state(item).approved)
+
+    def test_requirement_deleted_instead_of_retired(self):
+        item = self.approved_tabs()
+        item.body = body(TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):])
+        self.assertIn("#410: tabs-r3 was in the approved text and is now missing. Move it to \"retired:\" instead of "
+                      "deleting it.", self.state(item).problems)
+        retired = TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):] + (
+            "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n")
+        item.body = body(retired)
+        self.assertEqual(self.state(item).problems, [])
+
+    def test_a_retired_requirement_cannot_return(self):
+        """Retired monikers are never reused, in the issue that retired them too: moving an approved retired:
+        entry back into requirements: is refused, with the old text or new."""
+        without = TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):]
+        retired = without + "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n"
+        item = self.approved_tabs(retired)
+        self.assertEqual(self.state(item).problems, [])
+        for text in ("Preserve separate tabs containing the same address.", "Keep every tab, even duplicates."):
+            with self.subTest(text):
+                item.body = body(TABS.replace("Preserve separate tabs containing the same address.", text))
+                self.assertIn("#410: tabs-r3 was retired in #410 and can never be reused. Choose a new moniker.",
+                              self.state(item).problems)
+
+    def test_challenge_blocks_until_resolved_or_reapproved(self):
+        item = self.approved_tabs()
+        # The repository is public: a challenge from anyone outside people.yaml does not hold the work.
+        item.comments.append(Comment(2, "passer-by", "/denice challenge tabs-r3: no", "2026-12-21T08:00:00Z"))
+        self.assertEqual(self.state(item).problems, [])
+        item.comments.append(Comment(3, DEVELOPER, "/denice challenge tabs-r3: two tabs could be one tab reopened twice", "2026-12-21T09:00:00Z"))
+        self.assertTrue(any("tabs-r3 is challenged" in p for p in self.state(item).problems))
+        resolved = item.comments + [Comment(4, DEVELOPER, "/denice resolve tabs-r3", "2026-12-21T10:00:00Z")]
+        item.comments = resolved
+        self.assertEqual(self.state(item).problems, [])
+
+    def test_ready_needs_the_field_and_the_approval(self):
+        item = self.approved_tabs()
+        state = self.state(item)
+        self.assertIn("#410: Work approval is unset. Implementation and delivery need it set to Approved after the "
+                      "approvals are recorded.", workitem.check_ready(item, state))
+        item.work_approval = "In review"
+        self.assertTrue(any("Work approval is In review" in p for p in workitem.check_ready(item, state)))
+        item.work_approval = workitem.WORK_APPROVED
+        self.assertEqual(workitem.check_ready(item, state), [])
+        unapproved = issue(431, "Feature", AIOS, work_approval=workitem.WORK_APPROVED)
+        self.assertTrue(any("has no approval" in p for p in workitem.check_ready(unapproved, self.state(unapproved))))
+
+    def test_approved_task_under_unapproved_parent(self):
+        parent = issue(410, "Feature", TABS)
+        task = issue(411, "Task", TASK, parent=Relative(410, "Feature"), work_approval=workitem.WORK_APPROVED)
+        task.comments = [request_comment(task), approve(current_hash(task))]
+        found = workitem.check_ready(task, self.state(task), parent, self.state(parent))
+        self.assertIn("#411: its parent Feature #410 is not approved. A Task is approved only inside an approved Feature.", found)
+
+
+class Completion(unittest.TestCase):
+    """Section 6: completion records and locking."""
+
+    def developed(self, block=TABS, author=workitem.CI_AUTHOR):
+        item = issue(410, "Feature", block)
+        record = workitem.completion_record(item, workitem.read_block(item), "7c1e2a9", 51234567890, 1)
+        item.comments = [Comment(5, author, record, "2026-12-24T10:00:00Z")]
+        return item, record
+
+    def test_development_record_locks_each_requirement(self):
+        item, record = self.developed()
+        self.assertTrue(record.startswith("/denice development #410\ncommit 7c1e2a9  run 51234567890  attempt 1\nlocked tabs-r1 sha256:"))
+        self.assertEqual(workitem.check_locked(item, workitem.read_block(item)), [])
+
+    def test_edit_to_a_locked_requirement(self):
+        item, _ = self.developed()
+        item.body = body(edit(TABS, "Preserve separate tabs containing the same address.", "Preserve duplicate tabs."))
+        self.assertEqual(workitem.check_locked(item, workitem.read_block(item)),
+                         ["#410: requirement tabs-r3 of #410 is locked; open a new Feature that corrects #410."])
+
+    def test_record_from_anyone_but_ci_proves_nothing(self):
+        item, _ = self.developed(author=DEVELOPER)
+        self.assertEqual(workitem.records(item), [])
+
+    def test_task_record(self):
+        task = issue(411, "Task", TASK, parent=Relative(410, "Feature"))
+        self.assertEqual(workitem.completion_record(task, workitem.read_block(task), "7c1e2a9", 5, 2),
+                         "/denice completed #411\ncommit 7c1e2a9  run 5  attempt 2")
+
+
+if __name__ == "__main__":
+    unittest.main()

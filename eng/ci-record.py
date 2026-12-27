@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""ci-record.json: what happened in one attempt of a CI run (docs/feature-release-tracking-spec.html, "What happened in
+this build?", 7.1). The record job of .github/workflows/ci.yml runs it last, after every other job, whatever their results.
+
+It joins what the run already keeps: GitHub's run and its jobs and steps for this attempt, each job's workflow job,
+matrix leg, needs (as job ids), system and target (from ci.yml, the workflows it calls, .github/ci-units.yml and the plan;
+GitHub's API returns none of them: see "the jobs" below), ci-source.json (the version job), plan.json (the plan job: the units this
+run considered, ran, reused or left out) and gate.json (the gate's verdicts), and, for a probe, probe-outcome.json.
+The source's work items and pull requests come from work-check's record (eng/work/validate.py --record): the pull
+request's Work: block, or every pull request a push or merge-queue group brings with the work each promotion or
+back-merge carries; a probe's come from its request.
+
+A part it cannot read is recorded as "unavailable"; a missing file is never recorded as a failure. A unit is a failure
+only when its job reports one. It publishes job and step names, results and times only, never log text.
+
+    python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>]
+    python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
+
+--results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
+diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
+
+--parts run,source writes a partial record, {"schema", "run", "source"}, from the same functions, while the run is still
+going: eng/test-ledger.py --ci-record takes it for its source facts before the record job runs. It reads no gate, jobs
+or results; the whole record still comes from the record job.
+"""
+import argparse
+from dataclasses import dataclass
+import importlib
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+# Python started with -I searches no script folder; the planning modules this record shares sit in ci-proof-plan.
+sys.path.insert(0, str(ROOT / ".github/actions/ci-proof-plan"))
+probe = importlib.import_module("probe")
+proofs = importlib.import_module("proofs")
+sys.path.insert(0, str(ROOT / "eng/work"))
+validate = importlib.import_module("validate")
+SYSTEMS, WORKFLOW, GPU_TARGETS = probe.SYSTEMS, probe.WORKFLOW, probe.GPU_TARGETS
+gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
+
+SCHEMA = 1
+UNAVAILABLE = "unavailable"
+# The parts a partial record (--parts) may hold: what this run is and the change it builds, known before its jobs end,
+# so eng/test-ledger.py can take its source facts (commit, date, run, attempt, pr, work) before the record job runs.
+PARTS = ("run", "source")
+# What GitHub reports for a job or step that has not finished, as the record names it.
+PENDING = {"queued": "queued", "waiting": "queued", "pending": "queued", "requested": "queued", "in_progress": "running"}
+# The result files the record lists by name: a target's tests (eng/test-results.py), its .NET coverage summary
+# (eng/coverage-gate.sh), a system's recording sidecars (eng/run-diagnostics.sh: validate.SIDECAR, at the artifact's root
+# or in a probe's numbered script folders) and the test ledger.
+TESTS = re.compile(r"tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
+COVERAGE = re.compile(r"coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
+RECORDING = validate.SIDECAR
+LEDGER = "test-ledger.json"
+# What the record says of the test ledger when the ledger job uploaded one that this job could not download (PROVISIONAL
+# names): the ledger job's result and whether this run's artifacts list test-ledger decide it (ledger_part).
+LEDGER_ARTIFACT = "test-ledger"
+# This run's artifacts that carry them: each target's coverage record (the coverage job) and each system's recording
+# with its sidecar (eng/run-diagnostics.sh).
+COVERAGE_ARTIFACT = re.compile(r"coverage-json-(?P<rid>[a-z0-9]+-[a-z0-9]+)")
+RECORDING_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|linux|windows)")
+# Each Rust gate leg's evidence (evidence-rust-<rid> for the six per-target legs; evidence-rust-<OS> for the three OS
+# legs of runs before them) holds its per-crate coverage record (eng/rust-checks.sh), rust-coverage-<rid>.json, and its
+# test results (eng/rust-test-results.py), rust-tests-<rid>.json, beside the raw files they were made from (each pass's
+# test list and JUnit report, and rust-monikers.json), which the record does not list.
+RUST_ARTIFACT = re.compile(r"evidence-rust-(?:macOS|Windows|Linux|[a-z]+-[a-z0-9]+)")
+RUST_COVERAGE = re.compile(r"rust-coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
+RUST_TESTS = re.compile(r"rust-tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
+
+
+class GitHub:
+    """The GitHub reads the record makes for one repository. Each returns None when GitHub cannot answer."""
+
+    def __init__(self, repo, work):
+        self.repo, self.work = repo, Path(work)
+
+    def one(self, path):
+        pages = gh_api(f"repos/{self.repo}/{path}")
+        return pages[0] if pages else None
+
+    def attempt(self, run_id, attempt):
+        return self.one(f"actions/runs/{run_id}/attempts/{attempt}")
+
+    def jobs(self, run_id, attempt):
+        pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+        return None if pages is None else [job for page in pages for job in page["jobs"]]
+
+    def artifacts(self, run_id):
+        pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
+        return None if pages is None else {a["name"] for page in pages for a in page["artifacts"] if not a["expired"]}
+
+    def download(self, run_id, name):
+        """The folder the artifact was downloaded into, or None."""
+        destination = self.work / name
+        r = subprocess.run(["gh", "run", "download", str(run_id), "--repo", self.repo, "-n", name, "-D", str(destination)],
+                           capture_output=True, text=True)
+        return destination if r.returncode == 0 else None
+
+    def tree(self, commit):
+        found = self.one(f"git/commits/{commit}")
+        return None if found is None else found["tree"]["sha"]
+
+
+def read_json(folder, name):
+    """A downloaded artifact's JSON file, or UNAVAILABLE when the artifact or the file cannot be read."""
+    if folder is None:
+        return UNAVAILABLE
+    try:
+        return json.loads(Path(folder, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return UNAVAILABLE
+
+
+def newest_attempt(names, prefix, attempt):
+    """The artifact `<prefix>-<n>` with the highest n up to this attempt: a job a later attempt did not rerun keeps the
+    file its own attempt wrote."""
+    found = [int(name[len(prefix) + 1:]) for name in names
+             if name.startswith(prefix + "-") and name[len(prefix) + 1:].isdigit()]
+    found = [n for n in found if n <= attempt]
+    return f"{prefix}-{max(found)}" if found else None
+
+
+def available(part):
+    return part != UNAVAILABLE
+
+
+def run_part(env, attempt_info):
+    run = {"id": int(env["GITHUB_RUN_ID"]), "attempt": int(env["GITHUB_RUN_ATTEMPT"]), "event": env["GITHUB_EVENT_NAME"],
+           "workflow_sha": env["GITHUB_WORKFLOW_SHA"]}
+    if attempt_info is None:
+        return dict(run, number=UNAVAILABLE, created=UNAVAILABLE, started=UNAVAILABLE, completed=UNAVAILABLE,
+                    conclusion=UNAVAILABLE)
+    # The record job runs inside the attempt, so the attempt is not complete yet: GitHub's completed attempt holds the
+    # final times and conclusion.
+    done = attempt_info.get("status") == "completed"
+    return dict(run, number=attempt_info["run_number"], created=attempt_info["created_at"],
+                started=attempt_info.get("run_started_at"), completed=attempt_info["updated_at"] if done else None,
+                conclusion=attempt_info.get("conclusion"))
+
+
+def work_part(event, plan, work_check):
+    """The issues this run works on: a probe request's work, or the issue lines work-check found."""
+    if event == "workflow_dispatch":
+        if not available(plan):
+            return UNAVAILABLE
+        return [plan["work"]] if plan.get("work") else []
+    if not available(work_check):
+        return UNAVAILABLE
+    return [{key: line[key] for key in ("pr", "issue", "role", "requirements")} for line in work_check["work"]]
+
+
+def source_part(env, source, plan, work_check, github):
+    work = work_part(env["GITHUB_EVENT_NAME"], plan, work_check)
+    pull_requests = None
+    if env["GITHUB_EVENT_NAME"] != "workflow_dispatch":
+        pull_requests = work_check["pull_requests"] if available(work_check) else UNAVAILABLE
+    stage = plan["stage"] if available(plan) else UNAVAILABLE
+    probe = None
+    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        probe = {"run_type": plan["mode"], "systems": plan["systems"]} if available(plan) else UNAVAILABLE
+    if not available(source):
+        return {"pr": UNAVAILABLE, "pull_requests": pull_requests, "head": UNAVAILABLE, "base": UNAVAILABLE,
+                "checkout": UNAVAILABLE, "tree": UNAVAILABLE, "stage": stage, "probe": probe, "work": work}
+    tree = github.tree(source["checkout_sha"])
+    return {"pr": int(source["pr"]) or None, "pull_requests": pull_requests,
+            "head": source["head_sha"], "base": source["base_sha"], "checkout": source["checkout_sha"],
+            "tree": UNAVAILABLE if tree is None else tree, "stage": stage, "probe": probe, "work": work}
+
+
+def targets_part(plan):
+    """The targets (OS and CPU) this run covers, in the probe's SYSTEMS order: a probe's selected systems, or the targets
+    whose test unit the plan holds."""
+    if not available(plan):
+        return UNAVAILABLE
+    if plan.get("systems") is not None:
+        return [rid for rid in SYSTEMS if rid in plan["systems"]]
+    return [rid for rid, (_, tests, _) in SYSTEMS.items() if tests in plan["units"]]
+
+
+# --- the jobs: each GitHub job's workflow job and matrix leg ------------------------------------------------------------
+#
+# GitHub's jobs API gives each job's id, display name and attempt, but not the workflow job it runs, its matrix values or
+# its needs. They are worked out from authoritative data only: the workflow YAML (job keys, `name:`, `uses:` and each
+# called workflow's own jobs, strategy.matrix with include and exclude expanded), the CI units
+# (.github/ci-units.yml) and the plan (plan.json `legs`: exactly the legs each matrix job received from it). GitHub
+# names a job `<name>`, a matrix leg `<name> (<values>)` (each value in the leg's key order), a called workflow's job
+# `<caller name> / <callee job name>`, and a job skipped before its matrix or its called workflow is expanded `<name>`
+# alone; <name> is the job's `name:` or its key. Every expected name is computed, and each GitHub job must match exactly
+# one expected job, its name used by no other job of the attempt. Anything else is "unavailable" with the reason: never
+# a guess.
+
+class Unknown(Exception):
+    """A value the workflow and the plan do not fix: an expression this reader does not evaluate, an input given by an
+    expression, or a matrix value GitHub's display of which is not known."""
+
+
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+TOKEN = re.compile(r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<number>-?\d+(?:\.\d+)?)|(?P<operator>==|!=|&&|\|\||[!(),])"
+                   r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*))")
+# A plan output the matrix of a job takes its legs from (ci.yml: `include: ${{ fromJSON(needs.plan.outputs.<...>) }}`).
+PLAN_MATRICES = re.compile(r"fromJSON\(needs\.plan\.outputs\.matrices\)(?:\.(?P<dot>[A-Za-z0-9_]+)|\['(?P<key>[A-Za-z0-9_-]+)'\])")
+PLAN_RESTORE = re.compile(r"fromJSON\(needs\.plan\.outputs\.restore\)")
+RID = re.compile(r"(?P<os>osx|win|linux)-(?:x64|arm64)")
+SYSTEM_OF_RID = {"osx": "macos", "win": "windows", "linux": "linux"}
+SYSTEM_NAMES = {"macos", "windows", "linux"}
+
+
+def evaluate(text, context):
+    """A GitHub expression (the text inside ${{ }}) over `context` ({"inputs": {...}, "matrix": {...}}): string, number
+    and boolean literals, context properties, !, ==, != (strings compared ignoring case, as GitHub does), && and ||
+    (each giving one of its operands), parentheses and format(). Unknown for anything else or a value not known."""
+    tokens, position = [], 0
+    while position < len(text.rstrip()):
+        match = TOKEN.match(text, position)
+        if not match or match.end() == position:
+            raise Unknown(f"the expression {text.strip()!r} has a part this reader does not evaluate")
+        tokens.append(match)
+        position = match.end()
+    index = [0]
+
+    def peek():
+        return tokens[index[0]] if index[0] < len(tokens) else None
+
+    def take(operator=None):
+        token = peek()
+        if token is None or (operator is not None and token["operator"] != operator):
+            raise Unknown(f"the expression {text.strip()!r} is not one this reader evaluates")
+        index[0] += 1
+        return token
+
+    def truthy(value):
+        return value not in (None, False, 0, "")
+
+    def same(left, right):
+        if isinstance(left, str) and isinstance(right, str):
+            return left.casefold() == right.casefold()
+        return left == right
+
+    def primary():
+        token = take()
+        if token["string"] is not None:
+            return token["string"][1:-1].replace("''", "'")
+        if token["number"] is not None:
+            return float(token["number"]) if "." in token["number"] else int(token["number"])
+        if token["operator"] == "!":
+            return not truthy(primary())
+        if token["operator"] == "(":
+            value = either()
+            take(")")
+            return value
+        name = token["name"]
+        if name is None:
+            raise Unknown(f"the expression {text.strip()!r} is not one this reader evaluates")
+        if name in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[name]
+        if peek() is not None and peek()["operator"] == "(":
+            take("(")
+            arguments = [either()]
+            while peek() is not None and peek()["operator"] == ",":
+                take(",")
+                arguments.append(either())
+            take(")")
+            if name != "format":
+                raise Unknown(f"the expression {text.strip()!r} calls {name}(), which this reader does not evaluate")
+            return re.sub(r"\{(\d+)\}", lambda m: shown(arguments[1 + int(m[1])]), arguments[0])
+        scope, _, key = name.partition(".")
+        values = context.get(scope)
+        if not isinstance(values, dict) or "." in key or key not in values or isinstance(values[key], Unknown):
+            raise Unknown(f"the expression {text.strip()!r} reads {name}, which is not known here")
+        return values[key]
+
+    def comparison():
+        value = primary()
+        while peek() is not None and peek()["operator"] in ("==", "!="):
+            equal = take()["operator"] == "=="
+            value = same(value, primary()) == equal
+        return value
+
+    def both():
+        value = comparison()
+        while peek() is not None and peek()["operator"] == "&&":
+            take("&&")
+            right = comparison()
+            value = right if truthy(value) else value
+        return value
+
+    def either():
+        value = both()
+        while peek() is not None and peek()["operator"] == "||":
+            take("||")
+            right = both()
+            value = value if truthy(value) else right
+        return value
+
+    result = either()
+    if peek() is not None:
+        raise Unknown(f"the expression {text.strip()!r} is not one this reader evaluates")
+    return result
+
+
+def shown(value):
+    """A value as GitHub writes it into a name: a string as it is, a number, true or false. Unknown for anything else
+    (an object or list: GitHub's display of it is not known)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (str, int)):
+        return str(value)
+    raise Unknown(f"the matrix value {json.dumps(value, sort_keys=True)} is not a string, number or boolean, and how "
+                  "GitHub writes it into a job name is not known")
+
+
+def template(text, context):
+    """A name with ${{ }} expressions, each evaluated (evaluate) and written in (shown)."""
+    return EXPRESSION.sub(lambda match: shown(evaluate(match[1], context)), text)
+
+
+def leg_display(display, matrix):
+    """A matrix leg's name: `<display> (<value>, ...)`, in the leg's key order."""
+    return f"{display} ({', '.join(shown(value) for value in matrix.values())})" if matrix else display
+
+
+def expanded(matrix, plan):
+    """The legs of strategy.matrix, each {key: value} in GitHub's order: the product of the base keys, less each
+    exclude that matches, then each include added to every leg it does not change an original value of, or as a leg of
+    its own when it fits none. An include given by an expression is the plan's (plan_legs). Unknown for a base value or
+    an exclude given by an expression."""
+    if isinstance(matrix, str):
+        raise Unknown(f"the matrix {matrix!r} is an expression this reader does not evaluate")
+    base = {key: value for key, value in matrix.items() if key not in ("include", "exclude")}
+    if any(isinstance(value, str) or not isinstance(value, list) for value in base.values()):
+        raise Unknown("a matrix key is given by an expression")
+    legs = [dict(zip(base, values)) for values in itertools.product(*base.values())] if base else []
+    exclude = matrix.get("exclude") or []
+    if isinstance(exclude, str):
+        raise Unknown("the matrix's exclude is given by an expression")
+    legs = [leg for leg in legs if not any(all(leg.get(k) == v for k, v in entry.items()) for entry in exclude)]
+    include = matrix.get("include") or []
+    if isinstance(include, str):
+        include = plan_legs(include, plan)
+    originals = [dict(leg) for leg in legs]
+    for entry in include:
+        fits = [i for i, original in enumerate(originals)
+                if all(original.get(k, v) == v for k, v in entry.items() if k in original)]
+        for i in fits:
+            legs[i].update({k: v for k, v in entry.items() if k not in originals[i]})
+        if not fits:
+            legs.append(dict(entry))
+    return legs
+
+
+def plan_legs(expression, plan):
+    """The legs an include expression takes from the plan, as plan.json `legs` records them ({job: [leg, ...]}, written
+    by .github/actions/ci-proof-plan/plan.py from the very values it outputs): `matrices.<job>` gives legs[<job>], and
+    `restore` gives legs["restore"]. Unknown when the plan, or its legs (a plan made before plan.py recorded them), or
+    the job's entry is missing."""
+    if not available(plan):
+        raise Unknown("the plan is unavailable, so the legs it scheduled are not known")
+    legs = plan.get("legs")
+    if not isinstance(legs, dict):
+        raise Unknown("plan.json records no legs, so the legs each job received are not known")
+    inner = EXPRESSION.fullmatch(expression.strip())
+    inner = inner[1].strip() if inner else ""
+    if match := PLAN_MATRICES.fullmatch(inner):
+        job = match["dot"] or match["key"]
+    elif PLAN_RESTORE.fullmatch(inner):
+        job = "restore"
+    else:
+        raise Unknown(f"the matrix include {expression!r} is not one of the plan's outputs this reader knows")
+    if not isinstance(legs.get(job), list):
+        raise Unknown(f"plan.json's legs have no list for {job}")
+    return legs[job]
+
+
+@dataclass
+class Workflow:
+    """ci.yml's jobs, how to read a workflow file of the checkout by its path (the called workflows), the repository
+    (a workflow called as <repository>/<path>@<ref> is read from the checkout's <path>) and the CI units."""
+    jobs: dict
+    load: object
+    repository: str
+    units: list
+
+
+def called(definition, workflow):
+    """The workflow file a job calls, read: (path, document); Unknown when it is in another repository."""
+    uses = definition["uses"]
+    if uses.startswith("./"):
+        path = uses[2:]
+    else:
+        place, _, _ref = uses.partition("@")
+        if not place.startswith(workflow.repository + "/"):
+            raise Unknown(f"it calls {uses}, a workflow of another repository")
+        path = place[len(workflow.repository) + 1:]
+    try:
+        return path, workflow.load(path)
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as error:
+        raise Unknown(f"its called workflow {path} cannot be read: {error}") from error
+
+
+def as_list(needs):
+    return [needs] if isinstance(needs, str) else list(needs or [])
+
+
+def expected_jobs(workflow, plan):
+    """Every job GitHub may list for this attempt, each {"name", "job", "top", "matrix", "needs"}, with "name" None and
+    "why" for one whose name cannot be computed. "job" is the workflow job key (`<caller>/<callee>` for a called
+    workflow's job), "top" its ci.yml job, "needs" the job keys it waits for (a called job: its own needs within the
+    called workflow, then its caller's)."""
+    found = []
+
+    def add(name, job, top, needs, matrix=None, why=None):
+        found.append({"name": name, "job": job, "top": top, "matrix": matrix, "needs": needs, "why": why})
+
+    for key, definition in workflow.jobs.items():
+        needs = as_list(definition.get("needs"))
+        try:
+            display = template(definition.get("name", key), {})
+        except Unknown as error:
+            add(None, key, key, needs, why=f"{key}: {error}")
+            continue
+        add(display, key, key, needs)  # the job as GitHub lists it before any matrix or called workflow is expanded
+        if "uses" in definition:
+            try:
+                path, document = called(definition, workflow)
+                declared = ((document.get("on") or {}).get("workflow_call") or {}).get("inputs") or {}
+                given = definition.get("with") or {}
+                inputs = {name: given.get(name, spec.get("default") if isinstance(spec, dict) else None)
+                          for name, spec in declared.items()}
+                inputs = {name: Unknown() if isinstance(value, str) and EXPRESSION.search(value) else value
+                          for name, value in inputs.items()}
+                callees = document["jobs"]
+            except (Unknown, KeyError, TypeError, AttributeError) as error:
+                add(None, key, key, needs, why=f"{key}: {error}")
+                continue
+            for callee, inner in callees.items():
+                job, own = f"{key}/{callee}", [f"{key}/{need}" for need in as_list(inner.get("needs"))] + needs
+                try:
+                    if "uses" in inner:
+                        raise Unknown(f"{path} job {callee} calls another workflow")
+                    name = f"{display} / {template(inner.get('name', callee), {'inputs': inputs})}"
+                    legs = expanded(inner["strategy"]["matrix"], plan) if "matrix" in (inner.get("strategy") or {}) else [None]
+                    for leg in legs:
+                        try:
+                            add(leg_display(name, leg), job, key, own, leg)
+                        except Unknown as error:
+                            add(None, job, key, own, leg, f"{job}: {error}")
+                except Unknown as error:
+                    add(None, job, key, own, why=f"{job}: {error}")
+        elif "matrix" in (definition.get("strategy") or {}):
+            try:
+                legs = expanded(definition["strategy"]["matrix"], plan)
+                if "name" in definition and EXPRESSION.search(definition["name"]):
+                    raise Unknown("its matrix job's name holds an expression")
+            except Unknown as error:
+                add(None, key, key, needs, why=f"{key}: {error}")
+                continue
+            for leg in legs:
+                try:
+                    add(leg_display(display, leg), key, key, needs, leg)
+                except Unknown as error:
+                    add(None, key, key, needs, leg, f"{key} leg {json.dumps(leg, sort_keys=True)}: {error}")
+    return found
+
+
+def place(expected, units):
+    """(system, target) of a job: the target from its leg's `rid` or `target` value; for a job of a CI unit with no
+    matrix, the target of the unit whose upstream it is that names a target (windows: coverage/win-x64); for a GPU check
+    and its called jobs, its GPU target (probe.GPU_TARGETS, the plan's). The system follows from the target, else
+    from the leg's `os` value. Both null for a job that names neither."""
+    values = expected["matrix"] or {}
+    target = values.get("rid") or values.get("target")
+    if target is None and expected["matrix"] is None:
+        own = [unit["id"] for unit in units if unit["job"] == expected["top"] and "matrix" not in unit]
+        named = [unit["matrix"]["target"] for unit in units if len(own) == 1 and own[0] in unit.get("upstream", [])
+                 and "target" in (unit.get("matrix") or {})]
+        target = named[0] if len(named) == 1 else GPU_TARGETS.get(expected["top"])
+    rid = RID.fullmatch(target) if isinstance(target, str) else None
+    if rid:
+        return SYSTEM_OF_RID[rid["os"]], target
+    system = str(values.get("os", "")).lower()
+    return (system if system in SYSTEM_NAMES else None), None
+
+
+def built_targets(expected, plan):
+    """The targets the plan records a job built when the job runs a probe's build unit: that unit's scope.rids, the one
+    scope that names rids (.github/actions/ci-proof-plan/probe.py resolve, `add(uid, "build", {"rids": rids})`); None for
+    a matrix leg, or when the plan holds no unit of the job with rids (an ordinary run's units record no scope)."""
+    if expected["matrix"] is not None or not available(plan):
+        return None
+    built = [unit["scope"]["rids"] for unit in (plan.get("units") or {}).values()
+             if unit.get("job") == expected["top"] and unit.get("matrix") is None
+             and isinstance((unit.get("scope") or {}).get("rids"), list)]
+    return sorted({rid for rids in built for rid in rids}) if built else None
+
+
+def placed(expected, units, plan):
+    """(system, target) of a job (place), but for a job that runs a probe's build unit, whose target is what the plan
+    records it built (built_targets): the one rid it built; place's target when that is one of several it built; else
+    null, never a guess. Probe 1674's linux job built linux-x64 only, where place says linux-arm64 from the CI units."""
+    system, target = place(expected, units)
+    built = built_targets(expected, plan)
+    if built is None:
+        return system, target
+    target = built[0] if len(built) == 1 else target if target in built else None
+    rid = RID.fullmatch(target) if target else None
+    return (SYSTEM_OF_RID[rid["os"]] if rid else system), target
+
+
+def map_jobs(jobs, workflow, plan):
+    """[(GitHub job, its expected job or None, [reasons])]: each job matched by its exact name to exactly one expected
+    job (expected_jobs) whose name no other job of the attempt shares."""
+    if not isinstance(workflow, Workflow):
+        return [(job, None, ["the workflow cannot be read"]) for job in jobs]
+    expected = expected_jobs(workflow, plan)
+    by_name, counts = {}, {}
+    for entry in expected:
+        if entry["name"] is not None:
+            by_name.setdefault(entry["name"], []).append(entry)
+    for job in jobs:
+        counts[job["name"]] = counts.get(job["name"], 0) + 1
+    uncomputed = [entry["why"] for entry in expected if entry["name"] is None]
+    mapped = []
+    for job in jobs:
+        candidates = by_name.get(job["name"], [])
+        if counts[job["name"]] > 1:
+            mapped.append((job, None, [f"{counts[job['name']]} jobs of this attempt are named {job['name']!r}"]))
+        elif len(candidates) > 1:
+            mapped.append((job, None, [f"the name {job['name']!r} is that of " + " and of ".join(
+                c["job"] + (f" leg {json.dumps(c['matrix'], sort_keys=True)}" if c["matrix"] else "") for c in candidates)
+                + ": a display-name collision"]))
+        elif not candidates:
+            mapped.append((job, None, [f"no job of the workflow is named {job['name']!r}"
+                                       + (f" (names not computed: {'; '.join(uncomputed)})" if uncomputed else "")]))
+        else:
+            mapped.append((job, candidates[0], []))
+    return mapped
+
+
+def state(item):
+    """A job's or step's result: its conclusion once it completed, else queued or running."""
+    return item.get("conclusion") if item.get("status") == "completed" else PENDING.get(item.get("status"), item.get("status"))
+
+
+def jobs_part(mapped, workflow, run_id, stage, plan):
+    """Each job of this attempt: its run, attempt and id; its workflow job (`job`), the ids of every job of this attempt
+    its needs name, its system and target (placed) and the run's stage; its result, times and steps. What cannot be
+    worked out exactly is "unavailable", with each reason in "unavailable"."""
+    if mapped is None:
+        return UNAVAILABLE
+    ids = {}
+    for job, expected, _ in mapped:
+        if expected is not None:
+            ids.setdefault(expected["job"], []).append(job["id"])
+            if expected["top"] != expected["job"]:
+                ids.setdefault(expected["top"], []).append(job["id"])
+    records = []
+    for job, expected, reasons in mapped:
+        steps = [{"number": step["number"], "name": step["name"], "status": step["status"], "conclusion": step["conclusion"],
+                  "started": step.get("started_at"), "completed": step.get("completed_at")} for step in job.get("steps", [])]
+        reasons = list(reasons)
+        if expected is None:
+            key = needs = system = target = UNAVAILABLE
+        else:
+            key, (system, target) = expected["job"], placed(expected, workflow.units, plan)
+            missing = [need for need in expected["needs"] if not ids.get(need)]
+            reasons += [f"it needs {need}, which no job of this attempt is" for need in missing]
+            needs = UNAVAILABLE if missing else sorted({i for need in expected["needs"] for i in ids[need]})
+        record = {"run": int(run_id), "attempt": job.get("run_attempt"), "id": job["id"], "name": job["name"], "job": key,
+                  "needs": needs, "system": system, "target": target, "stage": stage, "status": job["status"],
+                  "conclusion": job["conclusion"], "started": job.get("started_at"), "completed": job.get("completed_at"),
+                  "steps": steps}
+        failed = next((step["name"] for step in steps if step["conclusion"] == "failure"), None)
+        if failed:
+            record["failure"] = f"{failed} failed"
+        if reasons:
+            record["unavailable"] = reasons
+        records.append(record)
+    return records
+
+
+def unmapped(records):
+    """The check: each job of the record whose workflow job or needs are unavailable, with why ([] when every job maps
+    exactly)."""
+    if not isinstance(records, list):
+        return [("jobs", ["the jobs are unavailable"])]
+    return [(record["name"], record["unavailable"]) for record in records if record.get("unavailable")]
+
+
+def leg_of(unit, mapped):
+    """The GitHub job that ran a plan unit: the one job mapped to its workflow job and matrix leg, else None."""
+    legs = [job for job, expected, _ in mapped or () if expected is not None and expected["job"] == unit["job"]
+            and expected["top"] == unit["job"] and expected["matrix"] == unit.get("matrix")]
+    return legs[0] if len(legs) == 1 else None
+
+
+def ran(unit, mapped, needs):
+    """A unit that ran here: its own job leg's result, else its job's result as the jobs that need it saw it."""
+    leg = leg_of(unit, mapped)
+    if leg is not None:
+        return state(leg)
+    result = (needs.get(unit["job"]) or {}).get("result") if available(needs) else None
+    return result or UNAVAILABLE
+
+
+def units_part(plan, gate, outcome, mapped, needs):
+    if not available(plan):
+        return UNAVAILABLE
+    units = {}
+    for uid, unit in plan["units"].items():
+        hit = unit.get("hit")
+        probe_status = outcome["units"].get(uid, {}).get("status") if available(outcome) else None
+        if probe_status:
+            entry = {"result": probe_status}
+        elif hit and not unit["scheduled"]:
+            entry = {"result": "reused"}
+        else:
+            entry = {"result": ran(unit, mapped, needs)}
+        if hit:
+            entry["from"] = origin(hit)
+        if available(gate) and uid in gate.get("units", {}):
+            entry["gate"] = gate["units"][uid]
+        units[uid] = entry
+    for uid, reason in plan.get("omitted", {}).items():
+        units[uid] = {"result": "omitted", "reason": reason}
+    return units
+
+
+def coverage_entry(summary, file):
+    """A coverage record's totals by file name; totals unavailable when the file cannot be read."""
+    totals = {key: summary.get(key, UNAVAILABLE) if isinstance(summary, dict) else UNAVAILABLE
+              for key in ("covered", "testable")}
+    return {**totals, "file": file}
+
+
+def recording_key(match):
+    """A recording sidecar's key in the record (PROVISIONAL for the numbered form): its system ("linux") for the one at
+    its artifact's root, or the system and the script's folder ("linux/002") for each script of a probe that runs
+    several. The value is the sidecar's path within the results, the same folder and name."""
+    return match["os"] if match["script"] is None else f"{match['os']}/{match['script']}"
+
+
+def sidecars(folder):
+    """{key: path within the folder} for each recording sidecar in a folder, at its root or in a numbered script folder
+    (validate.SIDECAR)."""
+    found = {}
+    for path in sorted(Path(folder).rglob("*.json")):
+        relative = path.relative_to(folder).as_posix()
+        if match := RECORDING.fullmatch(relative):
+            found[recording_key(match)] = relative
+    return found
+
+
+def ledger_part(found, needs, names):
+    """The test ledger's entry and why it is there or not (PROVISIONAL names): `ledger` is test-ledger.json when the
+    results hold it; "unavailable" when the ledger job ran (succeeded, or failed after writing) and this run's artifacts
+    list test-ledger, or cannot be listed, but the file is not here: an upload that could not be downloaded is a lost
+    ledger, never none; null only when the artifacts are listed and hold no test-ledger, or the ledger job never ran.
+    `ledger_job` names the ledger job's result as this run's needs report it and whether its artifact is listed."""
+    job = needs.get("ledger") if isinstance(needs, dict) else None
+    result = job.get("result", UNAVAILABLE) if isinstance(job, dict) else UNAVAILABLE
+    uploaded = UNAVAILABLE if names is None else LEDGER_ARTIFACT in names
+    if found:
+        ledger = LEDGER
+    elif result == "skipped" or uploaded is False:
+        ledger = None
+    else:
+        ledger = UNAVAILABLE
+    return {"ledger": ledger, "ledger_job": {"result": result, "uploaded": uploaded}}
+
+
+def results_part(folder, github=None, run_id=None, names=None):
+    """The result files of this run, by file name: the coverage records and recording sidecars from this run's
+    artifacts, and any result file in the results folder. A target or system without a file has no entry (its job has
+    not written one). An artifact the run holds that cannot be downloaded or read is listed as unavailable, never left
+    out; when GitHub cannot list the run's artifacts, coverage and recordings are unavailable. A recording artifact of
+    several scripts lists each script's sidecar (recording_key). `ledger` here says only whether the results hold the
+    ledger (ledger_part decides the record's entry)."""
+    parts = {"tests": {}, "rust_tests": {}, "coverage": {}, "rust_coverage": {}, "recordings": {}, "ledger": None}
+    if github is not None:
+        if names is None:
+            parts["coverage"] = parts["rust_coverage"] = parts["rust_tests"] = parts["recordings"] = UNAVAILABLE
+        else:
+            for name in sorted(names):
+                if coverage := COVERAGE_ARTIFACT.fullmatch(name):
+                    file = f"coverage-{coverage['rid']}.json"
+                    parts["coverage"][coverage["rid"]] = coverage_entry(read_json(github.download(run_id, name), file), file)
+                elif recording := RECORDING_ARTIFACT.fullmatch(name):
+                    downloaded = github.download(run_id, name)
+                    found = {} if downloaded is None else sidecars(downloaded)
+                    if not found:
+                        parts["recordings"][recording["os"]] = UNAVAILABLE
+                    for key, file in found.items():
+                        parts["recordings"][key] = file if available(read_json(downloaded, file)) else UNAVAILABLE
+                elif RUST_ARTIFACT.fullmatch(name):
+                    folder = github.download(run_id, name)
+                    if folder is None:
+                        parts["rust_coverage"][name] = parts["rust_tests"][name] = UNAVAILABLE
+                        continue
+                    for path in sorted(Path(folder).glob("rust-*.json")):
+                        if rust := RUST_COVERAGE.fullmatch(path.name):
+                            parts["rust_coverage"][rust["rid"]] = coverage_entry(read_json(folder, path.name), path.name)
+                        elif rust := RUST_TESTS.fullmatch(path.name):
+                            readable = available(read_json(folder, path.name))
+                            parts["rust_tests"][rust["rid"]] = path.name if readable else UNAVAILABLE
+    if folder is None:
+        return parts
+    if isinstance(parts["recordings"], dict):
+        parts["recordings"].update(sidecars(folder))
+    for path in sorted(Path(folder).rglob("*.json")):
+        if tests := TESTS.fullmatch(path.name):
+            parts["tests"][tests["rid"]] = path.name
+        elif (rust := RUST_TESTS.fullmatch(path.name)) and isinstance(parts["rust_tests"], dict):
+            parts["rust_tests"][rust["rid"]] = path.name
+        elif (coverage := COVERAGE.fullmatch(path.name)) and isinstance(parts["coverage"], dict):
+            parts["coverage"][coverage["rid"]] = coverage_entry(read_json(path.parent, path.name), path.name)
+        elif path.name == LEDGER:
+            parts["ledger"] = LEDGER
+    return parts
+
+
+def build_record(env, github, workflow, needs, results=None, parts=None):
+    """The run record; with `parts` (a sequence of PARTS), only those parts and the schema, read by the same functions
+    and without reading the gate, the jobs or the results."""
+    run_id, attempt = env["GITHUB_RUN_ID"], int(env["GITHUB_RUN_ATTEMPT"])
+    names = github.artifacts(run_id)
+
+    def artifact_json(name, file):
+        return UNAVAILABLE if names is None or name not in names else read_json(github.download(run_id, name), file)
+
+    plan_name = newest_attempt(names or (), "ci-plan", attempt)
+    work_name = newest_attempt(names or (), "work-check", attempt)
+    plan = artifact_json(plan_name, "plan.json") if plan_name else UNAVAILABLE
+    source = artifact_json("ci-source", "source.json")
+    record = {
+        "schema": SCHEMA,
+        "run": run_part(env, github.attempt(run_id, attempt)),
+        "source": source_part(env, source, plan, artifact_json(work_name, "work.json") if work_name else UNAVAILABLE, github),
+    }
+    if parts is not None:
+        return {key: record[key] for key in ("schema", *parts)}
+    gate_name = newest_attempt(names or (), "gate", attempt)
+    gate = artifact_json(gate_name, "gate.json") if gate_name else UNAVAILABLE
+    outcome = artifact_json("probe-outcome", "probe-outcome.json") if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else UNAVAILABLE
+    jobs = github.jobs(run_id, attempt)
+    mapped = None if jobs is None else map_jobs(jobs, workflow, plan)
+    record.update({
+        "version": env.get("VERSION") or UNAVAILABLE,
+        "targets": targets_part(plan),
+        "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"], plan),
+        "units": units_part(plan, gate, outcome, mapped, needs),
+        **results_part(results, github, run_id, names),
+    })
+    record.update(ledger_part(record["ledger"] == LEDGER, needs, names))
+    return record
+
+
+def read_workflow(root, repository):
+    """The checkout's ci.yml, the reader of its called workflows and the CI units (Workflow); unavailable when ci.yml or
+    the units cannot be read."""
+    root = Path(root)
+    try:
+        return Workflow(load_yaml(root / WORKFLOW)["jobs"], lambda path: load_yaml(root / path), repository,
+                        load_yaml(root / probe.CATALOG))
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+        return UNAVAILABLE
+
+
+def read_needs(text):
+    try:
+        needs = json.loads(text or "")
+    except ValueError:
+        return UNAVAILABLE
+    return needs if isinstance(needs, dict) else UNAVAILABLE
+
+
+def read_parts(text):
+    """The --parts list: names from PARTS, comma separated, each once, in PARTS order."""
+    names = [name.strip() for name in text.split(",") if name.strip()]
+    unknown = sorted(set(names) - set(PARTS))
+    if not names or unknown or len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError(f"--parts takes {' and '.join(PARTS)}, comma separated, each once; given {text!r}")
+    return [name for name in PARTS if name in names]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--results")
+    parser.add_argument("--parts", type=read_parts, help="write only these parts: run,source (no gate, jobs or results)")
+    args = parser.parse_args(argv)
+    if args.parts is not None and args.results is not None:
+        parser.error("--parts writes the run and source parts only; --results belongs to the whole record")
+    env = os.environ
+    with tempfile.TemporaryDirectory() as work:
+        whole = args.parts is None
+        record = build_record(env, GitHub(env["GITHUB_REPOSITORY"], work),
+                              read_workflow(ROOT, env["GITHUB_REPOSITORY"]) if whole else None,
+                              read_needs(env.get("NEEDS")) if whole else None, args.results, args.parts)
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.output).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    unavailable = sorted(key for key, value in record.items() if value == UNAVAILABLE)
+    for name, reasons in unmapped(record["jobs"]) if whole else ():
+        print(f"::warning::ci-record: job {name!r}: {'; '.join(reasons)}", file=sys.stderr)
+    print(f"{args.output}: run {record['run']['id']} attempt {record['run']['attempt']}"
+          + (f"; unavailable: {', '.join(unavailable)}" if unavailable else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

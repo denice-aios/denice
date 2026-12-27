@@ -1,0 +1,135 @@
+{
+  "summary": {
+    "generatedon": "2026-12-26T00:00:00Z",
+    "parser": "MultiReport",
+    "assemblies": 15,
+    "coveredlines": 9312,
+    "uncoveredlines": 1658,
+    "coverablelines": 10970,
+    "linecoverage": 84.9
+  },
+  "coverage": {
+    "assemblies": [
+      {
+        "name": "Denice.Engine",
+        "classes": 1,
+        "coverage": 98.3,
+        "coveredlines": 2250,
+        "coverablelines": 2290,
+        "totallines": 2295
+      },
+      {
+        "name": "Denice.Runtime",
+        "classes": 1,
+        "coverage": 90.0,
+        "coveredlines": 900,
+        "coverablelines": 1000,
+        "totallines": 1005
+      },
+      {
+        "name": "Denice.Updates",
+        "classes": 1,
+        "coverage": 80.0,
+        "coveredlines": 400,
+        "coverablelines": 500,
+        "totallines": 505
+      },
+      {
+        "name": "Denice.CrossPlatform",
+        "classes": 1,
+        "coverage": 80.0,
+        "coveredlines": 800,
+        "coverablelines": 1000,
+        "totallines": 1005
+      },
+      {
+        "name": "Denice.Boundaries",
+        "classes": 1,
+        "coverage": 75.0,
+        "coveredlines": 300,
+        "coverablelines": 400,
+        "totallines": 405
+      },
+      {
+        "name": "Denice.Desktop",
+        "classes": 1,
+        "coverage": 70.0,
+        "coveredlines": 700,
+        "coverablelines": 1000,
+        "totallines": 1005
+      },
+      {
+        "name": "Denice.Desktop.Native",
+        "classes": 1,
+        "coverage": 80.0,
+        "coveredlines": 80,
+        "coverablelines": 100,
+        "totallines": 105
+      },
+      {
+        "name": "Denice.Yaml",
+        "classes": 1,
+        "coverage": 90.0,
+        "coveredlines": 450,
+        "coverablelines": 500,
+        "totallines": 505
+      },
+      {
+        "name": "Denice.Scripting",
+        "classes": 1,
+        "coverage": 85.7,
+        "coveredlines": 600,
+        "coverablelines": 700,
+        "totallines": 705
+      },
+      {
+        "name": "Denice.Settings",
+        "classes": 1,
+        "coverage": 87.5,
+        "coveredlines": 350,
+        "coverablelines": 400,
+        "totallines": 405
+      },
+      {
+        "name": "Denice.CrossPlatform.Linux",
+        "classes": 1,
+        "coverage": 79.5,
+        "coveredlines": 1600,
+        "coverablelines": 2013,
+        "totallines": 2018
+      },
+      {
+        "name": "Denice.CrossPlatform.Linux.Native",
+        "classes": 1,
+        "coverage": 79.7,
+        "coveredlines": 522,
+        "coverablelines": 655,
+        "totallines": 660
+      },
+      {
+        "name": "Denice.CrossPlatform.Posix",
+        "classes": 1,
+        "coverage": 80.0,
+        "coveredlines": 160,
+        "coverablelines": 200,
+        "totallines": 205
+      },
+      {
+        "name": "Denice.CrossPlatform.Posix.Native",
+        "classes": 1,
+        "coverage": 83.3,
+        "coveredlines": 10,
+        "coverablelines": 12,
+        "totallines": 17
+      },
+      {
+        "name": "Denice.Composition",
+        "classes": 1,
+        "coverage": 95.0,
+        "coveredlines": 190,
+        "coverablelines": 200,
+        "totallines": 205
+      }
+    ]
+  }
+}

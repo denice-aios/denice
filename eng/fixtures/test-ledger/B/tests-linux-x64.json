@@ -1,0 +1,118 @@
+{
+  "run": {
+    "attempt": 1,
+    "id": 200,
+    "job": "tests"
+  },
+  "schema": 1,
+  "target": "linux-x64",
+  "tests": [
+    {
+      "method": "Denice.Tests.ParserTests.Parses",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:0000000000000001",
+              "outcome": "passed"
+            },
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:0000000000000002",
+              "outcome": "passed"
+            },
+            {
+              "attempts": [
+                {
+                  "attempt": 1,
+                  "outcome": "passed"
+                }
+              ],
+              "id": "sha256:0000000000000003",
+              "outcome": "passed"
+            }
+          ],
+          "origin": null,
+          "outcome": "passed"
+        }
+      }
+    },
+    {
+      "method": "Denice.Tests.RestoreTabsTests.DuplicateAddresses",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed"
+        }
+      }
+    },
+    {
+      "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed"
+        }
+      }
+    },
+    {
+      "method": "Denice.Tests.RestoreTabsTests.Old",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed"
+        }
+      }
+    }
+  ]
+}

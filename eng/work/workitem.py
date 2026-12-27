@@ -1,0 +1,578 @@
+"""The rules for a Denice work item: its denice-work block, its permanent requirement names and its approvals.
+
+Everything here works on plain data (see `Issue`), so CI, the agent skills and the tests share one implementation.
+eng/work/validate.py reads the data from GitHub and reports what these functions find.
+"""
+from dataclasses import dataclass, field
+import hashlib
+import importlib
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+# The pinned yq reader is shared with the CI planner, which keeps it beside itself.
+sys.path.insert(0, str(ROOT / ".github/actions/ci-proof-plan"))
+yaml_tool = importlib.import_module("yaml_tool")
+
+TYPES = ("Feature", "Task", "Bug")
+WORK_APPROVAL_FIELD = "Work approval"
+WORK_APPROVED = "Approved"
+MONIKER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-r[0-9]+")
+BLOCK = re.compile(r"^```denice-work[ \t]*\r?\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+SHA256 = r"sha256:([0-9a-f]{64})"
+REQUEST = re.compile(r"\A/denice approval-request public[ \t]*\r?\n+```json[ \t]*\r?\n(.*?)\r?\n```[ \t]*\Z", re.DOTALL)
+APPROVE = re.compile(rf"\A/denice approve public {SHA256}[ \t]*\Z")
+CHALLENGE = re.compile(r"\A/denice challenge ([^\s:]+):[ \t]*(\S.*)\Z", re.DOTALL)
+RESOLVE = re.compile(r"\A/denice resolve ([^\s:]+)[ \t]*\Z")
+# A reviewer's UAT decision on a Feature's recording, posted by Denice.ai under the reviewer's own GitHub account
+# (section 10, "The human decision"). It counts only from an account with Maintain or Admin access; a rejection gives
+# its reason.
+DECISION = re.compile(rf"\A/denice demonstration (approved|rejected) {SHA256}(?::[ \t]*(\S.*))?\Z", re.DOTALL)
+# Completion records, posted only by CI after the required checks pass on working (requirements feature-completion,
+# lock-at-development). A record from any other author proves nothing, and neither does a manual close.
+CI_AUTHOR = "github-actions"
+COMPLETED = re.compile(r"\A/denice completed #(\d+)\r?\ncommit ([0-9a-f]{7,40})  run (\d+)  attempt (\d+)[ \t]*\Z")
+DEVELOPMENT = re.compile(r"\A/denice development #(\d+)\r?\ncommit ([0-9a-f]{7,40})  run (\d+)  attempt (\d+)\r?\n"
+                         r"locked((?: [^\s]+ sha256:[0-9a-f]{64})+)[ \t]*\Z")
+
+# The block's fields. Public fields are covered by the approval hash; the others are engineering material, and
+# editing them leaves an approval in place (requirement publication-approval).
+PUBLIC_FIELDS = ("classification", "summary", "guarantees", "without", "with", "capability", "benefits", "systems",
+                 "requirements", "retired", "demonstration", "cancellation", "featured", "headline", "introduction",
+                 "observed", "expected", "fix-evidence")
+PRIVATE_FIELDS = ("schema", "corrects", "release-needed", "notes")
+FIELDS = PUBLIC_FIELDS + PRIVATE_FIELDS
+
+
+class WorkError(ValueError):
+    """A denice-work block that cannot be read."""
+
+
+@dataclass
+class Comment:
+    id: int
+    author: str
+    body: str
+    created: str
+    edited: bool = False
+
+
+@dataclass
+class Relative:
+    number: int
+    type: str | None
+
+
+@dataclass
+class Issue:
+    number: int
+    title: str
+    body: str
+    type: str | None
+    state: str = "OPEN"
+    state_reason: str | None = None
+    parent: Relative | None = None
+    children: list = field(default_factory=list)
+    blocked_by: list = field(default_factory=list)
+    comments: list = field(default_factory=list)
+    work_approval: str | None = None
+
+
+@dataclass
+class Vocabulary:
+    guarantees: tuple
+    elements: tuple
+    classifications: tuple
+    systems: tuple
+
+    @classmethod
+    def read(cls, text, name="eng/work/vocabulary.yaml"):
+        data = yaml_tool.read_yaml(text, name, WorkError)
+        elements = tuple(element for group in data["elements"].values() for element in group)
+        return cls(tuple(data["guarantees"]), elements, tuple(data["classifications"]), tuple(data["systems"]))
+
+
+def read_people(text, name="eng/work/people.yaml"):
+    return frozenset(yaml_tool.read_yaml(text, name, WorkError)["human-developers"])
+
+
+def read_block(issue):
+    """The issue's denice-work block as a mapping. Raises WorkError naming the issue when there is none, more than one,
+    or it is not valid YAML."""
+    found = BLOCK.findall(issue.body or "")
+    if not found:
+        raise WorkError(f"#{issue.number}: the issue has no denice-work block. Add one as the denice-work-definition skill describes.")
+    if len(found) > 1:
+        raise WorkError(f"#{issue.number}: the issue has {len(found)} denice-work blocks. Keep exactly one.")
+    block = yaml_tool.read_yaml(found[0], f"#{issue.number} denice-work block", WorkError)
+    if block is None:
+        block = {}
+    if not isinstance(block, dict):
+        raise WorkError(f"#{issue.number}: the denice-work block must be a YAML mapping of fields.")
+    return block
+
+
+def _present(value):
+    return value not in (None, "", [], {}, False)
+
+
+def public_text(issue, block):
+    """The exact public JSON an approval covers: the issue number, type and title with every public field that has a
+    value. Keys are sorted at every level, there is no formatting whitespace, and characters inside strings are kept
+    as written (UTF-8)."""
+    record = {"issue": issue.number, "type": issue.type, "title": issue.title}
+    record.update({name: block[name] for name in PUBLIC_FIELDS if _present(block.get(name))})
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def fingerprint(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def approval_request(issue, block):
+    """The comment an agent posts to ask for approval of the issue's current public text."""
+    return f"/denice approval-request public\n\n```json\n{public_text(issue, block)}\n```"
+
+
+def _text(value):
+    return isinstance(value, str) and value.strip() != ""
+
+
+def requirement_ids(entries):
+    return [entry.get("id") for entry in entries if isinstance(entry, dict)]
+
+
+def owned_requirements(issue, block):
+    """The requirement names an issue's work covers: a Feature's (or Bug's) own requirement ids, or the names a Task
+    lists from its parent."""
+    entries = block.get("requirements") or []
+    return set(entries) if issue.type == "Task" else set(requirement_ids(entries))
+
+
+def check_block(issue, block, vocabulary, parent_block=None):
+    """The problems with one issue's own fields and its type rules (requirements validate-work, value-by-type,
+    explain-engineering, guarantee-scope, implementation-tasks)."""
+    n = f"#{issue.number}"
+    problems = []
+    add = problems.append
+    for name in block:
+        if name not in FIELDS:
+            add(f"{n}: \"{name}\" is not a denice-work field. Remove it or correct its name.")
+    if block.get("schema") != 1:
+        add(f"{n}: the denice-work block needs \"schema: 1\".")
+    if issue.type not in TYPES:
+        add(f"{n}: the issue has no work type. Set its GitHub issue type to Feature, Task or Bug.")
+        return problems
+    if not _text(block.get("summary")):
+        add(f"{n} has no public summary. Add \"summary:\" to its denice-work block and approve it.")
+    if not _text(issue.title):
+        add(f"{n}: the {issue.type} has no public title.")
+
+    def refuse(*names):
+        for name in names:
+            if _present(block.get(name)):
+                add(f"{n}: a {issue.type} cannot have \"{name}\". Remove it.")
+
+    for name in ("guarantees", "systems", "corrects", "retired"):
+        if name in block and not isinstance(block[name], list):
+            add(f"{n}: \"{name}\" must be a list.")
+    for system in block.get("systems") or []:
+        if system not in vocabulary.systems:
+            add(f"{n}: \"{system}\" is not a system. Use {', '.join(vocabulary.systems)}.")
+    for number in block.get("corrects") or []:
+        if not isinstance(number, int) or isinstance(number, bool):
+            add(f"{n}: corrects lists issue numbers, such as \"corrects: [411]\"; \"{number}\" is not one.")
+    if "release-needed" in block and not isinstance(block["release-needed"], bool):
+        add(f"{n}: \"release-needed\" must be true or false.")
+    if "featured" in block and not isinstance(block["featured"], bool):
+        add(f"{n}: \"featured\" must be true or false.")
+    check_benefits(issue, block, vocabulary, add)
+
+    if issue.type == "Feature":
+        if issue.parent is not None:
+            add(f"{n}: a Feature is a top-level issue. Remove it from #{issue.parent.number}'s sub-issues.")
+        for child in issue.children:
+            if child.type != "Task":
+                add(f"{n}: only Tasks can be sub-issues of a Feature; #{child.number} is a {child.type or 'issue without a type'}.")
+        refuse("observed", "expected", "fix-evidence")
+        classification = block.get("classification")
+        if classification not in vocabulary.classifications:
+            add(f"{n}: the Feature needs \"classification:\", one of {', '.join(vocabulary.classifications)}.")
+        if not isinstance(block.get("requirements"), list) or not block["requirements"]:
+            add(f"{n}: the Feature needs at least one requirement under \"requirements:\".")
+        if classification == "AIOS Guarantee":
+            if not block.get("guarantees"):
+                add(f"{n}: an AIOS Guarantee Feature names at least one guarantee under \"guarantees:\".")
+            for name in block.get("guarantees") or []:
+                if name not in vocabulary.guarantees:
+                    add(f"{n}: \"{name}\" is not an AIOS guarantee. Use {', '.join(vocabulary.guarantees)}.")
+        elif _present(block.get("guarantees")):
+            add(f"{n}: only an AIOS Guarantee Feature names guarantees. Remove \"guarantees:\".")
+        if classification in ("AIOS Guarantee", "Platform"):
+            for name in ("without", "with"):
+                if not _text(block.get(name)):
+                    add(f"{n}: an {classification} Feature explains what happens {name} the work in \"{name}:\".")
+        if classification == "Obvious feature" and not _text(block.get("capability")):
+            add(f"{n}: an Obvious feature names the capability in \"capability:\".")
+        if classification == "User benefit" and not block.get("benefits"):
+            add(f"{n}: a User benefit Feature names at least one benefit under \"benefits:\".")
+        if block.get("featured") is True:
+            for name in ("headline", "introduction"):
+                if not _text(block.get(name)):
+                    add(f"{n}: a featured Feature needs \"{name}:\".")
+    else:
+        refuse("classification", "guarantees", "benefits", "without", "with", "capability", "featured", "headline",
+               "introduction")
+
+    if issue.type == "Task":
+        if issue.parent is None:
+            add(f"{n} (Task) has no parent Feature. Add it as a sub-issue of its Feature: gh api -X POST "
+                f"repos/denice-aios/denice/issues/<Feature number>/sub_issues -f sub_issue_id=<id of {n}>")
+        elif issue.parent.type != "Feature":
+            add(f"{n} (Task) has parent #{issue.parent.number}, which is a {issue.parent.type or 'issue without a type'}. A Task's parent is a Feature.")
+        for child in issue.children:
+            add(f"{n}: a Task has no sub-issues; remove #{child.number}.")
+        refuse("observed", "expected", "fix-evidence", "retired")
+        names = block.get("requirements") or []
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            add(f"{n}: a Task's \"requirements:\" lists its parent's requirement names, such as \"[tabs-r1]\".")
+        elif parent_block is not None:
+            owned = set(requirement_ids(parent_block.get("requirements") or []))
+            for name in names:
+                if name not in owned:
+                    add(f"{n}: {name} is not a requirement of #{issue.parent.number}. A Task works within its parent's "
+                        "approved requirements; refer the scope change to the developer.")
+
+    if issue.type == "Bug":
+        if issue.parent is not None:
+            add(f"{n}: a Bug stands on its own. Remove it from #{issue.parent.number}'s sub-issues.")
+        for name in ("observed", "expected"):
+            if not _text(block.get(name)):
+                add(f"{n}: the Bug needs \"{name}:\" describing the {name} behavior.")
+
+    reason = block.get("cancellation")
+    if issue.state == "CLOSED" and issue.state_reason == "NOT_PLANNED" and not _text(reason):
+        add(f"{n}: the issue was closed as not planned without a reason. Add \"cancellation:\" with the approved reason.")
+    if _present(reason) and block.get("featured") is True:
+        add(f"{n}: cancelled work cannot be featured. Set \"featured: false\".")
+    return problems
+
+
+def check_benefits(issue, block, vocabulary, add):
+    benefits = block.get("benefits") or []
+    if not isinstance(benefits, list):
+        add(f"#{issue.number}: \"benefits:\" must be a list of entries with \"element\" and \"explanation\".")
+        return
+    for index, benefit in enumerate(benefits, 1):
+        if not isinstance(benefit, dict):
+            add(f"#{issue.number}: benefit {index} needs \"element\" and \"explanation\".")
+            continue
+        if benefit.get("element") not in vocabulary.elements:
+            add(f"#{issue.number}: benefit {index}: \"{benefit.get('element')}\" is not one of Bain's consumer "
+                "Elements of Value in eng/work/vocabulary.yaml. Adding an element needs a repository administrator's approval.")
+        if not _text(benefit.get("explanation")):
+            add(f"#{issue.number}: benefit {index} needs an \"explanation\" of how the Feature delivers it.")
+
+
+def check_names(issues_blocks):
+    """The problems with permanent requirement names across every issue, open, closed and retired (requirement
+    requirement-format). `issues_blocks` maps issue number to its block; the lowest issue number keeps a name."""
+    owner = {}
+    problems = []
+    for number in sorted(issues_blocks):
+        block = issues_blocks[number]
+        entries = [("active", e) for e in (block.get("requirements") or [])
+                   if isinstance(e, dict) or not isinstance(block.get("requirements"), list)]
+        entries += [("retired", e) for e in (block.get("retired") or [])]
+        for index, (kind, entry) in enumerate(entries, 1):
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("id")
+            if name is None:
+                if kind == "active":
+                    problems.append(f"#{number}: requirement {index} has no id. Add \"id: <slug>-r<n>\" to it.")
+                else:
+                    problems.append(f"#{number}: a retired requirement has no id. Keep its original \"id:\".")
+                continue
+            if not isinstance(name, str) or not MONIKER.fullmatch(name):
+                problems.append(f"#{number}: \"{name}\" is not a valid moniker. Use lower-case letters, digits and "
+                                "hyphens ending in -r<number>, e.g. tabs-r3.")
+                continue
+            if kind == "active" and not _text(entry.get("text")):
+                problems.append(f"#{number}: requirement {name} has no \"text:\".")
+            if name in owner:
+                first, first_kind = owner[name]
+                if first_kind == "retired":
+                    problems.append(f"#{number}: {name} was retired in #{first} and can never be reused. Choose a new moniker.")
+                else:
+                    problems.append(f"#{number}: {name} is already used by #{first}. Choose an unused moniker.")
+                continue
+            owner[name] = (number, kind)
+    return problems
+
+
+@dataclass
+class Approval:
+    """Where an issue's public text stands. `approved` is the text of the newest valid approval (None when there is
+    none); `current` says whether it is the issue's text now."""
+    current_hash: str
+    approved: str | None = None
+    approved_hash: str | None = None
+    current: bool = False
+    problems: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+
+
+def check_approval(issue, block, people):
+    """Read the issue's approval-request and approval comments (requirement publication-approval). An approval counts
+    when a listed human developer posted it, it was never edited, and a request comment on the same issue carries the
+    exact bytes it names. A deleted comment is simply absent, so it approves nothing."""
+    n = f"#{issue.number}"
+    text = public_text(issue, block)
+    state = Approval(current_hash=fingerprint(text))
+    requested = {}
+    for comment in issue.comments:
+        match = REQUEST.match(comment.body.strip())
+        if match:
+            requested.setdefault(fingerprint(match.group(1)), match.group(1))
+    for comment in sorted(issue.comments, key=lambda c: c.created):
+        match = APPROVE.match(comment.body.strip())
+        if not match:
+            continue
+        digest = match.group(1)
+        if comment.author not in people:
+            state.notes.append(f"{n}: ignored an approval by {comment.author}, who is not listed in eng/work/people.yaml.")
+            continue
+        if comment.edited:
+            state.notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…, which was edited after it was posted.")
+            continue
+        if digest not in requested:
+            state.notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…: no approval request on the issue "
+                               "carries text with that fingerprint.")
+            continue
+        state.approved, state.approved_hash = requested[digest], digest
+    state.current = state.approved_hash == state.current_hash
+    if state.approved is not None:
+        approved = json.loads(state.approved)
+        kept = set(requirement_ids(block.get("requirements") or [])) | set(requirement_ids(block.get("retired") or []))
+        for name in requirement_ids(approved.get("requirements") or []) + requirement_ids(approved.get("retired") or []):
+            if name and name not in kept:
+                state.problems.append(f"{n}: {name} was in the approved text and is now missing. Move it to "
+                                      "\"retired:\" instead of deleting it.")
+        active = set(requirement_ids(block.get("requirements") or []))
+        for name in requirement_ids(approved.get("retired") or []):
+            if name and name in active:
+                # requirement moniker: "Retired monikers are never reused", within the issue that retired them too.
+                state.problems.append(f"{n}: {name} was retired in {n} and can never be reused. Choose a new moniker.")
+    challenged = {}
+    for comment in sorted(issue.comments, key=lambda c: c.created):
+        body = comment.body.strip()
+        match = CHALLENGE.match(body)
+        if match and comment.author in people and not comment.edited:
+            # The repository is public: only a listed developer's challenge holds the work (requirement acceptance).
+            challenged[match.group(1)] = comment.created
+            continue
+        match = RESOLVE.match(body)
+        if match and comment.author in people and not comment.edited:
+            challenged.pop(match.group(1), None)
+            continue
+        match = APPROVE.match(body)
+        if match and comment.author in people and not comment.edited and match.group(1) == state.current_hash:
+            challenged = {name: at for name, at in challenged.items() if at > comment.created}
+    for name in challenged:
+        state.problems.append(f"{n}: the check for {name} is challenged. The developer answers with \"/denice resolve "
+                              f"{name}\" or approves revised text.")
+    return state
+
+
+def check_ready(issue, approval, parent=None, parent_approval=None):
+    """The problems that keep approved work from starting or being delivered: the Work approval field and a current
+    approval of the exact public text, for the issue and, for a Task, its parent Feature."""
+    n = f"#{issue.number}"
+    problems = []
+    if issue.work_approval != WORK_APPROVED:
+        shown = issue.work_approval or "unset"
+        problems.append(f"{n}: Work approval is {shown}. Implementation and delivery need it set to Approved after the "
+                        "approvals are recorded.")
+    if approval.approved is None:
+        problems.append(f"{n}: the public text has no approval. Post the approval request and wait for the developer's "
+                        "\"/denice approve public sha256:…\".")
+    elif not approval.current:
+        problems.append(f"{n}: the public text changed after it was approved (approved sha256:{approval.approved_hash[:12]}…, "
+                        f"now sha256:{approval.current_hash[:12]}…). Request approval of the new text.")
+    if issue.type == "Task" and parent is not None and parent_approval is not None:
+        if parent.work_approval != WORK_APPROVED or not parent_approval.current:
+            problems.append(f"{n}: its parent Feature #{parent.number} is not approved. A Task is approved only inside an "
+                            "approved Feature.")
+    return problems
+
+
+def demonstration_decisions(issue, may_decide):
+    """({recording sha256: (decision, reason)}, notes): the newest valid UAT decision on the issue for each recording. A
+    decision counts when `may_decide` says its author has Maintain or Admin access now, it was never edited and, for a
+    rejection, it gives a reason."""
+    n = f"#{issue.number}"
+    decisions, notes = {}, []
+    for comment in sorted(issue.comments, key=lambda c: c.created):
+        match = DECISION.match(comment.body.strip())
+        if not match:
+            continue
+        decision, digest, reason = match.group(1), match.group(2), (match.group(3) or "").strip()
+        if comment.edited:
+            notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}…, which was edited "
+                         "after it was posted.")
+        elif decision == "rejected" and not reason:
+            notes.append(f"{n}: ignored the rejection of recording sha256:{digest[:12]}…, which gives no reason.")
+        elif not may_decide(comment.author):
+            notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}… by {comment.author}, "
+                         "who does not have Maintain or Admin access.")
+        else:
+            decisions[digest] = (decision, reason)
+    return decisions, notes
+
+
+# The system a Feature's `systems:` names, as a recording's sidecar names it (eng/run-diagnostics.sh's OS).
+RECORDING_OS = {"macOS": "macos", "Windows": "windows", "Linux": "linux"}
+
+
+def uat_problems(issue, block, current, decisions, where, alternative=None):
+    """The problems that keep the merge that finishes a Feature from passing UAT (section 10). Every system the Feature
+    supports (its approved `systems:`) needs its current recording of the change under review to have passed and to be
+    approved, for that exact file, by a maintainer or administrator; a missing, failed, pending or rejected recording
+    on any of them fails, even when another system passes. An approved exception, agreed in the requirements review,
+    stands in for the recordings when the agreed alternative evidence exists: `alternative` is (the pull request's
+    Evidence line for the Feature or None, the SHA-256 of the file it names as CI read it or None, why it could not be
+    read or None). `current` maps each recording system (RECORDING_OS) to the newest recording CI made of the change
+    that names the Feature, or None; `where` names the change for the messages."""
+    n = f"#{issue.number}"
+    plan = block.get("demonstration")
+    if not isinstance(plan, dict) or plan.get("kind") not in ("script", "exception"):
+        return [f"{n}: the Feature has no demonstration plan, so it cannot pass UAT. Agree one in the requirements "
+                "review (kind: script, or an approved exception)."]
+    if plan["kind"] == "exception":
+        # The exception itself is part of the approved public text, which the approval check already requires; the
+        # file it agreed on must exist and be the one named (approval of the plan cannot stand in for the report).
+        named, digest, reason = alternative or (None, None, None)
+        if named is None:
+            return [f"{n}: the approved exception needs its agreed evidence ({plan.get('evidence') or 'the agreed file'}). "
+                    f"Name it in the description: \"Evidence: #{issue.number} run <run> attempt <attempt> file "
+                    "<artifact>/<file> sha256:<hash>\"."]
+        if reason:
+            return [f"{n}: the agreed evidence {named.artifact}/{named.path} (run {named.run}, attempt {named.attempt}) "
+                    f"cannot be used: {reason}."]
+        if digest != named.sha256:
+            return [f"{n}: {named.artifact}/{named.path} in run {named.run} has sha256:{(digest or '')[:12]}…, not the "
+                    f"named sha256:{named.sha256[:12]}…. Name the file CI made."]
+        return []
+    systems = block.get("systems") or []
+    if not systems:
+        return [f"{n}: the Feature names no systems, so UAT cannot tell which recordings it needs. Add \"systems:\" to "
+                "its denice-work block and approve it."]
+    script = plan.get("script") or "the agreed Diagnostics script"
+    problems = []
+    for system in systems:
+        recording = current.get(RECORDING_OS.get(system))
+        if recording is None:
+            problems.append(f"{n}: UAT needs a {system} recording of this change. Run {script} on {system} in {where} or "
+                            "a probe on its head, then ask a maintainer or administrator to approve it on Denice.ai.")
+            continue
+        digest = recording.get("recording_sha256")
+        place = f"{system}, run {recording.get('run_id')}"
+        if recording.get("unreadable"):
+            problems.append(f"{n}: the current {system} recording attempt of this change ({place}) cannot be identified "
+                            f"({recording['unreadable']}), so UAT cannot pass on {system}. Record it again.")
+            continue
+        if recording.get("result") != "PASS" or digest is None:
+            what = "did not pass" if recording.get("result") != "PASS" else "produced no video"
+            problems.append(f"{n}: the current {system} recording of this change ({place}) {what}. Fix the Feature "
+                            "and record it again.")
+            continue
+        decision, reason = decisions.get(digest, (None, ""))
+        if decision == "rejected":
+            problems.append(f"{n}: UAT rejected the {system} recording sha256:{digest[:12]}… ({place}): {reason}. Fix the "
+                            "Feature, record it again and get the new recording approved.")
+        elif decision != "approved":
+            problems.append(f"{n}: UAT is waiting for a maintainer or administrator to approve the {system} recording "
+                            f"sha256:{digest[:12]}… ({place}) on Denice.ai. Then run work-check again.")
+    return problems
+
+
+def requirement_hash(entry):
+    return fingerprint(json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+
+
+def completion_record(issue, block, commit, run, attempt):
+    """The comment CI posts when an issue's work is complete on working: a Feature's Development record locks the hash
+    of each requirement; a Task or Bug gets a completion record."""
+    head = f"commit {commit}  run {run}  attempt {attempt}"
+    if issue.type != "Feature":
+        return f"/denice completed #{issue.number}\n{head}"
+    locked = " ".join(f"{e['id']} sha256:{requirement_hash(e)}" for e in block.get("requirements") or [] if isinstance(e, dict))
+    return f"/denice development #{issue.number}\n{head}\nlocked {locked}"
+
+
+@dataclass
+class Record:
+    """A completion record CI posted: its kind (development or completed), the requirement hashes a Development record
+    locks, and the commit it was earned by."""
+    kind: str
+    locked: dict
+    commit: str
+
+
+def records(issue, trusted=lambda run, commit, attempt: True):
+    """The issue's completion records posted by CI, each a Record. `trusted` is
+    asked whether the run a record names is CI's push run on working or main for the record's commit, with its gate
+    passed in that attempt; any other workflow run could post a comment as github-actions, so a record from it proves
+    nothing."""
+    found = []
+    for comment in issue.comments:
+        if comment.author != CI_AUTHOR or comment.edited:
+            continue
+        body = comment.body.strip()
+        match = DEVELOPMENT.match(body) or COMPLETED.match(body)
+        if not match or int(match.group(1)) != issue.number:
+            continue
+        if not trusted(int(match.group(3)), match.group(2), int(match.group(4))):
+            continue
+        if match.re is DEVELOPMENT:
+            pairs = match.group(5).split()
+            found.append(Record("development", {pairs[i]: pairs[i + 1][len("sha256:"):] for i in range(0, len(pairs), 2)},
+                                match.group(2)))
+        else:
+            found.append(Record("completed", {}, match.group(2)))
+    return found
+
+
+def cancelled(issue, people):
+    """Whether the work is cancelled: closed as not planned with a cancellation reason the developer approved as part of
+    the current public text (requirement cancelled-work). A close alone proves nothing."""
+    if issue.state != "CLOSED" or issue.state_reason != "NOT_PLANNED":
+        return False
+    try:
+        block = read_block(issue)
+    except WorkError:
+        return False
+    return _present(block.get("cancellation")) and check_approval(issue, block, people).current
+
+
+def work_done(issue, completing=(), trusted=lambda run, commit, attempt: True):
+    """Whether an issue's work is complete on working: a pull request in hand completes it, or CI has recorded it. A
+    manual close proves nothing (requirement feature-completion)."""
+    return issue.number in completing or bool(records(issue, trusted))
+
+
+def check_locked(issue, block, trusted=lambda run, commit, attempt: True):
+    """A requirement locked by the Development record cannot change, move to retired or disappear (requirement
+    lock-at-development); a later change needs a new Feature that corrects this one (requirement revert-work)."""
+    problems = []
+    current = {e.get("id"): e for e in block.get("requirements") or [] if isinstance(e, dict)}
+    for found in records(issue, trusted):
+        for name, digest in found.locked.items():
+            entry = current.get(name)
+            if entry is None or requirement_hash(entry) != digest:
+                problems.append(f"#{issue.number}: requirement {name} of #{issue.number} is locked; open a new Feature "
+                                f"that corrects #{issue.number}.")
+    return problems

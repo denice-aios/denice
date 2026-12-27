@@ -1,0 +1,639 @@
+#!/usr/bin/env python3
+"""test-ledger.json: when each test method first appeared, and for which work (docs/feature-release-tracking-spec.html,
+"Which test checked which promise?", 8.2, the Ledger):
+
+  "eng/test-ledger.py compares this build's catalogs with the nearest verified ancestor ledger on this branch. If the
+  history has a gap, recover it once in CI before assigning an introduction date. Never take a newer ledger from an
+  unrelated branch. A method new in this build gets introduced: {commit, date, run, attempt, pr, work}, where pr and work
+  come from ci-record.source, and first-run: {run, attempt, outcome}. A method gone from every catalog gets removed.
+  RenamedFrom carries the old entry's origin to the new name (test renames). Retries change the outcome, not the
+  identity. Parameterized cases are listed under their method; the method is the unit."
+  "A C# test names its previous name with [RenamedFrom("Namespace.Class.OldMethod")]; a Rust test names it with a
+  /// RenamedFrom: <old test path> comment immediately above the test, beside its /// Checks: lines. Both follow the same
+  rule: the previous name must match exactly one former test, a wrong or ambiguous reference is rejected, and the marker
+  may stay on later builds without changing the history. A rename without its marker cannot be inferred reliably and
+  appears as one removal and one new test"
+
+Commands:
+
+  The candidates and the history are listed by Prepare, eng/ledger-history.py history (and fetch), which this file
+  imports for the nearest ancestor and the gaps: that logic exists only there.
+
+  build --ci-record <file> --candidates <file> [--candidates <file>]... --out <test-ledger.json> [--catalog <rid> <file>]...
+        [--rust-list <rid> <file>]... [--rust-monikers <file>] [--results <file>]... [--artifacts <folder> [--discover]]
+        [--recovered] [--gaps <file>] [--git <checkout>]
+      Writes test-ledger.json for this build from its catalogs (each C# test assembly's `test-catalog` JSON per target,
+      tests/Denice.TestHelpers/TestCatalog.cs; each target's `cargo nextest list --message-format json`; the Checks doc
+      lines eng/rust-test-monikers.py reads), its results (tests-<rid>.json, eng/test-results.py; rust-tests-<rid>.json,
+      eng/rust-test-results.py), the candidates (GitHub's, and after a gap the archive's, from eng/release-archive.py
+      ledgers), and the source facts of its ci-record.json (eng/ci-record.py, whole or --parts run,source): commit
+      (source.checkout), date (run.created: when the CI run was created, never the commit's date), run (run.id),
+      attempt (run.attempt), pr (source.pr) and work (source.work).
+      With --discover, the catalogs, results, Rust test lists and monikers report are read from --artifacts, the folder
+      the ledger job downloads every evidence artifact into, one folder each (discover): each C# catalog at
+      test-catalogs/<rid>/*.json; each tests-*.json, rust-tests-*.json and hardware-tests-*.json; each Rust gate leg's
+      test lists, evidence-rust-<rid>/<pass>.nextest-list.json (win-arm64 has two: msvc and rust-lld), under the target its
+      folder names; and the monikers report every leg made from the same Rust sources, evidence-rust-<rid>/
+      rust-monikers.json, which must be one file in all of them.
+
+The ancestor. A candidate is verified when its ledger can be read, names the run, attempt and commit the candidate
+names, and git says its commit is an ancestor of this build's commit (git merge-base --is-ancestor, through
+eng/check-recording.py `contains`). A commit that is not an ancestor is refused however new it is. The nearest is the
+verified candidate whose commit every other verified commit is an ancestor of, the newest attempt on that commit; when
+two verified commits are on different lines of history, there is no nearest.
+
+The gap. The history has a gap when a ledger that was written cannot be read (its ci-record artifact expired, was not
+downloaded, or names a ledger that is missing or wrong) on a commit between the nearest ancestor and this build, when
+there is no nearest though such a lost ledger exists, when two verified ancestors leave no nearest, or when a shallow
+clone cannot say whether a candidate is an ancestor. A lost ledger older than the nearest ancestor is no gap: the
+nearest ancestor's ledger carries everything before it. Without --recovered, a gap writes no file and exits 3, each
+missing piece on its own machine-readable GAP line (gap_line), and with --gaps also in a gaps file:
+  GAP attempt run=<id> attempt=<n> commit=<sha> :: ...   an attempt GitHub lists whose ledger cannot be read
+  GAP commits count=<n> nearest=<sha> :: ...             ancestors that hold this script and that GitHub lists no run for
+  GAP history :: ...                                     what only a deeper fetch of the history can settle
+CI recovers it once, narrowly, in Prepare: it fetches the history the clone lacks, and eng/ledger-history.py fetch
+fetches only the attempts the gaps name (each one's runs/<run>/<attempt>/ folder), then build runs with --recovered and
+the archive's candidates. A gap of commits is not fetched (the commit index is PENDING approval and off): it stays.
+An archived copy of a lost attempt's ledger that verifies closes that piece of the gap. With --recovered, a gap that remains assigns no date:
+each method new since the nearest ancestor (every method, with none) gets introduced null with introduced-unknown
+"history-gap", and the file is written so the results can be read, with exit 1.
+
+existing-working-history, from git and GitHub alone; the archive is not needed to decide it. A run whose commit does not
+hold this script (git ls-tree <sha> -- eng/test-ledger.py) never wrote a ledger. With no verified ancestor, the build is
+the first to keep a ledger when every listed ancestor run's commit predates the script and so does every first-parent
+ancestor of this build that no candidate names: the history of the work already merged is left as it is, so every
+method gets introduced null with introduced-unknown "existing-working-history" and no first-run, never this build's
+date. A listed ancestor run whose commit holds the script but whose ledger cannot be read (lost, or no record or no
+ledger in its record) is a gap of its attempt; an earlier attempt of this same commit is not. A first-parent ancestor
+since the nearest that holds the script and that no candidate names is a gap of commits only when it is older than the
+oldest push run GitHub still lists; at or after it, GitHub's listing is complete, so no build ran there. A commit the clone does not hold is a gap, never "no script".
+
+Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
+no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a Rust test
+whose monikers are unavailable); 2 when an input cannot be read (no file); 3 when
+the history has a gap to recover first (no file).
+"""
+import argparse
+import importlib
+import importlib.util
+from pathlib import Path
+import re
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+# Python started with -I searches no script folder; the helpers this file shares sit beside it.
+sys.path.insert(0, str(HERE))
+coverage_record = importlib.import_module("coverage_record")
+
+
+def _load(name, file):
+    spec = importlib.util.spec_from_file_location(name, HERE / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The results' outcomes and their order (eng/test-results.py), the nextest list reader (eng/rust-test-results.py) and
+# the run record's part names (eng/ci-record.py).
+test_results = _load("test_results", "test-results.py")
+rust_test_results = _load("rust_test_results", "rust-test-results.py")
+ci_record = _load("ci_record", "ci-record.py")
+Refused = test_results.Refused
+
+# The history this file shares with Prepare (eng/ledger-history.py): the candidates, the nearest ancestor, the gaps.
+history = _load("ledger_history", "ledger-history.py")
+SCHEMA, LEDGER, TOOL, COMMIT = history.SCHEMA, history.LEDGER, history.TOOL, history.COMMIT
+UNAVAILABLE = ci_record.UNAVAILABLE
+# The outcomes that say the runner ran the method; skipped, not-run and unavailable say it did not.
+RAN = ("passed", "failed", "passed-on-retry")
+# Why a method has no introduction (introduced is null).
+EXISTING, GAP = history.EXISTING, history.GAP
+UNRESOLVED = "rename-unresolved"
+READABLE, NO_LEDGER, NO_RECORD, LOST = history.READABLE, history.NO_LEDGER, history.NO_RECORD, history.LOST
+GITHUB, ARCHIVE = history.GITHUB, history.ARCHIVE
+GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, WALK_CAP = (history.GAP_ATTEMPT, history.GAP_COMMITS, history.GAP_HISTORY,
+                                                   history.WALK_CAP)
+gap, gap_line, read_gaps, read_json = history.gap, history.gap_line, history.read_gaps, history.read_json
+git_answer, tool_check, ancestry, first_parent_walk = (history.git_answer, history.tool_check, history.ancestry,
+                                                       history.first_parent_walk)
+shape_problems, choose, read_candidates = history.shape_problems, history.choose, history.read_candidates
+
+# The ledger's format, schema 1. PROVISIONAL where the spec does not fix it: the spec fixes introduced's and first-run's
+# fields and the words removed and RenamedFrom; the outer shape, "schema", "tests", "project" and "method" follow
+# tests-<rid>.json and the website's reader (src/Denice.Web/Records/Model/Ci/TestLedger.cs).
+#   {"ancestor": {"attempt", "commit", "run"} | null,   the ledger compared with
+#    "commit": this build's commit, "date": its run's creation time (run.created), never the commit's date,
+#    "run": {"attempt", "id"},
+#    "gaps": [sentences],                                 each piece of history still missing after recovery
+#    "history": "ancestor" | "existing-working-history" | "history-gap",
+#    "refused": [{"attempt", "commit", "reason", "run"}],  each candidate not taken, and why
+#    "schema": 1,
+#    "tests": [ one per method, sorted by project then method:
+#      {"cases": [case ids under the method, from the results, sorted],
+#       "first-run": {"attempt", "outcome", "run", "targets": {rid: outcome}} | null,
+#       "introduced": {"attempt", "commit", "date", "pr", "run", "work"} | null, the build that first listed it: date
+#                     is that build's run.created (when the CI run was created), never the commit's own date, which
+#                     the spec does not ask for; work is source.work's lines, or only the one issue's lines that
+#                     hold every moniker of a new test (work_of),
+#       "introduced-unknown": null | "existing-working-history" | "history-gap" | "rename-unresolved",
+#       "kind": "fact" | "theory" | "test", "language": "csharp" | "rust",
+#       "method": the class's full name and the method (C#), the full test path (Rust),
+#       "monikers": [sorted], "previous-names": [each earlier name as its RenamedFrom marker wrote it, each name once
+#                     at its last use, oldest first, never the test's current name (PROVISIONAL until DeniceCloud
+#                     approves: A to B to A gives A ["B"], A to B to C gives C ["A", "B"]; previous_names); a Rust
+#                     name from another binary is fully qualified, <crate name>::<path>],
+#       "project": the test assembly (C#), the nextest binary id (Rust: crate, crate::test, crate::bin/name),
+#       "removed": null | {"attempt", "commit", "date", "pr", "run", "work"} | "unavailable", the build that no
+#                  longer listed it, its date that build's run.created,
+#       "renamed-from": the C# catalog's RenamedFrom or the Rust test's /// RenamedFrom: line, or null; "unavailable"
+#                       for a Rust test whose RenamedFrom lines eng/rust-test-monikers.py rejected,
+#       "targets": [the targets whose catalog lists it, sorted; empty once removed]}]}
+# A removed method stays in the ledger with its history; "unavailable" is a removal inside a gap, whose build is unknown.
+
+
+class Gap(Exception):
+    """The history has a gap to recover before any date is assigned: each piece a gap (gap())."""
+
+    def __init__(self, pieces, head=None):
+        super().__init__("; ".join(piece["text"] for piece in pieces))
+        self.pieces, self.head = pieces, head
+
+
+# --- the source facts --------------------------------------------------------------------------------------------------
+
+def facts(record, path="ci-record.json"):
+    """This build's {commit, date, run, attempt, pr, work} from its run record; a part the record could not read stays
+    "unavailable", never guessed. The commit is required: without it no ancestor can be checked."""
+    if not isinstance(record, dict) or not isinstance(record.get("run"), dict):
+        raise Refused(f"{path} is not a run record")
+    run, source = record["run"], record.get("source")
+    source = source if isinstance(source, dict) else {}
+    commit = source.get("checkout")
+    if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+        raise Refused(f"{path} names no commit for this build (source.checkout is {commit!r}), so no ancestor can be "
+                      "checked")
+    return {"attempt": run.get("attempt"), "commit": commit, "date": run.get("created", UNAVAILABLE),
+            "pr": source.get("pr", UNAVAILABLE), "run": run.get("id"), "work": source.get("work", UNAVAILABLE)}
+
+
+# --- this build's methods -----------------------------------------------------------------------------------------------
+
+def read_catalog(path):
+    """A C# test assembly's catalog (TestCatalog.cs, schema 1): (assembly, [test entries])."""
+    catalog = read_json(path, "a test catalog")
+    try:
+        if catalog["schema"] != 1 or not isinstance(catalog["assembly"], str) or not catalog["assembly"]:
+            raise Refused(f"{path} is not a schema 1 test catalog")
+        tests = [{"kind": test["kind"], "method": test["method"], "monikers": list(test["monikers"]),
+                  "renamed-from": test["renamed-from"]} for test in catalog["tests"]]
+    except (KeyError, TypeError) as error:
+        raise Refused(f"{path} is not a schema 1 test catalog: {error!r}") from error
+    if any(not isinstance(test["method"], str) or test["kind"] not in ("fact", "theory") for test in tests):
+        raise Refused(f"{path} has a test with no method or kind")
+    return catalog["assembly"], tests
+
+
+def read_monikers(path):
+    """The Rust tests' monikers, read as the Rust results read them (eng/rust-test-results.py read_monikers): a lookup
+    giving a test's monikers, [] for a test the report does not name, or "unavailable"; with no report, [] for all."""
+    return (lambda binary, name: []) if path is None else rust_test_results.read_monikers(path)
+
+
+def read_renames(path):
+    """({(binary id, test path): previous test path}, problems) from the RenamedFrom lines in eng/rust-test-monikers.py's
+    report. A test whose RenamedFrom lines the report rejected (two on one test, a malformed name) gets UNAVAILABLE, so
+    the rename logic rejects it rather than taking the test for new; every rejected line is a problem."""
+    if path is None:
+        return {}, []
+    report = read_json(path, "the Rust test monikers")
+    try:
+        found = {(binary, test): previous for binary, tests in report["renamed-from"].items()
+                 for test, previous in tests.items()}
+        bad = [(line["binary"], line["test"], line["file"], line["line"], line["text"], line["problem"])
+               for line in report["renamed-from-problems"]]
+    except (KeyError, TypeError, AttributeError) as error:
+        raise Refused(f"{path} has no readable RenamedFrom part (eng/rust-test-monikers.py): {error!r}") from error
+    problems = []
+    for binary, test, file, line, text, problem in bad:
+        if test is not None:
+            found[(binary, test)] = UNAVAILABLE
+        problems.append(f"{file}:{line}: {binary} {test or '(no test)'} RenamedFrom {text!r}: {problem}")
+    return found, problems
+
+
+def methods(catalogs, rust_lists, monikers, problems, rust_renames=None):
+    """Every method this build's catalogs list: {(project, method): entry}, each with the targets that list it and its
+    RenamedFrom (the C# catalog's, or the Rust test's /// RenamedFrom: line, {(binary id, test path): previous path}). A
+    Rust test whose monikers the report cannot vouch for (a malformed Checks line, an unread module) is a problem: its
+    valid monikers alone are never passed off as all of them."""
+    rust_renames = rust_renames or {}
+    found = {}
+
+    def add(project, method, rid, language, kind, names, renamed):
+        entry = found.setdefault((project, method), {"kind": kind, "language": language, "monikers": set(),
+                                                     "renamed-from": renamed, "targets": set()})
+        if entry["renamed-from"] != renamed:
+            raise Refused(f"{project} {method} names RenamedFrom {entry['renamed-from']!r} on one target and "
+                          f"{renamed!r} on another")
+        entry["targets"].add(rid)
+        entry["monikers"].update(names)
+
+    for rid, path in catalogs:
+        assembly, tests = read_catalog(path)
+        for test in tests:
+            add(assembly, test["method"], rid, "csharp", test["kind"], test["monikers"], test["renamed-from"])
+    unvouched = set()
+    for rid, path in rust_lists:
+        for binary, name in rust_test_results.read_list(path):
+            names = monikers(binary, name)
+            if names == UNAVAILABLE:
+                unvouched.add((binary, name))
+                names = []
+            add(binary, name, rid, "rust", "test", names, rust_renames.get((binary, name)))
+    problems += [f"the monikers of {binary} {name} are unavailable: the monikers report has a malformed Checks line for "
+                 "it or could not read its module" for binary, name in sorted(unvouched)]
+    return found
+
+
+def results(paths, artifacts=None):
+    """{(project, method): {"cases": set, "runs": [(rid, outcome, origin)]}} from the targets' result files: each test
+    run of a method, from its entry's runs (tests-<rid>.json and rust-tests-<rid>.json both hold one entry per method
+    with each run under it, eng/test-results.py entries). Each file sits in an artifact downloaded into `artifacts`
+    (the .NET results under evidence/ in it). An artifact restored from the run that produced it (a proven leg:
+    .github/actions/ci-proof-restore) has origin.json at its root (ledger-history artifact_origin, as the release record
+    reads it): a test that file says ran in its own run (origin null) ran in that origin's run and attempt, never in
+    this build's (test-origin). A test's own origin, from a project reused there, stays."""
+    if paths and artifacts is None:
+        raise Refused("--results needs --artifacts, the folder the artifacts were downloaded into: a restored result's "
+                      "origin.json is at its artifact's root")
+    found = {}
+    for path in paths:
+        document = read_json(path, "a test results file")
+        restored = history.artifact_origin(artifacts, path)
+        try:
+            rid = document["target"]
+            for test in document["tests"]:
+                entry = found.setdefault((test["project"], test["method"]), {"cases": set(), "runs": []})
+                for run in test["runs"].values():
+                    entry["runs"].append((rid, run["outcome"], run["origin"] or restored))
+                    entry["cases"].update(case["id"] for case in run["cases"])
+        except (KeyError, TypeError, AttributeError) as error:
+            raise Refused(f"{path} is not a tests-<rid>.json or rust-tests-<rid>.json file: {error!r}") from error
+    return found
+
+
+# The ledger job's layout (ci.yml, the ledger job): every evidence artifact downloaded into a folder of its own. A Rust gate
+# leg's artifact is evidence-rust-<rid> (eng/rust-checks.sh writes its files at the artifact's root).
+RUST_ARTIFACT = re.compile(r"evidence-rust-(?P<rid>(?:osx|win|linux)-(?:x64|arm64))")
+RESULT_NAMES = (re.compile(r"tests-.+\.json"), re.compile(r"rust-tests-.+\.json"), re.compile(r"hardware-tests-.+\.json"))
+MONIKERS_REPORT = "rust-monikers.json"
+
+
+def discover(artifacts):
+    """What the ledger reads from the folder the ledger job downloads every evidence artifact into, one folder each:
+    {"catalog": [(rid, file)], "results": [file], "rust_list": [(rid, file)], "rust_monikers": file or None}, each list
+    sorted by path. A Rust gate leg's lists (one per pass) are under the target its folder names. Every leg made its
+    monikers report from the same Rust sources (each leg's proof is keyed on that tree), so the reports must be one file:
+    two that differ are refused, and so are test lists with no report, whose tests' requirements would be unknown."""
+    root = Path(artifacts)
+    if not root.is_dir():
+        raise Refused(f"{artifacts} is not the folder the artifacts were downloaded into")
+    files = sorted(path for path in root.rglob("*.json") if path.is_file())
+    catalogs = [(path.parent.name, path) for path in files if path.parent.parent.name == "test-catalogs"]
+    results_ = [path for path in files if any(pattern.fullmatch(path.name) for pattern in RESULT_NAMES)]
+    rust_lists, reports = [], []
+    for folder in sorted(path for path in root.iterdir() if path.is_dir() and path.name.startswith("evidence-rust-")):
+        leg = RUST_ARTIFACT.fullmatch(folder.name)
+        lists = sorted(folder.glob("*.nextest-list.json"))
+        if lists and leg is None:
+            raise Refused(f"{folder} holds test lists but names no target (evidence-rust-<rid>)")
+        rust_lists += [(leg["rid"], path) for path in lists]
+        if (folder / MONIKERS_REPORT).is_file():
+            reports.append(folder / MONIKERS_REPORT)
+    if any(report.read_bytes() != reports[0].read_bytes() for report in reports[1:]):
+        raise Refused("the Rust gate legs' monikers reports differ (" + ", ".join(str(r) for r in reports) + "), so their "
+                      "tests were read from different sources")
+    if rust_lists and not reports:
+        raise Refused("a Rust gate leg uploaded test lists but no rust-monikers.json, so its tests' requirements are "
+                      "unknown")
+    return {"catalog": catalogs, "results": results_, "rust_list": rust_lists,
+            "rust_monikers": reports[0] if reports else None}
+
+
+def first_run(runs, facts_):
+    """The first run that ran the method among this build's results: the earliest producing run and attempt (this run,
+    or the origin a reused result names), with the worst of its outcomes (failed, then passed-on-retry, then passed)
+    and each target's. None when no result says the method ran."""
+    groups = {}
+    for rid, outcome, origin in runs:
+        if outcome not in RAN:
+            continue
+        producer = (facts_["run"], facts_["attempt"]) if origin is None else (origin["run"], origin["attempt"])
+        groups.setdefault(producer, []).append((rid, outcome))
+    if not groups:
+        return None
+    (run, attempt), ran = min(groups.items(), key=lambda item: (item[0][0] or 0, item[0][1] or 0))
+    targets = {}
+    for rid, outcome in ran:
+        targets[rid] = test_results.worst([outcome] + ([targets[rid]] if rid in targets else []))
+    return {"attempt": attempt, "outcome": test_results.worst([outcome for _, outcome in ran]), "run": run,
+            "targets": dict(sorted(targets.items()))}
+
+
+# --- the ancestor -------------------------------------------------------------------------------------------------------
+
+# --- the ledger ---------------------------------------------------------------------------------------------------------
+
+def introduction(facts_, monikers=()):
+    """The build's facts as a method's introduction or removal. For a new method, the work narrows to the work lines of
+    one issue when its monikers all appear in that issue's line and in no other issue's (work_of)."""
+    found = {key: facts_[key] for key in ("attempt", "commit", "date", "pr", "run", "work")}
+    found["work"] = work_of(facts_["work"], monikers)
+    return found
+
+
+def work_of(work, monikers):
+    """The work lines a new test was added for: every line (source.work as it is) unless the test names monikers and
+    every one of them is among the requirements of the lines of exactly one issue, which are then the only lines kept.
+    A test with no monikers, or whose monikers span issues, name one no line lists, or fit two issues' lines, keeps the
+    full list: the build's work is never narrowed by a guess. The type stays a list of work lines."""
+    if not monikers or not isinstance(work, list):
+        return work
+    wanted = set(monikers)
+    fitting = [line for line in work if isinstance(line, dict) and wanted <= set(line.get("requirements") or ())]
+    issues = {line.get("issue") for line in fitting}
+    return fitting if len(issues) == 1 else work
+
+
+def entry(project, method, found, result, previous=None):
+    """One method's ledger entry: this build's catalog facts over the history it carries."""
+    previous = previous or {}
+    return {
+        "cases": sorted(result["cases"]) if result else [],
+        "first-run": previous.get("first-run"),
+        "introduced": previous.get("introduced"),
+        "introduced-unknown": previous.get("introduced-unknown"),
+        "kind": found["kind"],
+        "language": found["language"],
+        "method": method,
+        "monikers": sorted(found["monikers"]),
+        "previous-names": list(previous.get("previous-names") or []),
+        "project": project,
+        "removed": None,
+        "renamed-from": found["renamed-from"],
+        "targets": sorted(found["targets"]),
+    }
+
+
+def previous_names(former, renamed_from, project, method, language):
+    """The renamed test's previous-names (PROVISIONAL rule, until DeniceCloud approves it): the former entry's earlier
+    names and then the name it is renamed from (as its marker writes it), each name once, at its last use, oldest first,
+    and never the test's own current name (a Rust name also counts as the current one when it is the current path
+    qualified with its own binary's crate name). A to B to A gives A ["B"]; A to B to C gives C ["A", "B"]."""
+    own = {method} | ({f"{crate_name(project)}::{method}"} if language == "rust" and crate_name(project) else set())
+    names = [name for name in list(former.get("previous-names") or []) + [renamed_from] if name not in own]
+    return [name for i, name in enumerate(names) if name not in names[i + 1:]]
+
+
+def rename_scope(project, language):
+    """Where a test's previous name is looked up in its plain form: a C# test's among every former C# test (RenamedFrom
+    names a class and method, not a project); a Rust test's within its own test binary (the old path is a path within
+    the binary)."""
+    return ("rust", project) if language == "rust" else ("csharp",)
+
+
+def crate_name(binary):
+    """The Rust crate name a fully qualified RenamedFrom path starts with, from nextest's binary id: the package name
+    with - as _ for its library (denice-core: denice_core), the [[bin]] name for a binary (denice-entry::bin/denice-entry:
+    denice-entry), the file stem for an integration test (denice-entry::real_entry: real_entry). None for any other
+    target (an example or a bench)."""
+    package, separator, target = binary.partition("::")
+    if not separator:
+        return package.replace("-", "_")
+    if target.startswith("bin/"):
+        return target[len("bin/"):]
+    return None if "/" in target else target
+
+
+def renames(present, ancestor_tests, problems, gap=False):
+    """{(project, method): the ancestor entry's key it was renamed from, or None when the reference fails} for each
+    method new since the ancestor that names RenamedFrom, C# and Rust alike: the name must match exactly one former test,
+    which this build no longer has and no other method claims ("the previous name must match exactly one former test, a
+    wrong or ambiguous reference is rejected"). Its plain form is looked up in its scope (rename_scope); a Rust name may
+    also be fully qualified, <crate name>::<path within that binary> (crate_name), to name a test of another binary: a
+    crate name two former binaries share, or a name whose qualified and plain forms both match, is ambiguous. A method
+    the ancestor already has keeps its history whatever marker it still carries ("the marker may stay on later builds
+    without changing the history")."""
+    by_name, crates = {}, {}
+    for (project, method), old in ancestor_tests.items():
+        if old["removed"] is None:
+            by_name.setdefault((rename_scope(project, old.get("language")), method), []).append((project, method))
+            if old.get("language") == "rust" and crate_name(project) is not None:
+                crates.setdefault(crate_name(project), set()).add(project)
+    claimed, found = {}, {}
+    for key, method in sorted(present.items()):
+        name, old = method["renamed-from"], ancestor_tests.get(key)
+        if name is None or (old is not None and old["removed"] is None):
+            continue
+        what = f"{key[0]} {key[1]} names RenamedFrom {name!r}"
+        if name == UNAVAILABLE:
+            problems.append(f"{key[0]} {key[1]} has a RenamedFrom line the monikers report rejected, so its previous name "
+                            "is unknown")
+            found[key] = None
+            continue
+        matches = by_name.get((rename_scope(key[0], method["language"]), name), [])
+        crate, qualified, rest = name.partition("::")
+        binaries = sorted(crates.get(crate, ())) if method["language"] == "rust" and qualified else []
+        problem = None
+        if len(binaries) > 1:
+            problem = f"{what}, whose crate name {crate} names {len(binaries)} former test binaries ({', '.join(binaries)})"
+        elif binaries:
+            elsewhere = by_name.get((("rust", binaries[0]), rest), [])
+            if matches and elsewhere:
+                problem = (f"{what}, which matches a former test as a path within {key[0]} and another as a path within "
+                           f"{binaries[0]}")
+            matches = matches + elsewhere
+        if problem is None and any(match in present for match in matches):
+            problem = f"{what}, which this build still has"
+        if problem is None and not matches and gap:
+            found[key] = None  # the former name may have lived inside the gap: no date, and the gap is the problem
+            continue
+        if problem is None and len(matches) != 1:
+            problem = f"{what}, which matches {len(matches)} former tests, not exactly one"
+        if problem is not None:
+            problems.append(problem)
+            found[key] = None
+        else:
+            claimed.setdefault(matches[0], []).append(key)
+    for source, keys in claimed.items():
+        if len(keys) > 1:
+            problems.append(" and ".join(f"{k[0]} {k[1]}" for k in keys) + f" all name RenamedFrom {source[1]!r}")
+        for key in keys:
+            found[key] = source if len(keys) == 1 else None
+    return found
+
+
+def tracked_projects(git):
+    """The names of the C# projects the checkout tracks (git ls-files)."""
+    code, output = git_answer(git, "ls-files", "--", "*.csproj")
+    if code != 0:
+        raise Refused(f"git cannot list the projects in {git}")
+    return {Path(line).stem for line in output.splitlines()}
+
+
+def removable(project, language, present, catalogs_given, projects):
+    """Whether a method of the project that no catalog lists is removed: for Rust, a test list was read; for C#, the
+    project's catalog was read, or the project is gone from the checkout. A missing catalog never removes a method."""
+    if language == "rust":
+        return catalogs_given["rust"]
+    return any(p == project for p, _ in present) or project not in projects()
+
+
+def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, git, recovered):
+    """(document, problems)."""
+    problems = []
+    if gaps and not recovered:
+        raise Gap(gaps, facts_["commit"])
+    ancestor_tests = {}
+    if nearest is not None:
+        ancestor_tests = {(t["project"], t["method"]): t for t in nearest["ledger"]["tests"]}
+    history = GAP if gaps else ("ancestor" if nearest is not None else EXISTING)
+    renamed = renames(present, ancestor_tests, problems, bool(gaps)) if nearest is not None else {}
+    consumed = {old for old in renamed.values() if old is not None}
+    known = {}
+
+    def projects():
+        if "projects" not in known:
+            known["projects"] = tracked_projects(git)
+        return known["projects"]
+
+    tests = []
+    for key, found in sorted(present.items()):
+        result = outcomes.get(key)
+        old = ancestor_tests.get(key)
+        if old is not None and old["removed"] is None:
+            current = entry(*key, found, result, old)
+        elif key in renamed:
+            source = renamed[key]
+            if source is None:
+                current = entry(*key, found, result, {"introduced-unknown": GAP if gaps else UNRESOLVED})
+            else:
+                former = ancestor_tests[source]
+                current = entry(*key, found, result, former)
+                current["previous-names"] = previous_names(former, found["renamed-from"], *key, found["language"])
+        elif history == "ancestor":
+            current = entry(*key, found, result, {"introduced": introduction(facts_, sorted(found["monikers"]))})
+        else:
+            current = entry(*key, found, result, {"introduced-unknown": history})
+        # A first run is filled once, for a method whose introduction is known, and never over a gap: the method may
+        # have run first inside it.
+        if history == "ancestor" and current["introduced"] is not None and current["first-run"] is None:
+            current["first-run"] = first_run(result["runs"], facts_) if result else None
+        tests.append(current)
+    for key, old in sorted(ancestor_tests.items()):
+        if key in present or key in consumed:
+            continue
+        kept = dict(old)
+        if old["removed"] is None:
+            if not removable(key[0], old.get("language"), present, catalogs_given, projects):
+                problems.append(f"no catalog of {key[0]} was read, so {key[1]} is neither present nor removed; kept as "
+                                "the ancestor has it")
+            else:
+                kept["removed"] = UNAVAILABLE if gaps else introduction(facts_)
+                kept["targets"] = []
+        tests.append(kept)
+    for key in sorted(set(outcomes) - set(present)):
+        print(f"NOTE {key[0]} {key[1]} has a result but no catalog lists it", file=sys.stderr)
+    tests.sort(key=lambda t: (t["project"], t["method"]))
+    if gaps:
+        problems += [f"gap after recovery: {piece['text']}" for piece in gaps]
+    near = nearest["candidate"] if nearest else None
+    document = {
+        "ancestor": {"attempt": near["attempt"], "commit": near["commit"], "run": near["run"]} if near else None,
+        "commit": facts_["commit"],
+        "date": facts_["date"],
+        "gaps": [piece["text"] for piece in gaps] if recovered else [],
+        "history": history,
+        "refused": refused,
+        "run": {"attempt": facts_["attempt"], "id": facts_["run"]},
+        "schema": SCHEMA,
+        "tests": tests,
+    }
+    return document, problems
+
+
+def build(args):
+    if args.discover:
+        if args.artifacts is None or args.catalog or args.results or args.rust_list or args.rust_monikers:
+            raise Refused("--discover reads everything from --artifacts: give --artifacts and no --catalog, --results, "
+                          "--rust-list or --rust-monikers")
+        found = discover(args.artifacts)
+        args.catalog, args.results, args.rust_list = found["catalog"], found["results"], found["rust_list"]
+        args.rust_monikers = found["rust_monikers"]
+    facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
+    runs, oldest = read_candidates(args.candidates)
+    problems = []
+    rust_renames, rename_problems = read_renames(args.rust_monikers)
+    problems += rename_problems
+    present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list],
+                      read_monikers(args.rust_monikers), problems, rust_renames)
+    outcomes = results(args.results, args.artifacts)
+    nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
+                                           tool_check(args.git), first_parent_walk(args.git), oldest)
+    document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,
+                             {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered)
+    return document, problems + found
+
+
+# --- the candidates -----------------------------------------------------------------------------------------------------
+
+# --- the command line ---------------------------------------------------------------------------------------------------
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    writing = commands.add_parser("build", help="write test-ledger.json for this build")
+    writing.add_argument("--ci-record", required=True, help="this build's ci-record.json (its run and source parts)")
+    writing.add_argument("--candidates", required=True, action="append",
+                         help="a candidates file: GitHub's or the archive's (eng/ledger-history.py history or fetch)")
+    writing.add_argument("--catalog", nargs=2, action="append", default=[], metavar=("RID", "FILE"),
+                         help="a C# test assembly's catalog on a target")
+    writing.add_argument("--rust-list", nargs=2, action="append", default=[], metavar=("RID", "FILE"),
+                         help="a target's cargo nextest list JSON")
+    writing.add_argument("--rust-monikers", help="eng/rust-test-monikers.py's output")
+    writing.add_argument("--results", action="append", default=[], help="a tests-<rid>.json or rust-tests-<rid>.json")
+    writing.add_argument("--artifacts", help="the folder the --results files' artifacts were downloaded into, each "
+                                             "artifact a folder of its own (required with --results)")
+    writing.add_argument("--discover", action="store_true",
+                         help="read the catalogs, results, Rust test lists and monikers report from --artifacts (discover)")
+    writing.add_argument("--recovered", action="store_true", help="the gap was recovered once; assign no date over one")
+    writing.add_argument("--gaps", help="on a gap (exit 3), the gaps file to write for recovery: each piece's kind, the "
+                                        "attempts and commits to recover, and its sentence")
+    writing.add_argument("--out", required=True)
+    writing.add_argument("--git", default=str(ROOT), help="the checkout whose history decides ancestry")
+    args = parser.parse_args(argv)
+    try:
+        document, problems = build(args)
+    except Gap as stopped:
+        for piece in stopped.pieces:
+            print(gap_line(piece), file=sys.stderr)
+        if args.gaps:
+            history.write_json(args.gaps, {"gaps": stopped.pieces, "head": stopped.head, "schema": SCHEMA})
+        print("::error::test-ledger: the history has a gap; recover it once, then run again with --recovered",
+              file=sys.stderr)
+        return 3
+    except (Refused, history.Refused) as error:
+        print(f"::error::test-ledger: {error}", file=sys.stderr)
+        return 2
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    coverage_record.write(args.out, document)
+    for line in problems:
+        print(f"::error::test-ledger: {line}", file=sys.stderr)
+    print(f"test-ledger: wrote {args.out}: {len(document['tests'])} methods, history {document['history']}",
+          file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

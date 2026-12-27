@@ -1,0 +1,64 @@
+# The names a denice-work block may use. CI reads this file from the base branch of a pull request, never from the
+# pull request's own head, so a change that adds a name here and uses it in an issue cannot approve itself: the name
+# counts only after the change to this file has merged. A Denice administrator signs off each addition: .github/CODEOWNERS
+# names the administrator as this file's owner, which asks for the administrator's review on every change to it. The
+# review blocks the merge only where a branch's rules turn on "Require review from Code Owners".
+version: 1
+
+# The six AIOS guarantees (requirement guarantee-scope; The Adaptive AI Enterprise, chapter 8).
+guarantees:
+  - Measure operations
+  - Record decisions
+  - Evaluate policy
+  - No bypass
+  - Verify identity
+  - Preserve recovery
+
+# Bain's 30 consumer Elements of Value (Almquist, Senior and Bloch, "The Elements of Value", Harvard Business Review,
+# September 2016). A benefit names one of these and explains, in the author's own words, how the Feature delivers it.
+elements:
+  functional:
+    - Saves time
+    - Simplifies
+    - Makes money
+    - Reduces risk
+    - Organizes
+    - Integrates
+    - Connects
+    - Reduces effort
+    - Avoids hassles
+    - Reduces cost
+    - Quality
+    - Variety
+    - Sensory appeal
+    - Informs
+  emotional:
+    - Reduces anxiety
+    - Rewards me
+    - Nostalgia
+    - Design/aesthetics
+    - Badge value
+    - Wellness
+    - Therapeutic value
+    - Fun/entertainment
+    - Attractiveness
+    - Provides access
+  life changing:
+    - Provides hope
+    - Self-actualization
+    - Motivation
+    - Heirloom
+    - Affiliation/belonging
+  social impact:
+    - Self-transcendence
+
+classifications:
+  - AIOS Guarantee
+  - Platform
+  - Obvious feature
+  - User benefit
+
+systems:
+  - macOS
+  - Windows
+  - Linux

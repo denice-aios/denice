@@ -3,8 +3,9 @@
 # (the store folder, relative to this workspace, is fixed here, so every pass, with or without cargo-llvm-cov, writes it
 # there); eng/rust-checks.sh saves it beside that run's test list before the next run replaces it.
 #
-# The report holds each test's result and attempts only, never its output: per-test results are joined from the list
-# and this report, raw runner output is not published, and a failing test's output is already in the job's log.
+# The report stores no test's captured output (no system-out or system-err): per-test results are joined from the list
+# and the report's results and attempts only, and a failing test's output is already in the job's log. A failing test's
+# <failure> element still carries nextest's description of the failure (its panic message); nothing reads it.
 [store]
 dir = "target/nextest"
 

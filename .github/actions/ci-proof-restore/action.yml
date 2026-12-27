@@ -1,7 +1,9 @@
 name: Restore a reused unit's artifact
 description: >
   Republishes one artifact a reused proof recorded (from the run that passed) under the same name in this run, so the
-  jobs that consume it download it exactly as if its unit had run here.
+  jobs that consume it download it exactly as if its unit had run here, with origin.json naming the run that made it.
+  It takes exactly the artifact the plan pinned (.github/actions/ci-proof-plan/plan.py Pins): that id, only while
+  GitHub still records it as that name from that run with that SHA-256 digest, and only bytes that hash to it.
 inputs:
   name:
     description: The artifact name.
@@ -9,18 +11,75 @@ inputs:
   run-id:
     description: The run whose proof recorded it.
     required: true
+  artifact-id:
+    description: The artifact's id, as the plan pinned it (made by the proof's own run and attempt).
+    required: true
+  digest:
+    description: The artifact's digest as GitHub recorded it at upload (sha256:<hex>), as the plan pinned it.
+    required: true
   github-token:
     description: Token with actions:read.
     required: true
+  origin-run:
+    description: >-
+      The run that produced the artifact (the proof's), for an artifact .github/ci-units.yml marks `origin: true`; empty
+      for the others, which stay exactly as produced. With origin-attempt and origin-sha it becomes origin.json.
+    required: false
+    default: ''
+  origin-attempt:
+    description: The attempt of origin-run that produced the artifact.
+    required: false
+    default: ''
+  origin-sha:
+    description: The commit origin-run built.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
+    # The plan pinned the artifact from the artifacts API; between the plan and here GitHub must still record it, live,
+    # under the same name, from the same run, with the same digest.
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ID: ${{ inputs.artifact-id }}
+        NAME: ${{ inputs.name }}
+        RUN: ${{ inputs.run-id }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        record="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID" \
+          --jq '[.name, (.workflow_run.id | tostring), (.digest // ""), (.expired | tostring)] | @tsv')"
+        IFS=$'\t' read -r name run digest expired <<< "$record"
+        if [ "$name" != "$NAME" ] || [ "$run" != "$RUN" ] || [ "$digest" != "$DIGEST" ] || [ "$expired" != false ]; then
+          echo "::error::artifact $ID is $name from run $run with digest ${digest:-none} (expired: $expired), not the pinned $NAME from run $RUN with $DIGEST"
+          exit 1
+        fi
+    # By id, so no other artifact of the same name (another attempt's) can be taken; download-artifact refuses bytes
+    # that do not hash to GitHub's recorded digest.
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: ${{ inputs.name }}
+        artifact-ids: ${{ inputs.artifact-id }}
         run-id: ${{ inputs.run-id }}
         github-token: ${{ inputs.github-token }}
+        digest-mismatch: error
         path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
+    # origin.json at the artifact's root names the run, attempt and commit that produced its files, so its readers (the
+    # coverage record, the release record, evidence.zip) can tell a restored artifact from one this run made. An
+    # artifact restored again keeps the origin.json it already carries: that names the run that first produced it.
+    - shell: bash
+      env:
+        ORIGIN_RUN: ${{ inputs.origin-run }}
+        ORIGIN_ATTEMPT: ${{ inputs.origin-attempt }}
+        ORIGIN_SHA: ${{ inputs.origin-sha }}
+        TARGET: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        if [ -n "$ORIGIN_RUN" ] && [ ! -f "$TARGET/origin.json" ]; then
+          jq -nce --argjson run "$ORIGIN_RUN" --argjson attempt "$ORIGIN_ATTEMPT" --arg sha "$ORIGIN_SHA" \
+            'if ($run|type) == "number" then {run: $run, attempt: $attempt, sha: $sha} else error("the origin names no run: \($run)") end' \
+            > "$TARGET/origin.json"
+        fi
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.name }}

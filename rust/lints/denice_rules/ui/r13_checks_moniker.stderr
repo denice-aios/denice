@@ -1,0 +1,58 @@
+error: "tabs-r3, tabs-r4" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:15:1
+   |
+LL | /// Checks: tabs-r3, tabs-r4
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(r13_checks_moniker_format)]` on by default
+
+error: "Tabs_R3" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:19:1
+   |
+LL | /// Checks: Tabs_R3
+   | ^^^^^^^^^^^^^^^^^^^
+
+error: "tabs" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:23:1
+   |
+LL | /// Checks: tabs
+   | ^^^^^^^^^^^^^^^^
+
+error: "tabs-r" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:27:1
+   |
+LL | /// Checks: tabs-r
+   | ^^^^^^^^^^^^^^^^^^
+
+error: "tabs--r3" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:31:1
+   |
+LL | /// Checks: tabs--r3
+   | ^^^^^^^^^^^^^^^^^^^^
+
+error: "-r3" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:32:1
+   |
+LL | /// Checks: -r3
+   | ^^^^^^^^^^^^^^^
+
+error: "" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:36:1
+   |
+LL | /// Checks:
+   | ^^^^^^^^^^^
+
+error: "tabs r3" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:40:1
+   |
+LL | #[doc = "Checks: tabs r3"]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: "TABS-R3" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.
+  --> $DIR/r13_checks_moniker.rs:47:1
+   |
+LL | /// Checks: TABS-R3
+   | ^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 9 previous errors
+

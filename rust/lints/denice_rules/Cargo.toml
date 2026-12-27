@@ -1,7 +1,7 @@
 [package]
 name = "denice_rules"
 version = "0.1.0"
-description = "Denice's custom Rust rules R1-R12 (rust/RULES.md), the counterparts of the C# analyzers."
+description = "Denice's custom Rust rules R1-R13 (rust/RULES.md), the counterparts of the C# analyzers."
 edition = "2024"
 license = "MIT"
 authors = ["Denice.ai"]
