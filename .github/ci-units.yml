@@ -42,6 +42,15 @@
 # hardware results are pinned on every run (plan.py `hardware`), which the ledger and record jobs read in place
 # (.github/actions/ci-proof-read), and restored only for a release, which carries each one it used with its run and
 # attempt (eng/work/release.py hardware_entries).
+#
+# A unit's key holds the source (every tracked file but .github/, docs/, design/ and *.md; a Rust gate leg's: rust/), its
+# job's definition with each local action and called workflow it uses, and its `paths:`. So `paths:` names each file
+# outside those that the job's actions run or import and whose change changes what the unit proves. The test legs
+# (macos, windows, linux and target-tests) restore a test project's results from an earlier proof in place of running it
+# (.github/actions/ci-test-reuse/reuse.py) when the proof lookup (.github/actions/ci-proof-plan/proofs.py, Lookup and the
+# project's key) finds one: the leg's proof then holds those results, so the lookup is part of what it proves. The eng/
+# files their actions run are in the source already. How a proof is saved (.github/actions/ci-proof-save and the
+# eng/ci-record.py newest it runs) is not what the unit proves, so no key names it.
 - id: macos/osx-arm64
   job: macos
   matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
@@ -49,6 +58,7 @@
   stages: [fast, dev, main]
   signs: true
   version: true
+  paths: &test-reuse-inputs [.github/actions/ci-proof-plan/proofs.py]
   artifacts:
     - {name: coverage-osx-arm64, for: coverage/osx-arm64, origin: true}
     - {name: evidence-macos-osx-arm64, for: release, origin: true, ledger: true, attempt: true}
@@ -59,6 +69,7 @@
   gate: true
   stages: [fast, dev, main]
   version: true
+  paths: *test-reuse-inputs
   artifacts:
     - {name: coverage-osx-x64, for: coverage/osx-x64, origin: true}
     - {name: evidence-macos-osx-x64, for: release, origin: true, ledger: true, attempt: true}
@@ -67,6 +78,7 @@
   gate: true
   signs: true
   version: true
+  paths: *test-reuse-inputs
   artifacts:
     - {name: coverage-win-x64, for: coverage/win-x64, origin: true}
     - {name: evidence-windows, for: release, origin: true, ledger: true, attempt: true}
@@ -90,6 +102,7 @@
   gate: true
   signs: true
   version: true
+  paths: *test-reuse-inputs
   upstream: [linux-media/linux-x64, linux-media/linux-arm64]
   artifacts:
     - {name: coverage-linux-arm64, for: coverage/linux-arm64, origin: true}
@@ -100,6 +113,7 @@
   matrix: {rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
+  paths: *test-reuse-inputs
   artifacts:
     - {name: coverage-win-arm64, for: coverage/win-arm64, origin: true}
     - {name: evidence-win-arm64, for: release, origin: true, ledger: true, attempt: true}
@@ -108,6 +122,7 @@
   matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
+  paths: *test-reuse-inputs
   artifacts:
     - {name: coverage-linux-x64, for: coverage/linux-x64, origin: true}
     - {name: evidence-linux-x64, for: release, origin: true, ledger: true, attempt: true}
@@ -140,7 +155,9 @@
 # Separate Rust proofs per runtime identifier (RID). The proof key includes the matrix, the rust/ tree,
 # the inputs below and the files outside rust/ reported by Cargo. A test reads loader-protocol.json at runtime. The gate
 # also runs the per-test results scripts, whose output its proof's artifact keeps, so they and every file they import
-# are inputs too (eng/rust-test-monikers.py, eng/rust-test-results.py and their imports).
+# are inputs too (eng/rust-test-monikers.py, eng/rust-test-results.py and their imports). Its tools come from
+# .github/actions/install-pinned-rust, which runs eng/devsetup.sh (eng/devsetup.ps1 on Windows), and they from
+# eng/install-cargo-tool.sh and eng/download-pinned.sh at the eng/dev-tools.json pins, so those are inputs too.
 - id: rust-gate/osx-arm64
   job: rust-gate
   matrix: {rid: osx-arm64, runner: macos-latest}
@@ -148,7 +165,7 @@
   stages: [fast, dev, main]
   source: rust
   paths: &rust-inputs [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json,
-                       eng/rust-test-monikers.py, eng/rust-test-results.py, eng/test-results.py, eng/rerun-unstable-tests.py,
+                       eng/install-cargo-tool.sh, eng/download-pinned.sh, eng/rust-test-monikers.py, eng/rust-test-results.py, eng/test-results.py, eng/rerun-unstable-tests.py,
                        eng/coverage_record.py, eng/ledger-history.py, eng/work/workitem.py,
                        .github/actions/ci-proof-plan/yaml_tool.py]
   artifacts:

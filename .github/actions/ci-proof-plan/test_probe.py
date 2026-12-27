@@ -854,6 +854,43 @@ class PullRequestLine(unittest.TestCase):
         with self.assertRaises(RequestError):
             self.plan(PR_BODY="CI: +mac")
 
+    def test_a_key_holds_what_its_job_s_actions_import_from_outside_their_folders(self):
+        """The files a job's actions run or import from outside their own folders, named in the unit's `paths:`
+        (.github/ci-units.yml), are in its key. A change to the proof lookup that ci-test-reuse restores a test project's
+        results through (proofs.py) changes the key of each unit whose job uses ci-test-reuse, and of the units
+        downstream of those; a change to a script install-pinned-rust runs through eng/devsetup.sh changes the key of each
+        unit whose job uses install-pinned-rust and whose source is narrowed to a folder (the Rust gate legs: every other
+        unit's source holds eng/ already). A file no unit names changes no key."""
+        real = plan.obj
+
+        def changed_keys(path):
+            with patch.object(plan, "obj", side_effect=lambda name: "changed" if name == path else real(name)):
+                after = self.plan()["keys"]
+            return {uid for uid, key in after.items() if key != before[uid]}
+
+        def users(action, narrowed=False):
+            """The units whose job uses the action (only those with a `source:` folder when `narrowed`), with every
+            unit downstream of them."""
+            workflow = load_yaml(str(ROOT / ".github/workflows/ci.yml"))
+            jobs = {job for job, block in workflow["jobs"].items() for step in block.get("steps") or []
+                    if step.get("uses") == f"./.github/actions/{action}"}
+            found = {unit["id"] for unit in self.catalog if unit["job"] in jobs and (not narrowed or "source" in unit)}
+            while grown := {unit["id"] for unit in self.catalog if found & set(unit.get("upstream", []))} - found:
+                found |= grown
+            return found
+
+        with patch.object(plan, "obj", side_effect=real):
+            before = self.plan()["keys"]
+        test_legs = users("ci-test-reuse")
+        self.assertTrue({"macos/osx-arm64", "windows", "linux", "target-tests/linux-x64", "coverage/win-x64"} <= test_legs)
+        self.assertEqual(changed_keys(".github/actions/ci-proof-plan/proofs.py"), test_legs)
+        rust_legs = users("install-pinned-rust", narrowed=True)
+        self.assertEqual(rust_legs, {unit["id"] for unit in self.catalog if unit["job"] == "rust-gate"})
+        for path in ("eng/install-cargo-tool.sh", "eng/download-pinned.sh"):
+            with self.subTest(path=path):
+                self.assertEqual(changed_keys(path), rust_legs)
+        self.assertEqual(changed_keys("eng/unrelated.sh"), set())
+
 
 class GraphicsWorkflow(unittest.TestCase):
     """desktop-capability.yml: a recording-only GPU job and an empty requested test selection."""
