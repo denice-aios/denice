@@ -35,9 +35,10 @@ Commands:
       the ledger job downloads every evidence artifact into, one folder each (discover): each C# catalog at
       test-catalogs/<rid>/*.json; each tests-*.json and rust-tests-*.json (never a GPU hardware run's: those come from
       the plan, --plan-units and --plan-hardware, hardware_results); each Rust gate leg's
-      test lists, evidence-rust-<rid>/<pass>.nextest-list.json (win-arm64 has two: msvc and rust-lld), under the target its
-      folder names; and the monikers report every leg made from the same Rust sources, evidence-rust-<rid>/
-      rust-monikers.json, which must be one file in all of them.
+      test lists, evidence-rust-<rid>-<attempt>/<pass>.nextest-list.json (win-arm64 has two: msvc and rust-lld), under
+      the target its folder names; and the monikers report every leg made from the same Rust sources,
+      evidence-rust-<rid>-<attempt>/rust-monikers.json, which must be one file in all of them. Of each leg's
+      evidence-rust-<rid>-<attempt> folders only the newest up to this run's attempt is read (attempts_read).
 
       With --plan-units and --plan-hardware (the plan job's outputs) it also reads the GPU hardware runs' results the
       plan names (hardware_results): a GPU unit run here, its own upload; a reused one, its proof's pinned artifact as
@@ -299,20 +300,28 @@ def methods(catalogs, rust_lists, monikers, problems, rust_renames=None):
     return found
 
 
+def attempts_read(folder, attempt):
+    """{entry: the attempt that uploaded it, or None}: the entries of `folder` (the downloaded artifacts, one folder
+    each) that attempt `attempt` reads (eng/ci-record.py entries_read: of an artifact each attempt uploads as
+    <name>-<attempt>, the newest up to this attempt). Refused when the run record names no attempt."""
+    if type(attempt) is not int:
+        raise Refused(f"the run record names no attempt ({attempt!r}), so this attempt's artifacts under {folder} cannot "
+                      "be told from another attempt's")
+    return ci_record.entries_read([path.name for path in Path(folder).iterdir()], attempt)
+
+
 def this_attempts_inputs(args, facts_):
-    """(catalogs, results, uploaded): the --catalog and --results inputs this attempt reads, and {artifact folder:
-    origin} for each one an earlier attempt of this run uploaded. Each attempt uploads a leg's evidence as
-    <name>-<attempt> (`attempt: true`, .github/ci-units.yml) and the job downloads every attempt's: an input in a folder
-    under --artifacts that eng/ci-record.py entries_read does not select (an earlier upload of a leg rerun since, or a
-    later attempt's) is left out, and a kept <name>-<n> without origin.json is attempt n's of this run (results). A file
-    outside --artifacts (a catalog given on its own) is kept."""
+    """(catalogs, results, rust lists, monikers report, uploaded): the --catalog, --results, --rust-list and
+    --rust-monikers inputs this attempt reads, and {artifact folder: origin} for each one an earlier attempt of this run
+    uploaded. Each attempt uploads a leg's evidence as <name>-<attempt> (`attempt: true`, .github/ci-units.yml) and the
+    job downloads every attempt's: an input in a folder under --artifacts that attempts_read does not select (an earlier
+    upload of a leg rerun since, or a later attempt's) is left out (a monikers report left out is None), and a kept
+    <name>-<n> without origin.json is attempt n's of this run (results). A file outside --artifacts (a catalog given on
+    its own) is kept."""
     folder = Path(args.artifacts) if args.artifacts else None
     if folder is None or not folder.is_dir():
-        return args.catalog, args.results, {}
-    if type(facts_["attempt"]) is not int:
-        raise Refused(f"the run record names no attempt ({facts_['attempt']!r}), so this attempt's artifacts under "
-                      f"{folder} cannot be told from another attempt's")
-    read = ci_record.entries_read([path.name for path in folder.iterdir()], facts_["attempt"])
+        return args.catalog, args.results, args.rust_list, args.rust_monikers, {}
+    read = attempts_read(folder, facts_["attempt"])
 
     def kept(path):
         try:
@@ -321,7 +330,9 @@ def this_attempts_inputs(args, facts_):
             return True
     uploaded = {name: history.origin(facts_["run"], n, facts_["commit"]) for name, n in read.items()
                 if n is not None and n != facts_["attempt"]}
-    return [c for c in args.catalog if kept(c[1])], [path for path in args.results if kept(path)], uploaded
+    monikers_ = args.rust_monikers if args.rust_monikers is None or kept(args.rust_monikers) else None
+    return ([c for c in args.catalog if kept(c[1])], [path for path in args.results if kept(path)],
+            [listed for listed in args.rust_list if kept(listed[1])], monikers_, uploaded)
 
 
 def results(paths, artifacts=None, uploaded=None):
@@ -355,31 +366,37 @@ def results(paths, artifacts=None, uploaded=None):
 
 
 # The ledger job's layout (ci.yml, the ledger job): every evidence artifact downloaded into a folder of its own. A Rust gate
-# leg's artifact is evidence-rust-<rid> (eng/rust-checks.sh writes its files at the artifact's root).
-RUST_ARTIFACT = re.compile(r"evidence-rust-(?P<rid>(?:osx|win|linux)-(?:x64|arm64))")
+# leg's artifact is evidence-rust-<rid>-<attempt> (eng/rust-checks.sh writes its files at the artifact's root), named as
+# the run record reads it (eng/ci-record.py RUST_ARTIFACT).
+RUST_ARTIFACT = ci_record.RUST_ARTIFACT
 # The GPU hardware runs' results are never found by name: build reads the ones the plan names (hardware_results).
 RESULT_NAMES = (re.compile(r"tests-.+\.json"), re.compile(r"rust-tests-.+\.json"))
 MONIKERS_REPORT = "rust-monikers.json"
 
 
-def discover(artifacts):
+def discover(artifacts, attempt):
     """What the ledger reads from the folder the ledger job downloads every evidence artifact into, one folder each:
     {"catalog": [(rid, file)], "results": [file], "rust_list": [(rid, file)], "rust_monikers": file or None}, each list
-    sorted by path. A Rust gate leg's lists (one per pass) are under the target its folder names. Every leg made its
-    monikers report from the same Rust sources (each leg's proof is keyed on that tree), so the reports must be one file:
-    two that differ are refused, and so are test lists with no report, whose tests' requirements would be unknown."""
+    sorted by path. A Rust gate leg's lists (one per pass) are under the target its folder names; each attempt uploads a
+    leg's evidence as evidence-rust-<rid>-<attempt>, and only the newest up to `attempt` is read (attempts_read). Every
+    leg made its monikers report from the same Rust sources (each leg's proof is keyed on that tree), so the reports must
+    be one file: two that differ are refused, and so are test lists with no report, whose tests' requirements would be
+    unknown. The catalogs and results of every folder are given; build leaves out another attempt's
+    (this_attempts_inputs)."""
     root = Path(artifacts)
     if not root.is_dir():
         raise Refused(f"{artifacts} is not the folder the artifacts were downloaded into")
+    read = attempts_read(root, attempt)
     files = sorted(path for path in root.rglob("*.json") if path.is_file())
     catalogs = [(path.parent.name, path) for path in files if path.parent.parent.name == "test-catalogs"]
     results_ = [path for path in files if any(pattern.fullmatch(path.name) for pattern in RESULT_NAMES)]
     rust_lists, reports = [], []
-    for folder in sorted(path for path in root.iterdir() if path.is_dir() and path.name.startswith("evidence-rust-")):
+    for folder in sorted(path for path in root.iterdir()
+                         if path.is_dir() and path.name.startswith("evidence-rust-") and path.name in read):
         leg = RUST_ARTIFACT.fullmatch(folder.name)
         lists = sorted(folder.glob("*.nextest-list.json"))
         if lists and leg is None:
-            raise Refused(f"{folder} holds test lists but names no target (evidence-rust-<rid>)")
+            raise Refused(f"{folder} holds test lists but names no target and attempt (evidence-rust-<rid>-<attempt>)")
         rust_lists += [(leg["rid"], path) for path in lists]
         if (folder / MONIKERS_REPORT).is_file():
             reports.append(folder / MONIKERS_REPORT)
@@ -713,11 +730,12 @@ def build(args, github=None):
         if args.artifacts is None or args.catalog or args.results or args.rust_list or args.rust_monikers:
             raise Refused("--discover reads everything from --artifacts: give --artifacts and no --catalog, --results, "
                           "--rust-list or --rust-monikers")
-        found = discover(args.artifacts)
+    facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
+    if args.discover:
+        found = discover(args.artifacts, facts_["attempt"])
         args.catalog, args.results, args.rust_list = found["catalog"], found["results"], found["rust_list"]
         args.rust_monikers = found["rust_monikers"]
-    facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
-    args.catalog, args.results, uploaded = this_attempts_inputs(args, facts_)
+    args.catalog, args.results, args.rust_list, args.rust_monikers, uploaded = this_attempts_inputs(args, facts_)
     runs, oldest = read_candidates(args.candidates)
     problems = []
     rust_renames, rename_problems = read_renames(args.rust_monikers)

@@ -729,9 +729,9 @@ COSIGN = shutil.which("cosign")
 
 LINUX_ONLY = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
 # The agreed evidence of #410's approved exception, as its finishing pull request names it, and that file in CI's run.
-EXCEPTION_EVIDENCE = (f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json "
+EXCEPTION_EVIDENCE = (f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-linux-arm64/rust-coverage-linux-arm64.json "
                       f"sha256:{'7' * 64}")
-EXCEPTION_FILE = ("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007)
+EXCEPTION_FILE = ("evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", 51200000007)
 KEEP_BODY = """Keep the scroll position
 
 Work:
@@ -1047,10 +1047,10 @@ class UatRecordings(unittest.TestCase):
     def test_an_approved_exception_whose_evidence_is_gone_changed_or_unnamed_fails(self):
         for name, line, files, wanted in (
                 ("gone", EXCEPTION_EVIDENCE, {},
-                 "#410: the agreed evidence evidence-rust-Linux/rust-coverage-linux-arm64.json (run 51200000007, attempt "
-                 "1) cannot be used: run 51200000007 has no live artifact evidence-rust-Linux."),
+                 "#410: the agreed evidence evidence-rust-linux-arm64/rust-coverage-linux-arm64.json (run 51200000007, attempt "
+                 "1) cannot be used: run 51200000007 has no live artifact evidence-rust-linux-arm64."),
                 ("changed", EXCEPTION_EVIDENCE, {EXCEPTION_FILE: "8" * 64},
-                 f"#410: evidence-rust-Linux/rust-coverage-linux-arm64.json in run 51200000007 has sha256:{'8' * 12}…, "
+                 f"#410: evidence-rust-linux-arm64/rust-coverage-linux-arm64.json in run 51200000007 has sha256:{'8' * 12}…, "
                  f"not the named sha256:{'7' * 12}…."),
                 ("unnamed", None, {EXCEPTION_FILE: "7" * 64}, "#410: the approved exception needs its agreed evidence")):
             with self.subTest(name):

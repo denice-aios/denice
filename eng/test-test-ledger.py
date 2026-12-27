@@ -320,40 +320,44 @@ class Discovery(unittest.TestCase):
     inputs there (test-ledger.py discover): the step is a single call."""
 
     @staticmethod
-    def lay_out(root, legs=(("linux-x64", ("coverage",)),), reports=None):
-        """The ledger job's folder for build B: each .NET leg's evidence-<rid> artifact (its catalog under
-        test-catalogs/<rid>/ and its tests-<rid>.json), and each Rust gate leg's evidence-rust-<rid> artifact with one
-        test list per pass and its monikers report (reports: {rid: bytes}; by default the same report in every leg)."""
+    def lay_out(root, legs=(("linux-x64", ("coverage",)),), reports=None, attempt=1):
+        """The ledger job's folder for build B, as attempt `attempt` uploaded it: each .NET leg's evidence-<rid>-<attempt>
+        artifact (its catalog under test-catalogs/<rid>/ and its tests-<rid>.json), and each Rust gate leg's
+        evidence-rust-<rid>-<attempt> artifact with one test list per pass and its monikers report (reports: {rid: bytes};
+        by default the same report in every leg)."""
         files = FIXTURE / "B"
         for rid in TARGETS:
-            evidence = root / f"evidence-{rid}"
+            evidence = root / f"evidence-{rid}-{attempt}"
             (evidence / "test-catalogs" / rid).mkdir(parents=True)
             shutil.copy(files / f"catalog-{P}-{rid}.json", evidence / "test-catalogs" / rid / f"{P}.json")
             shutil.copy(files / f"tests-{rid}.json", evidence / f"tests-{rid}.json")
         report = json.dumps(rust_test_monikers.read(FIXTURE / "rust")).encode()
         for rid, passes in legs:
-            leg = root / f"evidence-rust-{rid}"
+            leg = root / f"evidence-rust-{rid}-{attempt}"
             leg.mkdir()
             for name in passes:
                 shutil.copy(files / "nextest-list-linux-x64.json", leg / f"{name}.nextest-list.json")
             body = report if reports is None else reports.get(rid)
             if body is not None:
                 (leg / "rust-monikers.json").write_bytes(body)
-        shutil.copy(files / "rust-tests-linux-x64.json", root / "evidence-rust-linux-x64" / "rust-tests-linux-x64.json")
+        if any(rid == "linux-x64" for rid, _ in legs):
+            shutil.copy(files / "rust-tests-linux-x64.json",
+                        root / f"evidence-rust-linux-x64-{attempt}" / "rust-tests-linux-x64.json")
         return report
 
     def test_a_two_pass_win_arm64_leg_gives_both_lists_under_its_target(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             self.lay_out(root, legs=(("linux-x64", ("coverage",)), ("win-arm64", ("msvc", "rust-lld"))))
-            found = ledger.discover(root)
+            found = ledger.discover(root, 1)
         self.assertEqual([(rid, path.relative_to(root).as_posix()) for rid, path in found["rust_list"]],
-                         [("linux-x64", "evidence-rust-linux-x64/coverage.nextest-list.json"),
-                          ("win-arm64", "evidence-rust-win-arm64/msvc.nextest-list.json"),
-                          ("win-arm64", "evidence-rust-win-arm64/rust-lld.nextest-list.json")])
-        self.assertEqual(found["rust_monikers"].relative_to(root).as_posix(), "evidence-rust-linux-x64/rust-monikers.json")
+                         [("linux-x64", "evidence-rust-linux-x64-1/coverage.nextest-list.json"),
+                          ("win-arm64", "evidence-rust-win-arm64-1/msvc.nextest-list.json"),
+                          ("win-arm64", "evidence-rust-win-arm64-1/rust-lld.nextest-list.json")])
+        self.assertEqual(found["rust_monikers"].relative_to(root).as_posix(),
+                         "evidence-rust-linux-x64-1/rust-monikers.json")
         self.assertEqual([(rid, path.relative_to(root).as_posix()) for rid, path in found["catalog"]],
-                         [(rid, f"evidence-{rid}/test-catalogs/{rid}/{P}.json") for rid in TARGETS])
+                         [(rid, f"evidence-{rid}-1/test-catalogs/{rid}/{P}.json") for rid in TARGETS])
         self.assertEqual(sorted(path.name for path in found["results"]),
                          ["rust-tests-linux-x64.json", "tests-linux-x64.json", "tests-win-x64.json"])
 
@@ -362,7 +366,7 @@ class Discovery(unittest.TestCase):
             root = Path(folder)
             self.lay_out(root, reports={})
             with self.assertRaisesRegex(ledger.Refused, "no rust-monikers.json"):
-                ledger.discover(root)
+                ledger.discover(root, 1)
 
     def test_legs_whose_monikers_reports_differ_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -371,7 +375,7 @@ class Discovery(unittest.TestCase):
             self.lay_out(root, legs=(("linux-x64", ("coverage",)), ("win-arm64", ("msvc", "rust-lld"))),
                          reports={"linux-x64": report, "win-arm64": report + b"\n"})
             with self.assertRaisesRegex(ledger.Refused, "monikers reports differ"):
-                ledger.discover(root)
+                ledger.discover(root, 1)
 
     def test_one_report_left_out_by_a_leg_is_still_the_one_report(self):
         """A leg that uploaded no report (a restored older artifact) does not hide the others' one report."""
@@ -379,18 +383,45 @@ class Discovery(unittest.TestCase):
             root = Path(folder)
             report = self.lay_out(root, legs=(("linux-x64", ("coverage",)), ("win-x64", ("coverage",))),
                                   reports={"linux-x64": json.dumps(rust_test_monikers.read(FIXTURE / "rust")).encode()})
-            found = ledger.discover(root)
+            found = ledger.discover(root, 1)
             self.assertEqual(found["rust_monikers"].read_bytes(), report)
         self.assertEqual([rid for rid, _ in found["rust_list"]], ["linux-x64", "win-x64"])
 
     def test_no_rust_artifacts_give_no_lists_and_no_report(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            self.lay_out(root, legs=(("linux-x64", ()),), reports={})
-            shutil.rmtree(root / "evidence-rust-linux-x64")
-            found = ledger.discover(root)
+            self.lay_out(root, legs=(), reports={})
+            found = ledger.discover(root, 1)
         self.assertEqual((found["rust_list"], found["rust_monikers"]), ([], None))
         self.assertEqual(len(found["catalog"]), len(TARGETS))
+
+    def test_each_rust_leg_s_newest_attempt_up_to_this_one_is_read(self):
+        """Each attempt uploads a leg's evidence as evidence-rust-<rid>-<attempt>: attempt 2 reads linux-x64's attempt 2
+        upload (rerun), win-arm64's attempt 1 upload (not rerun), and neither attempt 1's linux-x64 lists nor attempt 3's,
+        whose monikers report differs and would be refused if it were read."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            report = self.lay_out(root, legs=(("linux-x64", ("coverage", "stale")), ("win-arm64", ("msvc", "rust-lld"))))
+            self.lay_out(root, legs=(("linux-x64", ("coverage",)),), attempt=2)
+            self.lay_out(root, legs=(("linux-x64", ("later",)),), reports={"linux-x64": report + b"\n"}, attempt=3)
+            found = ledger.discover(root, 2)
+            self.assertEqual(found["rust_monikers"].read_bytes(), report)
+        self.assertEqual([(rid, path.relative_to(root).as_posix()) for rid, path in found["rust_list"]],
+                         [("linux-x64", "evidence-rust-linux-x64-2/coverage.nextest-list.json"),
+                          ("win-arm64", "evidence-rust-win-arm64-1/msvc.nextest-list.json"),
+                          ("win-arm64", "evidence-rust-win-arm64-1/rust-lld.nextest-list.json")])
+
+    def test_test_lists_under_a_name_with_no_target_and_attempt_are_refused(self):
+        """A Rust evidence folder is read by the target and attempt its name gives (evidence-rust-<rid>-<attempt>): one
+        holding test lists under any other name, the unsuffixed evidence-rust-<rid> of runs before per-attempt names
+        included, is refused, never read under a guessed target."""
+        for name in ("evidence-rust-linux-x64", "evidence-rust-Linux-1", "evidence-rust-linux-riscv64-1"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                self.lay_out(root)
+                (root / "evidence-rust-linux-x64-1").rename(root / name)
+                with self.assertRaisesRegex(ledger.Refused, "names no target and attempt"):
+                    ledger.discover(root, 1)
 
     def test_discover_builds_the_ledger_the_explicit_inputs_build(self):
         """--discover over the ledger job's folder gives the same ledger as each input named on the command line."""
@@ -398,7 +429,7 @@ class Discovery(unittest.TestCase):
             history.build("A")
             inputs = history.work / "ledger-inputs"
             self.lay_out(inputs, legs=(("linux-x64", ("coverage",)), ("win-arm64", ("msvc", "rust-lld"))))
-            found = ledger.discover(inputs)
+            found = ledger.discover(inputs, 1)
             code, named, err = history.build("B", [history.candidate("A")], catalogs=found["catalog"],
                                              results=found["results"], rust_lists=found["rust_list"],
                                              monikers=found["rust_monikers"], artifacts=inputs)
@@ -425,7 +456,7 @@ class Discovery(unittest.TestCase):
             with contextlib.redirect_stderr(error):
                 code = ledger.main(["build", "--ci-record", str(history.record("A")), "--candidates",
                                     str(history.work / "none.json"), "--artifacts", str(inputs), "--discover",
-                                    "--rust-monikers", str(inputs / "evidence-rust-linux-x64" / "rust-monikers.json"),
+                                    "--rust-monikers", str(inputs / "evidence-rust-linux-x64-1" / "rust-monikers.json"),
                                     "--out", str(history.work / "ledger.json")])
         self.assertEqual(code, 2, error.getvalue())
         self.assertIn("--discover reads everything from --artifacts", error.getvalue())
@@ -795,19 +826,49 @@ class AttemptInputs(unittest.TestCase):
             outside = ["osx-arm64", str(FIXTURE / "B" / f"catalog-{P}-linux-x64.json")]
             inputs = [linux1, linux2, linux3, windows, target, other]
             args = types.SimpleNamespace(artifacts=folder, catalog=[c for c, _ in inputs] + [outside],
-                                         results=[r for _, r in inputs])
-            catalogs, results, uploaded = ledger.this_attempts_inputs(args, {"run": 500, "attempt": 2, "commit": "c" * 40})
+                                         results=[r for _, r in inputs], rust_list=[], rust_monikers=None)
+            catalogs, results, rust_lists, monikers, uploaded = ledger.this_attempts_inputs(
+                args, {"run": 500, "attempt": 2, "commit": "c" * 40})
         kept = [linux2, windows, target, other]
         self.assertEqual(catalogs, [c for c, _ in kept] + [outside])
         self.assertEqual(results, [r for _, r in kept])
+        self.assertEqual((rust_lists, monikers), ([], None))
         self.assertEqual(uploaded, {"evidence-windows-1": {"run": 500, "attempt": 1, "sha": "c" * 40}})
 
-    def test_without_artifacts_nothing_is_chosen_and_without_an_attempt_the_build_is_refused(self):
-        args = types.SimpleNamespace(artifacts=None, catalog=[["linux-x64", "c.json"]], results=[])
-        self.assertEqual(ledger.this_attempts_inputs(args, {"run": 500, "attempt": 1, "commit": "c" * 40}),
-                         ([["linux-x64", "c.json"]], [], {}))
+    def test_each_rust_legs_lists_and_the_monikers_report_are_read_from_its_newest_upload(self):
+        """The Rust gate legs' test lists and the monikers report given on the command line are chosen as the catalogs
+        and results are: linux-x64's from attempt 2 (rerun), win-x64's from attempt 1 (not rerun), never attempt 1's
+        linux-x64 or attempt 3's; a report in a folder this attempt does not read is no report; a list outside the
+        artifacts is kept."""
         with tempfile.TemporaryDirectory() as folder:
-            args = types.SimpleNamespace(artifacts=folder, catalog=[], results=[])
+            def rust(artifact, name="coverage"):
+                path = Path(folder, artifact, f"{name}.nextest-list.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+                return path
+            linux1, linux2, linux3 = (["linux-x64", str(rust(f"evidence-rust-linux-x64-{n}"))] for n in (1, 2, 3))
+            windows = ["win-x64", str(rust("evidence-rust-win-x64-1"))]
+            outside = ["osx-arm64", str(FIXTURE / "B" / "nextest-list-linux-x64.json")]
+            facts_ = {"run": 500, "attempt": 2, "commit": "c" * 40}
+            for report, wanted in ((Path(folder, "evidence-rust-linux-x64-2", "rust-monikers.json"), True),
+                                   (Path(folder, "evidence-rust-linux-x64-1", "rust-monikers.json"), False),
+                                   (Path(folder, "evidence-rust-linux-x64-3", "rust-monikers.json"), False)):
+                with self.subTest(report=report.parent.name):
+                    report.write_text("{}")
+                    args = types.SimpleNamespace(artifacts=folder, catalog=[], results=[], rust_monikers=str(report),
+                                                 rust_list=[linux1, linux2, linux3, windows, outside])
+                    _, _, rust_lists, monikers, uploaded = ledger.this_attempts_inputs(args, facts_)
+                    self.assertEqual(rust_lists, [linux2, windows, outside])
+                    self.assertEqual(monikers, str(report) if wanted else None)
+                    self.assertEqual(uploaded, {"evidence-rust-win-x64-1": {"run": 500, "attempt": 1, "sha": "c" * 40}})
+
+    def test_without_artifacts_nothing_is_chosen_and_without_an_attempt_the_build_is_refused(self):
+        args = types.SimpleNamespace(artifacts=None, catalog=[["linux-x64", "c.json"]], results=[],
+                                     rust_list=[["linux-x64", "l.json"]], rust_monikers="m.json")
+        self.assertEqual(ledger.this_attempts_inputs(args, {"run": 500, "attempt": 1, "commit": "c" * 40}),
+                         ([["linux-x64", "c.json"]], [], [["linux-x64", "l.json"]], "m.json", {}))
+        with tempfile.TemporaryDirectory() as folder:
+            args = types.SimpleNamespace(artifacts=folder, catalog=[], results=[], rust_list=[], rust_monikers=None)
             with self.assertRaises(ledger.Refused):
                 ledger.this_attempts_inputs(args, {"run": 500, "attempt": None, "commit": "c" * 40})
 

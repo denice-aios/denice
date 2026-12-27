@@ -1826,8 +1826,8 @@ class Uat(unittest.TestCase):
         return self.check(None, github, body)
 
     def test_an_approved_exception_stands_in_for_the_recordings_with_its_agreed_evidence(self):
-        line = f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json sha256:{'7' * 64}"
-        code, out = self.exception_check(line, {("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007): "7" * 64})
+        line = f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-linux-arm64/rust-coverage-linux-arm64.json sha256:{'7' * 64}"
+        code, out = self.exception_check(line, {("evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", 51200000007): "7" * 64})
         self.assertEqual(code, 0, out)
 
     def test_an_exception_without_its_evidence_or_with_another_file_blocks(self):
@@ -1836,11 +1836,11 @@ class Uat(unittest.TestCase):
         self.assertIn("#410: the approved exception needs its agreed evidence (The release record's per-target Rust coverage "
                       "table.). Name it in the description: \"Evidence: #410 run <run> attempt <attempt> file "
                       "<artifact>/<file> sha256:<hash>\".", out)
-        line = f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json sha256:{'7' * 64}"
+        line = f"Evidence: #410 run 51200000007 attempt 1 file evidence-rust-linux-arm64/rust-coverage-linux-arm64.json sha256:{'7' * 64}"
         code, out = self.exception_check(line)
         self.assertEqual(code, 1)
-        self.assertIn("cannot be used: run 51200000007 has no live artifact evidence-rust-Linux.", out)
-        code, out = self.exception_check(line, {("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007): "8" * 64})
+        self.assertIn("cannot be used: run 51200000007 has no live artifact evidence-rust-linux-arm64.", out)
+        code, out = self.exception_check(line, {("evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", 51200000007): "8" * 64})
         self.assertEqual(code, 1)
         self.assertIn("has sha256:888888888888…, not the named sha256:777777777777…. Name the file CI made.", out)
         code, out = self.exception_check("Evidence: #410 run 51200000007 the coverage table")
@@ -1913,9 +1913,9 @@ class LinkedChecks(unittest.TestCase):
     C# catalogs and the Rust Checks lines, compares them (eng/test-test-ledger.py LinkedChecks). DeniceCloud's ruling:
     "Approved alternative evidence exempts only the exact requirements explicitly identified and covered by the approved
     evidence, never all by default. A demonstration exception does not waive required tests." """
-    EVIDENCE_LINE = ("Evidence: #410 run 51200000007 attempt 1 file evidence-rust-Linux/rust-coverage-linux-arm64.json "
+    EVIDENCE_LINE = ("Evidence: #410 run 51200000007 attempt 1 file evidence-rust-linux-arm64/rust-coverage-linux-arm64.json "
                      f"sha256:{'7' * 64}")
-    EVIDENCE_FILE = {("evidence-rust-Linux", "rust-coverage-linux-arm64.json", 51200000007): "7" * 64}
+    EVIDENCE_FILE = {("evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", 51200000007): "7" * 64}
 
     def finishing(self, github, body=GOOD_BODY, uat=True):
         with tempfile.TemporaryDirectory() as folder:
@@ -2048,49 +2048,49 @@ class GitHubReads(unittest.TestCase):
         return patch.object(validate.subprocess, "run", side_effect=fake)
 
     def test_the_agreed_evidence_file_is_read_from_ci_s_run_of_the_change(self):
-        named = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
+        named = pullrequest.Evidence(501, 2, "evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", "0" * 64)
         report = b'{"target": "linux-arm64"}'
         zips = {7: zipped({"rust-coverage-linux-arm64.json": report})}
         ours = {"number": 2, "path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
-        live = [{"id": 7, "name": "evidence-rust-Linux-2", "expired": False}]
+        live = [{"id": 7, "name": "evidence-rust-linux-arm64-2", "expired": False}]
         for attempt, artifacts, expected in (
                 (ours, live, (hashlib.sha256(report).hexdigest(), None)),
                 ({**ours, "path": ".github/workflows/other.yml"}, live, (None, "run 501 is not CI (.github/workflows/ci.yml)")),
                 ({**ours, "head_sha": "e" * 40}, live, (None, "run 501 built eeeeeeeeeeee, not the change under review "
                                                             "(cccccccccccc)")),
-                (ours, [{**live[0], "expired": True}], (None, "run 501 has no live artifact evidence-rust-Linux-2, the "
-                                                              "evidence-rust-Linux artifact attempt 2 uploaded")),
+                (ours, [{**live[0], "expired": True}], (None, "run 501 has no live artifact evidence-rust-linux-arm64-2, the "
+                                                              "evidence-rust-linux-arm64 artifact attempt 2 uploaded")),
                 (ours, live, None)):
             with self.subTest(attempt=attempt, artifacts=artifacts), \
-                    self.evidence_answer(501, attempt, "evidence-rust-Linux-2", artifacts, zips):
+                    self.evidence_answer(501, attempt, "evidence-rust-linux-arm64-2", artifacts, zips):
                 if expected is None:
-                    named_missing = pullrequest.Evidence(501, 2, "evidence-rust-Linux", "other.json", "0" * 64)
+                    named_missing = pullrequest.Evidence(501, 2, "evidence-rust-linux-arm64", "other.json", "0" * 64)
                     self.assertEqual(validate.GitHub().evidence_file(named_missing, self.HEAD),
-                                     (None, "artifact evidence-rust-Linux-2 of run 501 holds no other.json"))
+                                     (None, "artifact evidence-rust-linux-arm64-2 of run 501 holds no other.json"))
                 else:
                     self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), expected)
 
     def test_the_agreed_evidence_file_is_read_from_the_named_attempt_only(self):
-        """Each attempt uploads <artifact>-<attempt>: the Evidence line's attempt 1 reads evidence-rust-Linux-1 whatever
+        """Each attempt uploads <artifact>-<attempt>: the Evidence line's attempt 1 reads evidence-rust-linux-arm64-1 whatever
         attempt 2 or a same-named artifact without the attempt holds, attempt 1 with no upload of its own has no file
         (attempt 2's is never read in its place), and two live artifacts of attempt 1's name are refused. No time is
         read: the attempt's answer carries none."""
-        named = pullrequest.Evidence(501, 1, "evidence-rust-Linux", "rust-coverage-linux-arm64.json", "0" * 64)
+        named = pullrequest.Evidence(501, 1, "evidence-rust-linux-arm64", "rust-coverage-linux-arm64.json", "0" * 64)
         first, second = b'{"target": "linux-arm64", "take": 1}', b'{"target": "linux-arm64", "take": 2}'
         zips = {7: zipped({"rust-coverage-linux-arm64.json": first}), 8: zipped({"rust-coverage-linux-arm64.json": second})}
         attempt_one = {"number": 1, "path": ".github/workflows/ci.yml", "head_sha": self.HEAD}
-        rerun = {"id": 8, "name": "evidence-rust-Linux-2", "expired": False}
-        unsuffixed = {"id": 8, "name": "evidence-rust-Linux", "expired": False}
-        own = {"id": 7, "name": "evidence-rust-Linux-1", "expired": False}
-        with self.evidence_answer(501, attempt_one, "evidence-rust-Linux-1", [rerun, unsuffixed, own], zips):
+        rerun = {"id": 8, "name": "evidence-rust-linux-arm64-2", "expired": False}
+        unsuffixed = {"id": 8, "name": "evidence-rust-linux-arm64", "expired": False}
+        own = {"id": 7, "name": "evidence-rust-linux-arm64-1", "expired": False}
+        with self.evidence_answer(501, attempt_one, "evidence-rust-linux-arm64-1", [rerun, unsuffixed, own], zips):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD), (hashlib.sha256(first).hexdigest(), None))
-        with self.evidence_answer(501, attempt_one, "evidence-rust-Linux-1", [rerun, unsuffixed], zips):
+        with self.evidence_answer(501, attempt_one, "evidence-rust-linux-arm64-1", [rerun, unsuffixed], zips):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
-                             (None, "run 501 has no live artifact evidence-rust-Linux-1, the evidence-rust-Linux artifact "
+                             (None, "run 501 has no live artifact evidence-rust-linux-arm64-1, the evidence-rust-linux-arm64 artifact "
                                     "attempt 1 uploaded"))
-        with self.evidence_answer(501, attempt_one, "evidence-rust-Linux-1", [own, {**own, "id": 8}], zips):
+        with self.evidence_answer(501, attempt_one, "evidence-rust-linux-arm64-1", [own, {**own, "id": 8}], zips):
             self.assertEqual(validate.GitHub().evidence_file(named, self.HEAD),
-                             (None, "run 501 has 2 live artifacts named evidence-rust-Linux-1, so the file cannot be told "
+                             (None, "run 501 has 2 live artifacts named evidence-rust-linux-arm64-1, so the file cannot be told "
                                     "apart"))
 
     @staticmethod

@@ -826,7 +826,8 @@ class PullRequestLine(unittest.TestCase):
         result = self.plan(EVENT="push", GITHUB_REF="refs/heads/fast", BASE_REF="")
         self.assertEqual({leg["rid"] for leg in result["matrices"]["rust-gate"]}, {"osx-x64", "win-x64", "linux-arm64"})
         self.assertCountEqual([(entry["name"], entry["run_id"], entry["origin_run"]) for entry in result["restore"]],
-                              [(f"evidence-rust-{rid}", "987", 987) for rid in ("osx-arm64", "win-arm64", "linux-x64")])
+                              [(f"evidence-rust-{rid}-1", "987", 987) for rid in ("osx-arm64", "win-arm64", "linux-x64")],
+                              "each the proof's attempt's upload (`attempt: true`)")
 
     def test_the_types_job_runs_on_every_stage_outside_the_gate(self):
         for stage in ("working", "fast", "dev", "main"):

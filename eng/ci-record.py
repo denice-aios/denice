@@ -83,8 +83,9 @@ RECORDING_ARTIFACT = re.compile(r"diagnostics-(?P<os>macos|linux|windows)")
 # (eng/rust-checks.sh), rust-coverage-<rid>.json, and its test results (eng/rust-test-results.py), rust-tests-<rid>.json,
 # beside the raw files they were made from (each pass's test list and JUnit report, and rust-monikers.json), which the
 # record does not list. Each attempt that makes it uploads it as <name>-<attempt>; the record reads the newest up to its
-# own attempt (newest_attempt).
-RUST_ARTIFACT = re.compile(r"(?P<base>evidence-rust-[a-z]+-[a-z0-9]+)-\d+")
+# own attempt (newest_attempt). The ledger names a leg's test lists by the target this gives (eng/test-ledger.py
+# discover).
+RUST_ARTIFACT = re.compile(r"(?P<base>evidence-rust-(?P<rid>(?:osx|win|linux)-(?:x64|arm64)))-\d+")
 RUST_COVERAGE = re.compile(r"rust-coverage-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 RUST_TESTS = re.compile(r"rust-tests-(?P<rid>[a-z0-9]+-[a-z0-9]+)\.json")
 

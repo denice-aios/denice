@@ -437,10 +437,10 @@ class AttemptTests(ArchiveTests):
                        "units": {"tests/linux-x64": {"result": "reused", "from": {"run": EARLIER_RUN, "attempt": 1}},
                                  "tests/win-x64": {"result": "reused", "from": {"run": EARLIER_RUN, "attempt": None}}},
                        "tests": {"linux-x64": "tests-linux-x64.json"},
-                       "rust_tests": {"linux-x64": "rust-tests-linux-x64.json", "evidence-rust-Windows": "unavailable"},
+                       "rust_tests": {"linux-x64": "rust-tests-linux-x64.json", "evidence-rust-win-x64-1": "unavailable"},
                        "coverage": {"linux-x64": {"covered": 1, "testable": 2, "file": "coverage-linux-x64.json"}},
                        "rust_coverage": {"linux-x64": {"covered": 1, "testable": 2, "file": "rust-coverage-linux-x64.json"},
-                                         "evidence-rust-Windows": "unavailable"},
+                                         "evidence-rust-win-x64-1": "unavailable"},
                        "recordings": {"linux": "diagnostics-linux.json", "windows": "unavailable"},
                        "ledger": "test-ledger.json"}
         write_json(self.artifact / "ci-record.json", self.record)
