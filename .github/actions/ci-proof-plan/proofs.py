@@ -105,7 +105,8 @@ def newest_attempt(names, prefix, attempt):
 
 def live_artifacts(repo, run_id, api=None):
     """The names of the run's unexpired artifacts, or None when GitHub did not answer. The proof lookup (Lookup) and the
-    proof save's check of what it records (.github/actions/ci-proof-save/uploaded.py) share it."""
+    CI record's reads of a run's artifacts (eng/ci-record.py, whose newest --run is the proof save's check of what it
+    records, .github/actions/ci-proof-save) share it."""
     pages = (api or gh_api)(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
     return None if pages is None else {a["name"] for page in pages for a in page["artifacts"] if not a["expired"]}
 

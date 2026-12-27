@@ -16,7 +16,7 @@ only when its job reports one. It publishes job and step names, results and time
 
     python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>] [--hardware <folder>]
     python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
-    python3 -IB eng/ci-record.py newest --folder <dir> --prefix <name> --attempt <n>
+    python3 -IB eng/ci-record.py newest (--folder <dir> | --run <id>) --prefix <name> --attempt <n> [--this-attempt]
 
 --results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
 diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
@@ -33,7 +33,10 @@ or results; the whole record still comes from the record job.
 
 newest prints the entry of <dir> that attempt <n> reads of an artifact each attempt uploads as <name>-<attempt>
 (newest_attempt: the highest attempt up to <n>), for a workflow step that takes it from a download of one folder per
-artifact; it exits 1, saying so, when there is none.
+artifact; it exits 1, saying so, when there is none. With --run it reads run <id>'s live artifacts in
+$GITHUB_REPOSITORY (proofs.live_artifacts) in place of a folder, and exits 1 when GitHub does not answer: a proof save
+names the upload it records so (.github/actions/ci-proof-save attempt-artifacts). --this-attempt takes attempt <n>'s
+own <name>-<n> only, never an earlier attempt's.
 """
 import argparse
 from dataclasses import dataclass
@@ -57,6 +60,7 @@ sys.path.insert(0, str(ROOT / "eng/work"))
 validate = importlib.import_module("validate")
 SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
 gh_api, load_yaml, newest_attempt, origin = proofs.gh_api, proofs.load_yaml, proofs.newest_attempt, proofs.origin
+live_artifacts = proofs.live_artifacts
 
 SCHEMA = 1
 UNAVAILABLE = "unavailable"
@@ -108,8 +112,7 @@ class GitHub:
         return None if pages is None else [job for page in pages for job in page["jobs"]]
 
     def artifacts(self, run_id):
-        pages = gh_api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
-        return None if pages is None else {a["name"] for page in pages for a in page["artifacts"] if not a["expired"]}
+        return live_artifacts(self.repo, run_id, gh_api)
 
     def download(self, run_id, name):
         """The folder the artifact was downloaded into, or None."""
@@ -909,14 +912,28 @@ def newest_command(argv):
     """The newest command (the module's docstring): 0 with the entry's name printed, 1 when there is none."""
     parser = argparse.ArgumentParser(prog="ci-record.py newest", description="the entry of a folder that an attempt "
                                      "reads of an artifact each attempt uploads as <name>-<attempt>")
-    parser.add_argument("--folder", required=True, help="a download of one folder per artifact")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--folder", help="a download of one folder per artifact")
+    source.add_argument("--run", help="a run of $GITHUB_REPOSITORY whose live artifacts to read in place of a folder")
     parser.add_argument("--prefix", required=True, help="the artifact's name before -<attempt>")
     parser.add_argument("--attempt", required=True, type=int, help="the attempt that reads it")
+    parser.add_argument("--this-attempt", action="store_true", help="only the attempt's own <name>-<attempt>")
     args = parser.parse_args(argv)
-    folder = Path(args.folder)
-    name = newest_attempt([path.name for path in folder.iterdir()] if folder.is_dir() else [], args.prefix, args.attempt)
+    if args.run is None:
+        folder = Path(args.folder)
+        names, held = [path.name for path in folder.iterdir()] if folder.is_dir() else [], str(folder)
+    else:
+        names, held = live_artifacts(os.environ["GITHUB_REPOSITORY"], args.run, gh_api), f"run {args.run}"
+        if names is None:
+            print(f"ci-record: the artifacts of run {args.run} could not be read", file=sys.stderr)
+            return 1
+    name = newest_attempt(names, args.prefix, args.attempt)
+    if args.this_attempt and name != f"{args.prefix}-{args.attempt}":
+        print(f"ci-record: {held} holds no {args.prefix}-{args.attempt} uploaded by attempt {args.attempt}",
+              file=sys.stderr)
+        return 1
     if name is None:
-        print(f"ci-record: {folder} holds no {args.prefix}-<attempt> up to attempt {args.attempt}", file=sys.stderr)
+        print(f"ci-record: {held} holds no {args.prefix}-<attempt> up to attempt {args.attempt}", file=sys.stderr)
         return 1
     print(name)
     return 0

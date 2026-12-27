@@ -2481,7 +2481,7 @@ jobs:
       contents: read
       actions: read              # each proof names the hardware results upload this run holds (ci-proof-save attempt-artifacts)
     steps:
-      # ci-proof-save, and what its uploaded.py reads: .github/actions/ci-proof-plan/proofs.py and eng/ledger-history.py.
+      # ci-proof-save, and the eng/ci-record.py it runs with what that imports: .github/actions/ci-proof-plan and eng/.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

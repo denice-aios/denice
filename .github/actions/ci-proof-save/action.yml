@@ -18,11 +18,11 @@ inputs:
   attempt-artifacts:
     description: >
       Space-separated names of the artifacts this unit uploaded as <name>-<attempt> (.github/ci-units.yml `attempt:
-      true`): the manifest records each as this attempt's <name>-<attempt>, which this run must hold live (uploaded.py,
-      read with this job's token, so the job needs actions: read, and with .github/actions/ci-proof-plan and
-      eng/ledger-history.py checked out, which proofs.py reads), in place of the bare name where artifacts names it too.
-      The save fails, naming it, when the run holds none: a job whose upload this attempt is missing never records an
-      earlier attempt's.
+      true`): the manifest records each as this attempt's <name>-<attempt>, which this run must hold live (eng/ci-record.py
+      newest --run, read with this job's token, so the job needs actions: read, and with eng/ and
+      .github/actions/ci-proof-plan checked out, which ci-record.py imports), in place of the bare name where artifacts
+      names it too. The save fails, naming it, when the run holds none: a job whose upload this attempt is missing never
+      records an earlier attempt's.
     required: false
     default: ''
   earlier-attempts:
@@ -86,8 +86,8 @@ runs:
         if [ -n "$FILES" ]; then carry "$FILES" files; fi
         if [ -n "$RERUNS" ]; then carry "$RERUNS" reruns; fi
         # The names the manifest records: each artifact as uploaded, an `attempt: true` one as this attempt's upload of
-        # it, or with earlier-attempts the newest <name>-<n> up to this attempt (uploaded.py), which fails the save when
-        # the run holds none.
+        # it, or with earlier-attempts the newest <name>-<n> up to this attempt, each read from this run's live artifacts
+        # (eng/ci-record.py newest --run). One the run does not hold fails the save, after naming every such one.
         recorded=""
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         for name in $ARTIFACTS; do
@@ -95,13 +95,22 @@ runs:
         done
         if [ -n "${ATTEMPT_ARTIFACTS// /}" ]; then
           case "$EARLIER_ATTEMPTS" in
-            true) earlier=--earlier-attempts ;;
-            false) earlier="" ;;
+            true) only="" ;;
+            false) only=--this-attempt ;;
             *) echo "::error::$UNIT: earlier-attempts is 'true' or 'false', not '$EARLIER_ATTEMPTS'"; exit 1 ;;
           esac
-          # shellcheck disable=SC2086 # the flag (none when empty) and the artifact names are space-separated words
-          "$PYTHON" -IB "$GITHUB_ACTION_PATH/uploaded.py" $earlier "$RUNNER_TEMP/ci-proof-save-uploaded" $ATTEMPT_ARTIFACTS
-          recorded="$recorded $(cat "$RUNNER_TEMP/ci-proof-save-uploaded")"
+          unheld=0
+          # shellcheck disable=SC2086 # the artifact names, and the flag (none when empty), are space-separated words
+          for name in $ATTEMPT_ARTIFACTS; do
+            if made="$("$PYTHON" -IB "$GITHUB_ACTION_PATH/../../../eng/ci-record.py" newest --run "$GITHUB_RUN_ID" \
+                --prefix "$name" --attempt "$GITHUB_RUN_ATTEMPT" $only 2> "$dir.err")"; then
+              recorded="$recorded $made"
+            else
+              echo "::error::$UNIT: no proof can record $name: $(cat "$dir.err")"
+              unheld=1
+            fi
+          done
+          [ "$unheld" = 0 ] || exit 1
         fi
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \

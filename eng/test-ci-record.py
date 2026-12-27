@@ -245,11 +245,12 @@ class Attempts(unittest.TestCase):
 
     def test_the_newest_command_prints_the_folder_an_attempt_reads(self):
         """`ci-record.py newest`, as the release job's evidence.zip step runs it: the entry of a download of one folder
-        per artifact with the highest attempt up to the given one; evidence-linux is never evidence-linux-x64."""
-        def newest(folder, prefix, attempt):
+        per artifact with the highest attempt up to the given one; evidence-linux is never evidence-linux-x64. With
+        --this-attempt, only the given attempt's own."""
+        def newest(folder, prefix, attempt, *more):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = record.main(["newest", "--folder", folder, "--prefix", prefix, "--attempt", str(attempt)])
+                code = record.main(["newest", "--folder", folder, "--prefix", prefix, "--attempt", str(attempt), *more])
             return code, out.getvalue(), err.getvalue()
         with tempfile.TemporaryDirectory() as folder:
             for name in ("evidence-linux-1", "evidence-linux-3", "evidence-linux-x64-2", "evidence-windows-2"):
@@ -262,6 +263,10 @@ class Attempts(unittest.TestCase):
             self.assertIn("holds no evidence-windows-<attempt> up to attempt 1", err)
             code, out, err = newest(str(Path(folder, "none")), "evidence-linux", 1)
             self.assertEqual((code, out), (1, ""))
+            self.assertEqual(newest(folder, "evidence-linux", 3, "--this-attempt"), (0, "evidence-linux-3\n", ""))
+            code, out, err = newest(folder, "evidence-linux", 2, "--this-attempt")
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("holds no evidence-linux-2 uploaded by attempt 2", err)
 
     def test_a_rerun_reads_the_plan_of_the_attempt_that_planned(self):
         github = FakeGitHub({"ci-source", "ci-plan-1", "gate-1"})
