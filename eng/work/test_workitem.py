@@ -203,6 +203,44 @@ class TypeRules(unittest.TestCase):
                          ["#450: corrects lists issue numbers, such as \"corrects: [411]\"; \"x\" is not one."])
         self.assertEqual(problems(issue(450, "Bug", BUG + "corrects: [411]\n")), [])
 
+    def test_systems_is_a_list_of_systems(self):
+        for value in ("5", "macOS", "{macOS: x}"):
+            with self.subTest(systems=value):
+                self.assertEqual(problems(issue(410, "Feature", edit(TABS, "systems: [macOS, Windows, Linux]",
+                                                                     f"systems: {value}"))),
+                                 ["#410: \"systems:\" must be a list of systems, for example \"systems: [macOS, Windows, "
+                                  "Linux]\"."])
+
+    def test_guarantees_is_a_list_of_aios_guarantees(self):
+        for value in ("5", "Record decisions", "{Record decisions: x}"):
+            with self.subTest(guarantees=value):
+                self.assertEqual(problems(issue(431, "Feature", edit(AIOS, "guarantees: [Record decisions]",
+                                                                     f"guarantees: {value}"))),
+                                 ["#431: \"guarantees:\" must be a list of AIOS guarantees, for example \"guarantees: "
+                                  "[Measure operations]\"."])
+
+    def test_retired_is_a_list_of_retired_requirements(self):
+        self.assertEqual(problems(issue(410, "Feature", TABS + "retired: 5\n")),
+                         ["#410: \"retired:\" must be a list of retired requirements, each with \"id\" and \"text\"."])
+
+    def test_a_parent_whose_requirements_are_not_a_list_owns_no_name(self):
+        """A Task is checked against its parent's requirement names; a parent whose "requirements:" is not a list (its
+        own check reports it) or whose ids are not text owns none, and nothing crashes."""
+        for parent in ({"requirements": 5}, {"requirements": [{"id": ["tabs-r1"]}]}):
+            with self.subTest(parent=parent):
+                self.assertEqual(problems(issue(412, "Task", TASK, parent=Relative(410, "Feature")), parent_block=parent),
+                                 ["#412: tabs-r1 is not a requirement of #410. A Task works within its parent's approved "
+                                  "requirements; refer the scope change to the developer."])
+
+    def test_owned_requirements_counts_only_text_names(self):
+        task = issue(412, "Task", TASK, parent=Relative(410, "Feature"))
+        feature = issue(410, "Feature", TABS)
+        self.assertEqual(workitem.owned_requirements(task, {"requirements": ["tabs-r1", {"id": "tabs-r3"}]}), {"tabs-r1"})
+        self.assertEqual(workitem.owned_requirements(task, {"requirements": 5}), set())
+        self.assertEqual(workitem.owned_requirements(feature, {"requirements": 5}), set())
+        self.assertEqual(workitem.owned_requirements(feature, {"requirements": [{"id": ["x"]}, {"id": "tabs-r1"}]}),
+                         {"tabs-r1"})
+
     def test_cancellation(self):
         self.expect(issue(410, "Feature", TABS, state="CLOSED", state_reason="NOT_PLANNED"),
                     "#410: the issue was closed as not planned without a reason. Add \"cancellation:\" with the approved reason.")

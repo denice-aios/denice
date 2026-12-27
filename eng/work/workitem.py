@@ -148,9 +148,11 @@ def requirement_ids(entries):
 
 def owned_requirements(issue, block):
     """The requirement names an issue's work covers: a Feature's (or Bug's) own requirement ids, or the names a Task
-    lists from its parent."""
-    entries = block.get("requirements") or []
-    return set(entries) if issue.type == "Task" else set(requirement_ids(entries))
+    lists from its parent. Only text names count: a malformed list is check_block's to report."""
+    if issue.type != "Task":
+        return set(held_names(block)[0])
+    entries = block.get("requirements")
+    return {name for name in entries if isinstance(name, str)} if isinstance(entries, list) else set()
 
 
 def check_block(issue, block, vocabulary, parent_block=None):
@@ -177,16 +179,21 @@ def check_block(issue, block, vocabulary, parent_block=None):
             if _present(block.get(name)):
                 add(f"{n}: a {issue.type} cannot have \"{name}\". Remove it.")
 
-    for name in ("guarantees", "systems", "retired"):
-        if name in block and not isinstance(block[name], list):
-            add(f"{n}: \"{name}\" must be a list.")
-    for system in block.get("systems") or []:
+    def listed(name, meaning):
+        """The entries of a list field. A value that is not a list is one problem and lists nothing, so its entries are
+        never walked."""
+        value = block.get(name)
+        if name in block and not isinstance(value, list):
+            add(f"{n}: \"{name}:\" must be a list of {meaning}.")
+            return []
+        return value or []
+
+    guarantees = listed("guarantees", f"AIOS guarantees, for example \"guarantees: [{', '.join(vocabulary.guarantees[:1])}]\"")
+    listed("retired", "retired requirements, each with \"id\" and \"text\"")
+    for system in listed("systems", f"systems, for example \"systems: [{', '.join(vocabulary.systems)}]\""):
         if system not in vocabulary.systems:
             add(f"{n}: \"{system}\" is not a system. Use {', '.join(vocabulary.systems)}.")
-    corrects = block.get("corrects")
-    if "corrects" in block and not isinstance(corrects, list):
-        add(f"{n}: \"corrects:\" must be a list of issue numbers, for example \"corrects: [411]\".")
-    for number in corrects if isinstance(corrects, list) else []:
+    for number in listed("corrects", "issue numbers, for example \"corrects: [411]\""):
         if not isinstance(number, int) or isinstance(number, bool):
             add(f"{n}: corrects lists issue numbers, such as \"corrects: [411]\"; \"{number}\" is not one.")
     if "release-needed" in block and not isinstance(block["release-needed"], bool):
@@ -210,7 +217,7 @@ def check_block(issue, block, vocabulary, parent_block=None):
         if classification == "AIOS Guarantee":
             if not block.get("guarantees"):
                 add(f"{n}: an AIOS Guarantee Feature names at least one guarantee under \"guarantees:\".")
-            for name in block.get("guarantees") or []:
+            for name in guarantees:
                 if name not in vocabulary.guarantees:
                     add(f"{n}: \"{name}\" is not an AIOS guarantee. Use {', '.join(vocabulary.guarantees)}.")
         elif _present(block.get("guarantees")):
@@ -245,7 +252,7 @@ def check_block(issue, block, vocabulary, parent_block=None):
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             add(f"{n}: a Task's \"requirements:\" lists its parent's requirement names, such as \"[tabs-r1]\".")
         elif parent_block is not None:
-            owned = set(requirement_ids(parent_block.get("requirements") or []))
+            owned = set(held_names(parent_block)[0])
             for name in names:
                 if name not in owned:
                     add(f"{n}: {name} is not a requirement of #{issue.parent.number}. A Task works within its parent's "
