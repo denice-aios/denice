@@ -194,6 +194,15 @@ class TypeRules(unittest.TestCase):
         self.expect(issue(410, "Feature", edit(TABS, "[macOS, Windows, Linux]", "[macOS, BeOS]")),
                     "#410: \"BeOS\" is not a system. Use macOS, Windows, Linux.")
 
+    def test_corrects_is_a_list_of_issue_numbers(self):
+        for value in ("411", "\"411\"", "{411: x}"):
+            with self.subTest(corrects=value):
+                self.assertEqual(problems(issue(450, "Bug", BUG + f"corrects: {value}\n")),
+                                 ["#450: \"corrects:\" must be a list of issue numbers, for example \"corrects: [411]\"."])
+        self.assertEqual(problems(issue(450, "Bug", BUG + "corrects: [x]\n")),
+                         ["#450: corrects lists issue numbers, such as \"corrects: [411]\"; \"x\" is not one."])
+        self.assertEqual(problems(issue(450, "Bug", BUG + "corrects: [411]\n")), [])
+
     def test_cancellation(self):
         self.expect(issue(410, "Feature", TABS, state="CLOSED", state_reason="NOT_PLANNED"),
                     "#410: the issue was closed as not planned without a reason. Add \"cancellation:\" with the approved reason.")

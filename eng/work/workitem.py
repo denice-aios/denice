@@ -177,13 +177,16 @@ def check_block(issue, block, vocabulary, parent_block=None):
             if _present(block.get(name)):
                 add(f"{n}: a {issue.type} cannot have \"{name}\". Remove it.")
 
-    for name in ("guarantees", "systems", "corrects", "retired"):
+    for name in ("guarantees", "systems", "retired"):
         if name in block and not isinstance(block[name], list):
             add(f"{n}: \"{name}\" must be a list.")
     for system in block.get("systems") or []:
         if system not in vocabulary.systems:
             add(f"{n}: \"{system}\" is not a system. Use {', '.join(vocabulary.systems)}.")
-    for number in block.get("corrects") or []:
+    corrects = block.get("corrects")
+    if "corrects" in block and not isinstance(corrects, list):
+        add(f"{n}: \"corrects:\" must be a list of issue numbers, for example \"corrects: [411]\".")
+    for number in corrects if isinstance(corrects, list) else []:
         if not isinstance(number, int) or isinstance(number, bool):
             add(f"{n}: corrects lists issue numbers, such as \"corrects: [411]\"; \"{number}\" is not one.")
     if "release-needed" in block and not isinstance(block["release-needed"], bool):
