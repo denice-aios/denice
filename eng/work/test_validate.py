@@ -2096,6 +2096,35 @@ class GitHubReads(unittest.TestCase):
                              (None, "run 501 has 2 live artifacts named evidence-rust-linux-arm64-1, so the file cannot be told "
                                     "apart"))
 
+    def test_the_last_completed_push_is_found_past_the_first_page_of_runs_and_of_jobs(self):
+        """Completion recovery pages through the push runs and each run's jobs of every attempt: run 800 is on the runs'
+        second page, and its successful work-complete job (attempt 2's, after attempt 1's failed one) on its jobs'
+        second page. Run 1000, this push's own, is never taken; the 99 runs before 800 have no work-complete success."""
+        listing = "actions/workflows/ci.yml/runs?branch=working&event=push&status=completed"
+        runs = {1: [{"id": 1000 - i, "head_branch": "working", "head_sha": f"{1000 - i:040x}"} for i in range(100)],
+                2: [{"id": 800, "head_branch": "working", "head_sha": "8" * 40}]}
+        jobs = {(800, 1): [{"name": "work-complete", "conclusion": "failure"}] + [{"name": f"build-{i}"} for i in range(99)],
+                (800, 2): [{"name": "work-complete", "conclusion": "success"}]}
+        calls = []
+
+        def fake(args, capture_output, text=False):
+            path = args[2].split("/", 3)[3]
+            calls.append(path)
+            base, page = path.rsplit("&per_page=100&page=", 1)
+            if base == listing:
+                body = {"workflow_runs": runs.get(int(page), [])}
+            elif match := re.fullmatch(r"actions/runs/(\d+)/jobs\?filter=all", base):
+                run = int(match.group(1))
+                body = {"jobs": jobs.get((run, int(page)), [] if run == 800 else [{"name": "gate", "conclusion": "success"}])}
+            else:
+                raise AssertionError(f"unexpected call {path}")
+            return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
+
+        with patch.object(validate.subprocess, "run", side_effect=fake):
+            self.assertEqual(validate.GitHub().last_completed_push("working", 1000), ("8" * 40, 800))
+        self.assertNotIn("actions/runs/1000/jobs?filter=all&per_page=100&page=1", calls, "this push's own run is skipped")
+        self.assertEqual(calls[-1], "actions/runs/800/jobs?filter=all&per_page=100&page=2")
+
     def test_a_per_attempt_artifact_is_read_by_the_named_attempt_s_upload(self):
         """.github/ci-units.yml marks a Rust gate leg's evidence `attempt: true`, so attempt 2's is
         evidence-rust-linux-arm64-2, never the same name without the attempt."""

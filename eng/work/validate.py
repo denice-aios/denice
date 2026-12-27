@@ -244,6 +244,19 @@ class GitHub:
             raise Unreadable(f"could not read {what} from GitHub: {result.stderr.strip()}")
         return json.loads(result.stdout)
 
+    def pages(self, path, what, key=None):
+        """Each page of a REST listing GitHub gives 100 entries at a time, in order, until a short page ends it: `key`
+        names the entries' field in each answer (None when the answer is the list itself). A caller that has what it
+        needs stops reading, and no later page is asked for."""
+        page = 1
+        while True:
+            answer = self.rest(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}", what)
+            listed = answer if key is None else answer.get(key, [])
+            yield listed
+            if len(listed) < 100:
+                return
+            page += 1
+
     def graphql(self, query, **variables):
         args = ["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={self.owner}", "-f", f"name={self.name}"]
         for key, value in variables.items():
@@ -359,23 +372,23 @@ class GitHub:
             ours = (found.get("path", "").split("@")[0] == CI_WORKFLOW and found.get("event") == "push"
                     and found.get("head_branch") in COMPLETING_BRANCHES and found.get("head_sha", "").startswith(commit))
             if ours:
-                jobs = self.rest(f"actions/runs/{run}/attempts/{attempt}/jobs?per_page=100", f"the jobs of run {run}")
-                ours = any(job["name"] == "gate" and job.get("conclusion") == "success" for job in jobs.get("jobs", []))
+                jobs = self.pages(f"actions/runs/{run}/attempts/{attempt}/jobs", f"the jobs of run {run}", "jobs")
+                ours = any(job["name"] == "gate" and job.get("conclusion") == "success" for listed in jobs for job in listed)
             self._runs[key] = ours
         return self._runs[key]
 
     def last_completed_push(self, branch, before_run):
         """(commit, run) of the newest CI push run on `branch` older than run `before_run` whose work-complete job
-        succeeded in any attempt (it runs only after the gate passed), from the newest 100 completed push runs GitHub
-        lists; None when none of them has one."""
-        listed = self.rest(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?branch={branch}&event=push&status=completed"
-                           "&per_page=100", f"the push runs of {branch}")
-        for found in listed.get("workflow_runs", []):
+        succeeded in any attempt (it runs only after the gate passed), read page by page from the completed push runs
+        GitHub lists, newest first, and each one's jobs of every attempt, until one is found; None when none has one."""
+        runs = self.pages(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?branch={branch}&event=push&status=completed",
+                          f"the push runs of {branch}", "workflow_runs")
+        for found in (found for listed in runs for found in listed):
             if found["id"] >= before_run or found.get("head_branch") != branch:
                 continue
-            jobs = self.rest(f"actions/runs/{found['id']}/jobs?filter=all&per_page=100", f"the jobs of run {found['id']}")
+            jobs = self.pages(f"actions/runs/{found['id']}/jobs?filter=all", f"the jobs of run {found['id']}", "jobs")
             if any(job.get("name") == "work-complete" and job.get("conclusion") == "success"
-                   for job in jobs.get("jobs", [])):
+                   for listed in jobs for job in listed):
                 return found["head_sha"], found["id"]
         return None
 
@@ -387,10 +400,7 @@ class GitHub:
         of its artifact; an artifact without a readable sidecar is listed as `unreadable`, with the reason."""
         found = []
         for name in RECORDING_ARTIFACTS:
-            page = 1
-            while True:
-                listed = self.rest(f"actions/artifacts?name={name}&per_page=100&page={page}",
-                                   f"the {name} artifacts").get("artifacts", [])
+            for listed in self.pages(f"actions/artifacts?name={name}", f"the {name} artifacts", "artifacts"):
                 for artifact in listed:
                     run = artifact.get("workflow_run") or {}
                     if artifact.get("expired") or run.get("head_sha") != head:
@@ -399,9 +409,8 @@ class GitHub:
                         continue
                     where = {"run_id": run["id"], "artifact_os": name.split("-", 1)[1], "created_at": artifact["created_at"]}
                     found += attempts_in(self.artifact_members(artifact["id"]), name, artifact["id"], where)
-                if len(listed) < 100 or any(instant(a.get("created_at")) < instant(since) for a in listed):
+                if any(instant(a.get("created_at")) < instant(since) for a in listed):
                     break
-                page += 1
         return found
 
     def artifact_members(self, artifact, wanted=lambda member: member.endswith((".json", ".txt"))):
@@ -427,9 +436,7 @@ class GitHub:
         publishes its tag, as the release job's own check does (verify_release_record); a record without its bundle, or one that does not verify, is a problem and its names
         are not trusted."""
         found, problems = {}, []
-        page = 1
-        while True:
-            listed = self.rest(f"releases?per_page=100&page={page}", "the repository's releases")
+        for listed in self.pages("releases", "the repository's releases"):
             for published in listed:
                 assets = {asset.get("name"): asset for asset in published.get("assets") or []}
                 if RELEASE_RECORD not in assets:
@@ -449,9 +456,7 @@ class GitHub:
                     continue
                 for issue, names in released_names(json.loads(record), tag).items():
                     found.setdefault(issue, []).extend(name for name in names if name not in found.get(issue, []))
-            if len(listed) < 100:
-                return found, problems
-            page += 1
+        return found, problems
 
     def release_asset(self, asset, what):
         """A release asset's bytes, from its published download address (browser_download_url, under
