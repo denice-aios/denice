@@ -392,14 +392,14 @@ class Record(unittest.TestCase):
             "counts": {"passed": 1, "passed-on-retry": 1, "skipped": 1}})
         self.assertEqual(document["recordings"], [{
             "os": "macos", "asset": "diagnostics-macos.mp4", "sha256": video, "features": [],
-            "source": {"run": RUN, "attempt": ATTEMPT, "head": commit},
+            "source": {"run": RUN, "attempt": ATTEMPT, "head": commit}, "origin": {"run": RUN, "attempt": ATTEMPT, "sha": commit},
             "sidecar": published["diagnostics-macos.json"], "log": published["diagnostics-macos.txt"]}] + [{
             "os": system, "asset": f"diagnostics-{system}-{approved_takes[system][:12]}.mp4", "sha256": approved_takes[system],
             "features": [410], "source": {"run": UAT_RUN, "attempt": 1, "head": github.uat_head},
             "sidecar": published[f"diagnostics-{system}-{approved_takes[system][:12]}.json"]}
             for system in ("linux", "macos", "windows")],
-            "this build's standalone diagnostic for the build log, with its sidecar and result log by hash, then #410's "
-            "approved take on each system with its sidecar by hash")
+            "this build's standalone diagnostic for the build log, with its origin and its sidecar and result log by hash, "
+            "then #410's approved take on each system with its sidecar by hash")
         self.assertEqual(sorted(published), sorted(name for entry in document["recordings"]
                                                    for name in (entry["sidecar"]["asset"], entry.get("log", {}).get("asset"))
                                                    if name), "every published sidecar and log is in the record")
@@ -934,13 +934,14 @@ class BuildLog(unittest.TestCase):
 
     def run_release(self, change=None, github_change=lambda github: None, **fields):
         """(exit code, output, record, release commit) of fast's first Alpha; `change(evidence, commit)` alters the
-        evidence first."""
+        evidence first, reading the History's repository as the release does."""
         with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
             evidence.build_log_fields = fields
             github = alpha(history, *tabs())
             commit = history.tip("fast")
             if change:
-                change(evidence, commit)
+                with history.published():
+                    change(evidence, commit)
             github_change(github)
             code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
         return code, out, document, commit
@@ -974,7 +975,7 @@ class BuildLog(unittest.TestCase):
         code, out, document, _ = self.run_release(
             lambda e, commit: self.reused_linux(e, commit, origin=self.PROOF), self.proof_attempt)
         self.assertEqual(code, 0, out)
-        (entry,) = [entry for entry in document["recordings"] if entry["os"] == "linux"]
+        (entry,) = [entry for entry in document["recordings"] if entry["os"] == "linux" and not entry["features"]]
         self.assertEqual((entry["asset"], entry["source"], entry["origin"]),
                          ("diagnostics-linux.mp4", {"run": run, "attempt": attempt, "head": sha},
                           {"run": run, "attempt": attempt, "sha": sha}))
