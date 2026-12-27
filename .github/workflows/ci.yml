@@ -2115,8 +2115,10 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           BRANCH: ${{ github.ref_name }}
         run: |
+          # --since-last-complete: work merged by earlier pushes whose gate failed is resolved from the last push whose
+          # completion job succeeded, now that this gate, which covers it, passed; each record names this run only.
           python3 -IB eng/work/validate.py complete --base-sha "$BEFORE" --head-sha "$AFTER" --base "$BEFORE" --branch "$BRANCH" \
-            --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --post | tee -a "$GITHUB_STEP_SUMMARY"
+            --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --since-last-complete --post | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
 
   # Prepare (docs/feature-release-tracking-spec.html, "Prepare and Archive"): working's own copy of ci-prepare.yml works
@@ -2226,7 +2228,10 @@ jobs:
           # Each artifact downloaded into a folder of its own: a restored one's origin.json is at its root, where the
           # ledger reads it for its results' first runs (eng/ledger-history.py artifact_origin).
           # --work-check: every target's C# catalog [Checks] monikers are checked against the requirement names this run's
-          # work-check record (work-check-<attempt>'s work.json) lists, read with this job's actions: read.
+          # work-check record (work-check-<attempt>'s work.json) lists, read with this job's actions: read; and each Feature
+          # the record says the change finishes needs a linked check (C# [Checks] or Rust /// Checks:) for every approved
+          # requirement except those its approved exception names exactly in verified evidence: step 8 of the merge check
+          # (eng/test-ledger.py linked_check_problems).
           args=(--ci-record "$RUNNER_TEMP/ci-record-source.json" --candidates "$history/candidates.json" --artifacts "$inputs"
                 --work-check)
           [ -f "$history/archive-candidates.json" ] && args+=(--candidates "$history/archive-candidates.json")

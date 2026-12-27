@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 # Python started with -I does not search the script's folder.
 sys.path.insert(0, str(HERE))
 workitem = importlib.import_module("workitem")
+pullrequest = importlib.import_module("pullrequest")
 Comment, Issue, Relative, WorkError = workitem.Comment, workitem.Issue, workitem.Relative, workitem.WorkError
 
 VOCABULARY = workitem.Vocabulary.read((HERE / "vocabulary.yaml").read_text(encoding="utf-8"))
@@ -49,6 +50,7 @@ with: Every decision is written before it runs, so a reviewer can replay it.
 requirements:
   - id: decisions-r1
     text: Write each decision before the action it authorizes runs.
+    check: Stop an action before it runs; its decision is already written.
 """
 PLATFORM = """schema: 1
 classification: Platform
@@ -58,6 +60,7 @@ with: Each of the six targets passes its own tests and coverage floor.
 requirements:
   - id: rust6-r1
     text: Each target reaches 75% line coverage on its own.
+    check: Read each target's row in the release record's Rust coverage table.
 """
 OBVIOUS = """schema: 1
 classification: Obvious feature
@@ -66,6 +69,7 @@ capability: Find a setting by typing part of its name.
 requirements:
   - id: search-r1
     text: Typing part of a setting's name lists the matching settings.
+    check: Type "sear" in the settings search; the search setting is listed.
 """
 TASK = """schema: 1
 summary: Save the order of the open tabs so they can be restored.
@@ -533,6 +537,165 @@ class Completion(unittest.TestCase):
         task = issue(411, "Task", TASK, parent=Relative(410, "Feature"))
         self.assertEqual(workitem.completion_record(task, workitem.read_block(task), "7c1e2a9", 5, 2),
                          "/denice completed #411\ncommit 7c1e2a9  run 5  attempt 2")
+
+
+class RequiredFields(unittest.TestCase):
+    """Fields the spec requires on every requirement and in each kind of demonstration plan (requirements acceptance,
+    feature-demonstration; section 2.3)."""
+
+    def test_a_requirement_needs_its_check(self):
+        without = edit(TABS, "    check: Open the same address twice, crash; two tabs reopen.\n", "")
+        self.assertEqual(workitem.check_names({410: workitem.read_block(issue(410, "Feature", without))}),
+                         ["#410: requirement tabs-r3 has no \"check:\". Add the simplest practical way a reviewer can "
+                          "check it; if it cannot be checked as written, flag the gap for review."])
+        self.assertEqual(workitem.check_names({410: workitem.read_block(issue(410, "Feature", TABS))}), [])
+
+    def test_a_retired_requirement_needs_no_check(self):
+        retired = TABS + "retired:\n  - id: tabs-r2\n    text: Restore the window size.\n"
+        self.assertEqual(workitem.check_names({410: workitem.read_block(issue(410, "Feature", retired))}), [])
+
+    def test_a_script_demonstration_says_what_viewers_see(self):
+        without = edit(TABS, "  viewers-see: Three tabs, two with the same address, reopen in order after the crash.\n", "")
+        self.assertEqual(problems(issue(410, "Feature", without)),
+                         ["#410: the script demonstration needs \"viewers-see:\", what the person watching should see. "
+                          "Agree it in the requirements review."])
+        self.assertEqual(problems(issue(410, "Feature", TABS)), [])
+
+    def test_an_exception_holds_its_limitation_and_evidence(self):
+        plan = TABS[TABS.index("demonstration:"):TABS.index("release-needed:")]
+        exception = edit(TABS, plan, "demonstration:\n  kind: exception\n  limitation: No visible behavior changes.\n"
+                                     "  evidence: The release record's per-target Rust coverage table, six rows.\n")
+        self.assertEqual(problems(issue(410, "Feature", exception)), [])
+        self.assertEqual(problems(issue(410, "Feature", edit(exception, "  limitation: No visible behavior changes.\n", ""))),
+                         ["#410: the exception demonstration needs \"limitation:\", why a recording would add little. "
+                          "Agree it in the requirements review."])
+        blank = edit(exception, "  evidence: The release record's per-target Rust coverage table, six rows.\n",
+                     "  evidence: \"\"\n")
+        self.assertEqual(problems(issue(410, "Feature", blank)),
+                         ["#410: the exception demonstration needs \"evidence:\", the agreed alternative evidence. Agree "
+                          "it in the requirements review."])
+
+
+class Corrections(unittest.TestCase):
+    """Section 6: where a correction goes (requirement revert-work)."""
+
+    def setUp(self):
+        self.issues = {}
+
+    def add(self, item, record=False):
+        if record:
+            record_text = workitem.completion_record(item, workitem.read_block(item), "7c1e2a9", 51234567890, 1)
+            item.comments = [Comment(5, workitem.CI_AUTHOR, record_text, "2026-12-24T10:00:00Z")]
+        self.issues[item.number] = item
+        return item
+
+    def arrange(self, locked):
+        """#410 with Task #411, merged and recorded; #410 has its Development record when `locked`."""
+        self.add(issue(410, "Feature", TABS, children=[Relative(411, "Task")]), record=locked)
+        self.add(issue(411, "Task", TASK, parent=Relative(410, "Feature")), record=True)
+
+    def problems(self, item):
+        self.add(item)
+        return workitem.correction_problems(item, workitem.read_block(item), self.issues.get, PEOPLE)
+
+    def task_412(self, extra="corrects: [411]\n"):
+        return issue(412, "Task", edit(TASK, "[tabs-r1]", "[tabs-r3]") + extra, parent=Relative(410, "Feature"))
+
+    def feature_490(self, corrects):
+        return issue(490, "Feature", OBVIOUS + f"corrects: {corrects}\n")
+
+    def test_a_correction_task_under_a_feature_in_progress(self):
+        self.arrange(locked=False)
+        self.assertEqual(self.problems(self.task_412()), [])
+
+    def test_no_new_task_under_a_locked_feature(self):
+        self.arrange(locked=True)
+        self.assertEqual(self.problems(self.task_412()),
+                         ["#412: its parent Feature #410 is locked (it has its Development record), so new work on it is a "
+                          "new top-level Feature that corrects #410, never a new Task under it."])
+
+    def test_the_locked_features_own_completed_tasks_stay_valid(self):
+        self.arrange(locked=True)
+        self.assertEqual(self.problems(self.issues[411]), [])
+
+    def test_a_new_feature_corrects_a_locked_feature(self):
+        self.arrange(locked=True)
+        self.assertEqual(self.problems(self.feature_490("[410]")), [])
+        self.assertEqual(self.problems(self.feature_490("[410, 411]")), [])
+
+    def test_correcting_a_locked_task_links_its_feature(self):
+        self.arrange(locked=True)
+        self.assertEqual(self.problems(self.feature_490("[411]")),
+                         ["#490: it corrects #411, a Task of the locked Feature #410; link the original Feature too: "
+                          "\"corrects:\" also names #410."])
+
+    def test_only_a_feature_corrects_locked_work(self):
+        self.arrange(locked=True)
+        bug = issue(450, "Bug", BUG + "corrects: [411]\n")
+        self.assertEqual(self.problems(bug),
+                         ["#450: #411 is locked work of Feature #410; only a new top-level Feature can correct it. Open "
+                          "one with \"corrects: [410]\"."])
+
+    def test_a_task_corrects_only_a_task_of_its_own_feature(self):
+        self.arrange(locked=False)
+        self.add(issue(433, "Feature", OBVIOUS))
+        for target in (410, 433):
+            with self.subTest(target=target):
+                self.assertEqual(self.problems(self.task_412(f"corrects: [{target}]\n")),
+                                 [f"#412: a Task corrects a Task of its own parent Feature; #{target} is not one. To "
+                                  "correct other work, open a new top-level Feature that corrects it."])
+
+    def test_corrects_names_another_existing_feature_or_task(self):
+        self.arrange(locked=True)
+        self.add(issue(450, "Bug", BUG))
+        self.assertEqual(self.problems(self.feature_490("[999]")),
+                         ["#490: \"corrects:\" names #999, which is not an issue. Correct the number."])
+        self.assertEqual(self.problems(self.feature_490("[490]")),
+                         ["#490: an issue cannot correct itself; remove #490 from \"corrects:\"."])
+        self.assertEqual(self.problems(self.feature_490("[450]")),
+                         ["#490: a Feature corrects a Feature or one of its Tasks; #450 is a Bug."])
+
+
+class SeparateTaskPullRequest(unittest.TestCase):
+    """Section 4.2: a separate Task pull request's dated request and prior approval (requirement task-pr-exception).
+    pullrequest is tested here: it has no test module of its own, and it works on workitem's Issue and Comment."""
+
+    OPENED = "2026-12-22T09:00:00Z"
+
+    def setUp(self):
+        self.task = issue(411, "Task", TASK, parent=Relative(410, "Feature"))
+
+    def approve(self, requested="2026-12-21T08:00:00Z", approved="2026-12-21T09:00:00Z"):
+        text = pullrequest.task_pr_request(self.task, "The tab list format is needed by the session sync work first.")
+        digest = workitem.fingerprint(pullrequest.TASK_REQUEST.match(text).group(1))
+        self.task.comments = [Comment(900, DEVELOPER, text, requested),
+                              Comment(901, DEVELOPER, f"/denice approve task-pr 900 sha256:{digest}", approved)]
+
+    def check(self):
+        return pullrequest.task_pr_approval(self.task, PEOPLE, self.OPENED)
+
+    def test_request_then_approval_before_the_pull_request(self):
+        self.approve()
+        self.assertEqual(self.check(), [])
+
+    def test_the_approval_comes_after_the_request(self):
+        self.approve(requested="2026-12-21T10:00:00Z", approved="2026-12-21T09:00:00Z")
+        self.assertEqual(self.check(), ["#411: the approval of a separate pull request is not later than the request it "
+                                        "names. The developer approves a request after it is posted; post the request "
+                                        "again and get it approved."])
+
+    def test_the_request_names_the_tasks_current_parent(self):
+        self.approve()
+        self.task.parent = Relative(433, "Feature")
+        self.assertEqual(self.check(), ["#411: the approved request names parent Feature #410, but #411's parent is now "
+                                        "#433. Post a new request for this parent and get it approved before opening the "
+                                        "pull request."])
+
+    def test_an_approval_after_the_pull_request_opened(self):
+        self.approve(approved="2026-12-22T10:00:00Z")
+        self.assertEqual(self.check(), ["#411: the approval of a separate pull request was posted after the pull request "
+                                        "opened. The developer approves the justification before the pull request is "
+                                        "opened; close this one and open a new pull request."])
 
 
 if __name__ == "__main__":

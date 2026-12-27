@@ -16,9 +16,14 @@
                                                               print the pull requests a push brought, as JSON numbers
                                                               (the version job's ci-source.json; work-check's reading)
   validate.py complete --base-sha <sha> --head-sha <sha> --base <ref> --branch <branch> --run <id> --attempt <n> [--post]
-                                                              after the required checks pass on working or main, print
+                      [--since-last-complete]                 after the required checks pass on working or main, print
                                                               (and with --post, write) the completion records the push
-                                                              earns
+                                                              earns; --since-last-complete reads from the last push whose
+                                                              completion job succeeded, so work a failed gate held back
+                                                              is recorded once a later gate passes
+  validate.py all-open [--base <ref>]                         check every open issue; enforcement starts only when all
+                                                              pass (a change adding eng/work/enforcement.json is blocked
+                                                              until then)
 
 --base reads eng/work/vocabulary.yaml and people.yaml from that git ref instead of the working tree, so a change that
 adds a name to the vocabulary and uses it in the same change cannot approve itself (CI passes the pull request's base).
@@ -73,6 +78,8 @@ RECORDING_ARTIFACTS = ("diagnostics-macos", "diagnostics-windows", "diagnostics-
 # (eng/release-archive.py).
 SIDECAR = re.compile(r"(?:(?P<script>\d{3})/)?diagnostics-(?P<os>macos|windows|linux)\.json")
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# The file whose presence at a branch starts enforcement there (section 13), read from the base (read_enforcement).
+ENFORCEMENT_FILE = "eng/work/enforcement.json"
 # The release record each GitHub release carries (eng/work/release.py RECORD) and its cosign bundle (release.py BUNDLE),
 # whose delivered requirement ids stay reserved to their issues once the signature verifies.
 RELEASE_RECORD = "release-record.json"
@@ -81,6 +88,10 @@ RELEASE_BUNDLE = f"{RELEASE_RECORD}.cosign.bundle"
 # workflow on any publishing branch, and GitHub Actions' OIDC issuer.
 RELEASE_SIGNATURE = workitem.ROOT / "src" / "Denice.Updates" / "ReleaseSignature.cs"
 DECIDING_ROLES = ("maintain", "admin")
+# The options the single-select Work approval field must offer (section 1 and section 15: "the single-select Work
+# approval field with In review and Approved"): In review while the work is prepared, Approved once its approvals are
+# recorded. An unset field is the third state, so no other option is needed.
+WORK_APPROVAL_OPTIONS = ("In review", workitem.WORK_APPROVED)
 ISSUE_QUERY = """
 query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -123,7 +134,7 @@ FIELDS_QUERY = """
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     viewerCanSeeIssueFields
-    issueFields(first: 25) { pageInfo { hasNextPage } nodes { ... on IssueFieldSingleSelect { name } } }
+    issueFields(first: 25) { pageInfo { hasNextPage } nodes { ... on IssueFieldSingleSelect { name options { name } } } }
   }
 }"""
 ALL_QUERY = """
@@ -132,7 +143,7 @@ query($owner: String!, $name: String!, $after: String) {
     issues(first: 100, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title body issueType { name }
+        number title body state issueType { name }
         comments(first: 100) {
           pageInfo { hasNextPage }
           nodes { databaseId author { login } body createdAt lastEditedAt }
@@ -233,7 +244,8 @@ class GitHub:
         """Refuses, as Unreadable, a caller that cannot see the Work approval field itself: without it an issue's empty
         field values could mean unset or hidden, and only a visible field's empty value is unset. The caller must see
         the repository's issue fields at all (viewerCanSeeIssueFields) and find Work approval among its single-select
-        fields; a list that continues on another page without it is not read as missing."""
+        fields, offering both In review and Approved (WORK_APPROVAL_OPTIONS); a list that continues on another page
+        without it is not read as missing."""
         try:
             repository = self.graphql(FIELDS_QUERY)["repository"]
             sees, fields = repository["viewerCanSeeIssueFields"], repository["issueFields"]
@@ -244,11 +256,21 @@ class GitHub:
         if sees is not True:
             raise Unreadable(f"this token cannot see {self.owner}/{self.name}'s issue fields (viewerCanSeeIssueFields "
                              f"is {sees!r}), so no issue's {workitem.WORK_APPROVAL_FIELD} can be read")
-        names = {(node or {}).get("name") for node in nodes or []}
-        if workitem.WORK_APPROVAL_FIELD not in names:
+        found = [node for node in nodes or [] if (node or {}).get("name") == workitem.WORK_APPROVAL_FIELD]
+        if not found:
             more = " (the list continues on another page)" if (fields.get("pageInfo") or {}).get("hasNextPage") else ""
             raise Unreadable(f"this token cannot see the {workitem.WORK_APPROVAL_FIELD} issue field{more}, so no issue's "
                              "approval can be read")
+        # The field must offer both values the rules read (WORK_APPROVAL_OPTIONS); with either missing, a value could
+        # never be set as the rules require, and an option the token does not see is not taken for present.
+        options = found[0].get("options")
+        offered = {(option or {}).get("name") for option in options} if isinstance(options, list) else set()
+        missing = [name for name in WORK_APPROVAL_OPTIONS if name not in offered]
+        if missing:
+            raise Unreadable(f"the {workitem.WORK_APPROVAL_FIELD} issue field offers "
+                             f"{', '.join(sorted(n for n in offered if n)) or 'no options this token can read'}, not "
+                             f"{' and '.join(WORK_APPROVAL_OPTIONS)} (missing {', '.join(missing)}), so no issue's "
+                             "approval can be read as the rules require")
         return True
 
     def issue(self, number):
@@ -323,6 +345,21 @@ class GitHub:
                 ours = any(job["name"] == "gate" and job.get("conclusion") == "success" for job in jobs.get("jobs", []))
             self._runs[key] = ours
         return self._runs[key]
+
+    def last_completed_push(self, branch, before_run):
+        """(commit, run) of the newest CI push run on `branch` older than run `before_run` whose work-complete job
+        succeeded in any attempt (it runs only after the gate passed), from the newest 100 completed push runs GitHub
+        lists; None when none of them has one."""
+        listed = self.rest(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?branch={branch}&event=push&status=completed"
+                           "&per_page=100", f"the push runs of {branch}")
+        for found in listed.get("workflow_runs", []):
+            if found["id"] >= before_run or found.get("head_branch") != branch:
+                continue
+            jobs = self.rest(f"actions/runs/{found['id']}/jobs?filter=all&per_page=100", f"the jobs of run {found['id']}")
+            if any(job.get("name") == "work-complete" and job.get("conclusion") == "success"
+                   for job in jobs.get("jobs", [])):
+                return found["head_sha"], found["id"]
+        return None
 
     @functools.lru_cache(maxsize=None)
     def recordings(self, head, since):
@@ -663,6 +700,14 @@ def check_test_monikers(owner, rust=None):
     return problems + workitem.test_moniker_problems(owner, cited)
 
 
+def existing_issue(github, number):
+    """The issue, or None when there is no such issue."""
+    try:
+        return github.issue(number)
+    except NoSuchIssue:
+        return None
+
+
 def check_issue(github, number, vocabulary, people, require_approval=False):
     """(problems, notes) for one issue. Problems break a rule; notes explain ignored comments and the approval state."""
     issue = github.issue(number)
@@ -682,6 +727,8 @@ def check_issue(github, number, vocabulary, people, require_approval=False):
     names = requirement_owners(github, people, replace=(issue, block))[1]
     problems += [p for p in names if p.startswith(f"#{number}:")]
     problems += workitem.check_locked(issue, block, github.ci_push_run)
+    problems += workitem.correction_problems(issue, block, lambda n: existing_issue(github, n), people,
+                                             github.ci_push_run)
     approval = workitem.check_approval(issue, block, people)
     problems += approval.problems
     notes = list(approval.notes)
@@ -727,7 +774,8 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
     """Every problem with a pull request, in the specification's validation order (section 5), all reported together.
     An urgent fix into main must name a Bug or a Feature (section 4.3, agent-links). A merge into working or main that
     finishes a Feature needs that Feature's UAT (section 10); `head` is the change under review. A promotion or
-    back-merge (`move`) carries the accepted evidence forward and needs no new UAT."""
+    back-merge (`move`) carries the accepted evidence forward and needs no new UAT. Returns (problems, finished): each
+    Feature the change finishes and still needs UAT for, as linked_check_entry gives it for the ledger's linked checks."""
     work = pullrequest.read_work_block(body)
     problems = list(work.problems)
     completed = {entry.issue for entry in work.entries if entry.role == "completes"}
@@ -768,11 +816,48 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
                     problems.append(f"#{parent.number}: UAT for the Feature this Task finishes cannot be checked: {error}")
     if base_branch == "main" and work.entries and not types & {"Bug", "Feature"}:
         problems.append("A fix straight into main must name a Bug or a Feature in its Work: block.")
+    finished = []
     if base_branch in COMPLETING_BRANCHES and not move:
         for feature, block in finishing.values():
             if not workitem.records(feature, github.ci_push_run):
-                problems += check_uat(github, feature, block, head, number, work.evidence)
-    return problems
+                uat = check_uat(github, feature, block, head, number, work.evidence)
+                problems += uat
+                finished.append(linked_check_entry(feature, block, people, number, evidence_verified=not uat))
+    return problems, finished
+
+
+def linked_check_entry(feature, block, people, number, evidence_verified):
+    """What the ledger needs to enforce step 8's linked checks for a Feature this change finishes (section 8.1: "a
+    Feature pull request that completes a Feature fails step 8 of the merge check if a requirement has no linked check
+    and no approved alternative evidence"): the Feature, the pull request, the active requirement ids of its approved
+    public text (check_approval's newest valid approval; None when it has none, which the ledger cannot check), and the
+    ids exempt from a linked check (`exempt`). Approved alternative evidence exempts only the exact requirements it
+    explicitly identifies, never all by default; a demonstration exception does not waive required tests (DeniceCloud's
+    ruling). So a requirement is exempt only when the approved text's demonstration is an exception (section 2.3) whose
+    `evidence` names that requirement's exact id as a whole word (exempt_ids), and that evidence passed check_uat for
+    this change (`evidence_verified`). The ledger job compares the other ids with this build's C# [Checks] and Rust
+    /// Checks: monikers (eng/test-ledger.py linked_check_problems), the one job that holds both."""
+    approval = workitem.check_approval(feature, block, people)
+    try:
+        approved = json.loads(approval.approved) if approval.approved is not None else None
+    except ValueError:
+        approved = None
+    if not isinstance(approved, dict):
+        return {"feature": feature.number, "pr": number, "requirements": None, "exempt": []}
+    requirements = workitem.held_names(approved)[0]
+    plan = approved.get("demonstration")
+    named = (exempt_ids(plan.get("evidence"), requirements)
+             if evidence_verified and isinstance(plan, dict) and plan.get("kind") == "exception" else [])
+    return {"feature": feature.number, "pr": number, "requirements": requirements, "exempt": named}
+
+
+def exempt_ids(evidence, requirements):
+    """The requirement ids an approved exception's `evidence` text names exactly, each as a whole word: not part of a
+    longer id (tabs-r1 is not named by tabs-r10 or x-tabs-r1). Text that names none exempts none."""
+    if not isinstance(evidence, str):
+        return []
+    return [name for name in requirements
+            if re.search(rf"(?<![A-Za-z0-9-]){re.escape(name)}(?![A-Za-z0-9-])", evidence)]
 
 
 def check_uat(github, feature, block, head, number, evidence=None):
@@ -1007,6 +1092,33 @@ def completion_records(github, pulls, commit, run, attempt, people):
     return pending
 
 
+def completion_base(github, branch, run, head, before, out):
+    """Where the completion job starts reading (section 6: "After the required checks pass on working, resolve the
+    merged work against the approved scope"; requirement feature-completion: Development only once the work "has merged
+    into working, and the required CI checks have passed"): the commit of the last earlier push to the branch whose
+    completion job succeeded (GitHub.last_completed_push), so work merged by pushes whose gate failed since then is
+    resolved now that this run's gate, which covers it, passed. Each record names this run and commit only, never a
+    failed run. With no such push GitHub lists, or one whose commit is not an ancestor of `head`, it reads from this
+    push's own `before`, and says so."""
+    found = github.last_completed_push(branch, run)
+    if found is None:
+        print(f"NOTE no earlier push to {branch} with a successful completion job is listed; reading from this push's "
+              f"base {before[:12]}.", file=out)
+        return before
+    commit, earlier = found
+    code, _ = git_answer("merge-base", "--is-ancestor", commit, head, what=f"compare {commit} with {head}",
+                         answers=(0, 1))
+    if code != 0:
+        print(f"NOTE the last push to {branch} with a successful completion job (run {earlier}, {commit[:12]}) is not an "
+              f"ancestor of {head[:12]}; reading from this push's base {before[:12]}.", file=out)
+        return before
+    if commit != before:
+        print(f"NOTE reading from {commit[:12]} (run {earlier}, the last push to {branch} whose completion records were "
+              f"written), not this push's base {before[:12]}: the pushes since then did not pass their gate, and this "
+              "run's passing gate covers their work.", file=out)
+    return commit
+
+
 def feature_finished(github, feature, completes, done, people, issues=None, trusted=None):
     """Whether a Feature's work is all merged once `completes` (issue numbers merged work completes) and `done` (issues
     whose work is complete, those included) are counted: its own completing pull request with every Task it still
@@ -1061,6 +1173,11 @@ def main(argv=None, github=None, out=sys.stdout):
     complete.add_argument("--run", required=True, type=int)
     complete.add_argument("--attempt", required=True, type=int)
     complete.add_argument("--post", action="store_true")
+    complete.add_argument("--since-last-complete", action="store_true",
+                          help="read from the commit of the last push to the branch whose completion job succeeded, so "
+                               "work merged by a push whose gate failed is recorded once a later gate passes")
+    every = commands.add_parser("all-open", help="check every open issue (all must pass before enforcement starts)")
+    every.add_argument("--base")
     args = parser.parse_args(argv)
     github = github or GitHub()
     try:
@@ -1079,8 +1196,18 @@ def main(argv=None, github=None, out=sys.stdout):
             return 0
         if args.command == "pr":
             return report_pull_request(github, args, vocabulary, people, out)
+        if args.command == "all-open":
+            problems = open_issue_problems(github, vocabulary, people)
+            for line in problems:
+                print(f"PROBLEM {line}", file=out)
+            print("every open issue passes the issue rules (this approves no issue)" if not problems else
+                  f"{len(problems)} problem(s): enforcement cannot start until every open issue passes", file=out)
+            return 1 if problems else 0
         if args.command == "complete":
-            pending = completion_records(github, brought_pulls(github, args.base_sha, args.head_sha, args.branch).pulls,
+            base_sha = args.base_sha
+            if args.since_last_complete:
+                base_sha = completion_base(github, args.branch, args.run, args.head_sha, args.base_sha, out)
+            pending = completion_records(github, brought_pulls(github, base_sha, args.head_sha, args.branch).pulls,
                                          args.head_sha, args.run, args.attempt, people)
             for number, comment in pending:
                 print(f"#{number}:\n{comment}\n", file=out)
@@ -1133,12 +1260,15 @@ def report_pull_request(github, args, vocabulary, people, out):
     owner = requirement_owners(github, people)[0]
     # A published release record that does not verify reserves nothing, and is a problem of every change until fixed.
     monikers = github.released_requirements()[1] + check_test_monikers(owner)
+    # The change that adds eng/work/enforcement.json starts enforcement: it passes only once every open issue does.
+    starting = activation_problems(github, enforcement, head, vocabulary, people)
     if args.number in exempt_prs(enforcement):
         print(f"work-check: {label} is exempt (eng/work/enforcement.json lists it); steps 2 to 9 were skipped.", file=out)
         return finish(label, monikers, enforcement, out, args.record, [args.number], [], owner)
     entries = [(args.number, entry) for entry in pullrequest.read_work_block(body).entries]
+    finished = []
     if moved is None:
-        problems = check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number)
+        problems, finished = check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number)
     else:
         # Step 9: a promotion or back-merge carries the work of the pull requests it brings; its own Work: block is
         # needed only for a change made during the move.
@@ -1148,9 +1278,9 @@ def report_pull_request(github, args, vocabulary, people, out):
         entries += carried
         if move_names_its_own_work(moved[3], body):
             problems += check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number,
-                                           move=True)
-    return finish(label, monikers + problems, enforcement, out, args.record, [args.number] if args.number else [],
-                  entries, owner)
+                                           move=True)[0]
+    return finish(label, starting + monikers + problems, enforcement, out, args.record,
+                  [args.number] if args.number else [], entries, owner, finished, bool(starting))
 
 
 def report_range(github, args, vocabulary, people, out):
@@ -1163,54 +1293,101 @@ def report_range(github, args, vocabulary, people, out):
     direct = [pr for pr in pulls if needs_full_check(pr)] if args.queue else []
     problems, entries = check_carried(github, [pr for pr in pulls if pr not in direct], enforcement)
     problems += unlinked_problems(brought.unlinked)
+    finished = []
     for pr in direct:
         entries += [(pr["number"], entry) for entry in pullrequest.read_work_block(pr["body"]).entries]
         if pr["number"] not in exempt_prs(enforcement):
-            problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(
-                github, pr["body"], pr["createdAt"], vocabulary, people, args.branch, pr["head_sha"], pr["number"],
-                move=pr["move"])]
+            found, more = check_pull_request(github, pr["body"], pr["createdAt"], vocabulary, people, args.branch,
+                                             pr["head_sha"], pr["number"], move=pr["move"])
+            problems += [f"PR #{pr['number']}: {p}" for p in found]
+            finished += more
     owner = requirement_owners(github, people)[0]
     problems += github.released_requirements()[1] + check_test_monikers(owner)
+    # A push or queue group that adds eng/work/enforcement.json starts enforcement too (activation_problems).
+    starting = activation_problems(github, enforcement, args.head_sha, vocabulary, people)
     for number, entry in entries:
         print(f"brought: PR #{number} {entry.role} #{entry.issue}", file=out)
-    return finish(label, problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries, owner)
+    return finish(label, starting + problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries,
+                  owner, finished, bool(starting))
 
 
-def write_record(path, pull_requests, entries, problems, enforcement, owner=None):
+def write_record(path, pull_requests, entries, problems, enforcement, owner=None, finished=()):
     """The work this run's change names, for the run record (eng/ci-record.py): the pull requests, each issue line,
     the problems found and whether they block. And, internal to this run (eng/ci-record.py copies none of it), every
     requirement name the issues hold, active or retired, with the issue that keeps it (requirement_owners' map, in
-    workitem.owner_record's form), which the ledger checks each target's C# [Checks] monikers against."""
+    workitem.owner_record's form), which the ledger checks each target's C# [Checks] monikers against, and each Feature
+    the change finishes (`finishing`, linked_check_entry), whose approved requirements the ledger needs linked checks
+    for."""
     record = {
         "pull_requests": pull_requests,
         "work": [{"pr": number, "issue": entry.issue, "role": entry.role, "requirements": entry.requirements}
                  for number, entry in entries],
-        "problems": problems, "enforced": enforcement is not None}
+        "problems": problems, "enforced": enforcement is not None, "finishing": list(finished)}
     if owner is not None:
         record["requirement_names"] = workitem.owner_record(owner)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
 
 
-def finish(label, problems, enforcement, out, record=None, pull_requests=(), entries=(), owner=None):
+def finish(label, problems, enforcement, out, record=None, pull_requests=(), entries=(), owner=None, finished=(),
+           blocking=False):
+    """Prints the result and gives the exit code. Before enforcement starts its problems are reported only, unless
+    `blocking`: the change that would start it (activation_problems) fails while any open issue fails."""
     if record:
-        write_record(record, list(pull_requests), list(entries), problems, enforcement, owner)
+        write_record(record, list(pull_requests), list(entries), problems, enforcement, owner, finished)
     if not problems:
         print(f"work-check passed for {label}", file=out)
         return 0
     print(f"work-check FAILED for {label}", file=out)
     for line in problems:
         print(f"- {line}", file=out)
+    report_only = enforcement is None and not blocking
     if os.environ.get("GITHUB_ACTIONS") == "true":
         # The job's error annotations (section 5); a notice while enforcement has not started.
-        level = "notice" if enforcement is None else "error"
+        level = "notice" if report_only else "error"
         for line in problems:
             print(f"::{level}::{line}", file=sys.stderr)
-    if enforcement is None:
+    if report_only:
         print("REPORT ONLY: enforcement has not started (eng/work/enforcement.json is absent at the base branch), so "
               "these problems do not block the merge yet.", file=out)
         return 0
+    if enforcement is None:
+        print("BLOCKED: this change adds eng/work/enforcement.json, which starts enforcement, and CI starts enforcing the "
+              "rules only when every open issue meets them (requirement review-open-issues).", file=out)
     return 1
+
+
+def open_issue_problems(github, vocabulary, people):
+    """Every problem of every open issue (check_issue), each naming its issue: what must be empty before enforcement
+    starts (requirement review-open-issues: "CI starts enforcing the new rules only when every open issue meets
+    them"; section 13: "Validate every open issue again. At the moment enforcement starts, capture the actual open
+    pull requests in eng/work/enforcement.json"). The issue rules only, without --require-approval: approval controls
+    start and public visibility, not filing, so an open issue needs none here, and this check approves no issue and
+    writes nothing."""
+    problems = []
+    for issue in github.all_issues():
+        if issue.state != "OPEN":
+            continue
+        found, _ = check_issue(github, issue.number, vocabulary, people)
+        problems += [line if line.startswith(f"#{issue.number}") else f"#{issue.number}: {line}" for line in found]
+    return problems
+
+
+def adds_enforcement(enforcement, head):
+    """Whether the change starts enforcement: eng/work/enforcement.json is absent at its base (`enforcement` is None) and
+    present at its head commit."""
+    if enforcement is not None:
+        return False
+    return bool(git("ls-tree", "--name-only", head, "--", ENFORCEMENT_FILE,
+                    what=f"look for {ENFORCEMENT_FILE} at {head}").strip())
+
+
+def activation_problems(github, enforcement, head, vocabulary, people):
+    """The problems that keep the change adding eng/work/enforcement.json from starting enforcement: each open issue's
+    (open_issue_problems). They block even though the rules are still in report mode; any other change has none."""
+    if not adds_enforcement(enforcement, head):
+        return []
+    return [f"Enforcement cannot start yet: {line}" for line in open_issue_problems(github, vocabulary, people)]
 
 
 if __name__ == "__main__":
