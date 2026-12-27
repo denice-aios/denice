@@ -3,15 +3,19 @@
 """Tests eng/release-archive.py with a fake `az` first on PATH that records its arguments and keeps the container's
 blobs in a JSON file, so nothing reaches Azure. The script runs as CI runs it, a separate process, and its output, exit
 code, the fake's calls and the blobs left behind are checked: a published version's second copy, a closed attempt's
-record from an untrusted artifact (or GitHub's answer for an attempt closed without one), the preflight, the gathering
-of result files, replays, retries and verification. The CI workflows that run it are read with the repository's own
+record from an untrusted artifact (or GitHub's answer for an attempt closed without one), kept compressed and entered in
+the finding index by work item, pull request and date, the preflight, the gathering of result files, replays, retries
+and verification. The CI workflows that run it are read with the repository's own
 YAML reader (yq, eng/devsetup.sh install probe) and checked for where the preflight, the write and the archive's trust
 boundary sit.
 
 Usage: eng/test-release-archive.py
 """
+import base64
+import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -35,8 +39,22 @@ TAKE = "diagnostics-linux-" + "d" * 12
 RELEASE_FILES = ["coverage-linux-x64.json", f"{TAKE}.json", "diagnostics-linux.json", "release-record.json",
                  "release-record.json.cosign.bundle", "releases.json", "releases.json.cosign.bundle",
                  "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
-ATTEMPT_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "diagnostics-linux.json",
-                 "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
+# An attempt's files, and the names they keep in its folder: each gzip-compressed under its name and .gz, but for
+# attempt.json and test-ledger.json, which eng/ledger-history.py fetch downloads by these names and reads as plain JSON.
+SOURCE_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "diagnostics-linux.json",
+                "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
+PLAIN = ("attempt.json", "test-ledger.json")
+
+
+def kept(name):
+    return name if name in PLAIN else name + ".gz"
+
+
+ATTEMPT_FILES = sorted(map(kept, SOURCE_FILES))
+# The finding index, and the time GitHub created and started the attempt (attempt.json).
+FIND = f"{REPOSITORY}/find/"
+CREATED, STARTED, DAY = "2026-12-26T09:57:41Z", "2026-12-26T09:58:03Z", "2026-12-26"
+ENTRY = f"{RUN}-{ATTEMPT}/attempt.json"
 MEDIA = (".zip", ".exe", ".mp4", ".txt")
 
 # The fake az, shared with eng/test-ledger-history.py (list, upload and download, with its failure switches).
@@ -44,6 +62,14 @@ _spec = importlib.util.spec_from_file_location("test_ledger_history", ROOT / "en
 ledger_history_tests = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ledger_history_tests)
 FAKE_AZ = ledger_history_tests.FAKE_AZ
+
+
+def archive_module():
+    """eng/release-archive.py loaded as a module, for what is checked without az."""
+    spec = importlib.util.spec_from_file_location("release_archive", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def sha256(path):
@@ -102,6 +128,14 @@ class ArchiveTests(unittest.TestCase):
     def assert_no_media(self):
         self.assertEqual([name for name in self.blobs() if name.endswith(MEDIA)], [])
 
+    def under(self, prefix):
+        """The blobs under the prefix, by the name after it, sorted."""
+        return sorted(name[len(prefix):] for name in self.blobs() if name.startswith(prefix))
+
+    def contents(self, name):
+        """The bytes the fake keeps for a blob."""
+        return base64.b64decode(json.loads(self.state.read_text(encoding="utf-8"))["contents"][name])
+
 
 class ReleaseTests(ArchiveTests):
     """A published version's second copy, from the release job's dist folder and the published signed list."""
@@ -122,6 +156,9 @@ class ReleaseTests(ArchiveTests):
         # Reused results: the tests and coverage came from an earlier run, which each entry names as its origin.
         reused = {"run": EARLIER_RUN, "attempt": 1, "sha": "a" * 40}
         entry = lambda name, **more: {"file": name, "sha256": sha256(self.dist / name), "origin": reused, **more}
+        # A recording's sidecar and this build's result log, listed by hash inside its entry (eng/work/release.py
+        # SIDECAR_FIELD, LOG_FIELD).
+        listed = lambda name: {"asset": name, "sha256": sha256(self.dist / name)}
         self.record = {"schema": 1, "tag": TAG, "version": TAG,
                        "targets": {"linux-x64": {"asset": "denice-v0.2.117-pre-release+abc1234-linux-x64.zip",
                                                  "sha256": sha256(self.dist / "denice-v0.2.117-pre-release+abc1234-linux-x64.zip")}},
@@ -131,9 +168,11 @@ class ReleaseTests(ArchiveTests):
                        "rust_coverage": {"linux-x64": entry("rust-coverage-linux-x64.json", covered=1, testable=2)},
                        "test_ledger": entry("test-ledger.json"),
                        "recordings": [{"os": "linux", "asset": "diagnostics-linux.mp4",
-                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4")},
+                                       "sha256": sha256(self.dist / "diagnostics-linux.mp4"),
+                                       "sidecar": listed("diagnostics-linux.json"), "log": listed("diagnostics-linux.txt")},
                                       {"os": "linux", "asset": f"{TAKE}.mp4", "sha256": sha256(self.dist / f"{TAKE}.mp4"),
-                                       "features": [410], "source": {"run": EARLIER_RUN, "attempt": 1, "head": "c" * 40}}],
+                                       "features": [410], "source": {"run": EARLIER_RUN, "attempt": 1, "head": "c" * 40},
+                                       "sidecar": listed(f"{TAKE}.json")}],
                        "evidence": {"asset": "evidence.zip", "sha256": sha256(self.dist / "evidence.zip")}}
         write_json(self.dist / "release-record.json", self.record)
         (self.dist / "release-record.json.cosign.bundle").write_text("record bundle\n", encoding="utf-8")
@@ -145,10 +184,7 @@ class ReleaseTests(ArchiveTests):
                             "--retry-delay", "0", tier=tier, **environment)
 
     def test_selection_is_exactly_the_metadata_and_refuses_binaries_videos_logs_and_layouts(self):
-        spec = importlib.util.spec_from_file_location("release_archive", SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        selection = module.select_release(self.dist, self.listing, TAG)
+        selection = archive_module().select_release(self.dist, self.listing, TAG)
         self.assertEqual(sorted(selection.files), RELEASE_FILES)
         refused = dict(selection.refused)
         for name in ("denice-v0.2.117-pre-release+abc1234-linux-x64.zip", "denice-setup-v0.2.117-pre-release+abc1234-win-x64.exe",
@@ -188,12 +224,63 @@ class ReleaseTests(ArchiveTests):
         (self.dist / f"{TAKE}.json").unlink()
         code, output = self.release()
         self.assertEqual(code, 1, output)
-        self.assertIn(f"PROBLEM {TAKE}.json is not in {self.dist}; nothing is uploaded.", output)
+        self.assertIn(f"PROBLEM {TAKE}.json, which the record lists, is not in {self.dist}; nothing is uploaded.", output)
         write_json(self.dist / f"{TAKE}.json", {"os": "windows"})
+        self.record["recordings"][1]["sidecar"]["sha256"] = sha256(self.dist / f"{TAKE}.json")
+        write_json(self.dist / "release-record.json", self.record)
         code, output = self.release()
         self.assertEqual(code, 1, output)
         self.assertIn(f"PROBLEM {TAKE}.json does not record os linux.", output)
         self.assertEqual(self.calls(), [])
+
+    def test_a_recording_sidecar_unlike_its_listed_hash_uploads_nothing(self):
+        """Revision 118: "Verify every listed supporting file by its hash"; the copy is checked against the signed record."""
+        for name in ("diagnostics-linux.json", f"{TAKE}.json"):
+            with self.subTest(name=name):
+                self.tearDown()
+                self.setUp()
+                write_json(self.dist / name, {**json.loads((self.dist / name).read_text(encoding="utf-8")), "changed": True})
+                code, output = self.release()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {name} does not match the record: sha256 {sha256(self.dist / name)}", output)
+                self.assertIn(f"PROBLEM MISSING {REPOSITORY} release {TAG} is not in the archive", output)
+                self.assertEqual(self.calls(), [])
+
+    def test_a_recording_that_does_not_list_its_sidecar_by_hash_uploads_nothing(self):
+        for case, spoil in (("no sidecar", lambda entry: entry.pop("sidecar")),
+                            ("no hash", lambda entry: entry["sidecar"].pop("sha256")),
+                            ("another file", lambda entry: entry["sidecar"].update(asset="diagnostics-linux.json"))):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                spoil(self.record["recordings"][1])
+                write_json(self.dist / "release-record.json", self.record)
+                code, output = self.release()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM The record's recording {TAKE}.mp4 does not list its sidecar {TAKE}.json by hash; "
+                              "nothing is uploaded.", output)
+                self.assertEqual(self.calls(), [])
+
+    def test_each_uploaded_sidecar_is_the_file_its_listed_hash_names(self):
+        code, output = self.release()
+        self.assertEqual(code, 0, output)
+        for recording in self.record["recordings"]:
+            sidecar = recording["sidecar"]
+            with self.subTest(name=sidecar["asset"]):
+                self.assertEqual(hashlib.sha256(self.contents(RELEASE + sidecar["asset"])).hexdigest(), sidecar["sha256"])
+
+    def test_the_build_log_the_record_lists_by_hash_stays_out_of_azure(self):
+        """The record lists this build's result log diagnostics-<os>.txt by hash (eng/work/release.py LOG_FIELD); the
+        archive's never list keeps every log out of Azure, so it is named as refused and never uploaded."""
+        module = archive_module()
+        self.assertIn(("diagnostics-linux.txt", sha256(self.dist / "diagnostics-linux.txt")),
+                      list(module.release.listed_files(self.record)))
+        self.assertEqual(dict(module.select_release(self.dist, self.listing, TAG).refused)["diagnostics-linux.txt"],
+                         "a binary, video or log, kept out of Azure")
+        code, output = self.release()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn(RELEASE + "diagnostics-linux.txt", self.blobs())
+        self.assertIn("REFUSED diagnostics-linux.txt: a binary, video or log, kept out of Azure", output)
 
     def test_a_file_unlike_the_record_a_list_without_the_tag_or_a_result_without_its_origin_uploads_nothing(self):
         (self.dist / "coverage-linux-x64.json").write_text("changed after signing\n", encoding="utf-8")
@@ -358,7 +445,7 @@ class AttemptTests(ArchiveTests):
                        "ledger": "test-ledger.json"}
         write_json(self.artifact / "ci-record.json", self.record)
         self.info = self.root / "attempt.json"
-        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success"})
+        self.answer()
         self.listing = self.root / "artifacts.json"
         self.list_artifact()
 
@@ -367,8 +454,13 @@ class AttemptTests(ArchiveTests):
         artifacts = [{"name": f"ci-record-{ATTEMPT}", "expired": expired, "created_at": "2026-12-26T10:00:00Z"}]
         write_json(self.listing, {"total_count": int(listed), "artifacts": artifacts if listed else []})
 
+    def answer(self, **more):
+        """GitHub's completed answer for the attempt, as ci-archive.yml keeps it (attempt.json)."""
+        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
+                               "created_at": CREATED, "run_started_at": STARTED, **more})
+
     def close(self, conclusion):
-        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": conclusion})
+        self.answer(conclusion=conclusion)
 
     def attempt(self, run=RUN, attempt=ATTEMPT, *more, **environment):
         return self.archive("run", "--run", str(run), "--attempt", str(attempt), "--artifact", str(self.artifact),
@@ -384,8 +476,8 @@ class AttemptTests(ArchiveTests):
         write_json(self.artifact / "ci-record.json", self.record)
         code, output = self.attempt()
         self.assertEqual(code, 0, output)
-        self.assertIn(f"{ATTEMPT_FOLDER}001/diagnostics-linux.json", self.blobs())
-        self.assertIn(f"{ATTEMPT_FOLDER}002/diagnostics-linux.json", self.blobs())
+        self.assertIn(f"{ATTEMPT_FOLDER}001/diagnostics-linux.json.gz", self.blobs())
+        self.assertIn(f"{ATTEMPT_FOLDER}002/diagnostics-linux.json.gz", self.blobs())
         write_json(self.artifact / "results" / "003" / "diagnostics-macos.json", {"os": "macos"})
         code, output = self.attempt()
         self.assertEqual(code, 1, output)
@@ -400,7 +492,10 @@ class AttemptTests(ArchiveTests):
     def test_a_closed_attempt_is_archived_under_the_run_and_attempt_github_reported(self):
         code, output = self.attempt()
         self.assertEqual(code, 0, output)
-        self.assertEqual(sorted(self.blobs()), [ATTEMPT_FOLDER + name for name in ATTEMPT_FILES])
+        self.assertEqual(self.under(ATTEMPT_FOLDER), ATTEMPT_FILES)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}"])
+        self.assertEqual(sorted(self.blobs()), sorted([ATTEMPT_FOLDER + name for name in ATTEMPT_FILES]
+                                                      + [f"{FIND}date/{DAY}/{ENTRY}"]))
         self.assert_no_media()
         self.assertIn("NOTE tests/win-x64 is reused without the attempt that produced it.", output)
         self.assertIn(f"{len(ATTEMPT_FILES)} files in testaccount/testcontainer/{ATTEMPT_FOLDER} read back", output)
@@ -423,7 +518,7 @@ class AttemptTests(ArchiveTests):
         name = self.hardware_run()
         code, output = self.attempt()
         self.assertEqual(code, 0, output)
-        self.assertEqual(sorted(self.blobs()), sorted(ATTEMPT_FOLDER + file for file in ATTEMPT_FILES + [name]))
+        self.assertEqual(self.under(ATTEMPT_FOLDER), sorted(ATTEMPT_FILES + [kept(name)]))
         self.assert_no_media()
 
     def test_a_hardware_run_the_attempt_record_does_not_list_or_that_differs_uploads_nothing(self):
@@ -445,8 +540,8 @@ class AttemptTests(ArchiveTests):
                 self.assertEqual(self.blobs(), {})
 
     def push(self, branch="working"):
-        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
-                               "event": "push", "head_sha": "c" * 40, "head_branch": branch})
+        self.answer(event="push", head_sha="c" * 40, head_branch=branch, path=".github/workflows/ci.yml",
+                    repository=REPOSITORY)
 
     def test_the_commit_index_is_written_only_with_its_option_and_last(self):
         self.push()
@@ -458,8 +553,11 @@ class AttemptTests(ArchiveTests):
         code, output = self.attempt(RUN, ATTEMPT, "--commit-index")
         self.assertEqual(code, 0, output)
         names = [arguments[arguments.index("--name") + 1] for arguments in self.calls("upload")]
-        self.assertIn("/commits/", names[-1], "the index entry is the last blob written")
-        self.assertTrue(all("/commits/" not in name for name in names[:-1]))
+        (entry,) = [index for index, name in enumerate(names) if "/commits/" in name]
+        self.assertTrue(all(name.startswith(ATTEMPT_FOLDER) for name in names[:entry]),
+                        "the commit index entry is written after the attempt's folder")
+        self.assertTrue(names[entry + 1:] and all(name.startswith(FIND) for name in names[entry + 1:]),
+                        "and the finding index after it, last")
 
     def test_an_index_write_cut_off_after_the_attempt_is_completed_by_a_re_run(self):
         self.push()
@@ -551,7 +649,8 @@ class AttemptTests(ArchiveTests):
         self.log.unlink()
         code, output = self.attempt()
         self.assertEqual(code, 0, output)
-        self.assertEqual(output.count("KEPT "), len(ATTEMPT_FILES))
+        self.assertEqual(output.count("KEPT "), len(ATTEMPT_FILES) + len(self.under(FIND)),
+                         "the compressed files give the same bytes again, and the finding index entries are kept")
         self.assertEqual(self.calls("upload"), [])
         write_json(self.artifact / "results" / "tests-linux-x64.json", {"target": "linux-x64", "changed": True})
         code, output = self.attempt()
@@ -561,6 +660,236 @@ class AttemptTests(ArchiveTests):
         self.assertEqual(self.calls("upload"), [])
         self.assertEqual(self.blobs(), archived)
 
+
+    def original(self, name):
+        """An attempt's file as the archive received it: GitHub's answer, the record, or a result file."""
+        if name == "attempt.json":
+            return self.info.read_bytes()
+        return (self.artifact / (name if name == "ci-record.json" else f"results/{name}")).read_bytes()
+
+    def test_one_compressed_record_per_attempt_that_opens_to_the_files_it_copies(self):
+        """Spec 7: "Keep one compressed record per run and attempt, plus enough information to find it by work item,
+        pull request and date." """
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        for name in SOURCE_FILES:
+            with self.subTest(name=name):
+                blob = ATTEMPT_FOLDER + kept(name)
+                stored = self.contents(blob)
+                if name in PLAIN:
+                    self.assertEqual(stored, self.original(name), "eng/ledger-history.py fetch reads it as plain JSON")
+                else:
+                    self.assertEqual(stored[:2], b"\x1f\x8b", "a gzip stream")
+                    self.assertEqual(gzip.decompress(stored), self.original(name))
+                self.assertEqual(self.blobs()[blob]["size"], len(stored))
+                self.assertEqual(self.blobs()[blob]["md5"], base64.b64encode(hashlib.md5(stored).digest()).decode())
+        self.assert_no_media()
+
+    def test_the_same_file_always_compresses_to_the_same_bytes(self):
+        module = archive_module()
+        record = self.artifact / "ci-record.json"
+        first, second = (module.compressed(module.Selection(files={"ci-record.json": record, "attempt.json": self.info}),
+                                           self.root / folder) for folder in ("one", "two"))
+        self.assertEqual(sorted(first.files), ["attempt.json", "ci-record.json.gz"])
+        self.assertEqual(first.files["attempt.json"], self.info)
+        packed = first.files["ci-record.json.gz"].read_bytes()
+        self.assertEqual(packed, second.files["ci-record.json.gz"].read_bytes())
+        self.assertEqual(packed[4:8], b"\0\0\0\0", "no modification time")
+        self.assertEqual(packed[3] & 0x08, 0, "no file name")
+
+    def test_the_ledger_recovery_still_reads_an_archived_attempt(self):
+        """eng/ledger-history.py fetch, the archive's one reader, lists the folder and downloads its attempt.json and
+        test-ledger.json by name: both stay plain JSON, so it recovers the ledger from what the archive wrote."""
+        self.push()
+        self.assertEqual(self.attempt()[0], 0)
+        out = self.root / "fetched" / "candidates.json"
+        result = subprocess.run([sys.executable, "-IB", str(ROOT / "eng" / "ledger-history.py"), "fetch", "--attempt",
+                                 f"{RUN}:{ATTEMPT}", "--out", str(out), "--repository", REPOSITORY, "--account",
+                                 "testaccount", "--container", "testcontainer", "--branch", "working", "--head", "c" * 40,
+                                 "--git", str(self.root), "--retry-delay", "0"],
+                                capture_output=True, text=True, env=self.environment)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"RECOVERED run {RUN} attempt {ATTEMPT}", result.stdout)
+        (found,) = json.loads(out.read_text(encoding="utf-8"))["runs"]
+        self.assertEqual((found["run"], found["attempt"], found["commit"]), (RUN, ATTEMPT, "c" * 40))
+        self.assertEqual(json.loads((out.parent / found["ledger"]).read_text(encoding="utf-8")), LEDGER,
+                         "the ledger's path is relative to the candidates file (write_candidates)")
+
+    def record_source(self, source):
+        self.record["source"] = source
+        write_json(self.artifact / "ci-record.json", self.record)
+
+    def test_an_attempt_is_found_by_each_work_item_and_pull_request_its_record_names_and_by_its_day(self):
+        """Built only from what the attempt's files already hold: the record's source (eng/ci-record.py source_part:
+        pr, pull_requests and each work line's pr and issue) and GitHub's start time in attempt.json."""
+        self.record_source({"pr": 308, "pull_requests": [308, 309], "stage": "working", "probe": None,
+                   "work": [{"pr": 308, "issue": 410, "role": "completes", "requirements": ["archive-index"]},
+                            {"pr": 309, "issue": 411, "role": "contributes", "requirements": []},
+                            {"pr": 309, "issue": 410, "role": "contributes", "requirements": []}]})
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(FIND), sorted([f"date/{DAY}/{ENTRY}", f"pull-request/308/{ENTRY}",
+                                                   f"pull-request/309/{ENTRY}", f"work-item/410/{ENTRY}",
+                                                   f"work-item/411/{ENTRY}"]))
+        for name in self.under(FIND):
+            self.assertEqual(self.contents(FIND + name), self.info.read_bytes(), "a copy of GitHub's answer")
+        names = [arguments[arguments.index("--name") + 1] for arguments in self.calls("upload")]
+        folder = [index for index, name in enumerate(names) if name.startswith(ATTEMPT_FOLDER)]
+        found = [index for index, name in enumerate(names) if name.startswith(FIND)]
+        self.assertLess(max(folder), min(found), "every entry is written after the attempt's folder is read back")
+        for upload in self.calls("upload"):
+            self.assertEqual(upload[upload.index("--if-none-match") + 1], "*", "create only")
+
+    def test_a_probe_is_found_by_the_work_item_its_request_names(self):
+        self.record_source({"pr": None, "pull_requests": None, "stage": "working", "probe": {"run_type": "probe"},
+                   "work": [{"issue": 410}]})
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}", f"work-item/410/{ENTRY}"])
+
+    def test_only_positive_whole_numbers_from_the_untrusted_record_name_an_entry(self):
+        self.record_source({"pr": "unavailable", "pull_requests": ["308", True, -4, 0, 309.5, "../../runs"],
+                   "work": [{"pr": "308/../x", "issue": "410"}, {"issue": False}, "#410", {"issue": None}]})
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}"])
+        self.state.unlink()
+        self.record_source({"pr": "unavailable", "pull_requests": "unavailable", "work": "unavailable"})
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}"])
+
+    def test_values_that_are_not_numbers_or_too_large_name_no_entry_and_never_stop_the_archive(self):
+        self.record_source({"pr": 10 ** 9, "pull_requests": [[1], {"pr": 2}, 999999999, 10 ** 2000],
+                            "work": [{"issue": [410]}, {"issue": {"n": 411}}, {"pr": [308], "issue": 412}]})
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}", f"pull-request/999999999/{ENTRY}",
+                                            f"work-item/412/{ENTRY}"])
+
+    def test_a_record_naming_too_many_is_found_by_its_day_alone(self):
+        """A pull request's own code writes the record: naming more than the cap cannot keep the archive job failing."""
+        self.record_source({"pull_requests": list(range(1, 102))})
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"NOTE ci-record.json of run {RUN} attempt {ATTEMPT} names 101 work items and pull requests, over "
+                      "the 100 the finding index takes, so it is found by its day alone.", output)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}"])
+        keys = archive_module().finding_keys({"source": {"pull_requests": list(range(1, 101))}},
+                                             {"run_started_at": STARTED}, RUN, ATTEMPT, io.StringIO())
+        self.assertEqual(len(keys), 101, "at the cap: 100 pull requests and the day")
+
+    def seed(self, name, content):
+        """A blob already in the fake's container with the given bytes."""
+        state = json.loads(self.state.read_text(encoding="utf-8")) if self.state.exists() else {"blobs": {}, "failed": 0}
+        state["blobs"][name] = {"size": len(content), "md5": base64.b64encode(hashlib.md5(content).digest()).decode(),
+                                "tier": "Cold"}
+        state.setdefault("contents", {})[name] = base64.b64encode(content).decode()
+        write_json(self.state, state)
+
+    def test_a_compressed_blob_with_the_same_content_compressed_differently_is_kept(self):
+        """A replayed event on a runner whose zlib compresses differently finds the same content: it is kept, never
+        overwritten, and the folder reads back."""
+        blob = ATTEMPT_FOLDER + "ci-record.json.gz"
+        other = gzip.compress(self.original("ci-record.json"), compresslevel=1, mtime=1)
+        self.seed(blob, other)
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"NOTE {blob} holds the same content compressed differently.", output)
+        self.assertIn(f"KEPT {blob}", output)
+        self.assertEqual(self.contents(blob), other)
+        self.assertEqual(self.under(ATTEMPT_FOLDER), ATTEMPT_FILES)
+
+    def test_a_compressed_blob_with_other_content_is_never_overwritten(self):
+        blob = ATTEMPT_FOLDER + "tests-linux-x64.json.gz"
+        self.seed(blob, gzip.compress(b'{"target": "linux-x64", "changed": true}\n', mtime=0))
+        code, output = self.attempt()
+        self.assertEqual(code, 1, output)
+        self.assertIn("already holds a different copy, which is never overwritten; nothing is uploaded", output)
+        self.assertEqual(self.calls("upload"), [])
+
+    def test_a_folder_archived_before_compression_is_kept_as_it_is_and_still_indexed(self):
+        """An attempt archived with plain names, re-archived after this change: its same files are already archived, so
+        nothing in its folder is written again, and its finding index entries are still written."""
+        self.record_source({"pr": 308, "pull_requests": [308], "work": [{"pr": 308, "issue": 410}]})
+        for name in SOURCE_FILES:
+            self.seed(ATTEMPT_FOLDER + name, self.original(name))
+        before = {name: self.contents(ATTEMPT_FOLDER + name) for name in SOURCE_FILES}
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"NOTE {ATTEMPT_FOLDER} was archived before compression", output)
+        self.assertEqual(output.count(f"KEPT {ATTEMPT_FOLDER}"), len(SOURCE_FILES))
+        self.assertEqual(self.under(ATTEMPT_FOLDER), sorted(SOURCE_FILES), "no compressed copy beside the plain files")
+        self.assertEqual({name: self.contents(ATTEMPT_FOLDER + name) for name in SOURCE_FILES}, before)
+        uploads = [arguments[arguments.index("--name") + 1] for arguments in self.calls("upload")]
+        self.assertTrue(uploads and all(name.startswith(FIND) for name in uploads), "only the index entries are written")
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}", f"pull-request/308/{ENTRY}", f"work-item/410/{ENTRY}"])
+
+    def test_a_folder_archived_before_compression_with_other_content_is_never_overwritten(self):
+        for name in SOURCE_FILES:
+            self.seed(ATTEMPT_FOLDER + name, self.original(name))
+        self.seed(ATTEMPT_FOLDER + "tests-linux-x64.json", b'{"target": "linux-x64", "changed": true}\n')
+        code, output = self.attempt()
+        self.assertEqual(code, 1, output)
+        self.assertIn("already holds a different copy, which is never overwritten; nothing is uploaded", output)
+        self.assertIn(f"PROBLEM MISSING {REPOSITORY} run {RUN} attempt {ATTEMPT}", output)
+        self.assertEqual(self.calls("upload"), [])
+
+    def test_a_folder_cut_off_before_compression_is_completed_with_plain_names(self):
+        self.seed(ATTEMPT_FOLDER + "ci-record.json", self.original("ci-record.json"))
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(ATTEMPT_FOLDER), sorted(SOURCE_FILES))
+        self.assertEqual(output.count(f"KEPT {ATTEMPT_FOLDER}"), 1)
+
+    def test_the_day_is_githubs_start_time_else_its_creation_time(self):
+        self.answer(run_started_at="2026-12-31T23:59:59Z")
+        self.assertEqual(self.attempt()[0], 0)
+        self.assertEqual(self.under(FIND), [f"date/2026-12-31/{ENTRY}"])
+        self.state.unlink()
+        self.answer(run_started_at=None, created_at="2026-12-30T08:00:00.123Z")
+        self.assertEqual(self.attempt()[0], 0)
+        self.assertEqual(self.under(FIND), [f"date/2026-12-30/{ENTRY}"])
+
+    def test_an_answer_without_a_start_time_leaves_the_entries_missing(self):
+        for case, spoil, problem in (
+                ("no start time", lambda: self.answer(run_started_at=None, created_at=None),
+                 f"attempt.json gives no start time for run {RUN} attempt {ATTEMPT}, so it cannot be found by date."),
+                ("not GitHub's time", lambda: self.answer(run_started_at="26 December 2026"),
+                 f"attempt.json gives no start time for run {RUN} attempt {ATTEMPT}")):
+            with self.subTest(case=case):
+                self.tearDown()
+                self.setUp()
+                spoil()
+                code, output = self.attempt()
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"PROBLEM {problem}", output)
+                self.assertIn(f"PROBLEM MISSING the finding index entries of {REPOSITORY} run {RUN} attempt {ATTEMPT} are "
+                              "not in the archive.", output)
+                self.assertEqual(self.under(ATTEMPT_FOLDER), ATTEMPT_FILES, "the attempt itself is archived")
+                self.assertEqual(self.under(FIND), [])
+
+    def test_a_finding_index_write_cut_off_after_the_attempt_is_completed_by_a_re_run(self):
+        self.record_source({"pr": 308, "pull_requests": [308], "work": [{"pr": 308, "issue": 410}]})
+        code, output = self.attempt(FAKE_AZ_REFUSE="/find/pull-request/")
+        self.assertEqual(code, 2, output)
+        self.assertEqual(self.under(ATTEMPT_FOLDER), ATTEMPT_FILES, "the attempt's folder was written and read back first")
+        self.assertIn(f"PROBLEM MISSING the finding index entry pull-request 308 of {REPOSITORY} run {RUN} attempt "
+                      f"{ATTEMPT} is not in the archive", output)
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}", f"pull-request/308/{ENTRY}", f"work-item/410/{ENTRY}"])
+
+    def test_a_record_the_attempt_did_not_archive_names_no_entry(self):
+        """An attempt GitHub closed without a ci-record artifact is archived from GitHub's answer alone; a ci-record.json
+        left in the download folder is never read for its work."""
+        self.record_source({"pr": 308, "pull_requests": [308], "work": [{"pr": 308, "issue": 410}]})
+        self.close("cancelled")
+        self.list_artifact(listed=False)
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.under(ATTEMPT_FOLDER), ["attempt.json", "no-ci-record.json.gz"])
+        self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}"])
 
     def test_an_attempt_cancelled_before_its_record_was_uploaded_is_archived_from_githubs_answer(self):
         for conclusion in ("cancelled", "startup_failure"):
@@ -572,16 +901,17 @@ class AttemptTests(ArchiveTests):
                 self.list_artifact(listed=False)
                 code, output = self.attempt()
                 self.assertEqual(code, 0, output)
-                self.assertEqual(sorted(self.blobs()), [ATTEMPT_FOLDER + "attempt.json", ATTEMPT_FOLDER + "no-ci-record.json"])
+                self.assertEqual(self.under(ATTEMPT_FOLDER), ["attempt.json", "no-ci-record.json.gz"])
+                self.assertEqual(self.under(FIND), [f"date/{DAY}/{ENTRY}"], "found by its day alone")
                 self.assertIn(f"NOTE GitHub lists no ci-record-{ATTEMPT} artifact for run {RUN} attempt {ATTEMPT}, which "
                               f"GitHub concluded {conclusion}: the attempt ended before CI's record job uploaded its record.",
                               output)
-                # A replayed event finds the same two files, byte for byte, and succeeds without uploading.
+                # A replayed event finds the same two files and the entry, byte for byte, and succeeds without uploading.
                 uploads = len(self.calls("upload"))
                 code, output = self.attempt()
                 self.assertEqual(code, 0, output)
                 self.assertEqual(len(self.calls("upload")), uploads)
-                self.assertEqual(output.count("KEPT "), 2)
+                self.assertEqual(output.count("KEPT "), 3)
 
     def test_an_attempt_that_should_have_a_record_but_has_none_is_missing_and_fails(self):
         cases = {

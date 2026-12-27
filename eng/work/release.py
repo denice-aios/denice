@@ -503,6 +503,11 @@ BUILD_LOG_SIDECAR = re.compile(r"diagnostics-(?:macos|windows|linux)\.json")
 # A published approved UAT take and its sidecar (PROVISIONAL name): diagnostics-<os>-<first 12 hex of its SHA-256>.mp4 and
 # .json, so it never shares a name with the build log's diagnostics-<os>.mp4 or with another take on the system.
 UAT_ASSET = "diagnostics-{os}-{short}"
+# The files a recording entry publishes beside its video, each {asset, sha256} inside the entry (PROVISIONAL field
+# names, awaiting a decision): its identity sidecar, and for this build's diagnostic the run's result log
+# diagnostics-<os>.txt (eng/run-diagnostics.sh). Revision 118: "Verify every listed supporting file by its hash"; verify
+# finds them because listed_files walks every nested object, so the signed record covers them as it covers the video.
+SIDECAR_FIELD, LOG_FIELD = "sidecar", "log"
 
 
 def build_log(dist, commit, findings):
@@ -513,7 +518,9 @@ def build_log(dist, commit, findings):
     it. Only a recording its sidecar proves is a standalone diagnostic of this build is published (DeniceCloud: "A
     standalone release diagnostic for the build log (check diagnostics/this-build) is distinct from a pending Feature
     recording"; revision 118: "A pending video must never be copied into public release assets as a side effect of
-    packaging"): standalone_problems. Any other is left out, with a note saying why."""
+    packaging"): standalone_problems. Any other is left out, with a note saying why. A published one's sidecar and result
+    log diagnostics-<os>.txt are listed by hash in its entry (SIDECAR_FIELD, LOG_FIELD); a missing log fails the release
+    ("Never publish an incomplete release. This includes ... required Diagnostics results")."""
     expected = this_build_script(commit)
     found = []
     for sidecar in sorted(path for path in Path(dist).glob("diagnostics-*.json") if BUILD_LOG_SIDECAR.fullmatch(path.name)):
@@ -523,10 +530,14 @@ def build_log(dist, commit, findings):
         if why:
             findings.notes.append(f"{sidecar.name}: not published as this build's diagnostic, because {why}.")
             continue
-        found.append({"os": field_of(data, "os", sidecar), "asset": video.name, "sha256": data["recording_sha256"],
+        os_name = field_of(data, "os", sidecar)
+        found.append({"os": os_name, "asset": video.name, "sha256": data["recording_sha256"],
                       "features": data["features"],
                       "source": {"run": field_of(data, "run_id", sidecar), "attempt": field_of(data, "run_attempt", sidecar),
-                                 "head": data["head_sha"]}})
+                                 "head": data["head_sha"]},
+                      SIDECAR_FIELD: asset(dist, sidecar.name, findings, f"the sidecar of this build's {os_name} diagnostic"),
+                      LOG_FIELD: asset(dist, sidecar.with_suffix(".txt").name, findings,
+                                       f"the result of this build's {os_name} diagnostic")})
     return found
 
 
@@ -633,8 +644,9 @@ def uat_recordings(github, delivered, entries, brought, dist, findings):
 
 
 def publish_take(take, video, sidecar_bytes, sidecar, dist, findings):
-    """Writes a verified take's video and its sidecar into the dist folder as UAT_ASSET; its recording entry, or None
-    with the problem when another take already has that name (two hashes sharing their first 12 hex digits)."""
+    """Writes a verified take's video and its sidecar into the dist folder as UAT_ASSET; its recording entry, with the
+    written sidecar listed by hash (SIDECAR_FIELD), or None with the problem when another take already has that name
+    (two hashes sharing their first 12 hex digits)."""
     os_name, digest = take["artifact_os"], take["recording_sha256"]
     stem = UAT_ASSET.format(os=os_name, short=digest[:12])
     if (Path(dist) / f"{stem}.mp4").exists():
@@ -644,7 +656,8 @@ def publish_take(take, video, sidecar_bytes, sidecar, dist, findings):
     (Path(dist) / f"{stem}.mp4").write_bytes(video)
     (Path(dist) / f"{stem}.json").write_bytes(sidecar_bytes)
     return {"os": os_name, "asset": f"{stem}.mp4", "sha256": digest, "features": [],
-            "source": {"run": take["run_id"], "attempt": take.get("run_attempt"), "head": sidecar.get("head_sha")}}
+            "source": {"run": take["run_id"], "attempt": take.get("run_attempt"), "head": sidecar.get("head_sha")},
+            SIDECAR_FIELD: asset(dist, f"{stem}.json", findings, f"the sidecar of recording sha256:{digest}")}
 
 
 def verify_take(github, take, feature, system, findings):
@@ -815,7 +828,8 @@ def record(args, github, out):
 
 
 def listed_files(value):
-    """Every file the record lists, as (name, sha256): each object that names an asset or a file."""
+    """Every file the record lists, as (name, sha256): each object, at any depth, that names an asset or a file, so a
+    recording's sidecar and log inside its entry (SIDECAR_FIELD, LOG_FIELD) are listed as its video is."""
     if isinstance(value, dict):
         name = value.get("asset") or value.get("file")
         if name:

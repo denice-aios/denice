@@ -12,24 +12,38 @@ docs/feature-release-tracking-spec.html:
   them. Keep binaries and videos out of Azure. Denice.ai can use either verified copy."
   "Verify the archived copy against the published files. Check that the results include the original run and attempt for
   reused tests and coverage."
+  "Keep one compressed record per run and attempt, plus enough information to find it by work item, pull request and
+  date."
 
 Layout (provisional), in one container:
   <repository>/runs/<run>/<attempt>/   ci-record.json (eng/ci-record.py), attempt.json (GitHub's completed attempt) and
                                        the attempt's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
                                        rust-coverage-<rid>.json and diagnostics-<os>.json recording sidecars and the
                                        test-ledger.json that the record names; or, for an attempt GitHub closed
-                                       without a record, attempt.json and no-ci-record.json
+                                       without a record, attempt.json and no-ci-record.json. Each is gzip-compressed
+                                       under its name and .gz (ci-record.json.gz), but for attempt.json and
+                                       test-ledger.json, which eng/ledger-history.py fetch downloads by these names and
+                                       reads as plain JSON (PLAIN). A folder archived before compression keeps its
+                                       plain names (in_layout)
+  <repository>/find/<key>/<value>/<run>-<attempt>/attempt.json
+                                       the finding index (PROVISIONAL names): for every archived attempt, a copy of its
+                                       attempt.json under each work item (work-item/<issue>) and pull request
+                                       (pull-request/<number>) its ci-record.json's source names, and under the day
+                                       GitHub started it (date/<YYYY-MM-DD>, attempt.json run_started_at, else
+                                       created_at, as GitHub gives it in UTC), written after the attempt's folder
   <repository>/releases/<tag>/         release-record.json and releases.json with their cosign bundles, and the tests,
-                                       test ledger, coverage and recording sidecars the release record lists
+                                       test ledger, coverage and recording sidecars the release record lists, each
+                                       matching the hash it lists (a recording's listed log stays out: NEVER)
   <repository>/commits/<sha>/<branch>/<run>-<attempt>/attempt.json
                                        the commit index, only with --commit-index (PENDING): for each archived push
                                        attempt whose record lists a ledger, a copy of its attempt.json under the commit
                                        it ran on (head_sha) and its branch, written after the attempt's folder
   <repository>/preflight/<name>        an empty blob: the preflight's proof that this identity can write
 The identity may create and read blobs; nothing here deletes, overwrites or re-tiers one.
-Only those JSON names and the cosign bundles are ever uploaded: never a binary, video, log or install layout. Nothing is
-overwritten: a blob already there that is the same file is kept, and one that differs stops the write before anything
-is uploaded. After each write the folder is listed back, and every name, size, Content-MD5 and tier must match.
+Only those JSON names, their gzip-compressed copies and the cosign bundles are ever uploaded: never a binary, video, log
+or install layout. Nothing is overwritten: a blob already there that is the same file is kept, as is a compressed one
+that opens to the same content, and one that differs stops the write before anything is uploaded. After each write the folder is listed back, and every name, size,
+Content-MD5 and tier must match.
 
 Commands (every one takes --repository <owner/name> --account <storage account> --container <container> --tier
 <Hot|Cool|Cold|Archive>, with no default tier, and signs in with `az --auth-mode login`, the job's azure/login session):
@@ -61,6 +75,10 @@ Commands (every one takes --repository <owner/name> --account <storage account> 
                                --attempt-info, written and read back the same way (create only); a re-run keeps the
                                identical blobs and creates a missing entry. A branch whose name holds "/" is not
                                indexed (its prefix would hold other branches').
+                               Every archived attempt is then entered in the finding index (find_attempt), last, after
+                               its folder is written and read back: by each work item and pull request its record's
+                               source names and by the day GitHub started it; a re-run keeps the identical blobs and
+                               creates a missing entry.
   release --tag <tag> --dist <folder> --list <folder>
                                archives a published version from the release job's dist folder and the published signed
                                list
@@ -73,6 +91,7 @@ which also owns the archive's settings (Archive), its az calls and the commit in
 """
 import argparse
 from dataclasses import dataclass, field
+import gzip
 import importlib
 import json
 from pathlib import Path
@@ -81,6 +100,7 @@ import shutil
 import sys
 import tempfile
 import uuid
+import zlib
 
 # Python started with -I does not search the script's folder; the release record's own code sits in eng/work.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "work"))
@@ -116,6 +136,19 @@ NEVER = (".zip", ".exe", ".mp4", ".txt")
 MAX_FILE = 8 * 1024 * 1024
 MAX_ATTEMPT = 32 * 1024 * 1024
 UNAVAILABLE = "unavailable"
+# One compressed record per run and attempt: each file of an attempt's folder is uploaded gzip-compressed under its name
+# and COMPRESSED, but for PLAIN, the files eng/ledger-history.py fetch downloads by these names and reads as plain JSON.
+COMPRESSED = ".gz"
+PLAIN = (ATTEMPT_INFO, release.test_ledger.LEDGER)
+# The finding index (PROVISIONAL names): <repository>/find/<key>/<value>/<run>-<attempt>/attempt.json, by work item,
+# pull request and the day GitHub started the attempt. A record is untrusted, so it may name at most MAX_FOUND work
+# items and pull requests (provisional): past it, the attempt is found by its day alone. A work item or pull request
+# number is a positive whole number below MAX_NUMBER (provisional), which keeps every entry's name short.
+FIND = "find"
+WORK_ITEM, PULL_REQUEST, DATE = "work-item", "pull-request", "date"
+DAY = re.compile(r"(?P<day>\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
+MAX_FOUND = 100
+MAX_NUMBER = 10 ** 9
 
 
 @dataclass
@@ -161,8 +194,22 @@ def required(folder, name, selection, problems):
         problems.append(f"{name} is not in {folder}; nothing is uploaded.")
 
 
+def unlisted_sidecar(recording):
+    """The problem when a recording entry of the release record does not list its sidecar, the .json beside its video,
+    by hash (eng/work/release.py SIDECAR_FIELD); none when it does. A listed sidecar is copied, like every result file,
+    only by the record's own listing (release.listed_files) and only when it matches the hash listed there."""
+    entry = recording if isinstance(recording, dict) else {}
+    name = Path(str(entry.get("asset"))).with_suffix(".json").name
+    sidecar = entry.get(release.SIDECAR_FIELD)
+    if isinstance(sidecar, dict) and sidecar.get("asset") == name and sidecar.get("sha256"):
+        return []
+    return [f"The record's recording {entry.get('asset')} does not list its sidecar {name} by hash; nothing is uploaded."]
+
+
 def select_release(dist, listing, tag):
-    """A published version's files, all required; an ArchiveError naming every missing or wrong one."""
+    """A published version's files, all required; an ArchiveError naming every missing or wrong one. Every file the
+    record lists is copied only when it matches the hash the record gives it; a listed binary, video or log (a recording's
+    result log diagnostics-<os>.txt, release.LOG_FIELD) stays out (NEVER) and is named as refused (finish)."""
     selection, problems = Selection(), []
     for folder, name in ((dist, release.RECORD), (dist, release.BUNDLE), (listing, LIST), (listing, LIST_BUNDLE)):
         required(folder, name, selection, problems)
@@ -195,7 +242,7 @@ def select_release(dist, listing, tag):
         else:
             selection.files[name] = path
     for recording in record.get("recordings") or []:
-        required(dist, Path(recording["asset"]).with_suffix(".json").name, selection, problems)
+        problems += unlisted_sidecar(recording)
     for name, path in selection.files.items():
         if RESULT.fullmatch(name):
             problems += shape_problems(path, name)
@@ -357,6 +404,35 @@ def select_run(artifact, attempt_info, artifact_list, run, attempt, work):
     return finish(selection, problems, None, RUN_RECORD)
 
 
+def compressed(selection, work):
+    """The selection to upload for an attempt's folder: each file gzip-compressed under its name and COMPRESSED, but for
+    PLAIN, which stays as it is. The same file always gives the same bytes (no file name, modification time 0), so a
+    replayed event finds the blobs it archived."""
+    files = {}
+    for name, path in selection.files.items():
+        if name in PLAIN:
+            files[name] = path
+            continue
+        packed = Path(work) / "compressed" / (name + COMPRESSED)
+        packed.parent.mkdir(parents=True, exist_ok=True)
+        packed.write_bytes(gzip.compress(Path(path).read_bytes(), mtime=0))
+        files[name + COMPRESSED] = packed
+    return Selection(files=dict(sorted(files.items())), refused=selection.refused, notes=selection.notes)
+
+
+def in_layout(selection, settings, folder, work, out):
+    """The selection to upload for an attempt's folder: compressed, unless the folder was archived before compression
+    and holds a file under its plain name (one compressed would rename). Then the folder keeps that earlier layout and
+    the plain files are written as before: the same files are kept, never rewritten, a missing one is created, and one
+    that differs stops the write (write)."""
+    earlier = [name for name in stored(settings, folder) if name in selection.files and name not in PLAIN]
+    if not earlier:
+        return compressed(selection, work)
+    print(f"NOTE {folder} was archived before compression (it holds {', '.join(sorted(earlier))}), so it keeps its "
+          "plain names.", file=out)
+    return selection
+
+
 def finish(selection, problems, folder, record_name):
     """The selection sorted, refused against the never list, with every other file in the folder named as refused."""
     selection.files = dict(sorted(selection.files.items()))
@@ -424,10 +500,32 @@ def differences(expected, found):
     return problems
 
 
+def same_content(settings, blob, path, have, want, work):
+    """Whether a compressed blob whose bytes differ from the compressed file (have, want: size, Content-MD5, tier) holds
+    the same content in the same tier: gzip's bytes can change with the zlib a runner has, the content never. The blob
+    is downloaded (the identity may read) and must match its own Content-MD5 before it is opened."""
+    if not blob.endswith(COMPRESSED) or have[2] != want[2]:
+        return False
+    copy = Path(work) / "stored" / Path(blob).name
+    history.download(settings, blob, copy)
+    if content_md5(copy) != have[1]:
+        return False
+    try:
+        return gzip.decompress(copy.read_bytes()) == gzip.decompress(Path(path).read_bytes())
+    except (OSError, EOFError, zlib.error):
+        return False
+
+
 def write(selection, settings, folder, out):
-    """Uploads the selection under the folder without overwriting any blob, then lists it back and compares."""
+    """Uploads the selection under the folder without overwriting any blob, then lists it back and compares. A
+    compressed blob already there whose content is the file's (same_content) is kept as it is."""
     expected = {name: (path.stat().st_size, content_md5(path), settings.tier) for name, path in selection.files.items()}
     before = stored(settings, folder)
+    with tempfile.TemporaryDirectory() as work:
+        for name in [name for name in before if name in expected and before[name] != expected[name]]:
+            if same_content(settings, folder + name, selection.files[name], before[name], expected[name], work):
+                expected[name] = before[name]
+                print(f"NOTE {folder}{name} holds the same content compressed differently.", file=out)
     problems = differences({name: expected[name] for name in before if name in expected}, before)
     if problems:
         raise ArchiveError([f"{folder} already holds a different copy, which is never overwritten; nothing is "
@@ -482,9 +580,63 @@ def index_attempt(settings, run, attempt, artifact, attempt_info, tries, delay, 
     if not isinstance(branch, str) or not history.INDEX_BRANCH.fullmatch(branch):
         print(f"NOTE run {run} attempt {attempt} is not indexed: its branch {branch!r} is not a plain name.", file=out)
         return
-    folder = f"{history.index_prefix(settings.repository, sha, branch)}{run}-{attempt}/"
-    with_retries(lambda: Selection(files={ATTEMPT_INFO: Path(attempt_info)}), settings, folder,
-                 f"the commit index entry of {settings.repository} run {run} attempt {attempt}", tries, delay, out)
+    write_entry(settings, f"{history.index_prefix(settings.repository, sha, branch)}{run}-{attempt}/", attempt_info,
+                f"the commit index entry of {settings.repository} run {run} attempt {attempt}", tries, delay, out)
+
+
+def write_entry(settings, folder, attempt_info, what, tries, delay, out):
+    """One index entry: a copy of GitHub's answer for the attempt (attempt.json) alone in its folder, created and read
+    back like every write."""
+    with_retries(lambda: Selection(files={ATTEMPT_INFO: Path(attempt_info)}), settings, folder, what, tries, delay, out)
+
+
+def positive(value):
+    """Whether a value is a work item or pull request number: a whole number from 1 to below MAX_NUMBER."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value < MAX_NUMBER
+
+
+def finding_keys(record, info, run, attempt, out):
+    """[(key, value)] an attempt is found by, from what its files already hold: each work item and pull request its
+    record's source names (source.pr, source.pull_requests, and each source.work line's issue and pr), and the day
+    GitHub started it (attempt.json run_started_at, else created_at). A record naming more than MAX_FOUND work items
+    and pull requests gives none (a NOTE says so). An ArchiveError when GitHub's answer gives no day."""
+    source = record.get("source") if isinstance(record, dict) and isinstance(record.get("source"), dict) else {}
+    work = source.get("work") if isinstance(source.get("work"), list) else []
+    lines = [line for line in work if isinstance(line, dict)]
+    pulls = source.get("pull_requests") if isinstance(source.get("pull_requests"), list) else []
+    named = [(WORK_ITEM, line.get("issue")) for line in lines]
+    named += [(PULL_REQUEST, number) for number in [source.get("pr"), *pulls, *(line.get("pr") for line in lines)]]
+    found = sorted({(key, str(value)) for key, value in named if positive(value)})
+    if len(found) > MAX_FOUND:
+        print(f"NOTE {RUN_RECORD} of run {run} attempt {attempt} names {len(found)} work items and pull requests, over "
+              f"the {MAX_FOUND} the finding index takes, so it is found by its day alone.", file=out)
+        found = []
+    started = info.get("run_started_at") or info.get("created_at")
+    day = DAY.fullmatch(started) if isinstance(started, str) else None
+    if day is None:
+        raise ArchiveError([f"{ATTEMPT_INFO} gives no start time for run {run} attempt {attempt}, so it cannot be "
+                            "found by date."])
+    return [*found, (DATE, day["day"])]
+
+
+def find_attempt(settings, run, attempt, record_path, attempt_info, tries, delay, out):
+    """After `run` archived an attempt and read its folder back, its entries in the finding index: a copy of GitHub's
+    answer (attempt.json) at <repository>/find/<key>/<value>/<run>-<attempt>/attempt.json for each work item, pull
+    request and the day (finding_keys), each created and read back like every write. Written last, so an entry always
+    means a complete runs/<run>/<attempt>/ folder; a re-run keeps the identical blobs and creates a missing entry.
+    record_path is the ci-record.json the folder archived, after select_run's checks; an attempt GitHub closed without
+    a record (None) is found by its day alone."""
+    try:
+        record = read_json(record_path) if record_path is not None else None
+        keys = finding_keys(record, read_json(attempt_info), run, attempt, out)
+    except ArchiveError as error:
+        error.problems.append(f"MISSING the finding index entries of {settings.repository} run {run} attempt {attempt} "
+                              "are not in the archive.")
+        raise
+    for key, value in keys:
+        write_entry(settings, f"{settings.repository}/{FIND}/{key}/{value}/{run}-{attempt}/", attempt_info,
+                    f"the finding index entry {key} {value} of {settings.repository} run {run} attempt {attempt}",
+                    tries, delay, out)
 
 
 def preflight(settings, probe, out):
@@ -546,14 +698,20 @@ def main(argv=None, out=sys.stdout):
         if args.command == "preflight":
             preflight(settings, args.probe, out)
         elif args.command == "run":
+            archived, folder = {}, f"{settings.repository}/runs/{args.run}/{args.attempt}/"
+
+            def select(work):
+                """The attempt's checked selection, kept for the finding index, as its folder's layout keeps it."""
+                archived["selection"] = select_run(args.artifact, args.attempt_info, args.artifact_list, args.run,
+                                                   args.attempt, work)
+                return in_layout(archived["selection"], settings, folder, work, out)
             with tempfile.TemporaryDirectory() as work:
-                with_retries(lambda: select_run(args.artifact, args.attempt_info, args.artifact_list, args.run,
-                                                args.attempt, work),
-                             settings, f"{settings.repository}/runs/{args.run}/{args.attempt}/", missing, args.tries,
-                             args.retry_delay, out)
+                with_retries(lambda: select(work), settings, folder, missing, args.tries, args.retry_delay, out)
             if args.commit_index:
                 index_attempt(settings, args.run, args.attempt, args.artifact, args.attempt_info, args.tries,
                               args.retry_delay, out)
+            find_attempt(settings, args.run, args.attempt, archived["selection"].files.get(RUN_RECORD),
+                         args.attempt_info, args.tries, args.retry_delay, out)
         else:
             with_retries(lambda: select_release(args.dist, args.list, args.tag), settings,
                          f"{settings.repository}/releases/{args.tag}/", missing, args.tries, args.retry_delay, out)

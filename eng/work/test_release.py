@@ -197,11 +197,13 @@ class Evidence:
                                     "history": "ancestor", "tests": [{"project": "Denice.Tests", "method": "Denice.Tests.T.M0"}]}))
         return path
 
-    def build_log(self, commit, video=b"this build's graphics crash", **fields):
-        """This build's macOS diagnostic as the release job copies it into dist: diagnostics-macos.mp4 and its sidecar
-        (eng/write-diagnostics-sidecar.sh), a standalone diagnostic of `commit` unless `fields` change it."""
+    def build_log(self, commit, video=b"this build's graphics crash", log="RESULT: PASS\n", **fields):
+        """This build's macOS diagnostic as the release job copies it into dist: diagnostics-macos.mp4, its result log
+        diagnostics-macos.txt (none when `log` is None) and its sidecar (eng/write-diagnostics-sidecar.sh), a standalone
+        diagnostic of `commit` unless `fields` change it."""
         (self.dist / "diagnostics-macos.mp4").write_bytes(video)
-        (self.dist / "diagnostics-macos.txt").write_text("RESULT: PASS\n")
+        if log is not None:
+            (self.dist / "diagnostics-macos.txt").write_text(log)
         blob = validate.git("rev-parse", f"{commit}:diagnostics/graphics-crash.yaml", what="read the script's blob").strip()
         (self.dist / "diagnostics-macos.json").write_text(json.dumps({
             "os": "macos", "rid": "osx-arm64", "script": "diagnostics/graphics-crash.yaml", "script_blob": blob,
@@ -293,6 +295,8 @@ class Record(unittest.TestCase):
             approved_takes = {take["os"]: take["recording_sha256"] for take in github.recorded[github.uat_head]}
             tests_sha = release.file_sha256(evidence.dist / "tests-linux-x64.json") if code == 0 else None
             ledger_sha = release.file_sha256(evidence.dist / "test-ledger.json") if code == 0 else None
+            published = {path.name: {"asset": path.name, "sha256": release.file_sha256(path)}
+                         for path in evidence.dist.glob("diagnostics-*") if path.suffix in (".json", ".txt")}
         self.assertEqual(code, 0, out)
         self.assertIn("Previous alpha release: 0.2.100-internal", out)
         self.assertEqual(document["delivered"], [{
@@ -315,12 +319,17 @@ class Record(unittest.TestCase):
             "counts": {"passed": 1, "passed-on-retry": 1, "skipped": 1}})
         self.assertEqual(document["recordings"], [{
             "os": "macos", "asset": "diagnostics-macos.mp4", "sha256": video, "features": [],
-            "source": {"run": RUN, "attempt": ATTEMPT, "head": commit}}] + [{
+            "source": {"run": RUN, "attempt": ATTEMPT, "head": commit},
+            "sidecar": published["diagnostics-macos.json"], "log": published["diagnostics-macos.txt"]}] + [{
             "os": system, "asset": f"diagnostics-{system}-{approved_takes[system][:12]}.mp4", "sha256": approved_takes[system],
-            "features": [410], "source": {"run": UAT_RUN, "attempt": 1, "head": github.uat_head}}
+            "features": [410], "source": {"run": UAT_RUN, "attempt": 1, "head": github.uat_head},
+            "sidecar": published[f"diagnostics-{system}-{approved_takes[system][:12]}.json"]}
             for system in ("linux", "macos", "windows")],
-            "this build's standalone diagnostic for the build log, then #410's approved take on each system, each in the "
-            "existing entry shape")
+            "this build's standalone diagnostic for the build log, with its sidecar and result log by hash, then #410's "
+            "approved take on each system with its sidecar by hash")
+        self.assertEqual(sorted(published), sorted(name for entry in document["recordings"]
+                                                   for name in (entry["sidecar"]["asset"], entry.get("log", {}).get("asset"))
+                                                   if name), "every published sidecar and log is in the record")
         self.assertEqual(takes, {entry["asset"]: entry["sha256"] for entry in document["recordings"]},
                          "each published video is the file its entry names")
         self.assertEqual(document["evidence"]["asset"], "evidence.zip")
@@ -738,6 +747,30 @@ class BuildLog(unittest.TestCase):
                 self.assertIn(f"NOTE diagnostics-macos.json: not published as this build's diagnostic, because {why}", out)
 
 
+    def test_a_published_diagnostic_lists_its_sidecar_and_result_log_by_hash(self):
+        """Revision 118: "Verify every listed supporting file by its hash". The sidecar and the result log the release
+        publishes beside the video are in its entry, so the signed record and verify cover them."""
+        code, out, document, _ = self.run_release()
+        self.assertEqual(code, 0, out)
+        entry = next(entry for entry in document["recordings"] if not entry["features"])
+        self.assertEqual((entry["sidecar"]["asset"], entry["log"]["asset"]), ("diagnostics-macos.json", "diagnostics-macos.txt"))
+        self.assertEqual(entry["log"]["sha256"], hashlib.sha256(b"RESULT: PASS\n").hexdigest())
+        self.assertRegex(entry["sidecar"]["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_a_published_diagnostic_without_its_result_log_fails(self):
+        """"Never publish an incomplete release. This includes ... required Diagnostics results": a standalone
+        diagnostic whose diagnostics-<os>.txt is missing fails the release, and no record is written."""
+        code, out, document, _ = self.run_release(log=None)
+        self.assertEqual(code, 1, out)
+        self.assertIn("PROBLEM diagnostics-macos.txt (the result of this build's macos diagnostic) is not in", out)
+        self.assertIsNone(document, "nothing is written")
+
+    def test_a_diagnostic_that_is_not_published_needs_no_result_log(self):
+        code, out, document, _ = self.run_release(log=None, features=[410], script="diagnostics/restore-tabs.yaml")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("diagnostics-macos.txt", out)
+
+
 class UatRecordings(unittest.TestCase):
     """Each delivered Feature's approved UAT take on every system it supports must still be on GitHub and be exactly
     the approved file, and is published from its artifact under diagnostics-<os>-<12 hex>; any other case fails the
@@ -760,8 +793,16 @@ class UatRecordings(unittest.TestCase):
         self.assertEqual([name for name in dist if name.startswith("diagnostics-")], sorted(
             ["diagnostics-macos.json", "diagnostics-macos.mp4", "diagnostics-macos.txt"]
             + [f"diagnostics-{system}-{digests[system]}.{kind}" for system in digests for kind in ("json", "mp4")]))
-        self.assertEqual({key for entry in document["recordings"] for key in entry},
-                         {"os", "asset", "sha256", "features", "source"}, "the existing entry shape, nothing added")
+        self.assertEqual({key for entry in document["recordings"] if entry["features"] for key in entry},
+                         {"os", "asset", "sha256", "features", "source", "sidecar"},
+                         "the existing entry shape, with the published sidecar added by hash")
+        artifact_sidecars = {json.loads(content)["recording_sha256"]: content for members in github.zips.values()
+                             for name, content in members.items() if name.endswith(".json")}
+        for entry in (entry for entry in document["recordings"] if entry["features"]):
+            with self.subTest(entry["asset"]):
+                self.assertEqual(entry["sidecar"], {"asset": entry["asset"][:-len(".mp4")] + ".json",
+                                                    "sha256": hashlib.sha256(artifact_sidecars[entry["sha256"]]).hexdigest()},
+                                 "the published sidecar, by the hash of its bytes as the approved take's artifact holds them")
 
     def test_an_expired_approved_take_fails_naming_the_feature_system_and_hash(self):
         def expire(github, history):
@@ -1077,6 +1118,22 @@ class Verify(unittest.TestCase):
         self.assertIn("PROBLEM denice-v0.1.1+abc1234-linux-x64.zip does not match the record", out)
         (self.evidence.dist / "coverage-osx-x64.json").unlink()
         self.assertIn("PROBLEM coverage-osx-x64.json, which the record lists, is not in", self.verify()[1])
+
+    def test_a_changed_or_missing_recording_sidecar_or_result_log_fails(self):
+        """Revision 118: "Verify every listed supporting file by its hash": the sidecar and the result log published
+        beside this build's diagnostic are checked like the video."""
+        for name in ("diagnostics-macos.json", "diagnostics-macos.txt"):
+            with self.subTest(name):
+                path = self.evidence.dist / name
+                original = path.read_bytes()
+                path.write_bytes(original + b" ")
+                code, out = self.verify()
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"PROBLEM {name} does not match the record", out)
+                path.unlink()
+                self.assertIn(f"PROBLEM {name}, which the record lists, is not in", self.verify()[1])
+                path.write_bytes(original)
+        self.assertEqual(self.verify()[0], 0)
 
     def test_another_build_run_or_attempt_fails(self):
         code, out = self.verify(commit="0" * 40, run=RUN + 1, attempt=ATTEMPT + 1)
