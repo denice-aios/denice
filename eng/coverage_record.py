@@ -2,9 +2,15 @@
 .NET test results (eng/test-results.py) share: the GitHub run block, how the file is written, and how a target's
 TestResults/<rid>/ folder is read (which reports count, and where each test project's results were produced). The two
 shell scripts run their Python with eng/ on PYTHONPATH; eng/test-results.py adds eng/ to its own path."""
+import importlib.util
 import json
 import os
 from pathlib import Path
+
+# The JSON writer's owner, eng/ledger-history.py (Prepare's self-contained history script).
+_spec = importlib.util.spec_from_file_location("ledger_history", Path(__file__).resolve().parent / "ledger-history.py")
+ledger_history = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ledger_history)
 
 
 def number(value):
@@ -18,10 +24,8 @@ def run_block(environ=os.environ):
             "job": environ.get("GITHUB_JOB") or None}
 
 
-def write(path, document):
-    with open(path, "w") as out:
-        json.dump(document, out, indent=2)
-        out.write("\n")
+# The record as JSON, two-space indented with a final newline (its folder is made if missing).
+write = ledger_history.write_json
 
 
 def attachment_copy(path):

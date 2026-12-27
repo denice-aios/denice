@@ -710,6 +710,27 @@ class LedgerTests(ArchiveTests):
         self.assertEqual(self.story.test(document, self.story.P, self.story.REUSED)["introduced-unknown"],
                          self.ledger.GAP, "never D's date")
 
+    def test_a_deleted_run_hides_c_from_the_approved_archive_and_the_pending_index_recovers_it(self):
+        """B listed, C built and archived, then its run deleted (run number 4 missing), D builds. The approved archive
+        (runs/<run>/<attempt>/) is keyed by run id, which nothing lists any more: C stays a gap. The pending commit
+        index finds C by its commit."""
+        self.archive_attempt("C")
+        github, gaps = [self.history.candidate("B")], self.root / "gaps.json"
+        code, _, err = self.history.build("D", github, archive=None, gaps=gaps, oldest="A", deleted=[4])
+        self.assertEqual(code, 3, err)
+        code, output, answer = self.ledgers(gaps=gaps)
+        self.assertEqual((code, answer), (1, None), "without --commit-index there is nothing to ask the archive")
+        code, document, err = self.history.build("D", github, archive=None, recovered=True, oldest="A", deleted=[4])
+        story = self.story
+        self.assertEqual((code, document["history"]), (1, self.ledger.GAP), err)
+        self.assertEqual(story.test(document, story.P, story.REUSED)["introduced-unknown"], self.ledger.GAP)
+        code, output, answer = self.ledgers(gaps=gaps, commit_index=True)
+        self.assertEqual((code, [c["run"] for c in answer["runs"]]), (0, [300]), output)
+        self.assertEqual(self.listed(), [f"commits/{self.history.commits['C']}/working/", "runs/300/1/"])
+        code, document, err = self.history.build("D", github, archive=answer, recovered=True, oldest="A", deleted=[4])
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (0, "ancestor", 300), err)
+        self.assertEqual(story.test(document, story.P, story.REUSED)["introduced"], self.history.facts("C"))
+
     def test_nothing_named_lists_nothing(self):
         code, output, answer = self.ledgers()
         self.assertEqual((code, answer, self.calls()), (1, None, []), output)

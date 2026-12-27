@@ -11,9 +11,21 @@
 
 This file is self-contained: the standard library and git, gh and az, nothing else from eng/, so Prepare can run it from
 working before the rest of the ledger exists there. eng/test-ledger.py (the ledger) and eng/release-archive.py (the
-archive) import it; the logic below exists only here.
+archive) import it; the logic below exists only here. It also owns three small helpers others import: the ancestry
+check (eng/check-recording.py), the GitHub read (.github/actions/ci-proof-plan/proofs.py) and the JSON writer
+(eng/coverage_record.py).
 
 Commands:
+
+  base-branch
+      Prints the branch whose push runs hold this run's history (base_branch): a pull request's GITHUB_BASE_REF, a
+      merge queue group's target branch (the event file's merge_group.base_ref without refs/heads/), else
+      GITHUB_REF_NAME. Exit 2, printing nothing, when it cannot be decided or is not a plain branch name (only
+      A-Z a-z 0-9 . _ / -, no "..", no leading "-"), since Prepare fetches refs/heads/<branch> with it.
+
+  count-gaps --kind attempt|commits|history <gaps.json>
+      Prints how many gaps of that kind the file holds (0 for none), after fetch's shape check; exit 2 for a file
+      that is not a gaps file. Prepare signs in to the archive only when the count of attempts is not 0.
 
   history --repository <owner/name> [--branch <branch>] --head <sha> --run <id> --attempt <n> --out <folder>
           [--git <checkout>] [--work <folder>]
@@ -25,6 +37,10 @@ Commands:
                          GitHub's head_sha for it, never the artifact's word. "oldest" names the oldest of those push
                          runs GitHub still lists. The branch is by default base_branch: a
                          pull request's GITHUB_BASE_REF, a merge queue group's target branch, else the run's own branch.
+                         "run-numbers" {"from", "to", "missing"} (run_numbers): ci.yml's run numbers between the
+                         nearest ancestor's run (else the oldest listed) and this run that GitHub does not list, each a
+                         deleted run; null when that cannot be told. The listing counts as complete from "oldest" only
+                         when "missing" is empty.
         ledgers/         each readable ledger it lists, as ledgers/<run>-<attempt>.json; candidates.json names them by
                          that path, relative to itself, so the folder can travel as one artifact.
         gaps.json        {"branch", "head", "history", "nearest", "gaps", "schema"}: the nearest verified ancestor and
@@ -56,7 +72,8 @@ script that writes ledgers, never wrote one. A lost ledger is a gap only between
 nearest, a listed ancestor run that holds the script and left no readable ledger is a gap of its attempt, and HEAD's
 first-parent ancestors that hold the script and that no candidate names are a gap of commits when they are older than
 the oldest push run GitHub still lists (at or after it, GitHub's listing is complete, so no run means no build ran:
-no gap), with a nearest or without; when no gap exists and there is no nearest, the run is the first to keep a ledger,
+no gap; unless a run number is missing since the nearest ancestor's run, a run deleted on its own, which could have
+built any of them: then all of them are a gap), with a nearest or without; when no gap exists and there is no nearest, the run is the first to keep a ledger,
 existing-working-history. A commit the clone does not hold is a gap, never "no script".
 """
 import argparse
@@ -96,6 +113,8 @@ WALK_CAP = 500
 # A trusted push run of ci.yml in this repository (provenance): the fields GitHub gives a run, and the archived
 # attempt.json carries, that say which workflow file, branch, event and repository it ran from.
 CI_WORKFLOW = ".github/workflows/ci.yml"
+# A base branch Prepare may fetch as refs/heads/<branch> (base_branch also refuses ".." and a leading "-").
+PLAIN_BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
 PROVENANCE = ("event", "head_branch", "path", "repository")
 
 
@@ -134,6 +153,8 @@ def read_json(path, what):
 
 
 def write_json(path, document):
+    """The document as JSON, two-space indented with a final newline, its folder made; eng/coverage_record.py writes
+    through this too."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as out:
         json.dump(document, out, indent=2)
@@ -154,12 +175,15 @@ def write_candidates(path, document):
 
 def read_candidates(paths):
     """(every candidate of the candidates files, GitHub's and the archive's alike, each relative ledger path read
-    against its file's folder; the commit of the oldest push run GitHub still lists, from GitHub's file, or None)."""
+    against its file's folder; the commit of the oldest push run GitHub still lists, from GitHub's file, when its run
+    numbers show no deleted run since (run_numbers), or None)."""
     runs, oldest = [], None
     for path in paths:
         document = read_json(path, "the candidate ledgers")
         try:
-            if isinstance(document.get("oldest"), dict) and oldest is None:
+            numbers = document.get("run-numbers")
+            if (isinstance(document.get("oldest"), dict) and oldest is None and isinstance(numbers, dict)
+                    and numbers.get("missing") == []):
                 oldest = document["oldest"]["commit"]
             for found in document["runs"]:
                 ledger = found.get("ledger")
@@ -244,16 +268,25 @@ def tool_check(git):
     return has_tool
 
 
+def ancestor_answer(git, ancestor, descendant):
+    """(whether descendant is ancestor or a descendant of it, ""), from git merge-base --is-ancestor; (None, git's
+    error) when git cannot tell (a commit it does not hold). eng/check-recording.py's `contains` asks this too."""
+    answer = subprocess.run(["git", "-C", str(git), "merge-base", "--is-ancestor", ancestor, descendant],
+                            capture_output=True, text=True, check=False)
+    if answer.returncode in (0, 1):
+        return answer.returncode == 0, ""
+    return None, answer.stderr.strip()
+
+
 def ancestry(git):
-    """is_ancestor(ancestor, descendant): whether descendant is ancestor or a descendant of it (git merge-base
-    --is-ancestor); None when a shallow clone cannot tell. In a full clone a commit git does not hold is no ancestor of
-    anything it holds."""
+    """is_ancestor(ancestor, descendant): ancestor_answer; None when a shallow clone cannot tell. In a full clone a
+    commit git does not hold is no ancestor of anything it holds."""
     is_shallow = shallow(git)
 
     def is_ancestor(ancestor, descendant):
-        code, _ = git_answer(git, "merge-base", "--is-ancestor", ancestor, descendant)
-        if code in (0, 1):
-            return code == 0
+        found, _ = ancestor_answer(git, ancestor, descendant)
+        if found is not None:
+            return found
         return None if is_shallow else False
     return is_ancestor
 
@@ -470,7 +503,8 @@ def provenance(run, repository, branch, workflow=CI_WORKFLOW, event="push"):
 # --- GitHub -----------------------------------------------------------------------------------------------------------
 
 def gh_api(path):
-    """Every page of a GitHub REST answer (`gh api --paginate --slurp`), or None when GitHub did not answer readably."""
+    """Every page of a GitHub REST answer (`gh api --paginate --slurp`), or None when GitHub did not answer readably.
+    .github/actions/ci-proof-plan/proofs.py reads GitHub through this too."""
     answer = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
     if answer.returncode:
         return None
@@ -490,6 +524,12 @@ class GitHub:
     def runs(self, branch):
         pages = gh_api(f"repos/{self.repo}/actions/workflows/{Path(CI_WORKFLOW).name}/runs"
                        f"?branch={branch}&event=push&status=completed&per_page=100")
+        return None if pages is None else [run for page in pages for run in page["workflow_runs"]]
+
+    def runs_since(self, created):
+        """Every run of ci.yml created at or after `created`, of any event and branch, in any state."""
+        pages = gh_api(f"repos/{self.repo}/actions/workflows/{Path(CI_WORKFLOW).name}/runs"
+                       f"?created=%3E%3D{created}&per_page=100")
         return None if pages is None else [run for page in pages for run in page["workflow_runs"]]
 
     def artifact_entries(self, run_id):
@@ -513,11 +553,11 @@ def artifact_json(folder, name):
 
 
 def candidate(run, status, ledger_path=None, reason=None, attempt=None):
-    """One candidate: an attempt of a run as GitHub describes it (its id, head_sha and created_at; the attempt is the
-    run's run_attempt unless given), with what became of its ledger."""
+    """One candidate: an attempt of a run as GitHub describes it (its id, run_number, head_sha and created_at; the
+    attempt is the run's run_attempt unless given), with what became of its ledger."""
     return {"attempt": int(attempt or run["run_attempt"]), "commit": run["head_sha"], "created": run.get("created_at"),
-            "ledger": None if ledger_path is None else str(ledger_path), "reason": reason, "run": run["id"],
-            "status": status}
+            "ledger": None if ledger_path is None else str(ledger_path), "number": run.get("run_number"),
+            "reason": reason, "run": run["id"], "status": status}
 
 
 def attempt_candidate(github, run, attempt, entries):
@@ -564,6 +604,9 @@ def base_branch(environ=os.environ):
         branch = environ.get("GITHUB_REF_NAME")
     if not branch:
         raise Refused(f"the {event or 'unknown'} run names no branch whose push runs hold its candidate ledgers")
+    if not PLAIN_BRANCH.fullmatch(branch) or ".." in branch or branch.startswith("-"):
+        raise Refused(f"the base branch {branch!r} is not a plain branch name (only A-Z a-z 0-9 . _ / -, no '..', no "
+                      "leading '-')")
     return branch
 
 
@@ -581,7 +624,7 @@ def list_candidates(github, branch, head, current, is_ancestor):
         entries = github.artifact_entries(run["id"])
         if entries is None:
             found += [candidate(run, LOST, reason="GitHub did not list the run's artifacts", attempt=n)
-                      for n in range(int(run.get("run_attempt") or 1), 0, -1)]
+                      for n in range(int(run.get("run_attempt") or 1), 0, -1) if (run["id"], n) != current]
             continue
         stop = False
         for attempt in range(int(run.get("run_attempt") or 1), 0, -1):
@@ -593,8 +636,31 @@ def list_candidates(github, branch, head, current, is_ancestor):
         if stop:
             break
     return {"branch": branch, "head": head,
-            "oldest": {"commit": oldest["head_sha"], "run": oldest["id"]} if oldest else None,
+            "oldest": {"commit": oldest["head_sha"], "created": oldest.get("created_at"), "number": oldest.get("run_number"),
+                       "run": oldest["id"]} if oldest else None,
             "runs": found, "schema": SCHEMA, "source": GITHUB}
+
+
+def run_numbers(github, start, run_id):
+    """{"from", "to", "missing"}: the run numbers of ci.yml between `start` (the nearest ancestor's run, else the oldest
+    push run GitHub lists) and this run (run_id) that GitHub does not list, or None when that cannot be told.
+
+    A completed run can be deleted on its own, so B still listed says nothing about a C built after it. A workflow's
+    run_number counts every run of it, of any event and branch; a re-run is a new attempt of the same run, keeping its
+    id and number. So every run created since `start` is listed, by creation time only (GitHub's created filter), and a
+    number missing between start's and this run's is a deleted run, which could have built any commit. Not confirmed
+    here from GitHub's documentation: that a run which failed to start keeps a listed number, and that no number is
+    ever skipped. Any missing number is therefore taken as a deleted run (a gap), never as nothing; a listing GitHub
+    does not give, a start without its number or time, or this run missing from the listing is None (not complete)."""
+    if not start or not isinstance(start.get("number"), int) or not start.get("created"):
+        return None
+    runs = github.runs_since(start["created"])
+    numbers = {run.get("run_number") for run in runs or ()}
+    own = [run.get("run_number") for run in runs or () if run.get("id") == run_id]
+    if runs is None or not own or not isinstance(own[0], int):
+        return None
+    return {"from": start["number"], "missing": [n for n in range(start["number"] + 1, own[0]) if n not in numbers],
+            "to": own[0]}
 
 
 def history(github, branch, head, current, git, out):
@@ -607,8 +673,12 @@ def history(github, branch, head, current, git, out):
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(found["ledger"], copy)
             found["ledger"] = str(copy)
+    nearest, _, _, _ = choose(document["runs"], head, current, ancestry(git), tool_check(git), first_parent_walk(git))
+    document["run-numbers"] = run_numbers(github, nearest["candidate"] if nearest else document["oldest"], current[0])
+    complete = document["run-numbers"] is not None and document["run-numbers"]["missing"] == []
     nearest, refused, _lost, gaps = choose(document["runs"], head, current, ancestry(git), tool_check(git),
-                                           first_parent_walk(git), (document["oldest"] or {}).get("commit"))
+                                           first_parent_walk(git),
+                                           (document["oldest"] or {}).get("commit") if complete else None)
     write_candidates(out / "candidates.json", document)
     near = nearest["candidate"] if nearest else None
     summary = {"branch": branch, "gaps": gaps, "head": head,
@@ -754,9 +824,19 @@ def unrecoverable(settings):
 
 # --- the command line -------------------------------------------------------------------------------------------------
 
+def count_gaps(path, kind):
+    """How many gaps of the kind a gaps file holds, after read_gaps' shape check (fetch's)."""
+    read_gaps(path)
+    return sum(1 for piece in read_json(path, "a gaps file")["gaps"] if piece["kind"] == kind)
+
+
 def main(argv=None, github=None, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("base-branch", help="print the branch whose push runs hold this run's history")
+    counting = commands.add_parser("count-gaps", help="print how many gaps of a kind a gaps file holds")
+    counting.add_argument("--kind", required=True, choices=(GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY))
+    counting.add_argument("gaps", help="history's gaps.json")
     listing = commands.add_parser("history", help="list the candidate ledgers and work out the history")
     listing.add_argument("--repository", required=True, help="the GitHub repository, owner/name")
     listing.add_argument("--branch", help="the branch whose push runs to list (default: base_branch, from the run's "
@@ -780,6 +860,13 @@ def main(argv=None, github=None, out=sys.stdout):
     for command in (listing, fetching):
         command.add_argument("--git", default=".", help="the checkout whose history decides ancestry")
     args = parser.parse_args(argv)
+    if args.command in ("base-branch", "count-gaps"):
+        try:
+            print(base_branch() if args.command == "base-branch" else count_gaps(args.gaps, args.kind), file=out)
+        except Refused as error:
+            print(f"::error::ledger-history: {error}", file=sys.stderr)
+            return 2
+        return 0
     if args.command == "history":
         try:
             work = args.work or tempfile.mkdtemp(prefix="ledger-history-")

@@ -119,11 +119,12 @@ def fake_tools(folder):
     return tools
 
 
-def github_run(run_id, sha, attempts=1, event="push", branch="working", path=history.CI_WORKFLOW, repository=REPO):
+def github_run(run_id, sha, attempts=1, event="push", branch="working", path=history.CI_WORKFLOW, repository=REPO,
+               number=None):
     """A run as GitHub's API describes it."""
     return {"id": run_id, "head_sha": sha * 40 if len(sha) == 1 else sha, "run_attempt": attempts, "event": event,
             "head_branch": branch, "path": path, "repository": {"full_name": repository},
-            "created_at": f"2026-12-2{run_id % 10}T00:00:00Z"}
+            "created_at": f"2026-12-2{run_id % 10}T00:00:00Z", "run_number": number}
 
 
 class Story:
@@ -189,11 +190,15 @@ class Story:
 class FakeGitHub:
     """GitHub's answers for the branch's runs: {run id: {"run": run, "artifacts": [...], "folders": {name: folder}}}."""
 
-    def __init__(self, runs):
-        self.data, self.downloads, self.repo = runs, [], REPO
+    def __init__(self, runs, since=None):
+        self.data, self.downloads, self.repo, self.since, self.asked_since = runs, [], REPO, since, []
 
     def runs(self, branch):
         return [entry["run"] for entry in self.data.values()]
+
+    def runs_since(self, created):
+        self.asked_since.append(created)
+        return self.since
 
     def artifact_entries(self, run_id):
         return self.data[run_id]["artifacts"]
@@ -259,7 +264,8 @@ class Candidates(unittest.TestCase):
             (60, 1, history.READABLE), (50, 1, history.READABLE), (40, 1, history.LOST), (35, 1, history.NO_LEDGER),
             (33, 1, history.LOST), (32, 1, history.LOST), (31, 1, history.NO_RECORD), (30, 1, history.READABLE)])
         self.assertNotIn(20, [run_id for run_id, _ in github.downloads], "it stops at the nearest ancestor's ledger")
-        self.assertEqual(document["oldest"], {"commit": "a" * 40, "run": 20},
+        self.assertEqual(document["oldest"], {"commit": "a" * 40, "created": "2026-12-20T00:00:00Z", "number": None,
+                                              "run": 20},
                          "the oldest push run of ci.yml on the branch GitHub lists, read or not")
         by_run = {c["run"]: c for c in document["runs"]}
         self.assertEqual(by_run[60]["commit"], "6" * 40, "the commit is GitHub's head_sha")
@@ -294,6 +300,47 @@ class Candidates(unittest.TestCase):
             self.assertEqual(history.base_branch(environ), wanted, environ)
         with self.assertRaises(history.Refused):
             history.base_branch({"GITHUB_EVENT_NAME": "pull_request"})
+
+    def test_a_base_branch_that_is_not_a_plain_name_is_refused(self):
+        for branch in ("../main", "-x", "a..b", "feature branch", "dev;rm", ""):
+            with self.subTest(branch=branch), self.assertRaises(history.Refused):
+                history.base_branch({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": branch})
+        self.assertEqual(history.base_branch({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "release/0.2_x-1"}),
+                         "release/0.2_x-1")
+
+    def test_the_base_branch_command_prints_it_or_fails_clearly(self):
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"merge_group": {"base_ref": "refs/heads/dev"}}))
+        for environ, code, printed in (
+                ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "working"}, 0, "working\n"),
+                ({"GITHUB_EVENT_NAME": "merge_group", "GITHUB_EVENT_PATH": str(event)}, 0, "dev\n"),
+                ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "fast"}, 0, "fast\n"),
+                ({"GITHUB_EVENT_NAME": "pull_request"}, 2, ""),
+                ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "--upload-pack=x"}, 2, "")):
+            environment = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
+            result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "base-branch"], capture_output=True, text=True,
+                                    env={**environment, **environ})
+            self.assertEqual((result.returncode, result.stdout), (code, printed), (environ, result.stderr))
+            if code:
+                self.assertIn("::error::ledger-history:", result.stderr)
+
+    def test_count_gaps_counts_one_kind_after_the_shape_check(self):
+        path = self.root / "gaps.json"
+        run = lambda *arguments: subprocess.run([sys.executable, "-IB", str(SCRIPT), "count-gaps", *arguments],
+                                                capture_output=True, text=True)
+        path.write_text(json.dumps({"schema": 1, "gaps": [
+            {"kind": "attempt", "run": 300, "attempt": 1, "commit": "c" * 40, "text": "x"},
+            {"kind": "attempt", "run": 200, "attempt": 1, "commit": "b" * 40, "text": "x"},
+            {"kind": "commits", "commits": ["d" * 40], "text": "x"}, {"kind": "history", "text": "x"}]}))
+        for kind, count in (("attempt", "2"), ("commits", "1"), ("history", "1")):
+            result = run("--kind", kind, str(path))
+            self.assertEqual((result.returncode, result.stdout), (0, count + "\n"), result.stderr)
+        path.write_text(json.dumps({"schema": 1, "gaps": []}))
+        self.assertEqual(run("--kind", "attempt", str(path)).stdout, "0\n")
+        path.write_text(json.dumps({"schema": 1, "gaps": [{"kind": "attempt", "run": "300", "attempt": 1}]}))
+        result = run("--kind", "attempt", str(path))
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn("is not a gaps file", result.stderr)
 
     def test_a_pull_request_lists_its_base_branchs_push_runs(self):
         asked = []
@@ -394,6 +441,34 @@ class Choose(unittest.TestCase):
                 history.read_gaps(path, limit=2)
 
 
+class DeletedRuns(unittest.TestCase):
+    """A completed run can be deleted on its own: B still listed says nothing about C. A workflow's run numbers count
+    every run, so a number missing between the nearest ancestor's run and this run is a deleted run."""
+    START = {"number": 10, "created": "2026-12-22T09:00:00Z"}
+
+    def test_every_number_listed_is_no_hole_and_a_missing_one_is(self):
+        runs = [github_run(1000 + n, "a", number=n) for n in range(10, 14)] + [github_run(2000, "b", number=14)]
+        github = FakeGitHub({}, since=runs)
+        self.assertEqual(history.run_numbers(github, self.START, 2000), {"from": 10, "missing": [], "to": 14})
+        self.assertEqual(github.asked_since, ["2026-12-22T09:00:00Z"], "listed by creation time since the start alone")
+        github = FakeGitHub({}, since=[run for run in runs if run["run_number"] != 12])
+        self.assertEqual(history.run_numbers(github, self.START, 2000)["missing"], [12])
+
+    def test_a_rerun_or_a_run_that_failed_to_start_keeps_its_number(self):
+        """A re-run is a later attempt of the same run, one listed entry with one number; a run that failed to start
+        is listed with its number and conclusion. Neither leaves a hole."""
+        runs = [github_run(1010, "a", number=10), dict(github_run(1011, "b", attempts=3, number=11)),
+                dict(github_run(1012, "c", number=12), conclusion="startup_failure"), github_run(2000, "d", number=13)]
+        self.assertEqual(history.run_numbers(FakeGitHub({}, since=runs), self.START, 2000)["missing"], [])
+
+    def test_what_cannot_be_told_is_never_complete(self):
+        runs = [github_run(1010, "a", number=10)]
+        self.assertIsNone(history.run_numbers(FakeGitHub({}, since=runs), self.START, 2000), "this run not listed")
+        self.assertIsNone(history.run_numbers(FakeGitHub({}, since=None), self.START, 2000), "GitHub did not answer")
+        self.assertIsNone(history.run_numbers(FakeGitHub({}, since=runs), {"created": "x"}, 1010), "no start number")
+        self.assertIsNone(history.run_numbers(FakeGitHub({}, since=runs), None, 1010), "no start")
+
+
 class MissingRunHistory(unittest.TestCase):
     """Ancestor B has a ledger, C none, and D builds: whether C's absence is a gap (a test C added would get D's date if
     C had a build whose ledger was lost)."""
@@ -444,11 +519,17 @@ class Commands(unittest.TestCase):
                             "FAKE_AZ_STATE": str(self.az_state), "FAKE_AZ_LOG": str(self.az_log)}
         self.github({})
 
-    def github(self, runs):
+    def github(self, runs, deleted=(), current=("D", 401)):
         """GitHub's answers: {name: (attempt artifacts, {attempt: ledger path or None for a record without one})} for
-        push runs of ci.yml on working, by the story's build names; an artifact missing from the dict has expired."""
-        api = {f"repos/{REPO}/actions/workflows/ci.yml/runs": [{"workflow_runs": [
-            github_run(RUNS[name], self.story.commits[name]) for name in runs]}]}
+        push runs of ci.yml on working, by the story's build names; an artifact missing from the dict has expired.
+        Run numbers count every run in the story's order, the deleted ones too (they are not listed), and this run
+        (`current`: the commit it builds and its id) comes last. The fake gh answers the branch's listing and the
+        listing since a creation time alike, with every run."""
+        numbered = [name for name in RUNS if name in runs or name in deleted]
+        listed = [github_run(RUNS[name], self.story.commits[name], number=numbered.index(name) + 1) for name in runs]
+        listed.append(github_run(current[1], self.story.commits[current[0]], number=len(numbered) + 1))
+        api = {f"repos/{REPO}/actions/workflows/ci.yml/runs": [{"workflow_runs": listed}],
+               f"repos/{REPO}/actions/runs/{current[1]}/artifacts": [{"artifacts": []}]}
         artifacts = {}
         for name, (listed, kept) in runs.items():
             api[f"repos/{REPO}/actions/runs/{RUNS[name]}/artifacts"] = [{"artifacts": [
@@ -481,6 +562,7 @@ class Commands(unittest.TestCase):
         return result.returncode, result.stdout + result.stderr
 
     def history(self, head="D", run=401):
+        """history for this run (its id `run`, building `head`); (folder, gaps.json, output)."""
         out = self.root / f"history-{head}-{run}"
         code, output = self.run_script("history", "--repository", REPO, "--branch", "working", "--head",
                                        self.story.commits[head], "--run", str(run), "--attempt", "1", "--out", str(out),
@@ -488,8 +570,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 0, output)
         return out, json.loads((out / "gaps.json").read_text()), output
 
-    def fetch(self, *named, gaps=None, **environment):
-        out = self.root / "fetched" / "archive-candidates.json"
+    def fetch(self, *named, gaps=None, out=None, **environment):
+        out = out or self.root / "fetched" / "archive-candidates.json"
         if out.exists():
             out.unlink()
         self.az_log.unlink(missing_ok=True)
@@ -519,9 +601,28 @@ class Commands(unittest.TestCase):
         nearest, _, _, gaps = self.story.choose("D", runs, complete_from=oldest, current=(401, 1))
         return nearest["candidate"]["run"] if nearest else None, gaps
 
+    def test_a_run_deleted_since_the_nearest_ancestor_makes_the_unlisted_commits_a_gap(self):
+        """B listed with its ledger; C was built and its run deleted; D builds. Run number 3 is missing, so C, which no
+        listed run names, may be what the deleted run built: a gap, never D's date for what C added."""
+        self.github({"A": ([1], {1: self.story.ledger("A")}), "B": ([1], {1: self.story.ledger("B")})}, deleted=["C"])
+        out, summary, output = self.history()
+        self.assertEqual(json.loads((out / "candidates.json").read_text())["run-numbers"],
+                         {"from": 2, "missing": [3], "to": 4})
+        self.assertEqual((summary["history"], summary["nearest"]["run"]), (history.GAP, 200))
+        self.assertEqual([(piece["kind"], piece.get("commits")) for piece in summary["gaps"]],
+                         [(history.GAP_COMMITS, [self.story.commits["C"]])])
+        self.assertIn(f"GAP commits count=1 nearest={self.story.commits['C']} :: ", output)
+
+    def test_with_no_run_deleted_an_unlisted_commit_is_unbuilt(self):
+        self.github({"A": ([1], {1: self.story.ledger("A")}), "B": ([1], {1: self.story.ledger("B")})})
+        out, summary, _ = self.history()
+        self.assertEqual(json.loads((out / "candidates.json").read_text())["run-numbers"],
+                         {"from": 2, "missing": [], "to": 3})
+        self.assertEqual((summary["history"], summary["nearest"]["run"], summary["gaps"]), ("ancestor", 200, []))
+
     def test_a_tree_where_no_run_holds_the_tool_is_existing_working_history(self):
         """Working before the ledger: P's runs wrote no ledger, whatever became of their artifacts."""
-        self.github({"P": ([1], {1: None})})
+        self.github({"P": ([1], {1: None})}, current=("P", 51))
         out, summary, output = self.history(head="P", run=51)
         self.assertEqual((summary["history"], summary["nearest"], summary["gaps"]), (history.EXISTING, None, []))
         self.assertEqual([c["status"] for c in json.loads((out / "candidates.json").read_text())["runs"]],
@@ -546,15 +647,20 @@ class Commands(unittest.TestCase):
         out, summary, output = self.history()
         self.assertEqual(summary["history"], history.GAP)
         self.assertIn(f"GAP attempt run=300 attempt=1 commit={self.story.commits['C']} :: ", output)
-        code, output, answer = self.fetch(gaps=out / "gaps.json")
+        code, output, answer = self.fetch(gaps=out / "gaps.json", out=out / "archive-candidates.json")
         self.assertEqual(code, 0, output)
         self.assertEqual(self.listed(), ["runs/300/1/"], "no list call spans more than the named attempt's folder")
         self.assertEqual(self.downloaded(), ["runs/300/1/attempt.json", "runs/300/1/test-ledger.json"])
         self.assertEqual({tuple(a[:3]) for a in map(json.loads, self.az_log.read_text().splitlines())},
                          {("storage", "blob", "list"), ("storage", "blob", "download")}, "read only")
         self.assertEqual([(c["run"], c["ledger"]) for c in answer["runs"]], [(300, "archive/300/1/test-ledger.json")])
-        self.assertEqual(self.history_of(out / "candidates.json", self.root / "fetched" / "archive-candidates.json"),
-                         (300, []))
+        self.assertEqual(sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()), [
+            "archive-candidates.json", "archive/300/1/attempt.json", "archive/300/1/test-ledger.json", "candidates.json",
+            "gaps.json", "ledgers/200-1.json"], "the folder the workflow uploads as ledger-history")
+        moved = self.root / "downloaded" / "ledger-history"  # the ledger job downloads it somewhere else
+        shutil.copytree(out, moved)
+        shutil.rmtree(out)
+        self.assertEqual(self.history_of(moved / "candidates.json", moved / "archive-candidates.json"), (300, []))
 
     def test_two_named_attempts_are_fetched_in_order_until_one_is_recovered(self):
         for name in ("B", "C"):

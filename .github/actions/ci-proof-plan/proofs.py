@@ -1,7 +1,15 @@
 # The one owner of CI proof keys and proof lookup (#83), shared by the plan job (.github/actions/ci-proof-plan, per-unit
 # source keys) and the test legs (.github/actions/ci-test-reuse, per-test-project output keys). A proof is the
 # proof-<key> artifact .github/actions/ci-proof-save uploads when a unit passes.
-import hashlib, json, os, subprocess
+import hashlib, importlib.util, json, os, subprocess
+from pathlib import Path
+
+# The GitHub read's owner, eng/ledger-history.py (Prepare's self-contained history script).
+_spec = importlib.util.spec_from_file_location("ledger_history",
+                                               Path(__file__).resolve().parents[3] / "eng" / "ledger-history.py")
+ledger_history = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ledger_history)
+gh_api = ledger_history.gh_api
 
 
 def run(*args, stdin=None):
@@ -77,17 +85,6 @@ class Definitions:
 
     def env(self, job):
         return {**(self.wf.get("env") or {}), **(self.wf["jobs"][job].get("env") or {})}
-
-
-def gh_api(path):
-    """Every page of a GitHub REST answer (`gh api --paginate --slurp`), or None when GitHub did not answer readably."""
-    r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
-    if r.returncode:
-        return None
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return None
 
 
 def origin(hit):

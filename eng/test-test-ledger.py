@@ -75,14 +75,17 @@ class History(story.Story):
         return path
 
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
-              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None, oldest=None):
+              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None, oldest=None,
+              deleted=()):
         """Runs `build` for one of the story's builds; (exit code, ledger or None, error output). monikers is True for
         the fixture workspace's report, a path for another report, or False for none; rust_list replaces the build's
-        own nextest list; oldest names the build of the oldest push run GitHub still lists."""
+        own nextest list; oldest names the build of the oldest push run GitHub still lists, and deleted the run
+        numbers missing since the nearest ancestor's run (runs deleted on their own)."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
         listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1,
-                                       "oldest": {"commit": self.commits[oldest], "run": RUNS[oldest]} if oldest else None}))
+                                       "oldest": {"commit": self.commits[oldest], "run": RUNS[oldest]} if oldest else None,
+                                       "run-numbers": {"from": 1, "missing": list(deleted), "to": 9} if oldest else None}))
         out = out or self.work / f"ledger-{name}-{attempt}.json"
         if out.exists():
             out.unlink()  # a build that writes nothing must not show an earlier build's file
@@ -642,6 +645,22 @@ class CommitWalk(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertIn("names RenamedFrom 'Denice.Tests.RestoreTabsTests.DuplicateAddressesReopenSeparately', which "
                       "matches 0 former tests", err)
+
+    def test_a_run_deleted_after_b_makes_c_a_gap_never_ds_date(self):
+        """B is still listed and GitHub's listing reaches back to A, but run number 4 is missing: C may have been built
+        by that deleted run. The approved archive is keyed by run id, which a deleted run no longer gives, so without
+        the pending commit index C cannot be recovered: C's test gets no date, and the step fails as a gap does."""
+        with History() as history:
+            history.chain("B")
+            gaps = history.work / "gaps.json"
+            code, document, err = history.build("D", [history.candidate("B")], oldest="A", deleted=[4], gaps=gaps)
+            self.assertEqual((code, document), (3, None), err)
+            self.assertEqual(ledger.read_gaps(gaps), ([], [history.commits["C"]]))
+            code, document, err = history.build("D", [history.candidate("B")], oldest="A", deleted=[4], recovered=True)
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (1, ledger.GAP, 200), err)
+        self.assertEqual((test(document, P, REUSED)["introduced"], test(document, P, REUSED)["introduced-unknown"]),
+                         (None, ledger.GAP), "never D's date")
+        self.assertIn("gap after recovery", err)
 
     def test_no_run_at_c_older_than_githubs_listing_is_a_gap_never_ds_date(self):
         """B's ledger is known but GitHub lists no push run at all (its history deleted): C may have had a build."""

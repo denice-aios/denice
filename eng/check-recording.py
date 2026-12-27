@@ -22,10 +22,15 @@ Usage: eng/check-recording.py <sidecar> [--recording <file>] [--feature <issue> 
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
-import subprocess
 import sys
+
+# The ancestry check's owner, eng/ledger-history.py (Prepare's self-contained history script).
+_spec = importlib.util.spec_from_file_location("ledger_history", Path(__file__).resolve().parent / "ledger-history.py")
+ledger_history = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ledger_history)
 
 
 class CheckError(Exception):
@@ -66,12 +71,12 @@ def sha256_of(path):
 
 
 def contains(repository, ancestor, descendant):
-    """Whether descendant is ancestor or a descendant of it (git merge-base --is-ancestor)."""
-    answer = subprocess.run(["git", "-C", str(repository), "merge-base", "--is-ancestor", ancestor, descendant],
-                            capture_output=True, text=True, check=False)
-    if answer.returncode in (0, 1):
-        return answer.returncode == 0
-    raise CheckError(f"git cannot tell whether {descendant} contains {ancestor}: {answer.stderr.strip()}")
+    """Whether descendant is ancestor or a descendant of it (git merge-base --is-ancestor, eng/ledger-history.py
+    ancestor_answer)."""
+    found, error = ledger_history.ancestor_answer(repository, ancestor, descendant)
+    if found is None:
+        raise CheckError(f"git cannot tell whether {descendant} contains {ancestor}: {error}")
+    return found
 
 
 def problems(sidecar, recording=None, feature=None, pull_request=None, head=None, repository="."):
