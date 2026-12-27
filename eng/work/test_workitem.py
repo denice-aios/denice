@@ -623,6 +623,17 @@ class Corrections(unittest.TestCase):
         self.assertEqual(self.problems(self.feature_490("[410]")), [])
         self.assertEqual(self.problems(self.feature_490("[410, 411]")), [])
 
+    def test_no_new_feature_corrects_a_feature_in_progress(self):
+        """The spec's corrections table: with #411 merged into working and #410 in progress, the correction is a new Task
+        under #410, never a new top-level Feature, whether it names the merged Task or the open Feature."""
+        self.arrange(locked=False)
+        for corrects, target in (("[411]", 411), ("[410]", 410)):
+            with self.subTest(corrects=corrects):
+                self.assertEqual(self.problems(self.feature_490(corrects)),
+                                 [f"#490: it corrects #{target}, work of Feature #410, which is still in progress (it has "
+                                  "no Development record); add a correction Task under the open Feature #410 instead of "
+                                  "a new top-level Feature."])
+
     def test_correcting_a_locked_task_links_its_feature(self):
         self.arrange(locked=True)
         self.assertEqual(self.problems(self.feature_490("[411]")),

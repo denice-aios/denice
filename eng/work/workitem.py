@@ -292,8 +292,10 @@ def correction_problems(issue, block, lookup, people, trusted=lambda run, commit
     `lookup(number)` gives an issue, or None when there is no such issue; a Feature is locked once it has its
     Development record (records). Refused: a Task under a locked Feature that is neither completed nor cancelled (new
     work on locked work); a "corrects:" entry naming no issue or the issue itself; a Task correcting anything but a Task
-    of its own parent Feature; an issue other than a Feature correcting a locked Feature or one of its Tasks; and a
-    Feature correcting a Task of a locked Feature without linking that Feature."""
+    of its own parent Feature; an issue other than a Feature correcting a locked Feature or one of its Tasks; a Feature
+    correcting a Feature, or a Task of a Feature, that is not locked (the correction is a Task under that open Feature:
+    "If saving the order proves faulty, add a correction Task to that open Feature"); and a Feature correcting a Task of
+    a locked Feature without linking that Feature."""
     n = f"#{issue.number}"
     problems = []
 
@@ -333,6 +335,10 @@ def correction_problems(issue, block, lookup, people, trusted=lambda run, commit
             if target.type not in ("Feature", "Task"):
                 problems.append(f"{n}: a Feature corrects a Feature or one of its Tasks; #{number} is a "
                                 f"{target.type or 'issue without a type'}.")
+            elif feature is not None and not locked(feature):
+                problems.append(f"{n}: it corrects #{number}, work of Feature #{feature.number}, which is still in "
+                                "progress (it has no Development record); add a correction Task under the open Feature "
+                                f"#{feature.number} instead of a new top-level Feature.")
             elif target.type == "Task" and locked(feature) and feature.number not in corrects:
                 problems.append(f"{n}: it corrects #{number}, a Task of the locked Feature #{feature.number}; link the "
                                 f"original Feature too: \"corrects:\" also names #{feature.number}.")
