@@ -100,16 +100,17 @@ internal static class LocatedRegistrations
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="text"/> may start the service lookup: it names
-    /// <c>ServiceLookup.Start</c>. Only such a file is bound to find the call (<see cref="StartsIn"/>).
+    /// <c>ServiceLookup.Start</c> or <c>ServiceLookup.Run</c> (<see cref="LookupMembers.NamesStart"/>). Only such a file is
+    /// bound to find the call (<see cref="StartsIn"/>).
     /// </summary>
     /// <param name="text">A source file's text.</param>
     /// <returns><see langword="true"/> when the file names the call.</returns>
-    internal static bool MayStart(string text) => text.IndexOf(LookupMembers.StartDescription, StringComparison.Ordinal) >= 0;
+    internal static bool MayStart(string text) => LookupMembers.NamesStart(text);
 
     /// <summary>
-    /// Reads every <c>ServiceLookup.Start</c> call in <paramref name="tree"/> given a <c>Register</c> method
-    /// (<see cref="RegisterMethod.Is"/>) as a method group: the assembly whose registrations are the composition root. A
-    /// call given anything else (a stored delegate) names no root.
+    /// Reads every <c>ServiceLookup.Start</c> or <c>ServiceLookup.Run</c> call in <paramref name="tree"/> whose first
+    /// argument, the registrations, is a <c>Register</c> method (<see cref="RegisterMethod.Is"/>) as a method group: the
+    /// assembly whose registrations are the composition root. A call given anything else (a stored delegate) names no root.
     /// </summary>
     /// <param name="tree">The syntax tree to read.</param>
     /// <param name="model">The semantic model of the tree.</param>
@@ -119,7 +120,7 @@ internal static class LocatedRegistrations
     {
         foreach (InvocationExpressionSyntax invocation in tree.GetRoot(cancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
-            if (invocation.ArgumentList.Arguments.Count == 1
+            if (invocation.ArgumentList.Arguments.Count >= 1
                 && model.GetSymbolInfo(invocation, cancellationToken).Symbol is IMethodSymbol start
                 && LookupMembers.IsStart(start)
                 && model.GetSymbolInfo(invocation.ArgumentList.Arguments[0].Expression, cancellationToken).Symbol is IMethodSymbol root
@@ -192,8 +193,8 @@ internal static class LocatedRegistrations
         ExpressionSyntax? result = isItem ? Unparenthesized(factory) : Result(factory);
         return result is ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax
             && model.GetTypeInfo(result, cancellationToken).Type is { } made
-            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation())
-            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation());
+            ? new LocatedRegistration(method.TypeArguments[0], made, null, invocation.GetLocation(), method.Name, result)
+            : new LocatedRegistration(method.TypeArguments[0], null, Describe(factory, result, isItem), invocation.GetLocation(), method.Name, result);
     }
 
     /// <summary>

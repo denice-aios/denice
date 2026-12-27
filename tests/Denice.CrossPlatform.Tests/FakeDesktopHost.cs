@@ -8,7 +8,6 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -17,7 +16,8 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An OS with no OS for the one desktop run: a test layer, begun by the test that makes it, holding a scripted browser, a
-/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, the OS's Reduce Motion
+/// fake window, a fake encoder, an inline frame runner (a frames thread a test makes waits on the test's clock and records
+/// its raised priority), a logged mixer output and page speech, the OS's Reduce Motion
 /// setting, its own mixer, a run control and a fresh desktop run, so the run under test gets every OS part from the lookup
 /// as it does in production. Every call the run makes on them is written to one ordered event log, so the run's start and
 /// stop order is asserted on every OS. Any other service the run asks for fails by name. Disposing it ends the layer.
@@ -35,6 +35,7 @@ internal sealed class FakeDesktopHost : IDisposable
     private FakeDesktopHost(TimeProvider clock)
     {
         _clock = clock;
+        ThreadWait = new ClockThreadWait(clock);
         Script.Events = Events;
         Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
@@ -47,9 +48,8 @@ internal sealed class FakeDesktopHost : IDisposable
         FrameSink = (IPlatformBrowserFrameSink)desktop;
         AudioSink = (IPlatformBrowserAudioSink)desktop;
 
-        // An import waits for a free picture at most 5 s (browser.gpuCopyTimeoutSeconds): long, so only a stuck GPU reaches it.
+        // An import waits for a free picture at most the fixed browser GPU copy timeout (10 s): long, so only a stuck GPU reaches it.
         _layer = FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))
-            .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(5)))
             .RecordsCallbackFailures()
             .Use(clock)
             .Use(RecordingStatus.Create(Status))
@@ -59,7 +59,10 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use<IWindowFrames>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
+            .Use<IThreadWait>(ThreadWait)
+            .Use<IDisplayThreadPriority>(Priority)
             .Use(Script.Browser())
+            .Shared(_ => new ApplicationPageWatch())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
             .Use<IReduceMotionSetting>(Motion)
@@ -89,6 +92,9 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <summary>Gets the desktop run under test as the browser's audio sink.</summary>
     internal IPlatformBrowserAudioSink AudioSink { get; }
 
+    /// <summary>Gets the frame runner the run uses: frames rendered on the main thread's ticks.</summary>
+    internal InlineFrameRunner FrameRunner => _frames;
+
     internal List<string> Events { get; } = [];
 
     /// <summary>Gets the reports the status door took: no part is Down unless a test reports one.</summary>
@@ -100,6 +106,12 @@ internal sealed class FakeDesktopHost : IDisposable
     internal FakeReduceMotionSetting Motion { get; } = new();
 
     internal FakeDesktopWindow Window { get; }
+
+    /// <summary>Gets the wait of a frames thread a test makes: on the test's clock.</summary>
+    internal ClockThreadWait ThreadWait { get; }
+
+    /// <summary>Gets the OS's display priority a frames thread raises itself to: recorded, never changed.</summary>
+    internal RecordedThreadPriority Priority { get; } = new();
 
     internal FakeVideoEncoder Encoder { get; } = new();
 

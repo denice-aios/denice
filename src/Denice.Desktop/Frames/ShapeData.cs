@@ -25,7 +25,6 @@ internal static class ShapeData
         try
         {
             string name = data.GetProperty("name").GetString() ?? string.Empty;
-            ShapeBase shapeBase = ShapeBase.FromData(data.GetProperty("base"), units);
             ShapeDepth depth = data.TryGetProperty("depth", out JsonElement d) ? Depth(d) : ShapeDepth.None;
             JsonElement m = data.GetProperty("material");
             var material = new ShapeMaterial(Enum.Parse<ShapeMaterialKind>(m.GetProperty("kind").GetString() ?? string.Empty, ignoreCase: true), color, m.GetProperty("opacity").GetDouble());
@@ -33,7 +32,8 @@ internal static class ShapeData
             float size = data.TryGetProperty("size", out JsonElement s) ? s.GetSingle() : 1;
             ShapeFacing facing = data.TryGetProperty("facing", out JsonElement f) ? Enum.Parse<ShapeFacing>(f.GetString() ?? string.Empty, ignoreCase: true) : ShapeFacing.Space;
             ShapeMoves moves = data.TryGetProperty("moves", out JsonElement v) ? Enum.Parse<ShapeMoves>(v.GetString() ?? string.Empty, ignoreCase: true) : ShapeMoves.None;
-            return new ShapeObject(name, shapeBase, depth, material, new ShapePlacement(at, Quaternion.Identity, size), facing, moves);
+            JsonElement shapeBase = data.GetProperty("base");
+            return new ShapeObject(name, ShapeBase.FromData(shapeBase, units), depth, material, new ShapePlacement(at, Quaternion.Identity, size), facing, moves);
         }
         catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException or IndexOutOfRangeException)
         {

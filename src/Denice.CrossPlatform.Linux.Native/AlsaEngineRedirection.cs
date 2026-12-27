@@ -66,7 +66,10 @@ internal sealed class AlsaEngineRedirection
         }
     }
 
-    /// <summary>The engine opened a playback pcm: the owner's fake pcm, which this redirection answers entirely.</summary>
+    /// <summary>
+    /// The engine opened a playback pcm: the owner's fake pcm, which this redirection answers entirely. When the target
+    /// fails to take it, the pcm is forgotten again before the failure goes on, so the owner can free it.
+    /// </summary>
     /// <param name="pcm">The fake pcm the engine receives.</param>
     /// <param name="device">The device name.</param>
     /// <param name="mode">The open mode.</param>
@@ -78,7 +81,19 @@ internal sealed class AlsaEngineRedirection
             _pcms[pcm] = state;
         }
 
-        Target.PlaybackOpened(state.Handle, device, mode);
+        try
+        {
+            Target.PlaybackOpened(state.Handle, device, mode);
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                _ = _pcms.Remove(pcm);
+            }
+
+            throw;
+        }
     }
 
     /// <summary>The original library opened a capture pcm for the engine.</summary>

@@ -11,8 +11,8 @@ namespace Denice.Analyzers;
 /// Reports a guarded construction made outside its one designated site. Two guarded constructions, each with its own
 /// diagnostic id and site:
 /// <list type="bullet">
-/// <item><b>DN0017</b> — a use of <c>ServiceLookup.Start</c> (a call or a captured method group), which starts
-/// production, legal only inside <c>Program</c> in <c>Denice.Runtime</c>. The lookup's <c>ServiceLookup</c> is matched by
+/// <item><b>DN0017</b> — a use of <c>ServiceLookup.Start</c> or <c>ServiceLookup.Run</c> (a call or a captured method
+/// group), which start production, legal only inside <c>Program</c> in <c>Denice.Runtime</c>. The lookup's <c>ServiceLookup</c> is matched by
 /// namespace, name AND its own assembly (<see cref="LookupMembers"/>), so a same-named decoy is never the lookup, and the
 /// composition point by namespace, name AND assembly too (<see cref="CompositionPoint.EnclosesProgram"/>), so a decoy
 /// <c>Program</c> is reported. Production starts once, at the top; everything else gets services with
@@ -51,7 +51,7 @@ public sealed class GuardedConstructionAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "ServiceLookup.Start (Denice.Composition) starts production and may be called only inside Program in the Denice.Runtime assembly, the one composition point. Everywhere else gets a service with ServiceLookup.Get where it is used, and a test changes what it gets by putting a test layer on the lookup (TestLookup.Begin), never by starting it. A call or a captured method group anywhere else is a build error.");
+        description: "ServiceLookup.Start and ServiceLookup.Run (Denice.Composition) start production and may be called only inside Program in the Denice.Runtime assembly, the one composition point. Everywhere else gets a service with ServiceLookup.Get where it is used, and a test changes what it gets by putting a test layer on the lookup (TestLookup.Begin), never by starting it. A call or a captured method group anywhere else is a build error.");
 
     private static readonly DiagnosticDescriptor StoreRule = new(
         id: StoreDiagnosticId,

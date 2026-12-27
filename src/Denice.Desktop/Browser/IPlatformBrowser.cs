@@ -28,8 +28,7 @@ public interface IPlatformBrowser
     /// <param name="width">The width in pixels.</param>
     /// <param name="height">The height in pixels.</param>
     /// <remarks>
-    /// When Chromium's graphics run as their own process (setting webengine.gpuProcess, read here), the graphics process
-    /// announces itself and its state is reported to the status door.
+    /// Chromium's graphics always run as their own process: the graphics process announces itself and its state is reported to the status door.
     /// </remarks>
     void Start(Uri url, int width, int height);
 

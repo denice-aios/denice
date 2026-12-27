@@ -17,9 +17,10 @@ namespace Denice.Tests;
 /// Running a built script: the expression tree, interpreted, on the run's own thread, each step reporting the six
 /// states, and the recording always told to stop once in the run's finally, whether the run passed, failed or was
 /// stopped. Every one of the 11 constructs runs here. No real clock: entrances finish at once, never, or by the fake
-/// clock.
+/// clock. The status door, read before each step is drawn, and the run control a failed run asks to end are the real
+/// ones, with no part Down.
 /// </summary>
-public sealed class ScriptRunnerTests
+public sealed class ScriptRunnerTests : IDisposable
 {
     private const string ShowOs = "{ call: { action: diagnostics.show, with: { card: os } } }";
     private const string ShowCpu = "{ call: { action: diagnostics.show, with: { card: cpu } } }";
@@ -28,6 +29,7 @@ public sealed class ScriptRunnerTests
 
     private readonly ScriptRunLog _log = new();
     private readonly FakeTimeProvider _time = new();
+    private readonly TestLayer _registered = TestLookup.Begin(Unfaked.Fail).Register(Engine.Registration.Register).Register(Scripting.Registration.Register);
 
     public static TheoryData<string, bool> TruthTests() => new()
     {
@@ -64,6 +66,9 @@ public sealed class ScriptRunnerTests
         { "{ fact: gpus }", "{ var: gpu.name.first }", "gpu.name is Apple M2, which has no first." },
         { "{ fact: gpus }", "{ var: gpu }", "test must be true or false, not a record." },
     };
+
+    /// <inheritdoc />
+    public void Dispose() => _registered.Dispose();
 
     [Fact]
     public void YourScript_RunsEveryStepWaitingRunningPassed_InOrder_AndStopsTheRecordingOnce()
@@ -270,6 +275,27 @@ public sealed class ScriptRunnerTests
         target!.GetType().FullName.Should().Be("System.Linq.Expressions.Interpreter.LightLambda");
     }
 
+    [Fact]
+    public void EachStep_GetsItsActionsServiceFromTheLookupWhenItRuns_SoNoCompiledScriptHoldsOne()
+    {
+        var first = new ShowingActions();
+        var second = new ShowingActions();
+        ScriptProgram program;
+        using (TestLayer before = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log)).Use<IDiagnosticsActions>(first))
+        {
+            program = ScriptEngine.Create().Load(TestScripts.YourScript);
+            program.Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
+        }
+
+        using (TestLayer after = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log)).Use<IDiagnosticsActions>(second))
+        {
+            program.Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
+        }
+
+        first.Shown.Should().Equal(DiagnosticsCard.Os, DiagnosticsCard.Cpu);
+        second.Shown.Should().Equal(DiagnosticsCard.Os, DiagnosticsCard.Cpu);
+    }
+
     [Theory]
     [MemberData(nameof(TruthTests))]
     public void If_RunsThenOrElse_ByItsTest_AndSkipsTheOtherBranch(string test, bool holds)
@@ -462,13 +488,10 @@ public sealed class ScriptRunnerTests
     private static string[] Listing(RunSnapshot run) =>
         [.. run.Steps.Select(step => $"{step.Line} {step.Command} #{step.Turn} {step.State}")];
 
-    // The layer a run's services come from: the display, the test's facts, the clock, the recording and the actions' own
-    // services; nothing else.
+    // The layer a run's services come from: the display, the test's facts, the clock and the recording, over the engine's
+    // and the script language's own (the status door, the run control, the execution's identifier).
     private static TestLayer Layer(IDiagnosticsDisplay display, TimeProvider clock, IRunRecorder recorder) =>
-        TestLookup.Begin(Unfaked.Fail).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder)
-            .Shared<IDiagnosticsActions>(_ => new DiagnosticsActions())
-            .Shared<IPauseActions>(_ => new PauseActions())
-            .Shared<IWebEngineGraphicsActions>(_ => new WebEngineGraphicsActions());
+        TestLookup.Begin(Unfaked.Production).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder);
 
     private RunSnapshot Run(string script, IDiagnosticsDisplay? display = null, Exception? recordingFailure = null, CancellationToken stopping = default)
     {
@@ -481,4 +504,20 @@ public sealed class ScriptRunnerTests
 
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);
+
+    // The Diagnostics actions of one layer: the cards its runs showed, in order.
+    private sealed class ShowingActions : IDiagnosticsActions
+    {
+        internal List<DiagnosticsCard> Shown { get; } = [];
+
+        public void Show(DiagnosticsCard card, string? message, CancellationToken stopping) => Shown.Add(card);
+
+        public void Open(CancellationToken stopping)
+        {
+        }
+
+        public void Close(CancellationToken stopping)
+        {
+        }
+    }
 }

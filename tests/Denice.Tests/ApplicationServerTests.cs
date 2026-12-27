@@ -130,6 +130,7 @@ public sealed class ApplicationServerTests
             .And.NotContain("DeniceHost.motion", "the host reads the OS's Reduce Motion setting itself");
         screen.Should().Contain("window.DeniceChannel.connect({ endpoint: 'screen'")
             .And.Contain("channel.handle('diagnostics.open'")
+            .And.Contain("channel.handle('diagnostics.close'")
             .And.Contain("channel.handle('diagnostics.show'")
             .And.Contain("channel.handle('diagnostics.drawn'")
             .And.Contain("shell.el.append(credits.el)");

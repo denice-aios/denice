@@ -43,7 +43,6 @@ public static class PlatformServices
         r.Shared<IWindowsRedirectionProbe>(_ => new WindowsRedirectionProbe());
         r.Shared<RedirectedClientMaker>(_ => device => new WasapiRedirectedClient(device));
         r.Shared<WaveOutSourceMaker>(_ => (channels, bits) => new WaveOutSource(channels, bits));
-        r.Shared<IRedirectedSource>(_ => new WindowsRedirectedMixing());
         r.Shared<IMixerOutput>(_ => new WasapiMixerOutput());
         r.Shared<IBrowserAudioRedirection>(_ => new WindowsBrowserAudioRedirection());
 
@@ -51,6 +50,7 @@ public static class PlatformServices
         r.Shared<IChromiumHost>(_ => new WindowsChromiumHost());
         r.Shared<WindowsReduceMotion>(_ => new WindowsReduceMotion());
         r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
+        r.Shared<IDisplayThreadPriority>(_ => new WindowsDisplayThreadPriority());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
         // The desktop: the window, with what ends the process when a borrowed browser GPU frame cannot be completed safely,

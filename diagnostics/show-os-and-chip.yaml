@@ -1,9 +1,13 @@
 language: denice-script/1
 run:
-  - call:
-      action: diagnostics.show
-      with: { card: os }
-  - call:
-      action: diagnostics.show
-      with: { card: cpu }
-  - end:
+- call:
+    action: diagnostics.show
+    with:
+      card: os
+- call:
+    action: diagnostics.show
+    with:
+      card: cpu
+- call:
+    action: application.stop
+- end:

@@ -19,21 +19,21 @@ internal static class RepositoryFiles
 
     /// <summary>
     /// Walks up from the test output directory to the repository root — the directory that holds
-    /// <c>Denice.sln</c>.
+    /// <c>Denice.slnx</c>.
     /// </summary>
     /// <returns>The absolute path of the repository root.</returns>
     internal static string FindRepositoryRoot()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            if (File.Exists(Path.Combine(directory.FullName, "Denice.sln")))
+            if (File.Exists(Path.Combine(directory.FullName, "Denice.slnx")))
             {
                 return directory.FullName;
             }
         }
 
         throw new InvalidOperationException(
-            "Could not locate the repository root (no Denice.sln found above the test output directory).");
+            "Could not locate the repository root (no Denice.slnx found above the test output directory).");
     }
 
     /// <summary>

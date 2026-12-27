@@ -6,13 +6,14 @@ namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// The owned <see cref="IImagePatcher"/> adapter: the single owner of libSystem's dyld image walk, <c>vm_protect</c> and
-/// <c>mach_task_self_</c> in the native owner table. It reads the image's Mach-O load commands, finds each named symbol's
+/// <c>mach_task_self</c> in the native owner table. It reads the image's Mach-O load commands, finds each named symbol's
 /// slot through the indirect symbol table, and rewrites the slot with its page made writable for the write. It is
 /// <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 {
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
+
     private const uint SegmentCommand64 = 0x19;
     private const uint SymbolTableCommand = 0x2;
     private const uint DynamicSymbolTableCommand = 0xB;
@@ -103,7 +104,7 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 
     private static List<ReboundSlot> PatchGots(List<(nint Address, long Size, uint FirstIndirect)> gots, nint linkEditBase, (uint SymbolOffset, uint StringOffset) symbols, uint indirectOffset, IReadOnlyDictionary<string, nint> replacements)
     {
-        uint task = *(uint*)NativeLibrary.GetExport(NativeLibrary.Load(LibSystem), "mach_task_self_");
+        uint task = MachTaskSelf();
         var rebound = new List<ReboundSlot>();
         foreach (var got in gots)
         {
@@ -157,6 +158,10 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
     [LibraryImport(LibSystem, EntryPoint = "_dyld_get_image_vmaddr_slide")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial nint DyldGetImageSlide(uint index);
+
+    [LibraryImport(LibSystem, EntryPoint = "mach_task_self")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial uint MachTaskSelf();
 
     [LibraryImport(LibSystem, EntryPoint = "vm_protect")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

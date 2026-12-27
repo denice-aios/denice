@@ -47,7 +47,7 @@ internal static class LookupForwarders
 
     /// <summary>
     /// Finds every forwarded type parameter: <paramref name="known"/>, and each one the uses pass to the lookup or to a
-    /// forwarded type parameter, to a fixed point.
+    /// forwarded type parameter, to a fixed point; a lookup's own type parameter is the lookup, never a forwarder.
     /// </summary>
     /// <param name="uses">The used members.</param>
     /// <param name="known">The forwarded type parameters already known (another assembly's).</param>
@@ -61,6 +61,7 @@ internal static class LookupForwarders
             List<string> found = uses
                 .SelectMany(use => Passed(use, forwarded))
                 .OfType<ITypeParameterSymbol>()
+                .Where(parameter => !OfALookup(parameter))
                 .Select(Id)
                 .OfType<string>()
                 .ToList();
@@ -101,6 +102,11 @@ internal static class LookupForwarders
 
         return passed;
     }
+
+    // Whether the type parameter is a lookup's own T (ServiceLookup.Get<T> forwards it to IServiceLookup.Resolve<T>): the
+    // lookup is asked for it where it is called, so it is a lookup, not a forwarder.
+    private static bool OfALookup(ITypeParameterSymbol parameter) =>
+        parameter.DeclaringMethod is { } method && LookupMembers.LookedUpType(method.OriginalDefinition) is not null;
 
     private static IEnumerable<ITypeSymbol> ForwardedArguments(IReadOnlyList<ITypeParameterSymbol> parameters, IReadOnlyList<ITypeSymbol> arguments, HashSet<string> forwarded) =>
         parameters

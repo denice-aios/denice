@@ -15,13 +15,18 @@ namespace Denice.Desktop.Browser;
 /// reported end is also a <see cref="GraphicsLosses"/> request, on which the browser replaces itself. A new process that
 /// announces itself while another is current ends that one the same way, before the OS signals its end. The end of a
 /// process that is no longer the current one, or of the current one once the browser has stopped watching (it is shutting
-/// down), is not reported. Thread-safe. One per process, made only in the assembly's Register method.
+/// down), is not reported. It keeps the moment of each end it reports and gives the current process with the ends before
+/// it as one reading, which a crash of the graphics targets and its wait observes (<see cref="GraphicsDiagnostics"/>).
+/// Thread-safe. One per process, made only in the assembly's Register method.
 /// </summary>
 internal sealed class GraphicsProcessReporter
 {
+    private readonly Lock _gate = new();
+    private readonly List<long> _lostAt = [];
     private int _current;
     private int _announced;
     private int _losses;
+    private TaskCompletionSource _lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GraphicsProcessReporter"/> class, watching no process. Made only in
@@ -40,6 +45,68 @@ internal sealed class GraphicsProcessReporter
     /// <summary>Gets how many ends of the current graphics process have been reported Down.</summary>
     internal int Losses => Volatile.Read(ref _losses);
 
+    /// <summary>
+    /// Gets when the latest end of a graphics process was observed, the clock's timestamp, or <see langword="null"/> while
+    /// none has ended.
+    /// </summary>
+    internal long? LastLostAt
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lostAt.Count == 0 ? null : _lostAt[^1];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the graphics process running now, with the number of ends seen before it, read together: the identity a crash
+    /// of Chromium's graphics targets (<see cref="GraphicsDiagnostics"/>).
+    /// </summary>
+    /// <returns>The process, or <see langword="null"/> while none that announced itself is running.</returns>
+    internal GraphicsTarget? Target()
+    {
+        lock (_gate)
+        {
+            return _current == 0 ? null : new GraphicsTarget(_current, _losses);
+        }
+    }
+
+    /// <summary>Gets when an end of a graphics process was observed, by its number.</summary>
+    /// <param name="loss">The end's number, counted from 1 (<see cref="Losses"/> after it).</param>
+    /// <returns>The clock's timestamp, or <see langword="null"/> while there has not been that end.</returns>
+    internal long? LostAt(int loss)
+    {
+        lock (_gate)
+        {
+            return loss >= 1 && loss <= _lostAt.Count ? _lostAt[loss - 1] : null;
+        }
+    }
+
+    /// <summary>Waits until a graphics process has ended after a number of ends: at once when one already has.</summary>
+    /// <param name="after">The number of ends already seen (<see cref="Losses"/>).</param>
+    /// <param name="stopping">Ends the wait.</param>
+    /// <returns>A task that completes once <see cref="Losses"/> is greater than <paramref name="after"/>.</returns>
+    internal async Task WhenLostAsync(int after, CancellationToken stopping)
+    {
+        while (true)
+        {
+            Task lost;
+            lock (_gate)
+            {
+                if (_losses > after)
+                {
+                    return;
+                }
+
+                lost = _lost.Task;
+            }
+
+            await lost.WaitAsync(Timeout.InfiniteTimeSpan, ServiceLookup.Get<TimeProvider>(), stopping).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>A graphics process announced itself: it is the current one, noted, and watched until it ends.</summary>
     /// <param name="processId">The process's id.</param>
     /// <returns>A task that completes once the process has ended and its end is handled.</returns>
@@ -48,8 +115,20 @@ internal sealed class GraphicsProcessReporter
         // Chromium runs one graphics process: a new one announcing itself while another is current means that one is gone,
         // even when the OS has not signalled its end yet (Windows CI run 48199233412: the new process announced itself
         // first, and the page stayed dead with no Down).
-        int previous = Interlocked.Exchange(ref _current, processId);
-        if (previous != 0 && previous != processId)
+        int previous;
+        bool lost;
+        lock (_gate)
+        {
+            previous = _current;
+            Volatile.Write(ref _current, processId);
+            lost = previous != 0 && previous != processId;
+            if (lost)
+            {
+                Ended();
+            }
+        }
+
+        if (lost)
         {
             Lost(string.Create(CultureInfo.InvariantCulture, $"gpu process {previous} lost; gpu process {processId} started"));
         }
@@ -60,13 +139,26 @@ internal sealed class GraphicsProcessReporter
     }
 
     /// <summary>Stops watching: the current process's end is no longer reported (the browser is shutting down).</summary>
-    internal void Stop() => Volatile.Write(ref _current, 0);
+    internal void Stop()
+    {
+        lock (_gate)
+        {
+            Volatile.Write(ref _current, 0);
+        }
+    }
 
     // The Down reason, as the status design's example gives it: "gpu process 41 exited", with the exit code when the OS
     // provides one ("gpu process 41 exited 139").
     private static string Exited(int processId, uint? exitCode) => exitCode is { } code
         ? string.Create(CultureInfo.InvariantCulture, $"gpu process {processId} exited {code}")
         : string.Create(CultureInfo.InvariantCulture, $"gpu process {processId} exited");
+
+    // The current process is gone (its end is already counted): Down, with why, and a loss for the browser to replace itself on.
+    private static void Lost(string reason)
+    {
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, reason);
+        ServiceLookup.Get<GraphicsLosses>().Ask();
+    }
 
     private void Watch(int processId)
     {
@@ -81,17 +173,32 @@ internal sealed class GraphicsProcessReporter
             return;
         }
 
-        if (Interlocked.CompareExchange(ref _current, 0, processId) == processId)
+        bool lost;
+        lock (_gate)
+        {
+            lost = _current == processId;
+            if (lost)
+            {
+                Volatile.Write(ref _current, 0);
+                Ended();
+            }
+        }
+
+        if (lost)
         {
             Lost(Exited(processId, exitCode));
         }
     }
 
-    // The current process is gone: Down, with why, and a loss for the browser to replace itself on.
-    private void Lost(string reason)
+    // Counts the current process's end, then notes when it was observed, and wakes the waits for an end; under the lock.
+    // The count goes first: a browser pump that has not seen it yet began before the moment noted, so nothing it observes
+    // can pass for drawing after the end.
+    private void Ended()
     {
-        Interlocked.Increment(ref _losses);
-        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, reason);
-        ServiceLookup.Get<GraphicsLosses>().Ask();
+        Volatile.Write(ref _losses, _losses + 1);
+        _lostAt.Add(ServiceLookup.Get<TimeProvider>().GetTimestamp());
+        TaskCompletionSource lost = _lost;
+        _lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = lost.TrySetResult();
     }
 }

@@ -66,7 +66,7 @@ internal static class BootRecording
     {
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(log);
-        Match show = Regex.Match(statistics, @"Boot show: ready at (?<ready>[0-9.]+) s, jitter at (?<jitter>[0-9.]+) s of the frame clock\.", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Match show = Regex.Match(statistics, @"Boot show: ready at (?<ready>[0-9.]+) s, jitter at (?<jitter>[0-9.]+) s of the frame clock\.", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         Assert.True(show.Success, "The run's statistics do not say when ready reached the boot show: " + statistics);
         double ready = double.Parse(show.Groups["ready"].Value, CultureInfo.InvariantCulture);
         double jitter = double.Parse(show.Groups["jitter"].Value, CultureInfo.InvariantCulture);

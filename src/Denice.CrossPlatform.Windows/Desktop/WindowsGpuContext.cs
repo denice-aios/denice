@@ -34,7 +34,6 @@ internal sealed class WindowsGpuContext : IDisposable
     private Handle? _display;
     private Handle? _context;
     private Handle? _surface;
-    private Handle? _config;
     private Handle? _presentationSurface;
     private Handle? _presentation;
     private GlPicture? _presentationPicture;
@@ -62,7 +61,9 @@ internal sealed class WindowsGpuContext : IDisposable
 
     private Handle Display => _display ?? throw new ObjectDisposedException(nameof(WindowsGpuContext));
 
-    private Handle Config => _config ?? throw new ObjectDisposedException(nameof(WindowsGpuContext));
+    // The display owns its configurations (EGL has no call that releases one), so the context keeps none: each use chooses
+    // it again from the display, which answers the same attributes with the same configuration.
+    private Handle Config => ChooseConfig(ServiceLookup.Get<IAngle>(), Display);
 
     /// <inheritdoc />
     public void Dispose()
@@ -419,6 +420,13 @@ internal sealed class WindowsGpuContext : IDisposable
         return layout.Width == (uint)width && layout.Height == (uint)height;
     }
 
+    // One RGBA8, GLES3-renderable pbuffer and window configuration of the display.
+    private static Handle ChooseConfig(IAngle angle, Handle display)
+    {
+        Require(angle.ChooseConfig(display, out Handle? config, out int count), "choose an RGBA8 GLES3 configuration");
+        return count != 0 && config is not null ? config : throw Failed("find an RGBA8 GLES3 configuration");
+    }
+
     private static void Require(bool succeeded, string operation)
     {
         if (!succeeded)
@@ -481,9 +489,7 @@ internal sealed class WindowsGpuContext : IDisposable
 
         // The compositor uses RGBA textures on the GPU.
         // A one-pixel pbuffer makes the context current before a window exists.
-        Require(angle.ChooseConfig(display, out Handle? config, out int count), "choose an RGBA8 GLES3 configuration");
-        Handle chosen = count != 0 && config is not null ? config : throw Failed("find an RGBA8 GLES3 configuration");
-        _config = chosen;
+        Handle chosen = ChooseConfig(angle, display);
         _context = angle.CreateContext(display, chosen) ?? throw Failed("create the GLES3 context");
         _surface = angle.CreatePbuffer(display, chosen) ?? throw Failed("create the context surface");
         MakeCurrent();

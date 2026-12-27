@@ -40,5 +40,7 @@
   "cosign-linux-arm64-sha256": "c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a",
   "cosign-windows-amd64.exe-sha256": "9fe59be0eca1271873ce019061335eb1ac419b7059202e797828467ddabe33be",
   "actions-runner": "2.338.2",
-  "actions-runner-osx-x64-sha256": "109fff505a34014a7e8d1acb850c33d404811102f572b8fb9788e2fff013cc49"
+  "actions-runner-osx-x64-sha256": "109fff505a34014a7e8d1acb850c33d404811102f572b8fb9788e2fff013cc49",
+  "python-embed": "3.14.11",
+  "python-embed-amd64.zip-sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 }

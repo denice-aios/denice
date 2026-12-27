@@ -12,7 +12,6 @@ namespace Denice.Desktop.Audio;
 /// </summary>
 internal sealed class HostSound
 {
-    private static readonly Lazy<HostSound> EmbeddedInviting = new(() => Read(BootAssets.Read(BootAssets.InvitingSound)));
     private readonly float[] _left;
     private readonly float[] _right;
 
@@ -23,8 +22,11 @@ internal sealed class HostSound
         CueFrame = cueFrame;
     }
 
-    /// <summary>Gets the boot show's Inviting sound: the jitter and the opening.</summary>
-    internal static HostSound Inviting => EmbeddedInviting.Value;
+    /// <summary>
+    /// Gets the boot show's Inviting sound: the jitter and the opening, read once. It is kept apart from this type
+    /// (<see cref="EmbeddedSounds"/>), so the mixer's real-time render, which reads sounds, runs no static initialization.
+    /// </summary>
+    internal static HostSound Inviting => EmbeddedSounds.InvitingSound.Value;
 
     /// <summary>Gets the sound's length in frames at the mixer's rate.</summary>
     internal int Frames => _left.Length;
@@ -128,5 +130,11 @@ internal sealed class HostSound
         }
 
         return checked((int)BinaryPrimitives.ReadUInt32LittleEndian(cue[(4 + 20)..]));
+    }
+
+    // The embedded sounds, read once on first use.
+    private static class EmbeddedSounds
+    {
+        internal static readonly Lazy<HostSound> InvitingSound = new(() => Read(BootAssets.Read(BootAssets.InvitingSound)));
     }
 }

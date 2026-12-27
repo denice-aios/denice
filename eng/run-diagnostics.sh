@@ -11,16 +11,18 @@
 #
 # This build's script: diagnostics/this-build names ONE script in diagnostics/ (Tim: "only one can run with a build
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
-# get's a different istruciton."). Run as `denice gui --run.record <mp4> --run.diagnosticsScript <script>`, so the script's end
-# stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
+# get's a different istruciton."). Run as `denice gui --recording.outputPath <mp4> --recording.size <size> --run.diagnosticsScript <script>`, so the script's
+# application.stop and end close Denice, which finishes the recording. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
-# Passed; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, and
-# the orb degraded between them and normal again before the end, and the CPU card shown after the up), and the video was recorded at RECORDING_SIZE.
+# Passed, and Denice ended its services at
+# shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, its
+# one wait with its recovery result and the recovered page's answered check, the orb degraded between them and normal again before the end, and the CPU card shown
+# after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt is written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
-# merge the together and make a composit showing denice on every OS."): before the run, the throwaway user's Setting
-# recording.size is set to RECORDING_SIZE through the loader, so Denice draws and records the run at that size off-screen
-# whatever the runner's screen, and its window shows the recording fitted.
+# merge the together and make a composit showing denice on every OS."): the run's command line gives the Setting
+# recording.size as RECORDING_SIZE (it is kept for one run only, never saved), so Denice draws and records the run at that
+# size off-screen whatever the runner's screen, and its window shows the recording fitted.
 # A run that does not end in time is stopped with everything it started: the loader runs the version (the host and .NET)
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
@@ -38,9 +40,19 @@
 # managed threads are listed with dotnet-stack (pinned in .config/dotnet-tools.json, restored before the launch; given
 # 10 s) into stall-managed-<s>s.txt. A passing start prints that line about 4 to 8 s after the launch. The files are kept
 # whether the run passes or not, and the .txt names each one.
+# On macOS a run whose teardown hangs keeps its stacks the same way: at each of DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES seconds
+# after the run's "diagnostics run state=" line at which Denice is still running, the versioned entry is sampled into
+# teardown-sample-<s>s.txt and teardown-managed-<s>s.txt. On every OS the log says how long after the run ended Denice
+# ended, to a tenth of a second (the run is watched every 0.2 s).
+# Chromium's own teardown watchdog ends Denice with exit code 2 when CEF's shutdown takes over ten seconds ("Teardown
+# watchdog expired", chrome/browser/shutdown_watchdog_mac.cc; see 84fcabd5; once in run 50405506177), so both marks are
+# before it. Each stack tool gets STACK_WAIT seconds after Denice ends: one still running then is stopped and its unfinished
+# file removed, so every file the .txt names is complete.
 # Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
-# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
-# "12 18"; empty for none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
+# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STACK_WAIT (seconds the stack tools get after
+# Denice ends, default 20), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
+# "12 18"; empty for none), DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES (seconds after the run ended, default "3 7"; empty for
+# none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
 # and the step fails when it cannot).
 set -euo pipefail
 
@@ -53,7 +65,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
 CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
+STACK_WAIT="${DENICE_DIAGNOSTICS_STACK_WAIT:-20}"
+
+# Now, in seconds with a fraction, on every OS the script runs on (macOS's date has no fraction).
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 STALL_SAMPLES="${DENICE_DIAGNOSTICS_STALL_SAMPLES-12 18}"
+TEARDOWN_SAMPLES="${DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES-3 7}"
 COMMIT="${GITHUB_SHA:-}"
 [ -n "$COMMIT" ] || COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
@@ -88,7 +105,8 @@ RECORDING_SIZE=1920x1080
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
 LOG="$OUT/diagnostics-$OS.log"
-rm -f "$VIDEO" "$RESULT" "$LOG" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt
+rm -f "$VIDEO" "$RESULT" "$LOG" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt "$OUT"/teardown-sample-*s.txt \
+  "$OUT"/teardown-managed-*s.txt
 
 # A throwaway user: Denice's settings and versions never touch the runner's own. On macOS the loader finds versions in
 # ~/Library/Application Support/Denice/versions (pkg-494745156d56 macos-versions); elsewhere beside itself.
@@ -108,8 +126,9 @@ elif [ $# -eq 4 ]; then
   LOADER="$HOME_DIR/layout/${LOADER##*/}"
 fi
 
-# Git Bash on Windows: the loader takes Windows paths.
-native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+# Git Bash on Windows: the loader takes Windows paths (native).
+# shellcheck source=eng/windows-paths.sh
+source "$(dirname "${BASH_SOURCE[0]}")/windows-paths.sh"
 
 # Signals Denice's whole process group (its leader is the loader), noting a group that has already gone.
 signal_group() {
@@ -142,17 +161,66 @@ stop_denice() {
   signal_group KILL
 }
 
-# The stall stacks (macOS). dotnet-stack is restored before the launch, so the restore never runs beside Denice; when it
-# cannot be restored, the native stacks are still taken and the reason is written to the run output.
+# The stall and teardown stacks (macOS). dotnet-stack is restored before the launch, so the restore never runs beside
+# Denice; when it cannot be restored, the native stacks are still taken and the reason is written to the run output.
 stall_marks=()
+teardown_marks=()
 stall_note=""
-if [ "$OS" = macos ] && [ -n "$STALL_SAMPLES" ]; then
+if [ "$OS" = macos ] && [ -n "$STALL_SAMPLES$TEARDOWN_SAMPLES" ]; then
   read -r -a stall_marks <<< "$STALL_SAMPLES"
+  read -r -a teardown_marks <<< "$TEARDOWN_SAMPLES"
   restore_output="$(cd "$REPO_ROOT" && dotnet tool restore --tool-manifest .config/dotnet-tools.json 2>&1)" \
-    || stall_note="run-diagnostics: dotnet-stack could not be restored, so a stall keeps only native stacks: $restore_output"
+    || stall_note="run-diagnostics: dotnet-stack could not be restored, so a stall or hung teardown keeps only native stacks: $restore_output"
 fi
 
-# Samples the versioned entry when the start has no interface line by the next stall mark (see the header).
+# Samples the versioned entry's native stacks for 2 s, and lists its managed ones, into <kind>-sample-<mark>s.txt and
+# <kind>-managed-<mark>s.txt. Both run in the background, so the next mark is taken on time however long sample takes to
+# symbolicate (a hung teardown's 3 s sample held the loop until Denice had ended); finish_stacks waits for them. Each
+# tool is its own job (exec, not a subshell), so stopping the job stops the tool itself.
+stack_jobs=()
+stack_files=()
+take_stacks() {
+  local kind="$1" mark="$2" entry
+  entry="$(pgrep -P "$pid" | head -1 || true)"
+  [ -n "$entry" ] || return 0
+  if [ -z "$stall_note" ]; then
+    (cd "$REPO_ROOT" && exec dotnet tool run dotnet-stack report -p "$entry") > "$OUT/$kind-managed-${mark}s.txt" 2>&1 &
+    stack_jobs+=("$!")
+    stack_files+=("$OUT/$kind-managed-${mark}s.txt")
+  fi
+  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/$kind-sample-${mark}s.txt" > /dev/null 2>&1 &
+  stack_jobs+=("$!")
+  stack_files+=("$OUT/$kind-sample-${mark}s.txt")
+}
+
+# Waits up to STACK_WAIT seconds for the stack tools still running, then stops each one left, with what it started, and
+# removes its unfinished file (dotnet-stack keeps waiting on a process that has ended); a tool that ended in failure is
+# named in the log with the start of its error, and its file is removed.
+finish_stacks() {
+  local waited=0 at job file
+  while [ "$waited" -lt "$STACK_WAIT" ] && jobs -pr | grep -q .; do
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
+  for at in ${stack_jobs[@]+"${!stack_jobs[@]}"}; do
+    job="${stack_jobs[$at]}"
+    file="${stack_files[$at]}"
+    if kill -0 "$job" 2> /dev/null; then
+      # Job control makes each tool's job its own process group: stopping the group stops the tool and what it started
+      # (dotnet tool run starts dotnet-stack).
+      kill -- "-$job" 2> /dev/null || kill "$job" 2> /dev/null || true
+      wait "$job" 2> /dev/null || true
+      rm -f "$file"
+      echo "run-diagnostics: $(basename "$file") was not finished ${STACK_WAIT} s after Denice ended; the tool was stopped and the file removed" >> "$LOG"
+    elif ! wait "$job" 2> /dev/null; then
+      # A failed tool's output is its error, not stacks: it is said in the log and its file removed, so the .txt names none.
+      echo "run-diagnostics: the tool writing $(basename "$file") ended in failure: $(head -c 300 "$file" 2> /dev/null | tr '\n' ' ')" >> "$LOG"
+      rm -f "$file"
+    fi
+  done
+}
+
+# Takes the stacks when the start has no interface line by the next stall mark (see the header).
 next_stall=0
 sample_stall() {
   [ "$next_stall" -lt "${#stall_marks[@]}" ] || return 0
@@ -160,58 +228,51 @@ sample_stall() {
   [ $(( $(date +%s) - started )) -ge "$mark" ] || return 0
   next_stall=$(( next_stall + 1 ))
   ! grep -q '^DENICE interface:' "$LOG" || return 0
-  local entry
-  entry="$(pgrep -P "$pid" | head -1 || true)"
-  [ -n "$entry" ] || return 0
-  local stack=""
-  if [ -z "$stall_note" ]; then
-    (cd "$REPO_ROOT" && dotnet tool run dotnet-stack report -p "$entry") > "$OUT/stall-managed-${mark}s.txt" 2>&1 &
-    stack=$!
-  fi
-  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/stall-sample-${mark}s.txt" > /dev/null 2>&1 \
-    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at ${mark} s" >> "$LOG"
-  if [ -n "$stack" ]; then
-    # dotnet-stack keeps waiting on a process that has ended.
-    local waited=0
-    while [ "$waited" -lt 10 ] && kill -0 "$stack" 2> /dev/null; do
-      sleep 1
-      waited=$(( waited + 1 ))
-    done
-    kill "$stack" 2> /dev/null || true
-  fi
+  take_stacks stall "$mark"
 }
 
-# The recording's size is a Setting of the throwaway user, set through the loader like any user would.
-HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" settings set recording.size "$RECORDING_SIZE" < /dev/null > "$LOG" 2>&1 \
-  || { cat "$LOG" >&2; echo "run-diagnostics: could not set recording.size $RECORDING_SIZE" >&2; exit 1; }
+# Takes the stacks when Denice is still running at the next teardown mark after the run ended (see the header).
+next_teardown=0
+ended=""
+sample_teardown() {
+  if [ -z "$ended" ]; then
+    grep -q '^diagnostics run state=' "$LOG" || return 0
+    ended="$(now)"
+  fi
+  [ "$next_teardown" -lt "${#teardown_marks[@]}" ] || return 0
+  local mark="${teardown_marks[$next_teardown]}"
+  awk -v now="$(now)" -v ended="$ended" -v mark="$mark" 'BEGIN { exit !(now - ended >= mark) }' || return 0
+  next_teardown=$(( next_teardown + 1 ))
+  take_stacks teardown "$mark"
+}
 
-# This build's script forces a crash of the web engine's graphics, which needs those graphics in their own process: the
-# Setting webengine.gpuProcess is own-process for this run, set through the loader like recording.size. It goes with
-# diagnostics/this-build: when this build's script changes, this line changes with it.
-HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" settings set webengine.gpuProcess own-process < /dev/null >> "$LOG" 2>&1 \
-  || { cat "$LOG" >&2; echo "run-diagnostics: could not set webengine.gpuProcess own-process" >&2; exit 1; }
-
+: > "$LOG"
 # Job control: the background job below is its own process group, whose id is the loader's pid.
 set -m
 started="$(date +%s)"
 killed=""
 HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" gui --run.record "$(native "$VIDEO")" --run.diagnosticsScript "$(native "$SCRIPT")" < /dev/null >> "$LOG" 2>&1 &
+  "$LOADER" gui --recording.outputPath "$(native "$VIDEO")" --recording.size "$RECORDING_SIZE" \
+    --run.diagnosticsScript "$(native "$SCRIPT")" < /dev/null >> "$LOG" 2>&1 &
 pid=$!
 [ -z "$stall_note" ] || echo "$stall_note" >> "$LOG"
 while kill -0 "$pid" 2> /dev/null; do
   sample_stall
+  sample_teardown
   if [ $(( $(date +%s) - started )) -ge "$TIMEOUT" ]; then
     killed="Denice did not end within $TIMEOUT seconds; the run stopped Denice and every process it started"
     echo "run-diagnostics: $killed" >> "$LOG"
     stop_denice
     break
   fi
-  sleep 1
+  sleep 0.2
 done
 if wait "$pid"; then exit_code=0; else exit_code=$?; fi
+gone="$(now)"
+# A run that ended between two looks at the log: its teardown took under the 0.2 s between them.
+if [ -z "$ended" ] && grep -q '^diagnostics run state=' "$LOG"; then ended="$gone"; fi
+[ -z "$ended" ] || awk -v gone="$gone" -v ended="$ended" 'BEGIN { printf "run-diagnostics: Denice ended %.1f s after the run ended\n", gone - ended }' >> "$LOG"
+finish_stacks
 set +m
 
 problems=()
@@ -225,7 +286,8 @@ for event in first-frame ready show-finished; do
 done
 grep -q '^diagnostics run state=Passed ' "$LOG" || problems+=("the run did not pass")
 # The log's own rules (eng/check-diagnostics-log.sh): every run lists its steps and every step passed; a script that
-# forces a crash of a part also has the part's crash, its down and up, and the orb's degraded and normal checked.
+# forces a crash of a part also has the part's crash, its down and up, its wait and recovery result, the recovered page's
+# check, and the orb's degraded and normal checked.
 log_check=()
 case "$NAME" in
   diagnostics/graphics-crash.yaml) log_check=(--part-crash webengine.graphics --after-up "diagnostics.show card: cpu") ;;
@@ -276,13 +338,17 @@ fi
   [ -z "$killed" ] || echo "killed: $killed"
   echo "recording: diagnostics-$OS.mp4, $size bytes"
   awk '/^(startup event=|browser load ms=|diagnostics (run|step) )/' "$LOG"
-  awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
+  awk '/^DENICE (diagnostics|recording|audio|could|kept)/' "$LOG"
   # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
   awk '/^(Renderer: |Recording drop )/' "$LOG"
+  # Production's end: how many services Denice disposed at shutdown, how many failed and how long it took.
+  awk '/^shutdown disposed=/' "$LOG"
   [ ${#home_files[@]} -eq 0 ] || printf 'home file: %s\n' "${home_files[@]}"
   [ ${#crash_reports[@]} -eq 0 ] || printf 'crash report: %s\n' "${crash_reports[@]}"
-  for stall in "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt; do
-    [ ! -f "$stall" ] || echo "stall stacks: $(basename "$stall")"
+  for kind in stall teardown; do
+    for stacks in "$OUT/$kind"-sample-*s.txt "$OUT/$kind"-managed-*s.txt; do
+      [ ! -f "$stacks" ] || echo "$kind stacks: $(basename "$stacks")"
+    done
   done
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"

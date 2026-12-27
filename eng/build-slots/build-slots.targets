@@ -3,7 +3,7 @@
   <!--
     Build slots (eng/build-slots/BuildSlots.cs): at most N .NET builds run at once on a machine, N from the machine's
     count file in the per-user build-slots folder, which eng/devsetup.sh / eng/devsetup.ps1 install writes
-    (max(1, physical cores / 8)); no count file, as on CI, means no limit. Imported by Directory.Build.targets (project
+    (max(1, physical cores / 4)); no count file, as on CI, means no limit. Imported by Directory.Build.targets (project
     builds) and Directory.Solution.targets (solution builds), so every `dotnet build`, `test`, `publish` and `pack` in the
     repository and its worktrees takes a slot before anything else, restore included.
 

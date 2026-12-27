@@ -134,18 +134,7 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
         return IsMutableCollectionType(type) ? IsMutableCollection : null;
     }
 
-    private static bool IsAutoProperty(IPropertySymbol property)
-    {
-        foreach (ISymbol member in property.ContainingType.GetMembers())
-        {
-            if (member is IFieldSymbol field && SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool IsAutoProperty(IPropertySymbol property) => TypeFacts.BackingFieldOf(property) is not null;
 
     private static bool IsMutableCollectionType(ITypeSymbol type)
     {

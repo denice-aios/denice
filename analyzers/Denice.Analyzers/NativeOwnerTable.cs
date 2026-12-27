@@ -61,6 +61,17 @@ internal sealed class NativeOwnerTable
         Entries.Any(entry => OwnerClass.IsRowOwner(compilation, enclosingType, entry.Owner));
 
     /// <summary>
+    /// Gets a value indicating whether a field is in a class that may keep a library for the whole process: a native owner
+    /// class. Which of its fields do, and with which values (a library handle or an export of one, in a static field or in
+    /// the one owner service's instance field), is <see cref="OwnershipFacts.IsKeptForProcess"/>'s to decide; DN0109,
+    /// DN0110 and DN0113 read the class test here alone.
+    /// </summary>
+    /// <param name="compilation">The compilation under analysis.</param>
+    /// <param name="field">The field.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    internal bool KeepsForProcess(Compilation compilation, IFieldSymbol field) => IsAnyOwner(compilation, field.ContainingType);
+
+    /// <summary>
     /// Gets a value indicating whether <paramref name="enclosingType"/> is the owner class of an entry whose row carries
     /// <see cref="OwnerRow.LoadsPackagedLibrary"/> — the only class a non-constant <c>NativeLibrary.Load</c> is legal in.
     /// </summary>

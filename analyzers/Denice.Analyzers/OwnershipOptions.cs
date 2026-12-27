@@ -38,6 +38,13 @@ internal sealed class OwnershipOptions
         MaxLambdaCallChain = ReadCount(options, rulePrefix, "max_interprocedural_lambda_or_local_function_call_chain");
     }
 
+    private OwnershipOptions()
+    {
+        Kind = OwnershipAnalysisKind.NonExceptionPaths;
+        MaxMethodCallChain = DefaultCallChain;
+        MaxLambdaCallChain = DefaultCallChain;
+    }
+
     private OwnershipOptions(OwnershipOptions options, OwnershipAnalysisKind kind)
     {
         TransferAtConstructor = options.TransferAtConstructor;
@@ -62,6 +69,13 @@ internal sealed class OwnershipOptions
         /// <summary>Calls are followed with their arguments' values.</summary>
         ContextSensitive,
     }
+
+    /// <summary>
+    /// Gets the options the compilation-wide ownership facts (<see cref="OwnershipFacts"/>) read each body with: calls to
+    /// methods are not followed inside a body (the facts link bodies through what each one returns), and no option of the
+    /// rules' own applies.
+    /// </summary>
+    public static OwnershipOptions BodyOnly { get; } = new();
 
     /// <summary>Gets a value indicating whether a disposable passed to any constructor is owned by the new object.</summary>
     public bool TransferAtConstructor { get; }

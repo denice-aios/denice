@@ -12,9 +12,9 @@ using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Recording;
-using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -30,50 +30,22 @@ public sealed partial class DesktopGpuTests
     private const string AudioWarmupColdScenario = "audio-warmup-cold";
     private const string AudioWarmupPreparedScenario = "audio-warmup-prepared";
     private const string AudioOutputProductionScenario = "audio-output-production";
-    private const int AudioWarmupRunSeconds = 50;
 
-    // Keep the same AudioProofPage ramp as the other browser-audio proofs. All offsets and durations are Web Audio seconds.
-    private const string AudioWarmupScript = """
-        <button style="background:red;width:150px;height:80px">Recording fixture</button>
-        <script>
-        (() => {
-          let c, id = 0, last;
-          const ended = [];
-          window.audioWarmup = {
-            async schedule(open, phases) {
-              if (open) { c = context(); id++; await c.resume(); }
-              if (!c || c.state !== 'running') throw new Error('AudioContext did not start');
-              const pcm = ramp(c, 0), at = c.currentTime, pageMs = performance.now();
-              const output = c.getOutputTimestamp();
-              const planned = phases.map(([name, delay, duration]) => {
-                const s = c.createBufferSource(), start = at + delay, end = start + duration;
-                s.buffer = pcm; s.loop = duration > pcm.duration; s.connect(c.destination);
-                const contextId = id;
-                last = new Promise(resolve => {
-                  s.onended = () => {
-                    ended.push({ name, contextId, pageMs: performance.now() });
-                    resolve();
-                  };
-                });
-                s.start(start); s.stop(end);
-                return { name, start, end };
-              });
-              return { contextId: id, state: c.state, contextSeconds: at, pageMs, output, planned };
-            },
-            async close() {
-              await c.close();
-              return { contextId: id, state: c.state, pageMs: performance.now() };
-            },
-            async finish() {
-              await last;
-              return { ended, pageMs: performance.now(), output: c.getOutputTimestamp() };
-            }
-          };
-        })();
-        </script>
-        """;
-
-    private static readonly TimeSpan WarmupDevToolsTimeout = TimeSpan.FromSeconds(6);
+    /// <summary>
+    /// The prepared scenario's preparation, during boot as the page loads, before the script starts: the original warm-one
+    /// and warm-two ramps at 0.1 and 0.6 s on context first, opened and kept open for the script's first measured ramps,
+    /// bounded at six seconds.
+    /// </summary>
+    private static readonly AudioSequence WarmupPreparation = new(
+        "warm-up",
+        "first",
+        Open: true,
+        KeepOpen: true,
+        [
+            new AudioSegment("warm-one", AudioWaveform.Ramp, TimeSpan.FromSeconds(0.1), TimeSpan.FromSeconds(0.4), 0.5, AudioChannel.Left, null),
+            new AudioSegment("warm-two", AudioWaveform.Ramp, TimeSpan.FromSeconds(0.6), TimeSpan.FromSeconds(0.4), 0.5, AudioChannel.Left, null),
+        ],
+        TimeSpan.FromSeconds(6));
 
     private static bool AudioDiagnosticSelected(string trait, string value)
     {
@@ -83,6 +55,13 @@ public sealed partial class DesktopGpuTests
             || string.Equals(filter, "(Category=GpuHardware)&((" + requested + "))", StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Records one warm-up scenario on Denice's normal UI, through its Diagnostics script (<see cref="ExampleScripts.LinuxAudioWarmup"/>):
+    /// cold opens a fresh context for the first measured ramps; prepared reuses the context its preparation opened during
+    /// boot (<see cref="WarmupPreparation"/>), made for the script's own execution and run through the same browser
+    /// operation the script's sequences use; production-output is cold over the production Linux output. The script ends
+    /// the run once its sequences complete; the fixture child's own bound remains the failure bound.
+    /// </summary>
     private static void RecordAudioWarmup(TestLayer layer, string output, bool warm, bool productionOutput = false)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -101,40 +80,52 @@ public sealed partial class DesktopGpuTests
         trace.Event(productionOutput ? "production Linux audio output; headless PulseAudio null sink" : "simulated output; fixed 240-frame slots, missed slots rendered as PulseAudio requests them");
         layer.Use<IRedirectionProbe>(trace).Wrap<IVideoEncoder>(encoder => new WindowSizeHost(encoder, trace.Observe, trace.Video));
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        IStartupTimeline startup = new StartupTimeline(clock.GetTimestamp(), line => trace.Event(line), () => showFinished.TrySetResult());
+        var prepared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Guid? execution = warm ? ServiceLookup.Get<IRandomGenerator>().NewGuid() : null;
         using var stop = new CancellationTokenSource();
-        IRunControl control = ServiceLookup.Get<IRunControl>();
-        Task drive = Task.Run(async () =>
+
+        // The script's measurement waits for the boot show and its sound, and, prepared, for its preparation.
+        Task bootAudioEnded = Task.WhenAll(WarmupBootOverAsync(trace, showFinished.Task, clock), warm ? prepared.Task : Task.CompletedTask);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.LinuxAudioWarmup(prepared: warm), new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock, execution);
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => trace.Event("application page ready at " + address), null);
+        using var release = application as IDisposable;
+        script.Show(application, FixtureChildProcess.Stage);
+        IStartupTimeline startup = script.Timeline(clock.GetTimestamp(), line => trace.Event(line), () => showFinished.TrySetResult());
+        if (execution is { } preparing)
         {
-            try
-            {
-                await DriveAudioWarmupAsync(trace, showFinished.Task, warm, stop.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                control.RequestEnd();
-            }
-        });
+            startup = new PreparedAtReady(startup, () => _ = PrepareWarmupAsync(preparing, trace, prepared, stop.Token));
+        }
 
         string recording = Path.Combine(output, "browser-audio.mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        string page = AudioProofPage.Html.Replace("</body>", AudioWarmupScript + "</body>", StringComparison.Ordinal);
         try
         {
-            IApplicationSession session = FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(page)));
-            _ = layer.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort).Run(recording, AudioWarmupRunSeconds));
-            int exit = desktop.RunAndShutDown(run => run.Run(session, startup));
+            _ = layer.Settings(s => s.Run(recording));
+            int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
             Assert.Equal(0, exit);
-            Assert.True(drive.IsCompleted, "The diagnostic driver did not finish before the recording stopped.");
-            drive.GetAwaiter().GetResult();
+            _ = script.Passed();
         }
         finally
         {
             stop.Cancel();
+            if (execution is { } unused && !script.Started)
+            {
+                ServiceLookup.Get<IBrowserDiagnostics>().ReleaseAsync(unused).GetAwaiter().GetResult();
+            }
+
             trace.Save(output, speakers);
             ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         }
 
+        AssertWarmupRecorded(desktop, trace, productionOutput, recording, output, clock);
+    }
+
+    /// <summary>
+    /// Checks a warm-up run's recording and trace, and keeps the decoded segments beside them: no recording or audio error, a
+    /// complete trace, the production arm on PulseAudio.
+    /// </summary>
+    private static void AssertWarmupRecorded(IPlatformDesktop desktop, AudioWarmupTrace trace, bool productionOutput, string recording, string output, TimeProvider clock)
+    {
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
         Assert.True(trace.Complete, "The bounded diagnostic trace overflowed or did not receive mixer and recorder samples.");
@@ -144,62 +135,29 @@ public sealed partial class DesktopGpuTests
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(output, "decoded-segments.txt"), string.Join("\n", segments));
     }
 
-    private static async Task DriveAudioWarmupAsync(AudioWarmupTrace trace, Task showFinished, bool warm, CancellationToken stop)
+    /// <summary>Waits until the boot show is over and its sound has played out, and records it in the trace.</summary>
+    private static async Task WarmupBootOverAsync(AudioWarmupTrace trace, Task showFinished, TimeProvider clock)
     {
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        Task bootOver = ObserveBootAsync();
-        using DevToolsSession page = await DevToolsSession.AttachAsync(RecordingDebugPort, clock).ConfigureAwait(false);
-        long attached = clock.GetTimestamp();
-        while (!string.Equals(await page.EvaluateAsync("typeof window.audioWarmup", WarmupDevToolsTimeout).ConfigureAwait(false), "\"object\"", StringComparison.Ordinal))
-        {
-            if (clock.GetElapsedTime(attached) > TimeSpan.FromSeconds(12))
-            {
-                throw new TimeoutException("The browser audio fixture page did not load.");
-            }
+        await BootAudio.WhenOverAsync(() => BootAudio.Over(showFinished), clock).ConfigureAwait(false);
+        trace.Event("show finished and all host sound mixed");
+    }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(50), clock, stop).ConfigureAwait(false);
+    /// <summary>
+    /// The prepared scenario's preparation, through the browser operation the script's sequences use, for the script's own
+    /// execution; its end or failure completes <paramref name="prepared"/>.
+    /// </summary>
+    private static async Task PrepareWarmupAsync(Guid execution, AudioWarmupTrace trace, TaskCompletionSource prepared, CancellationToken stop)
+    {
+        try
+        {
+            await ServiceLookup.Get<IBrowserDiagnostics>().SequenceAsync(execution, WarmupPreparation, stop).ConfigureAwait(false);
+            trace.Event("warm-up ended");
+            prepared.TrySetResult();
         }
-
-        if (warm)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            await Evaluate("warm-up ramps", """window.audioWarmup.schedule(true, [["warm-one",0.1,0.4],["warm-two",0.6,0.4]])""").ConfigureAwait(false);
-            await Evaluate("warm-up ended", "window.audioWarmup.finish()").ConfigureAwait(false);
-        }
-
-        await bootOver.ConfigureAwait(false);
-        await Evaluate("first measured sequence", $$"""window.audioWarmup.schedule({{(warm ? "false" : "true")}}, [["first",0.1,0.4],["after-silence",2.5,0.4],["tail",3.2,0.4]])""").ConfigureAwait(false);
-        long first = clock.GetTimestamp();
-        await Task.Delay(TimeSpan.FromSeconds(4), clock, stop).ConfigureAwait(false);
-        await Evaluate("close first context", "window.audioWarmup.close()").ConfigureAwait(false);
-        TimeSpan untilFresh = TimeSpan.FromSeconds(20) - clock.GetElapsedTime(first);
-        if (untilFresh > TimeSpan.Zero)
-        {
-            await Task.Delay(untilFresh, clock, stop).ConfigureAwait(false);
-        }
-
-        await Evaluate("new context sequence", """window.audioWarmup.schedule(true, [["fresh",0.1,0.4],["sustained",1,10],["after-idle",17,0.4]])""").ConfigureAwait(false);
-
-        // The next call waits for the post-idle ramp's actual end. Leave 200 ms for native delivery.
-        await Task.Delay(TimeSpan.FromSeconds(16), clock, stop).ConfigureAwait(false);
-        await Evaluate("source end events", "window.audioWarmup.finish()").ConfigureAwait(false);
-        await Task.Delay(TimeSpan.FromMilliseconds(200), clock, stop).ConfigureAwait(false);
-        await Evaluate("close second context", "window.audioWarmup.close()").ConfigureAwait(false);
-
-        async Task ObserveBootAsync()
-        {
-            await WaitForBootShowAsync(() => stop.IsCancellationRequested || BootShowOver(showFinished)).ConfigureAwait(false);
-            stop.ThrowIfCancellationRequested();
-            trace.Event("show finished and all host sound mixed");
-        }
-
-        async Task Evaluate(string phase, string expression)
-        {
-            stop.ThrowIfCancellationRequested();
-            long before = trace.Now;
-            string result = await page.EvaluateAsync(expression, WarmupDevToolsTimeout).ConfigureAwait(false);
-            JsonNode? reply = JsonNode.Parse(result);
-            trace.Browser(phase, before, reply);
-            Assert.True(reply is JsonObject obj && !obj.ContainsKey("exception"), $"The browser did not complete {phase}: {result}");
+            trace.Event("warm-up failed: " + error.Message);
+            prepared.TrySetException(error);
         }
     }
 
@@ -229,8 +187,36 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>
+    /// The start's timeline with the prepared scenario's preparation started once, as the screen's page is ready: the
+    /// original point during boot, on the page the script then runs on, before the boot show's thump starts the script.
+    /// </summary>
+    private sealed class PreparedAtReady(IStartupTimeline timeline, Action prepare) : IStartupTimeline
+    {
+        private int _prepared;
+
+        public void FirstFrame() => timeline.FirstFrame();
+
+        public void Ready()
+        {
+            timeline.Ready();
+            if (Interlocked.Exchange(ref _prepared, 1) == 0)
+            {
+                prepare();
+            }
+        }
+
+        public void FellBack() => timeline.FellBack();
+
+        public void Failed() => timeline.Failed();
+
+        public void Thump() => timeline.Thump();
+
+        public void ShowFinished() => timeline.ShowFinished();
+    }
+
+    /// <summary>
     /// Bounded test taps. The mixer and recorder each have one writer. They copy into allocated arrays and do not log,
-    /// lock, allocate, or perform I/O while the run is active. Startup and DevTools metadata use a separate concurrent queue.
+    /// lock, allocate, or perform I/O while the run is active. Startup metadata and the browser's published evidence use a separate concurrent queue.
     /// </summary>
     private sealed class AudioWarmupTrace(TimeProvider clock) : IRedirectionProbe
     {
@@ -238,7 +224,9 @@ public sealed partial class DesktopGpuTests
 
         // The design source for the baked Inviting asset stops its Thump oscillator 450 ms after the WAV cue.
         private const int ThumpFrames = SampleRate * 450 / 1000;
-        private const int CaptureSeconds = AudioWarmupRunSeconds + 15;
+
+        // The script ends the run once its sequences complete, about 45 s after the start; the taps hold 65 s.
+        private const int CaptureSeconds = 65;
         private const int MaximumBlocks = CaptureSeconds * 400;
         private readonly float[] _left = new float[CaptureSeconds * SampleRate];
         private readonly float[] _right = new float[CaptureSeconds * SampleRate];
@@ -269,9 +257,17 @@ public sealed partial class DesktopGpuTests
 
         internal bool PulseOutput => _pulseOutput;
 
-        // AudioTrace emits lifecycle notes away from the mixer callback. Ignore its high-volume counters and calls.
+        // AudioTrace emits lifecycle notes away from the mixer callback. Ignore its high-volume counters and calls. The
+        // browser's Diagnostics operations publish each stage's evidence here (context time, sample rate, planned intervals,
+        // output timestamp and source ends), kept as browser events.
         void IRedirectionProbe.Note(string text)
         {
+            if (text.StartsWith("browser audio ", StringComparison.Ordinal))
+            {
+                Event(text);
+                return;
+            }
+
             bool outputStarted = text.StartsWith("DENICE mixer output: libpulse playback stream", StringComparison.Ordinal);
             if (outputStarted)
             {
@@ -308,12 +304,6 @@ public sealed partial class DesktopGpuTests
         internal void Event(string label, long? nanoseconds = null)
         {
             var row = new JsonObject { ["hostNanoseconds"] = nanoseconds ?? Now, ["event"] = label };
-            _events.Enqueue(row.ToJsonString());
-        }
-
-        internal void Browser(string label, long before, JsonNode? result)
-        {
-            var row = new JsonObject { ["hostNanoseconds"] = Now, ["requestNanoseconds"] = before, ["event"] = label, ["browser"] = result };
             _events.Enqueue(row.ToJsonString());
         }
 

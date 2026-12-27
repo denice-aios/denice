@@ -9,8 +9,8 @@ namespace Denice.Engine.Diagnostics;
 /// <summary>
 /// The diagnostics script's display port (<see cref="IDiagnosticsDisplay"/>) on the real Diagnostics screen: a card the
 /// script shows is shown by <see cref="DiagnosticsScreen"/> over the screen channel, and the wait ends once its entrance
-/// has ended; a step waits until the screen has drawn it Running. The screen keeps its own wider surface (the facts, the run's snapshots, opening Diagnostics) for the code
-/// that runs the script; the script reaches only what its port names. One per process, registered in the assembly's
+/// has ended; a step waits until the screen has drawn it Running. The script opens and closes Diagnostics through it too. The screen keeps its own wider surface (the facts,
+/// the run's snapshots) for the code that runs the script; the script reaches only what its port names. One per process, registered in the assembly's
 /// Register method: the run's screen opens it on itself (<see cref="DiagnosticsScreen.AttachDisplay"/>) before the
 /// script runs.
 /// </summary>
@@ -28,6 +28,14 @@ internal sealed class DiagnosticsDisplay : IDiagnosticsDisplay
     internal DiagnosticsDisplay()
     {
     }
+
+    /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">The port is not open on a screen.</exception>
+    public Task OpenAsync(CancellationToken cancellation) => Screen().OpenAsync(cancellation);
+
+    /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">The port is not open on a screen.</exception>
+    public Task CloseAsync(CancellationToken cancellation) => Screen().CloseAsync(cancellation);
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">The port is not open on a screen.</exception>

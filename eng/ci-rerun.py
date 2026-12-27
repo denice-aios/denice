@@ -5,17 +5,11 @@ GitHub's "re-run failed jobs" reruns only failed jobs and their dependents. gpu-
 windows-start or linux-start boots, and the stop job deallocates it after, so rerunning only the failed GPU job queues
 forever. Rerunning the start job instead reruns start, test and stop; once that attempt finishes, any jobs still
 failed are rerun too. A run without a failed GPU job reruns its failed jobs only.
-
-A pull request description edit that left the CI line as it was starts a run whose `gate` mirrors this commit's real
-gate (.github/actions/ci-proof-plan/edit_gate.py), and branch protection reads that newest gate. When the real gate
-failed, those mirrors failed with it; so once the real gate is running again, every failed mirror on the same commit is
-rerun too, and it passes when the real gate passes.
 """
 import argparse
 import importlib.util
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -26,15 +20,11 @@ _spec.loader.exec_module(_launcher)
 RequestError = _launcher.RequestError
 repo_from_origin = _launcher.repo_from_origin
 run = _launcher.run
-from edit_gate import is_mirror  # noqa: E402  (probe.py put .github/actions/ci-proof-plan on the path)
 
 # Each GPU test job and the job that starts its VM. Rerunning the start job reruns the test and stop jobs after it.
 GPU_START = {"gpu-windows": "windows-start", "gpu-linux": "linux-start"}
 FAILED = {"failure", "cancelled", "timed_out", "startup_failure"}
 POLL_SECONDS = 60
-# The step that makes a `gate` job a mirror; ci.yml names it once, in the gate job's MIRROR_STEP.
-MIRROR_STEP = re.search(r"^\s*MIRROR_STEP:\s*(.+?)\s*$", (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml")
-                        .read_text(encoding="utf-8"), re.MULTILINE).group(1)
 
 
 def job_group(name):
@@ -54,47 +44,6 @@ def start_job_id(jobs, start):
     if len(matches) != 1:
         raise RequestError(f"expected one {start} job in the run, found {len(matches)}")
     return matches[0]
-
-
-def gates(status):
-    return [job for job in status["jobs"] if job_group(job["name"]) == "gate"]
-
-
-def failed_mirrors(repo, run_id, status):
-    """The description-edit runs on this run's commit whose mirrored gate failed, when this run's real gate failed
-    (rerunning this run reruns it); none when this run's own gate is a mirror."""
-    own = gates(status)
-    if not any(job["conclusion"] in FAILED for job in own) or any(is_mirror(job, MIRROR_STEP) for job in own):
-        return []
-    runs = json.loads(run("gh", "run", "list", "--repo", repo, "--workflow", "ci.yml", "--commit", status["headSha"],
-                          "--event", "pull_request", "--json", "databaseId,status", "--limit", "100"))
-    mirrors = []
-    for other in runs:
-        if other["databaseId"] == run_id or other["status"] != "completed":
-            continue
-        if any(is_mirror(job, MIRROR_STEP) and job["conclusion"] in FAILED for job in gates(read_run(repo, other["databaseId"]))):
-            mirrors.append(other["databaseId"])
-    return sorted(mirrors)
-
-
-def rerun_mirrors(repo, run_id, mirrors, before, prefix, dry_run):
-    """Reruns the failed mirrors once this run's real gate is running again (a later attempt than `before`, with its
-    gate not finished, or finished): a mirror rerun earlier would read the old failed gate and fail at once."""
-    if not mirrors:
-        return
-    if not dry_run:
-        print(f"Waiting for the real gate of run {run_id} to run again before rerunning the description-edit runs' gates",
-              flush=True)
-        while True:
-            status = read_run(repo, run_id)
-            if status["attempt"] > before and (status["status"] == "completed"
-                                               or any(job["status"] != "completed" for job in gates(status))):
-                break
-            time.sleep(POLL_SECONDS)
-    for mirror in mirrors:
-        if not dry_run:
-            run("gh", "run", "rerun", str(mirror), "--repo", repo, "--failed")
-        print(f"{prefix} the gate of description-edit run {mirror}, which mirrors the real gate of run {run_id}", flush=True)
 
 
 def plan(status):
@@ -130,11 +79,9 @@ def rerun_failed(repo, run_id, status, prefix, dry_run):
 def rerun(repo, run_id, dry_run, attempt=None):
     status = read_run(repo, run_id, attempt)
     starts = plan(status)
-    mirrors = failed_mirrors(repo, run_id, status)
     prefix = "Would rerun" if dry_run else "Reran"
     if starts is None:
         rerun_failed(repo, run_id, status, prefix, dry_run)
-        rerun_mirrors(repo, run_id, mirrors, status["attempt"], prefix, dry_run)
         return 0
     for index, start in enumerate(starts):
         if index and not dry_run:
@@ -145,7 +92,6 @@ def rerun(repo, run_id, dry_run, attempt=None):
         print(f"{prefix} {start} (job {job_id}) and the jobs after it in run {run_id}: {status['url']}", flush=True)
     if dry_run:
         print(f"Then, once that attempt finishes, {prefix.lower()} any jobs still failed in run {run_id}")
-        rerun_mirrors(repo, run_id, mirrors, status["attempt"], prefix, dry_run)
         return 0
     # Jobs that failed apart from the GPU chain (Tim, 2026-12-09: GPU start jobs first, then the remaining failed
     # jobs, in one command) are rerun once the GPU attempt is done. A GPU job that failed again is not rerun here:
@@ -158,10 +104,8 @@ def rerun(repo, run_id, dry_run, attempt=None):
                            "Run this command again to rerun the GPU job with its VM and the other failed jobs.")
     if failed:
         rerun_failed(repo, run_id, status, prefix, dry_run)
-        rerun_mirrors(repo, run_id, mirrors, status["attempt"], prefix, dry_run)
     else:
         print(f"Run {run_id} passed: {status['url']}")
-        rerun_mirrors(repo, run_id, mirrors, status["attempt"] - 1, prefix, dry_run)
     return 0
 
 

@@ -180,7 +180,7 @@ public sealed class UpdateServiceTests : IDisposable
         Path.GetDirectoryName(lastCheck.FilePath).Should().Be(ServiceLookup.Get<IUserDataFolder>().Path);
         Path.GetFileName(lastCheck.FilePath).Should().Be("last-update-check.txt");
         ServiceLookup.Get<IFileReader>().ReadAllText(lastCheck.FilePath).Should().Be("2026-11-16T09:30:00.0000000+00:00\n");
-        ServiceLookup.Get<ISettingsCatalog>().All.Select(setting => setting.Name).Should().NotContain(name => name.Contains("last", StringComparison.Ordinal));
+        ServiceLookup.Get<ISettings>().All.Select(setting => setting.Name).Should().NotContain(name => name.Contains("last", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -262,7 +262,7 @@ public sealed class UpdateServiceTests : IDisposable
         t.Settings(s => s.PassThrough(UpdateSettings.Channel));
 
         ServiceLookup.Get<ISettings>().Read(UpdateSettings.Channel).Should().Be(UpdateChannel.Stable);
-        UpdateSettings.Channel.DefaultText.Should().Be("stable");
+        UpdateSettings.Channel.Format(UpdateSettings.Channel.DefaultValue).Should().Be("stable");
     }
 
     [Fact]
@@ -636,16 +636,27 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ABrokenSettingsFile_IsRestoredToTheLastKnownGood_AndTheCheckGoesOn()
+    public async Task ASettingsFileThatStillTurnsUpdatesOff_NoLongerDoes_AndTheCheckGoesOn()
     {
-        using TestLayer t = Begin(settingsFile: "updates.enabled: maybe\n");
-        t.Settings(s => s.PassThrough(UpdateSettings.Channel));
-        string settings = SettingsFilePath();
+        const string Original = "updates.enabled: false\nupdates.channel: internal\nupdates.checkIntervalHours: 12\n";
+        using TestLayer t = Begin(settingsFile: Original);
+        t.Settings(s => s.PassThrough(UpdateSettings.Channel).PassThrough(UpdateSettings.Enabled));
         ServeReleases();
 
         (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Result.Should().Be(UpdateResult.NoNewerVersion);
-        ServiceLookup.Get<IFileReader>().ReadAllText(settings + ".broken").Should().Be("updates.enabled: maybe\n");
-        ServiceLookup.Get<ISettings>().Read(UpdateSettings.Enabled).Should().BeTrue("version 0, every default, is restored");
+        github.Requests.Should().NotBeEmpty("updates.enabled is no longer kept in the file, so the check ran");
+        ServiceLookup.Get<ISettings>().Read(UpdateSettings.Enabled).Should().BeTrue();
+        ServiceLookup.Get<ISettings>().Read(UpdateSettings.Channel).Should().Be(UpdateChannel.Stable, "updates.channel is kept by the Server provider, which does not exist yet");
+    }
+
+    [Fact]
+    public async Task ABrokenSettingsFile_DoesNotStopTheCheck()
+    {
+        using TestLayer t = Begin(settingsFile: "browser.debugPort: soon\n");
+        t.Settings(s => s.PassThrough(UpdateSettings.Channel));
+        ServeReleases();
+
+        (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Result.Should().Be(UpdateResult.NoNewerVersion);
     }
 
     [Fact]
@@ -715,7 +726,7 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task TheLoop_WhileUpdatesAreOff_ChecksNothing_AndChecksOnceTheyAreOnAgain()
+    public async Task TheLoop_WhileUpdatesAreOff_ChecksNothing_AndChecksAtTheNextIntervalOnceTheyAreOnAgain()
     {
         using TestLayer t = Begin();
         t.Settings(s => s.Override(UpdateSettings.Enabled, false));
@@ -733,27 +744,10 @@ public sealed class UpdateServiceTests : IDisposable
         github.Requests.Should().BeEmpty();
         clock.Advance(TimeSpan.FromHours(2));
         t.Settings(s => s.Override(UpdateSettings.Enabled, true));
-        await TheRestartedWaitChecksOnceAsync(run, TimeSpan.FromHours(6));
-
-        await stop.CancelAsync();
-        (await run).Should().BeNull();
-    }
-
-    [Fact]
-    public async Task TheLoop_RestartsItsWait_WhenTheIntervalChanges()
-    {
-        using TestLayer t = Begin();
-        ServeReleases();
-        using var stop = new CancellationTokenSource();
-        Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
+        github.Requests.Should().BeEmpty("the wait under way runs its course: nothing restarts it");
+        clock.Advance(TimeSpan.FromHours(4));
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
-        clock.Advance(TimeSpan.FromHours(2));
-
-        t.Settings(s => s.Override(UpdateSettings.CheckInterval, TimeSpan.FromHours(1)));
-        await TheRestartedWaitChecksOnceAsync(run, TimeSpan.FromHours(1));
-        clock.Advance(TimeSpan.FromHours(1));
-        (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(1));
-        ListReads().Should().HaveCount(2);
+        ListReads().Should().ContainSingle("the first check after updates are on again comes at the end of that wait");
 
         await stop.CancelAsync();
         (await run).Should().BeNull();
@@ -822,10 +816,9 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task TheLoop_WithABrokenSettingsFile_RestoresItAndKeepsGoing()
+    public async Task TheLoop_WithABrokenSettingsFile_KeepsGoing()
     {
-        using TestLayer t = Begin(settingsFile: "updates.checkIntervalHours: soon\n");
-        string settings = SettingsFilePath();
+        using TestLayer t = Begin(settingsFile: "browser.debugPort: soon\n");
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -833,8 +826,7 @@ public sealed class UpdateServiceTests : IDisposable
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
         clock.Advance(TimeSpan.FromHours(6));
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
-        github.Requests.Should().NotBeEmpty("the broken file is restored to version 0, every default, and the checks go on");
-        ServiceLookup.Get<IFileReader>().Exists(settings + ".broken").Should().BeTrue();
+        github.Requests.Should().NotBeEmpty("the update settings are not kept in the file, so the checks go on");
 
         await stop.CancelAsync();
         (await run).Should().BeNull();
@@ -1206,8 +1198,7 @@ public sealed class UpdateServiceTests : IDisposable
     // The test's layer: an install of the running version on the simulated disk, whose temporary install root is also the
     // user's home, started by the loader (or not) with the given entry in its version folder, with the fake clock and the
     // recorded console. The running version is a pre-release, so its user is on the pre-release channel; a test of the
-    // default channel passes that setting through. The layer has its own restart signal for the update loop's waits, so a
-    // settings change in another test never restarts this test's wait. A settings file given is written before any setting
+    // default channel passes that setting through. A settings file given is written before any setting
     // is read, as a hand-written file is there before Denice starts.
     private TestLayer Begin(bool loader = true, string? entry = Entry, string running = Running, string? settingsFile = null)
     {
@@ -1220,8 +1211,7 @@ public sealed class UpdateServiceTests : IDisposable
         t.Use(FakeEnvironment.Create(home: root, variables: variables))
             .Use(FixedBuildInfo.Create(running))
             .Use<TimeProvider>(clock)
-            .Use(console.Console)
-            .Shared(_ => new UpdateWaits());
+            .Use(console.Console);
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(root);
         if (settingsFile is not null)
         {
@@ -1299,18 +1289,6 @@ public sealed class UpdateServiceTests : IDisposable
     {
         Task<TimeSpan> wait = waits.Reader.ReadAsync().AsTask();
         return await Task.WhenAny(wait, loop).ConfigureAwait(false) == wait ? await wait.ConfigureAwait(false) : null;
-    }
-
-    // After a change to the update settings: the wait under way starts again at once with the interval, counts from the
-    // change, and its check runs when it ends.
-    private async Task TheRestartedWaitChecksOnceAsync(Task loop, TimeSpan interval)
-    {
-        (await NextWaitAsync(loop).ConfigureAwait(false)).Should().Be(interval, "the change restarts the wait under way");
-        clock.Advance(interval - TimeSpan.FromSeconds(1));
-        github.Requests.Should().BeEmpty("the restarted wait counts from the change");
-        clock.Advance(TimeSpan.FromSeconds(1));
-        (await NextWaitAsync(loop).ConfigureAwait(false)).Should().Be(interval);
-        ListReads().Should().ContainSingle();
     }
 
     private void ServeReleases()

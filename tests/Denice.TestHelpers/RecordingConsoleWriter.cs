@@ -26,16 +26,16 @@ internal sealed class RecordingConsoleWriter : IConsole
     }
 
     /// <inheritdoc />
-    public void Write(string text) => _out.Append(text);
+    public void Write(string text) => Append(_out, text);
 
     /// <inheritdoc />
-    public void WriteLine(string text) => _out.Append(text).Append('\n');
+    public void WriteLine(string text) => Append(_out, text + "\n");
 
     /// <inheritdoc />
-    public void ErrorWrite(string text) => _error.Append(text);
+    public void ErrorWrite(string text) => Append(_error, text);
 
     /// <inheritdoc />
-    public void ErrorWriteLine(string text) => _error.Append(text).Append('\n');
+    public void ErrorWriteLine(string text) => Append(_error, text + "\n");
 
     /// <inheritdoc />
     public Task<string> ReadToEndAsync(CancellationToken ct)
@@ -51,4 +51,13 @@ internal sealed class RecordingConsoleWriter : IConsole
     /// <returns>The console, as its interface.</returns>
     internal static IConsole Create(StringBuilder standardOut, StringBuilder standardError, string input) =>
         new RecordingConsoleWriter(standardOut, standardError, input);
+
+    // Appends under the buffer's lock, which the recorder's reads hold too, so a worker's write is never read half done.
+    private static void Append(StringBuilder buffer, string text)
+    {
+        lock (buffer)
+        {
+            buffer.Append(text);
+        }
+    }
 }

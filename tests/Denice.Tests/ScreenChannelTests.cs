@@ -414,22 +414,22 @@ public sealed partial class ScreenChannelTests
         }
     }
 
-    [GeneratedRegex(@"const KEYWORDS = \[(?<list>[^\]]*)\]", RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const KEYWORDS = \[(?<list>[^\]]*)\]", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex KeywordsLine();
 
-    [GeneratedRegex(@"const TYPES = \{(?<list>.*?)\};", RegexOptions.Singleline | RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const TYPES = \{(?<list>.*?)\};", RegexOptions.Singleline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex TypesBlock();
 
-    [GeneratedRegex(@"(?:^|\s|,)(?<name>\w+):", RegexOptions.Multiline | RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"(?:^|\s|,)(?<name>\w+):", RegexOptions.Multiline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex TypesLine();
 
-    [GeneratedRegex(@"const FAULTS = Object\.freeze\(\{(?<list>.*?)\}\);", RegexOptions.Singleline | RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const FAULTS = Object\.freeze\(\{(?<list>.*?)\}\);", RegexOptions.Singleline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex FaultsBlock();
 
-    [GeneratedRegex(@"const PROTOCOL = (?<version>\d+);", RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex(@"const PROTOCOL = (?<version>\d+);", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex ProtocolLine();
 
-    [GeneratedRegex("'(?<value>[^']*)'", RegexOptions.ExplicitCapture, 1000)]
+    [GeneratedRegex("'(?<value>[^']*)'", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: Timeout.Infinite)]
     private static partial Regex QuotedValue();
 
     private static async Task EndAsync(MemoryConnection screen, Task run)

@@ -16,7 +16,7 @@
 #    is held by process 2405 (unattended-upgr)" right after the VM booted, and Denice then had no X11 session.
 # 2. The test tools, test host only (the product installs no system packages): pulseaudio and pulseaudio-utils for the
 #    null sink (eng/start-linux-pulse-null-sink.sh), gdb for native crash backtraces, and ffmpeg, which decodes the Linux
-#    --run.record GPU case's AAC to check its audio content (Denice's bundled FFmpeg has no decoders).
+#    --recording.outputPath GPU case's AAC to check its audio content (Denice's bundled FFmpeg has no decoders).
 #
 # The last line is "setup-linux-gpu-vm: ready" only when every tool is there and every automatic update is off.
 set -euo pipefail

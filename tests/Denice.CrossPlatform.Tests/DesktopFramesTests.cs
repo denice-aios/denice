@@ -25,6 +25,33 @@ public sealed class DesktopFramesTests : IDisposable
     public void Dispose() => _clock.Dispose();
 
     [Fact]
+    public void ARecordingWritesItsMoviesOrigin_OnTheClock_AsItStarts()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+
+        frames.Start(() =>
+        {
+            host.Encoder.Start("movie.mp4", new SKSizeI(16, 16), FrameClock.DefaultFramesPerSecond);
+            return host.Encoder;
+        });
+
+        host.Console.Output.Split('\n').Where(line => line.StartsWith("recording origin ", StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Should().MatchRegex(@"^recording origin timestamp=\d+ frequency=" + _clock.TimestampFrequency.ToString(System.Globalization.CultureInfo.InvariantCulture) + @" ms=\d+$");
+    }
+
+    [Fact]
+    public void ARunWithoutARecording_WritesNoOrigin()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+
+        frames.Start(encoders: null);
+
+        host.Console.Output.Should().NotContain("recording origin");
+    }
+
+    [Fact]
     public void ImportsGoIntoFreePicturesAndTheFramesDrawTheLatestFinishedOne()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -79,7 +106,7 @@ public sealed class DesktopFramesTests : IDisposable
         int imports = host.Window.Imports.Count;
 
         FluentActions.Invoking(() => Import(frames, SKRect.Create(400, 400))).Should().Throw<BrowserFrameException>()
-            .WithMessage("No Page picture came free: the GPU did not finish frame * within 5 s (browser.gpuCopyTimeoutSeconds).");
+            .WithMessage("No Page picture came free: the GPU did not finish frame * within 10 s (the browser GPU copy timeout).");
         host.Window.Imports.Should().HaveCount(imports, "nothing was copied");
     }
 

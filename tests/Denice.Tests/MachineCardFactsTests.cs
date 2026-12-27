@@ -129,6 +129,12 @@ public sealed class MachineCardFactsTests
         _ = await page.NextAsync();
 
         Task showing = display.ShowAsync(DiagnosticsCard.Cpu, message: null, CancellationToken.None);
+        JsonObject open = await page.NextAsync();
+        ((string?)open["name"]).Should().Be("diagnostics.open", "showing a card first asks the page to open Diagnostics");
+        page.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = open["id"]!.DeepClone(), ["body"] = new JsonObject() });
+        JsonObject view = await page.NextAsync();
+        ((string?)view["name"]).Should().Be("diagnostics.view");
+        ((bool?)view["body"]!["open"]).Should().BeTrue();
         JsonObject show = await page.NextAsync();
         ((string?)show["name"]).Should().Be("diagnostics.show");
         show["body"]!.ToJsonString().Should().Be("""{"key":"cpu","card":"cpu"}""");

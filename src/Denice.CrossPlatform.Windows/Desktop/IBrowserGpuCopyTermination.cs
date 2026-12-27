@@ -6,7 +6,7 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
 /// Ends the process when a borrowed browser GPU frame cannot be completed safely (approved GPU completion policy): a
-/// copy still pending past <c>browser.gpuCopyTimeoutSeconds</c>, or an unexplained completion-query failure, on a live
+/// copy still pending past the browser GPU copy timeout, or an unexplained completion-query failure, on a live
 /// device (<see cref="BrowserGpuCopyTermination"/>).
 /// </summary>
 internal interface IBrowserGpuCopyTermination

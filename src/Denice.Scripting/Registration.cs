@@ -9,7 +9,7 @@ namespace Denice.Scripting;
 
 /// <summary>
 /// Registers the script language's own services: the facts a script reads, from the status door, and what its actions do
-/// (showing a Diagnostics card, pausing, forcing a crash of the web engine's graphics).
+/// (showing a Diagnostics card, opening and closing Diagnostics, pausing).
 /// </summary>
 public static class Registration
 {
@@ -21,6 +21,5 @@ public static class Registration
         r.Shared<IScriptFacts>(_ => new StatusFacts());
         r.Shared<IDiagnosticsActions>(_ => new DiagnosticsActions());
         r.Shared<IPauseActions>(_ => new PauseActions());
-        r.Shared<IWebEngineGraphicsActions>(_ => new WebEngineGraphicsActions());
     }
 }
